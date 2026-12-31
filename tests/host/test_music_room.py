@@ -31,17 +31,8 @@ class InstallerPieces(unittest.TestCase):
 
 
 class MusicMaps(unittest.TestCase):
-    def test_two_map_lines(self):
-        m = (FW / "music.c").read_text()
-        self.assertIn('#include "mem_note.h"', m)
-        ms = m[m.index("void music_shown(void)"):]
-        ms = ms[:ms.index("\n}\n")]
-        self.assertGreater(ms.index('mem_map("music open");'), ms.index('use_log("music open: PSRAM'))
-        self.assertIn("s_map_playing = false;", ms)
-        a = m[m.index("static void art_show(uint16_t *px"):]
-        a = a[:a.index("\n}\n")]
-        self.assertIn('if (key && s_open && !s_map_playing && s_d && playing_now()) { s_map_playing = true; mem_map("music playing"); }', a)
-        self.assertEqual(m.count('mem_map("music playing")'), 1)
+    def test_no_walk_through_memory(self):   # 31 Dec: before the slide and in the first cover's fade, one step 114-158 ms
+        self.assertNotIn("mem_map(", (FW / "music.c").read_text())
 
 
 if __name__ == "__main__":

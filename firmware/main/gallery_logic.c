@@ -84,36 +84,6 @@ gallery_call_t gallery_call_pic(bool in_frame_block, int frame_blocks_free, size
     return free_now >= GALLERY_CALL_FREE ? GC_KEEP : GC_SMALL;
 }
 
-static uint32_t mix565(uint16_t a, uint16_t b, int t, int of)   // a at t 0, b at t of
-{
-    int r = ((a >> 11) * (of - t) + (b >> 11) * t + of / 2) / of, g = ((a >> 5 & 63) * (of - t) + (b >> 5 & 63) * t + of / 2) / of;
-    int l = ((a & 31) * (of - t) + (b & 31) * t + of / 2) / of;
-    return (uint32_t)(r << 11 | g << 5 | l);
-}
-void gallery_mine_make(uint16_t *out, int d, int r, uint16_t edge, const uint16_t *thm, int s)
-{
-    for (int y = 0; y < d; y++) {
-        int fy = d > 1 ? y * (s - 1) * 32 / (d - 1) : 0, y0 = fy / 32, y1 = y0 + 1 < s ? y0 + 1 : y0;
-        for (int x = 0; x < d; x++) {
-            int fx = d > 1 ? x * (s - 1) * 32 / (d - 1) : 0, x0 = fx / 32, x1 = x0 + 1 < s ? x0 + 1 : x0;
-            uint16_t top = (uint16_t)mix565(thm[y0 * s + x0], thm[y0 * s + x1], fx % 32, 32);
-            uint16_t bot = (uint16_t)mix565(thm[y1 * s + x0], thm[y1 * s + x1], fx % 32, 32);
-            uint16_t px = (uint16_t)mix565(top, bot, fy % 32, 32);
-            // the corners: how much of the pixel is inside, 4 x 4 looks
-            int cx = x < r ? r : x >= d - r ? d - r : -1, cy = y < r ? r : y >= d - r ? d - r : -1;
-            if (cx >= 0 && cy >= 0) {
-                int in = 0;
-                for (int k = 0; k < 16; k++) {
-                    int ux = (x - cx) * 8 + (k % 4) * 2 + 1, uy = (y - cy) * 8 + (k / 4) * 2 + 1;
-                    in += ux * ux + uy * uy <= r * r * 64;
-                }
-                px = (uint16_t)mix565(edge, px, in, 16);
-            }
-            out[y * d + x] = px;
-        }
-    }
-}
-
 int gallery_zoom_in(int r, int y)
 {
     int x = 0;

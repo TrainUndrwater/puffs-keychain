@@ -200,7 +200,7 @@ void selftest_run(void)
         app_event_t ev;
         while (app_get_event(&ev, 0)) {
             if (ev.type == EV_TOUCH) set_result(T_TOUCH, PASS, "tap seen");
-            if (ev.type == EV_BTN_NOTE || ev.type == EV_BTN_NOTE_LONG) {
+            if (ev.type == EV_BTN_NOTE) {
                 set_result(T_BOOT, PASS, "press seen");
                 audio_beep(880, 120);   // also tests the speaker, if plugged in
             }

@@ -295,8 +295,8 @@ class SourceGuards(unittest.TestCase):
         self.assertIn("lv_obj_add_flag(s_chime_check[k], LV_OBJ_FLAG_HIDDEN);", tap)   # no check yet
         self.assertIn("audio_chime_played_at() >= s_chime_wait_from", nav)          # until it plays
         self.assertNotIn("played && k == i ? 2 : 0", nav)            # no wave any more
-        tick = nav[nav.index("static void settings_tick"):]
-        tick = tick[:tick.index("if (s_voice_val")]
+        tick = nav[nav.index("static void settings_tick(void)\n{"):]
+        tick = tick[:tick.index("if (s_set_scroll && (vlist_cur()")]
         self.assertNotIn("? 2 :", tick)                              # chime rows never get kind 2
         self.assertIn("chimes_show();", tick)                        # the check
         # the dots are drawn and pushed to the glass before the slow flash save

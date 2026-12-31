@@ -124,8 +124,11 @@ class Firmware(unittest.TestCase):
         self.assertIn("o + (off_t)n * (off_t)frame_bytes", fa)  # v1: straight arithmetic
         self.assertIn("memcpy(&len, s_idle_mem + o, 4)", fa)   # a loop kept in PSRAM: no card at all
         vc = (FW / "voicechat.c").read_text()
-        b = vc.index("int voicechat_face_start(const char *pal, int frames)")
-        self.assertIn("heap_caps_malloc(2048 + 160, MALLOC_CAP_SPIRAM)", vc[b:b + 600])   # not on the 8 KB stack
+        b = vc.index("bool voicechat_face_profile(const char *pal, char *line, size_t n)")
+        read = vc[b:vc.index("static void bake(int64_t now)", b)]
+        self.assertIn("heap_caps_malloc(2048, MALLOC_CAP_SPIRAM)", read)
+        self.assertNotRegex(read, r"char \w+\[\d{4,}\]")   # no stack: the player's is 8 KB, and the main task had 1,000 bytes left (30 Dec)
+        self.assertEqual(read.count("fopen("), 1)              # one reader for the line and the start
 
     def test_waits_shortened(self):
         nav = (FW / "nav.c").read_text()

@@ -47,7 +47,4 @@ reference/
 # Swift build output of the menu bar app
 mac/PuffsBar/.build/
 
-# family character: private, never in git (21 Dec)
-avatar/family-*/
-avatar/*family*.zip
 .preflash-tests-ok

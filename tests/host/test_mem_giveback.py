@@ -224,7 +224,7 @@ class KeptBuffersGoBack(unittest.TestCase):
         self.assertIn("static inline void live_keep_tick(void) {}", lh)
 
     def test_faces_opening_frees_them_at_once(self):
-        o = body(rd("nav.c"), "static void open_pals(void)\n{")
+        o = body(rd("nav.c"), "static void pals_up(void)\n{")
         self.assertLess(o.index("sprites_lend_stills(true);"), o.index("if (live_keep_free())"))
         self.assertLess(o.index("if (live_keep_free())"), o.index("pals_show();"))
 

@@ -3,6 +3,7 @@
 #include "sonos_test.h"
 #include <stdatomic.h>
 #include <ctype.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -37,6 +38,7 @@
 #define UNSEEN_MS   (120 * 1000)                   // and that long if it isn't settled
 #define OLD_S       (2 * 60 * 60)                  // what is saved is that old: rooms are only unmuted
 #define DEAD_MS     10000                          // a speaker that doesn't answer is asked again after that
+#define DOUBT_MS     60000                         // whose doing a new group is can't be told this long after one
 #define EXPLAINED_MS 15000                         // a room's group changes that long after a command of the test's
 #define LEFT_FILE STORAGE_ROOT "/puffs/sonostest.left"    // a helper playlist that couldn't be deleted: no other run before it is gone, so there is never more than one run's
 #define KNOWN_FILE STORAGE_ROOT "/puffs/sonostest.known"   // the playlist's name as Sonos and as the speaker says it, two numbers
@@ -48,6 +50,14 @@
 #define RX (48 * 1024)
 #define TX (16 * 1024)
 #define FILE_CAP (48 * 1024)
+#define ASKED 1500                                 // questions kept of a run, the first ones
+#define ASKED_FILE "sonosasks.log"
+// The order's own leader answers nothing while it loads (30 Dec): waited for, muted as it is, as long as its mute was read after the
+// order went out. Asked that often, so that one unmuted by hand meanwhile isn't heard for long
+#define QUIET_MS      20000                       // the leader loads and says nothing: one question about its mute stays open that long
+#define QUIET_2ND_MS  2500                        // no answer yet: a second one beside it, in case it was lost on the way, and that one anew every QUIET_NEXT_MS
+#define QUIET_NEXT_MS 6000
+typedef struct { uint32_t at; uint16_t ms; int8_t rssi; char who, how; uint8_t room; char what[18]; } asked_t;
 
 typedef struct {
     char uuid[32], ip[16], coord[32], name[40];
@@ -76,6 +86,7 @@ typedef struct {
     unsigned theirs;                               // a person has started or grouped something in these (1 << r): that stays as it is
     unsigned own_was, p_first;                     // an earlier try's queue; the one that a person started
     unsigned moved;                                // a person has grouped these: that stays, whatever they play
+    bool shown, doubted;                           // moved: the speakers showed that a person did it; it may have been the test's own late command
     bool hushed;                                   // the test's music was there and has been stopped: what plays now, somebody started
     unsigned k_order, k_name;                      // the playlist, from an earlier run: its name by Sonos' answer, and by the speaker
     unsigned seen_first;                           // of the queue that was looked at last
@@ -87,6 +98,11 @@ typedef struct {
                                                    // the order; what is saved is too old to be put back; the test's queue is known by its name
     int look;
     int64_t newer_ms;
+    int64_t quiet_at, quiet_ms;                    // the leader says nothing since then; how long it did that
+    struct { int s; int64_t at; } open[2];         // questions about its mute left open meanwhile; at: when, 0: none
+    bool loose;                                    // its music plays where it may send nothing
+    atomic_int nasked;
+    asked_t asked[ASKED];
     int looks;
     unsigned led;                                  // rooms that have led the group which an order went to
     unsigned doubt, unknown;                       // (rooms whose loaded queue may be the test's or a person's)
@@ -94,7 +110,7 @@ typedef struct {
     int without;                                   // looks with the speakers there and the Mac not
     int64_t hush_ms, busy_ms;                      // the test's music was stopped; the Mac said that it is at it
     int goings;                                    // orders let go
-    int64_t join_ms, going;                        // the latest group command; the latest moment that an order was let go
+    atomic_llong join_ms, play_out, going;         // the latest group command, and Play, as they left; the latest moment that an order was let go
     char newer_lead[32];                           // where somebody's own request went
     unsigned f_order, f_name;                      // the same from one run only: not sure yet
     char lead_was[32];                             // the leader before this one: an earlier order may still get there
@@ -108,6 +124,7 @@ typedef struct {
     strip_t r[SP_MAX_ZONES];
     char rooms[96], said[160], query[96], lead[40], names[256], first[96];
     int head, late, probe;
+    bool only;                                     // others may listen elsewhere meanwhile: only its own rooms are looked at, and none of them may be grouped with another one
     // the run
     char stop[64];                                 // why it stopped early
     bool person, unmuted, started, asked_over, ordered, mac_has, recovered;
@@ -159,6 +176,16 @@ static void told(strip_t *r, const char *action, const char *args)
     r->told_at = now_ms();
 }
 static bool on_record(void);
+bool sonos_test_leaves(char what, const char *ip)
+{
+    if (!S || !atomic_load(&s_asks)) return false;   // (the test's own only: its request is over)
+    int64_t now = now_ms(), play = atomic_load(&S->play_out), join = atomic_load(&S->join_ms);
+    if (what == 'P') atomic_store(&S->play_out, now); else if (what == 'G') atomic_store(&S->join_ms, now);
+    for (int i = 0; what == 'G' && i < S->n; i++) if (S->r[i].told_at && !strcmp(S->r[i].ip, ip)) S->r[i].told_at = now;   // (told: before the looks and the connection, seconds ago)
+    if (!atomic_load(&s_held) && (what == 'G' || now - S->mac_ms < MAC_LOST_MS)) return true;   // (the Mac counts from Puffs' last word)
+    if (what == 'P') atomic_store(&S->play_out, play); else if (what == 'G') atomic_store(&S->join_ms, join);
+    return false;
+}
 bool sonos_test_told(const char *ip, const char *action, const char *args)   // false: it must not go out
 {
     if (!S || !atomic_load(&s_asks)) return true;
@@ -171,6 +198,21 @@ bool sonos_test_told(const char *ip, const char *action, const char *args)   // 
 const char *sonos_test_still(void) { return atomic_load(&s_has_still) ? s_still : NULL; }
 
 // ------------------------------------------------------------------ one question to one speaker
+// Every command, whoever sends it for the test, is looked at right before it goes out: only to the rooms that were its own at the
+// start (S->r: never another one later, also after a restart), and never to join them to another room
+static bool own(const char *ip, const char *args)
+{
+    const char *to = strstr(args, "x-rincon:");
+    if (to) to += 9; else if ((to = strstr(args, "<NewCoordinator>"))) to += 16;
+    bool room = false, with = !to;
+    for (int i = 0; i < S->n; i++) {
+        room |= !strcmp(S->r[i].ip, ip);
+        with |= to && *S->r[i].uuid && !strncmp(to, S->r[i].uuid, strlen(S->r[i].uuid)) && !isalnum((unsigned char)to[strlen(S->r[i].uuid)]);
+    }
+    return room && with;
+}
+bool sonos_test_own(const char *ip, const char *args) { return S && own(ip, args); }
+static bool only_reads(const char *action) { return !strncmp(action, "Get", 3) || !strcmp(action, "Browse") || !strcmp(action, "ListAlarms"); }
 typedef struct { const char *path, *urn; } svc_t;
 static const svc_t AVT = { "/MediaRenderer/AVTransport/Control", "urn:schemas-upnp-org:service:AVTransport:1" };
 static const svc_t RC  = { "/MediaRenderer/RenderingControl/Control", "urn:schemas-upnp-org:service:RenderingControl:1" };
@@ -179,6 +221,35 @@ static const svc_t DP  = { "/DeviceProperties/Control", "urn:schemas-upnp-org:se
 static const svc_t CD  = { "/MediaServer/ContentDirectory/Control", "urn:schemas-upnp-org:service:ContentDirectory:1" };
 static const svc_t AC  = { "/AlarmClock/Control", "urn:schemas-upnp-org:service:AlarmClock:1" };
 static int s_status;                               // 0: no answer
+static void asked(char who, const char *ip, const char *action, int64_t at, int status, int err)
+{
+    int k = atomic_fetch_add(&S->nasked, 1), n = 0;
+    if (k >= ASKED) return;
+    asked_t *a = &S->asked[k];
+    while (n < S->n && strcmp(S->r[n].ip, ip)) n++;
+    int64_t ms = now_ms() - at;
+    *a = (asked_t){ .at = (uint32_t)(at - S->t0), .ms = (uint16_t)(ms > 65535 ? 65535 : ms), .rssi = (int8_t)sync_rssi(), .who = who, .room = (uint8_t)(n < S->n ? n + 1 : 0),
+                    .how = status == 200 ? 'y' : status ? 'n' : err == ECONNREFUSED || err == ECONNRESET ? 'r' : err == EHOSTUNREACH || err == ENETUNREACH ? 'u' : 't' };
+    snprintf(a->what, sizeof(a->what), "%s", action);
+}
+void sonos_test_asked(const char *ip, const char *action, int64_t at, int status, void *http)
+{
+    if (S && atomic_load(&s_asks)) asked('R', ip, action, at, status, status || !http ? 0 : esp_http_client_get_errno(http));
+}
+static void asked_keep(void)                       // on the card, room by number: ms since the start, who, room, question, result, ms it took, signal
+{
+    char line[1024];
+    int n = atomic_load(&S->nasked), kept = n < ASKED ? n : ASKED;
+    size_t k = (size_t)snprintf(line, sizeof(line), "%s, %d questions, access point %c. T: the test, R: its request, M: the Mac asked; y: an answer, n: a no, r: refused, u: no way there, t: silent\n", S->id, n, sync_ap());
+    for (int i = 0; i < kept; i++) {
+        const asked_t *a = &S->asked[i];
+        k += (size_t)snprintf(line + k, sizeof(line) - k, "%u %c%d %s %c %d %d\n", (unsigned)a->at, a->who, a->room, a->what, a->how, a->ms, a->rssi);
+        if (k < sizeof(line) - 80 && i < kept - 1) continue;
+        storage_append(ASKED_FILE, line);
+        k = 0;
+        vTaskDelay(pdMS_TO_TICKS(100));            // (the card's queue is short)
+    }
+}
 static bool ask_in(const char *ip, const svc_t *svc, const char *action, const char *args, int ms)
 {
     char url[96], hdr[160];
@@ -193,11 +264,14 @@ static bool ask_in(const char *ip, const svc_t *svc, const char *action, const c
     esp_http_client_set_header(h, "Content-Type", "text/xml; charset=\"utf-8\"");
     esp_http_client_set_header(h, "SOAPACTION", hdr);
     int len = (int)strlen(S->tx), got = 0, k;
+    int64_t at = now_ms();
+    if (!only_reads(action) && !own(ip, args)) { esp_http_client_cleanup(h); return false; }
     if (esp_http_client_open(h, len) == ESP_OK && esp_http_client_write(h, S->tx, len) == len && esp_http_client_fetch_headers(h) >= 0) {
         s_status = esp_http_client_get_status_code(h);
         while (got < RX - 1 && (k = esp_http_client_read(h, S->rx + got, RX - 1 - got)) > 0) got += k;
         S->rx[got] = 0;
     }
+    asked('T', ip, action, at, s_status, s_status ? 0 : esp_http_client_get_errno(h));
     esp_http_client_cleanup(h);
     return s_status == 200;
 }
@@ -205,8 +279,7 @@ static int s_wait = 2000;                          // for an answer; shorter whi
 #define WATCH_WAIT 1200
 static bool ask(const char *ip, const svc_t *svc, const char *action, const char *args)   // a question that only reads is asked three times
 {
-    bool reads = !strncmp(action, "Get", 3) || !strcmp(action, "Browse") || !strcmp(action, "ListAlarms");
-    for (int k = reads && s_wait > WATCH_WAIT ? 3 : 1; k; k--) {
+    for (int k = only_reads(action) && s_wait > WATCH_WAIT ? 3 : 1; k; k--) {
         if (ask_in(ip, svc, action, args, s_wait)) return true;
         if (s_status) break;                       // it said no
     }
@@ -216,7 +289,6 @@ static bool avt(const char *ip, const char *action, const char *more)
 {
     for (int i = 0; i < S->n; i++) if (more && !strcmp(S->r[i].ip, ip)) told(&S->r[i], action, more);
     if (!more && !strcmp(action, "BecomeCoordinatorOfStandaloneGroup")) for (int i = 0; i < S->n; i++) if (!strcmp(S->r[i].ip, ip)) told(&S->r[i], action, "");
-    if (more && !*S->stop && strstr(more, "x-rincon:")) S->join_ms = now_ms();   // (the mute check's: may take effect only after the restore)
     snprintf(S->args, sizeof(S->args), "<InstanceID>0</InstanceID>%s", more ? more : "");
     return ask(ip, &AVT, action, S->args);
 }
@@ -231,6 +303,7 @@ static unsigned hash(const char *s, size_t n) { unsigned h = 2166136261u; while 
 static bool topo(const char *ip)
 {
     if (!ask(ip, &ZGT, "GetZoneGroupState", "")) return false;
+    for (int i = 0; i < S->n; i++) if (!strcmp(S->r[i].ip, ip)) S->r[i].dead_till = 0;   // it speaks: asked again at once, its music may be there
     char *st = strstr(S->rx, "<ZoneGroupState>"), *e;
     if (!st) return false;
     if (!(e = strstr(st += 16, "</ZoneGroupState>"))) return false;   // cut short
@@ -263,18 +336,24 @@ static bool explained(strip_t *r, const char *now)  // could a command of the te
         if (!strcmp(now, r->to_was) || (old && !strcmp(lead_of(old), now))) return true;
     }
     if (it && (c == r || !strcmp(c->seen, r->seen))) return true;   // its leader left: Sonos picked another one of them
+    strip_t *gone = me ? strip(r->to) : NULL;      // it got there unseen, and that one has left since, on an old command: Sonos picked another one that was sent there
+    if (gone && gone->tried && (strcmp(lead_of(gone), gone->uuid) || (t - gone->told_at < EXPLAINED_MS && strcmp(gone->to, gone->uuid))) && ((c->tried && !strcmp(c->to, r->to)) || !strcmp(c->coord, r->to))) return true;
     strip_t *via = me ? strip(r->to) : it ? strip(was->to) : NULL;   // it was sent to one that has moved on itself
     return via && !strcmp(lead_of(via), now);
 }
-static void regrouped(int i, const char *now)      // that group is a person's: everybody in it stays there
+static bool lately(const strip_t *r) { return r && r->tried && S->groups_ms - r->told_at < DOUBT_MS; }
+static void regrouped(int i, const char *now, bool sure)   // no command of the test explains that group: everybody in it stays there
 {
+    // a person's for sure only with a room that the test has nothing to do with, or where it has told nobody anything for a while. Else it isn't known, and said so
+    if (sure || !strip(now) || !(lately(&S->r[i]) || lately(strip(S->r[i].seen)) || lately(strip(now)) || S->recovered)) S->shown = true;
+    else S->doubted = true;
     S->moved |= 1u << i;
     for (int k = 0; k < S->n; k++) if (!strcmp(lead_of(&S->r[k]), now)) S->moved |= 1u << k;
 }
 static bool groups(void)                           // as they are now; asked of whoever answers. Who else has changed them?
 {
     bool got = false;
-    for (int i = 0; i < S->n && !got; i++) got = topo(S->r[i].ip);
+    for (int i = 0; i < S->n && !got; i++) got = !(S->quiet_at && !strcmp(S->r[i].uuid, own_lead())) && topo(S->r[i].ip);
     if (!got) return false;
     for (int k = 0; k < S->n; k++) {
         const sp_zone_t *z = zone(S->r[k].uuid);
@@ -291,15 +370,15 @@ static bool groups(void)                           // as they are now; asked of 
         const char *now = lead_of(r);
         if (!*r->seen) {                           // after a restart: how it was before that, or as the test had made it?
             const strip_t *with = strip(now);      // (as its old leader left, another one of the same old group took over)
-            if (strcmp(now, r->coord) && strcmp(now, r->uuid) && *own_lead() && strcmp(now, own_lead()) && strcmp(now, S->lead_was) && !(S->owe && strip(own_lead()) && !strcmp(lead_of(strip(own_lead())), now)) && !moved(r) && !(with && !strcmp(with->coord, r->coord))) regrouped(i, now);
-            else if (!strip(now)) regrouped(i, now);
+            if (strcmp(now, r->coord) && strcmp(now, r->uuid) && *own_lead() && strcmp(now, own_lead()) && strcmp(now, S->lead_was) && !(S->owe && strip(own_lead()) && !strcmp(lead_of(strip(own_lead())), now)) && !moved(r) && !(with && !strcmp(with->coord, r->coord))) regrouped(i, now, false);
+            else if (!strip(now)) regrouped(i, now, false);
             strlcpy(r->seen, now, sizeof(r->seen));
         } else if (!strcmp(now, r->seen)) r->odd[0] = 0;
         else if (ours >> i & 1) { strlcpy(r->seen, now, sizeof(r->seen)); r->odd[0] = 0; }
         else if (strcmp(now, r->odd)) strlcpy(r->odd, now, sizeof(r->odd));   // a speaker may be behind: only when it is still so the next time
-        else { regrouped(i, now); strlcpy(r->seen, now, sizeof(r->seen)); r->odd[0] = 0; }
+        else { regrouped(i, now, false); strlcpy(r->seen, now, sizeof(r->seen)); r->odd[0] = 0; }
     }
-    for (int i = 0; i < S->nz; i++) if (!strip(S->z[i].uuid) && strip(S->z[i].coord) && !moved(strip(S->z[i].coord))) regrouped((int)(strip(S->z[i].coord) - S->r), S->z[i].coord);   // another room was put there
+    for (int i = 0; i < S->nz; i++) if (!strip(S->z[i].uuid) && strip(S->z[i].coord) && !moved(strip(S->z[i].coord))) regrouped((int)(strip(S->z[i].coord) - S->r), S->z[i].coord, true);   // another room was put there
     const strip_t *own = *own_lead() ? strip(own_lead()) : NULL, *over = own ? strip(lead_of(own)) : NULL;
     if (over) S->led |= 1u << (over - S->r);
     S->groups_ms = now_ms();
@@ -325,7 +404,8 @@ static int state(const char *ip)                   // -1: no answer
     char st[24] = "";
     return avt(ip, "GetTransportInfo", NULL) && text("CurrentTransportState", st, sizeof(st)) ? sonos_state(st) : -1;
 }
-static int playing(const char *ip) { int s = state(ip); return s < 0 ? -1 : s != STANDS; }   // 1, 0; -1: no answer
+static int truly(const char *ip);                  // as state(), but a room that follows another one goes by that one's word
+static int playing(const char *ip) { int s = truly(ip); return s < 0 ? -1 : s != STANDS; }   // 1, 0; -1: no answer
 static bool queue(const char *ip, int *songs, unsigned *first)   // its queue: how many, and which song is first
 {
     if (!ask(ip, &CD, "Browse", "<ObjectID>Q:0</ObjectID><BrowseFlag>BrowseDirectChildren</BrowseFlag><Filter>dc:title,res</Filter>"
@@ -350,6 +430,22 @@ static bool uri_of(const char *ip, char *uri, size_t un, char *meta, size_t mn)
     if (!text("CurrentURI", uri, un) || (meta && !text("CurrentURIMetaData", meta, mn))) return false;
     if (meta && !strcmp(meta, "NOT_IMPLEMENTED")) meta[0] = 0;
     return true;
+}
+static int truly(const char *ip)                   // (a follower says PLAYING also while its leader is paused: 30 Dec, four of five rooms)
+{
+    char uri[96], at[16];
+    strlcpy(at, ip, sizeof(at));
+    for (int k = 0; k < 4; k++) {                  // (the one it follows may follow another one by now)
+        int s = state(at);
+        if (s < 0 || s == STANDS) return s;
+        if (!uri_of(at, uri, sizeof(uri), NULL, 0)) return -1;
+        if (strncmp(uri, "x-rincon:", 9)) return state(at);   // (once more: it may have left its group between the two answers)
+        at[0] = 0;
+        for (int i = 0; i < S->n; i++) if (!strcmp(S->r[i].uuid, uri + 9)) strlcpy(at, S->r[i].ip, sizeof(at));
+        for (int i = 0; !*at && i < S->nz; i++) if (!strcmp(S->z[i].uuid, uri + 9)) strlcpy(at, S->z[i].ip, sizeof(at));
+        if (!*at) return -1;
+    }
+    return -1;
 }
 static int secs(const char *t) { int h = 0, m = 0, s = 0; return sscanf(t, "%d:%d:%d", &h, &m, &s) == 3 ? h * 3600 + m * 60 + s : -1; }
 static bool a_queue(const char *uri) { return !strncmp(uri, "x-rincon-queue:", 15); }   // (one that was handed on may still have its old leader's name in it)
@@ -482,7 +578,9 @@ static bool mac_tell(bool whole, int left, const char *result, bool *busy, bool 
     S->mac_try = now_ms();
     int n = whole ? (int)strlen(S->file) : head_line(S->check, FILE_CAP, left);
     if (!whole && result) n += snprintf(S->check + n, FILE_CAP - n, "result %s\n", result);
+    int64_t went = now_ms();
     int got = watch_post("/music/test", whole ? S->file : S->check, out, sizeof(out) - 1, whole ? 4000 : 800);
+    asked('M', "", whole ? "the record" : "a line", went, got > 0 ? 200 : 0, 0);
     file_free();
     if (got > 0 && got < (int)sizeof(out)) out[got] = 0;
     if (back) *back = got > 0 && strstr(out, "\"back\":true");
@@ -547,10 +645,18 @@ static void plays_ours(void)                       // what was looked at last is
     S->played = true;
     S->sure |= S->by_its_name;                     // (only here: whoever just looks changes nothing)
 }
+static int64_t last_out(void)                      // when the latest thing left that may bring its music: an order, or Play for what was loaded
+{
+    if (S->recovered) return S->back_ms;
+    char lead[32];
+    int64_t t = S->last_order, o = music_test_order(lead, sizeof(lead)), p = atomic_load(&S->play_out);
+    if (o > t) t = o;
+    return p > t ? p : t;
+}
 static int64_t late_by(void)                       // until then an order that went out may still bring its music
 {
     if (S->recovered ? !S->owe && !(S->phase == 'O' && !S->own_first) : !S->ordered || settled()) return 0;
-    int64_t t = S->recovered ? S->back_ms : S->last_order;
+    int64_t t = last_out();
     return (t > S->hush_ms ? t : S->hush_ms) + LOST_MS;
 }
 static bool is_lead(const char *u)                 // an order's music may arrive there: it went to that one, or that one has led its group since
@@ -591,7 +697,7 @@ static int whose(const strip_t *l)
         if (now_ms() > S->newer_ms + LOST_MS || !S->ordered || !loaded(l, &songs, &first, &room) || room || !songs) return THEIRS;
         return by_name(l->ip, first) == OURS ? UNSURE : THEIRS;
     }
-    if (S->hushed && !pending(l->uuid) && !(owed() && now_ms() < (S->recovered ? S->back_ms : S->last_order) + UNSEEN_MS)) {
+    if (S->hushed && !pending(l->uuid) && !(owed() && now_ms() < last_out() + UNSEEN_MS)) {
         if (!settled() && loaded(l, &songs, &first, &room) && !room && songs && (first == S->own_first || first == S->own_was)) return OURS;   // later than ever expected
         if (S->doubt && !S->sure && loaded(l, &songs, &first, &room) && first == S->doubt) return UNSURE;   // it came while the order was out, and nobody says whose it is
         return THEIRS;
@@ -648,8 +754,11 @@ static bool hush(strip_t *l)                       // the test's music: stopped,
     avt(l->ip, "Stop", NULL);
     if (again) use_log("sonos test: its music came after a room was unmuted: muted again and stopped");
     for (int k = 0; k < 8; k++) {
-        if (!playing(l->ip)) { S->hush_ms = now_ms(); empty(l); return true; }
-        if (k == 3) avt(l->ip, "Pause", NULL);
+        if (state(l->ip) == STANDS) { S->hush_ms = now_ms(); empty(l); return true; }
+        if (k == 3) {
+            if (whose(l) == THEIRS) { S->hush_ms = now_ms(); return true; }   // the TV came on, or somebody's music, since the Stop: that goes on
+            avt(l->ip, "Pause", NULL);
+        }
         vTaskDelay(pdMS_TO_TICKS(150));
     }
     return false;
@@ -662,6 +771,12 @@ static bool stands_there(const strip_t *l)         // the test's queue, and noth
     if (!loaded(l, &songs, &first, &room) || room || !songs || first == S->p_first || untouched(l, first)) return false;
     S->seen_first = first;
     return by_name(l->ip, first) == OURS;
+}
+static bool unheard(const char *lead)              // every room that plays with it is muted, by the test or before it
+{
+    for (int i = 0; i < S->n; i++) if (!strcmp(lead_of(&S->r[i]), lead) && !S->r[i].mute && (S->r[i].back || moved(&S->r[i]))) return false;
+    for (int i = 0; i < S->nz; i++) if (!strip(S->z[i].uuid) && !strcmp(S->z[i].coord, lead)) return false;
+    return true;
 }
 static void is_theirs(const strip_t *l)
 {
@@ -681,7 +796,7 @@ static void quiet(void)                            // the test's own music stops
         bool hold = false;
         if (l) {                                   // (else: a room that wasn't there before leads: a person's doing, regrouped)
             S->seen_first = 0;
-            int on = now_ms() < l->dead_till ? -1 : state(l->ip), w = on > 0 ? whose(l) : UNSURE;
+            int on = now_ms() < l->dead_till ? -1 : truly(l->ip), w = on > 0 ? whose(l) : UNSURE;
             if (on == STANDS && pending(lead) && !S->own_first && stands_there(l)) { S->own_first = S->seen_first; S->phase = 'P'; S->arrived++; S->arr_ms = now_ms(); S->arr_upd = S->upd; empty(l); }   // it came, and doesn't play yet
             if (on > 0 && w == OURS) {
                 if (!S->own_first) { S->own_was = S->own_first; S->own_first = S->seen_first; S->phase = 'P'; }
@@ -698,6 +813,9 @@ static void quiet(void)                            // the test's own music stops
                     avt(m->ip, "BecomeCoordinatorOfStandaloneGroup", NULL); m->done = false;
                     m->held = playing(m->ip) != 0;
                 }
+            } else if (on > 0 && S->seen_first && !pending(lead) && !S->request && S->pass > 5 && unheard(lead)) {   // nobody can say whose it is, and nobody can hear it: stopped, so that they can all be heard again
+                hold = !hush(l);
+                use_log("sonos test: music that nobody could hear, not known whose: stopped");
             } else hold = on != STANDS || pending(lead);
             if (on < 0 && now_ms() >= l->dead_till) l->dead_till = now_ms() + DEAD_MS;
             if (((on < 0 && S->pass > 1) || (on > 0 && w == UNSURE && S->pass > 5)) && !pending(lead)) {   // it stays silent, or can't say whose it is, and may play: the others leave it, so they can be heard again
@@ -714,10 +832,11 @@ static void quiet(void)                            // the test's own music stops
         for (int k = i; hold && k < S->n; k++) if (!strcmp(lead_of(&S->r[k]), lead)) S->r[k].held = true;
     }
     strip_t *far = away();
-    if (far && state(far->ip) == PLAYS && whose(far) == OURS) {
+    if (far && !S->loose && state(far->ip) == PLAYS && whose(far) == OURS) {   // no command to a room that isn't the test's: it plays on there, and that is said
+        S->loose = true;
         if (!S->own_first) { S->own_first = S->seen_first; S->phase = 'P'; }
         plays_ours();
-        if (hush(far)) { S->hushed = true; S->hush_upd = S->arr_upd; }
+        use_log("sonos test: its music plays in a group that a person has put its room into: not stopped, that leader isn't the test's");
     }
     if (was != (S->theirs ^ S->moved << 9 ^ S->p_first ^ S->own_first)) card_save();
 }
@@ -733,14 +852,13 @@ static bool clear(strip_t *r)
     strlcpy(ip, c->ip, sizeof(ip));
     strip_t *known = strip(lead);
     if (known && now_ms() < known->dead_till) return false;
-    int me = state(r->ip), on = me < 0 || !strcmp(lead, r->uuid) ? me : state(ip);
+    int me = truly(r->ip), on = me < 0 || !strcmp(lead, r->uuid) ? me : state(ip);
     if (me < 0) r->dead_till = now_ms() + DEAD_MS;
     else if (on < 0 && known) known->dead_till = now_ms() + DEAD_MS;
     if (me < 0 || on < 0 || me == CHANGES || on == CHANGES || (me == PLAYS && on == STANDS)) return false;
     if (on == STANDS) return now_ms() >= late_by();   // (what comes late may come to any of them: one may still be on its way there)
     if (S->old) return false;
-    const strip_t *l = strip(lead), *far = l ? NULL : away();
-    if (far && !strcmp(far->ip, ip)) l = far;
+    const strip_t *l = strip(lead);
     int w = l ? whose(l) : THEIRS;
     S->heard |= w == OURS;
     return w == THEIRS;                            // (the test never puts a room with one it doesn't know)
@@ -814,16 +932,21 @@ static bool reload(strip_t *r)                     // one leader's queue, source
         if (!avt(r->ip, "SetPlayMode", a)) return false;
     }
     if (!own_queue(r->uri, r->uuid) || !r->songs || r->track < 1) return true;
+    bool said = false;                             // it answered to the winding, whatever it said
     for (int k = 0;; k++) {                        // looked at again: a command may be lost, and not every song can be wound
         if (!avt(r->ip, "GetPositionInfo", NULL)) return false;
         text("Track", tr, sizeof(tr));
         text("RelTime", pos, sizeof(pos));
         bool song = atoi(tr) == r->track, wound = abs(secs(pos) - secs(r->pos)) <= 2 || secs(r->pos) < 0;
-        if ((song && wound) || k == 5) return song;
+        if (song && wound) return true;
+        if (k == 5) {
+            if (song && said) use_log("sonos test: a song can't be wound to where it was: it is at %d s, not %d", secs(pos), secs(r->pos));
+            return song && said;                   // six commands lost: that is no song that can't be wound. Once more, later
+        }
         snprintf(a, sizeof(a), "<Unit>TRACK_NR</Unit><Target>%d</Target>", r->track);
         if (!song) avt(r->ip, "Seek", a);
         snprintf(a, sizeof(a), "<Unit>REL_TIME</Unit><Target>%s</Target>", r->pos);
-        if (secs(r->pos) >= 0) avt(r->ip, "Seek", a);
+        if (secs(r->pos) >= 0 && (avt(r->ip, "Seek", a) || s_status)) said = true;
     }
 }
 static bool left_alone(const strip_t *r)           // a person's now, or it was with one that is
@@ -842,6 +965,13 @@ static bool butted_in(int64_t order)               // somebody's own request is 
     char lead[32];
     return music_test_other_on() || (music_test_other() && music_test_other_order(lead, sizeof(lead)) != order);
 }
+static bool joins_out(void) { int64_t t = atomic_load(&S->join_ms); return t && now_ms() < t + JOIN_MS; }
+static bool awaited(const strip_t *r)              // a room may still join it, on an old command. If it went now, Sonos would make one of those the leader: a group that
+{                                                  // nobody can explain once Puffs is cut off (the Mac took it for a person's). So it goes last
+    if (!joins_out()) return false;
+    for (int k = 0; k < S->n; k++) if (&S->r[k] != r && (!strcmp(S->r[k].to, r->uuid) || !strcmp(S->r[k].to_was, r->uuid))) return true;
+    return false;
+}
 static bool rebuild(void)                          // groups and queues. Nothing of it while anything plays, or while somebody's own request is at it
 {
     bool ok = true;
@@ -854,7 +984,7 @@ static bool rebuild(void)                          // groups and queues. Nothing
         if (r->held) { ok = false; continue; }
         if (moved(r) && strcmp(lead_of(r), r->uuid)) { r->done = true; continue; }   // they put it with another one: its own queue has to wait for them
         if (r->loads && strcmp(lead_of(r), r->uuid)) {
-            if (playing(r->ip)) { ok = false; continue; }   // since the last look somebody has started something
+            if (awaited(r) || playing(r->ip)) { ok = false; continue; }   // (plays: since the last look somebody has started something)
             avt(r->ip, "BecomeCoordinatorOfStandaloneGroup", NULL);
         }
     }
@@ -875,9 +1005,9 @@ static bool rebuild(void)                          // groups and queues. Nothing
         strip_t *r = &S->r[i];
         if (r->held || r->loads || r->done || left_alone(r) || !strcmp(lead_of(r), r->coord)) continue;
         const strip_t *c = strip_c(r->coord);
-        if (c && c->held) { ok = false; continue; }   // that one may still play
+        if (c && (c->held || (strcmp(lead_of(c), c->uuid) && !moved(c)))) { ok = false; continue; }   // that one may still play, or follows another one: it would go there too
         if (butted_in(order)) return false;
-        if (playing(r->ip)) { ok = false; continue; }
+        if (awaited(r) || playing(r->ip)) { ok = false; continue; }
         snprintf(a, sizeof(a), "<CurrentURI>x-rincon:%s</CurrentURI><CurrentURIMetaData></CurrentURIMetaData>", r->coord);
         avt(r->ip, "SetAVTransportURI", a);
     }
@@ -940,16 +1070,18 @@ static bool named(const char *names, const char *name)
     for (const char *p = names; *p; p += strcspn(p, "|"), p += *p == '|') if (strcspn(p, "|") == l && !strncmp(p, name, l)) return true;
     return false;
 }
+static void answers(const char *how);
 static void halt(const char *why, bool person)     // once: the first reason counts
 {
     if (*S->stop) return;
+    if (S->quiet_at) answers("stopped meanwhile");
     snprintf(S->stop, sizeof(S->stop), "%s", why);
     atomic_store(&s_held, true);                   // from here on the request sends no speaker anything
     char lead[32];
     int64_t order = music_test_order(lead, sizeof(lead));
-    if (order < S->going) { order = S->going; S->maybe = true; }   // about to go out, or gone: as if it had
+    if (order < S->going) order = S->going;   // about to go out, or gone: as if it had
     if (order && order != S->last_order && order > S->ask0) {   // just now
-        S->ordered = true;
+        S->maybe = S->ordered = true;
         S->tries++;                                // (one more that may bring its music)
         if (!music_test_other()) S->title = sonos_find_title();
         S->last_order = order;
@@ -1010,10 +1142,14 @@ static const char *look_first(void)                // everything quiet, everyone
     for (int i = 0; i < nk; i++) {                 // one that isn't listed any more says nothing about its TV or its music
         bool there = false;
         for (int k = 0; k < S->nz; k++) there |= !strcmp(S->z[k].ip, known[i]);
-        if (!there) return SILENT;
+        if (!there && !S->only) return SILENT;
     }
-    for (int i = 0; i < S->nz; i++) {              // the whole home: nobody listens or watches anywhere
+    for (int i = 0; i < S->nz; i++) {              // the whole home: nobody listens or watches anywhere. only: in its own rooms
         char uri[96], ht[16] = "";
+        if (S->only && !named(S->names, S->z[i].name)) {
+            for (int k = 0; k < S->nz; k++) if (named(S->names, S->z[k].name) && !strcmp(S->z[k].coord, S->z[i].coord)) return "a room is grouped with one that isn't the test's";
+            continue;
+        }
         if (!strcmp(S->z[i].uuid, S->z[i].coord)) {
             int p = playing(S->z[i].ip);
             if (p) return p < 0 ? SILENT : "music plays";
@@ -1066,6 +1202,7 @@ static const char *look_first(void)                // everything quiet, everyone
         if (!*r->pos || strchr(r->pos, ' ')) snprintf(r->pos, sizeof(r->pos), "0:00:00");
         if (strlen(r->uri) >= sizeof(r->uri) - 1 || strlen(r->meta) >= sizeof(r->meta) - 1 || strstr(r->uri, "x-sonos-vli") || strstr(r->uri, "x-rincon-stream"))
             return "what is loaded can't be loaded again";
+        if (*r->uri && !a_queue(r->uri) && !of_the_room(r->uri)) return "a station is loaded";   // the order may bring that very one: nobody could tell the two apart
     }
     return NULL;
 }
@@ -1103,6 +1240,7 @@ static bool avt_quiet(strip_t *r, const char *action, const char *args)   // not
     int on = playing(r->ip);
     if (on > 0) S->person = true;
     if (on) return false;                          // (no answer is no "nothing plays")
+    told(r, action, args ? args : "");             // (it may take effect only seconds later: the test's own doing then, nobody else's)
     avt(r->ip, action, args);
     return true;
 }
@@ -1121,6 +1259,7 @@ static const char *probe(void)                     // does joining a group lift 
     for (int k = 0; k < 2; k++) if (!avt_quiet(k ? a : b, "BecomeCoordinatorOfStandaloneGroup", NULL)) return not_quiet();
     vTaskDelay(pdMS_TO_TICKS(500));
     snprintf(x, sizeof(x), "<CurrentURI>x-rincon:%s</CurrentURI><CurrentURIMetaData></CurrentURIMetaData>", b->uuid);
+    S->join_ms = now_ms();                         // (it may take effect only after the restore. The restore's own joins don't count: its old leader would wait for them for ever)
     if (!avt_quiet(a, "SetAVTransportURI", x)) return not_quiet();
     bool in = false;
     for (int k = 0; k < 15 && !in; k++) { vTaskDelay(pdMS_TO_TICKS(300)); in = groups() && !strcmp(lead_of(a), b->uuid); }
@@ -1167,6 +1306,8 @@ static void started_there(strip_t *l)
     is_theirs(l);
     S->theirs |= 1u << (l - S->r);
     halt("music was started there", true);
+    card_save();                                   // (at once: cut off from here on, nobody could tell it from the test's)
+    mac_tell(false, 0, NULL, NULL, NULL);
 }
 static void all_play(const char *lead)             // each room says itself that it plays; one a time, so that the mutes come round again within a second
 {
@@ -1179,7 +1320,7 @@ static void all_play(const char *lead)             // each room says itself that
         if (!r->target) continue;
         bool in = !strcmp(lead_of(r), lead);
         if (in && !r->in_ms) r->in_ms = (int)(now_ms() - S->ask0);
-        if (in && !r->plays && S->play_ms && !asked) { asked++; r->plays = playing(r->ip) > 0; }
+        if (in && !r->plays && S->play_ms && !asked) { asked++; r->plays = state(r->ip) > STANDS; }   // (the leader plays: its own word)
         all &= in && r->plays;
         if (S->ask0 + r->in_ms > last) last = S->ask0 + r->in_ms;
     }
@@ -1193,7 +1334,7 @@ static bool on_record(void)
 }
 bool sonos_test_going(const char *group)           // on record, here and on the Mac, before it goes out: else nobody could tell later whose music plays there
 {
-    if (!S) return false;
+    if (!S || atomic_load(&s_held)) return false;
     char lead[32];
     snprintf(lead, sizeof(lead), "%.*s", (int)strcspn(group, ":"), group);
     if (*own_lead() && strcmp(own_lead(), lead)) strlcpy(S->lead_was, own_lead(), sizeof(S->lead_was));
@@ -1203,14 +1344,14 @@ bool sonos_test_going(const char *group)           // on record, here and on the
     S->phase = 'O';
     S->going = now_ms();
     S->goings++;
-    return on_record();
+    return on_record() && !atomic_load(&s_held);   // (halt looks at S->going after it has set that: one of the two sees the other)
 }
-bool sonos_test_may(const char *ip, bool plays, const char *lead)
+bool sonos_test_may(const char *ip, bool plays, const char *lead, const char *head)   // lead: the one it follows; head: the one that really leads it
 {
     if (!S || !atomic_load(&s_asks)) return true;
     if (plays) {
-        const char *who = lead;
-        for (int i = 0; i < S->n && !*lead; i++) if (!strcmp(S->r[i].ip, ip)) who = S->r[i].uuid;
+        const char *who = head;                    // (the one it follows may have been put with the test's leader itself)
+        for (int i = 0; i < S->n && !*head; i++) if (!strcmp(S->r[i].ip, ip)) who = S->r[i].uuid;
         if (!(*who && S->ordered && is_lead(who))) { sonos_test_person(); return false; }   // (with the test's leader it is the test's music)
         if (!*lead) return false;                  // it leads it by now: it stays there
     }
@@ -1229,11 +1370,45 @@ static bool watch_groups(const char *lead)         // false: somebody has change
     if (S->moved) {
         strip_t *l = strip(own_lead());
         if (l && S->ours_ms && now_ms() - S->ours_ms < 3000) avt(l->ip, "Stop", NULL);   // at once: a room that was put there isn't muted
-        halt("a group was changed", true);
+        halt(S->doubted ? "a group changed, not known why" : "a group was changed", true);
         return false;
     }
     all_play(lead);
     return true;
+}
+static bool loads_now(const strip_t *r)             // it was told to play, and was read as muted since then: it says nothing because it loads
+{
+    return S->ordered && !strcmp(r->uuid, own_lead()) && r->muted_at > S->last_order && now_ms() - S->last_order < LOST_MS;
+}
+static void open_drop(void) { for (int i = 0; i < 2; i++) { if (S->open[i].at) sd_mute_drop(S->open[i].s); S->open[i].at = 0; } }
+static void open_ask(const strip_t *r, int i)
+{
+    int64_t at = now_ms();
+    int s = sd_mute_ask(r->ip);
+    if (s < 0) asked('T', r->ip, "GetMute-open", at, 0, 0);
+    S->open[i].s = s;
+    S->open[i].at = s < 0 ? 0 : at;
+}
+static int open_said(const strip_t *r)             // 1 muted, 0 not, -2 still open, -1 none is
+{
+    int said = -1;
+    for (int i = 0; i < 2; i++) {
+        if (!S->open[i].at) continue;
+        int v = now_ms() - S->open[i].at > QUIET_MS ? (sd_mute_drop(S->open[i].s), -1) : sd_mute_said(S->open[i].s);
+        if (v == -2) { if (said == -1) said = -2; continue; }
+        asked('T', r->ip, "GetMute-open", S->open[i].at, v < 0 ? 0 : 200, 0);
+        S->open[i].at = 0;
+        if (v >= 0) said = said == 0 ? 0 : v;      // (either one says it isn't: so it is)
+    }
+    return said;
+}
+static void answers(const char *how)               // the leader's silence is over
+{
+    open_drop();
+    int64_t ms = now_ms() - S->quiet_at;
+    use_log("sonos test: the leader said nothing for %d ms, from %d ms after the order: %s", (int)ms, (int)(S->quiet_at - S->last_order), how);
+    S->quiet_ms += ms;
+    S->quiet_at = 0;
 }
 static void watch_once(void)                       // about every quarter of a second, from the request till it is stopped
 {
@@ -1259,16 +1434,36 @@ static void watch_once(void)                       // about every quarter of a s
     if (order && !S->title) S->title = sonos_find_title();   // (soon: a person's request may be the newest one then)
     for (int i = 0; i < S->n; i++) {               // first of all, each time
         strip_t *r = &S->r[i];
-        if (r->silent_at && now_ms() - r->silent_at < 3000) continue;   // one that doesn't answer holds up the others only now and then
-        int m = muted(r);
-        if (m < 0 && S->ordered && ask_in(r->ip, &RC, "GetMute", MASTER, 2000)) m = number("CurrentMute");
+        bool quiet = S->quiet_at && !strcmp(r->uuid, own_lead());
+        int m = quiet ? open_said(r) : -1;
+        if (m == -2) {
+            if (loads_now(r)) {
+                int64_t now = now_ms(), last = S->open[1].at ? S->open[1].at + QUIET_NEXT_MS : S->open[0].at + QUIET_2ND_MS;
+                if (now > last) {
+                    if (S->open[1].at) { sd_mute_drop(S->open[1].s); asked('T', r->ip, "GetMute-open", S->open[1].at, 0, 0); S->open[1].at = 0; }
+                    open_ask(r, 1);
+                }
+                continue;
+            }
+            m = -1;                                // it has had its time: asked as before, and stopped if it still says nothing
+        }
+        if (m < 0 && r->silent_at && now_ms() - r->silent_at < (quiet ? 1000 : 3000)) continue;   // one that doesn't answer holds up the others only now and then
+        if (m < 0) m = muted(r);
+        bool loads = m < 0 && loads_now(r) && state(r->ip) < 0;   // it says nothing at all: a mute alone that isn't told is something else
+        if (m < 0 && S->ordered && !loads && ask_in(r->ip, &RC, "GetMute", MASTER, 2000)) m = number("CurrentMute");
         int64_t now = now_ms();
         r->silent_at = m < 0 ? now : 0;
+        if (loads) {
+            if (!S->quiet_at) { S->quiet_at = r->muted_at; mac_tell(false, 0, NULL, NULL, NULL); }   // (does the Mac answer at this moment? In the record)
+            if (!S->open[0].at) open_ask(r, 0);
+            continue;
+        }
+        if (S->quiet_at && !strcmp(r->uuid, own_lead())) answers(m < 0 ? "given up" : m ? "still muted" : "not muted any more");
         if (m == 0) { unmuted_now(r, now); return; }
         if (m < 0 && S->ordered) { stop_now(r); halt("a room didn't say whether it is still muted", false); return; }   // twice in a row: not known
         if (m == 1) r->muted_at = r->heard_at = now;
         else if (now - r->heard_at > 20000) { halt("a room stopped answering", false); return; }
-        if (!order && playing(r->ip) > 0 && !music_test_order(lead, sizeof(lead))) {   // before the order nobody else has started anything
+        if (!order && (!strcmp(lead_of(r), r->uuid) || !strip(lead_of(r))) && playing(r->ip) > 0 && !music_test_order(lead, sizeof(lead))) {   // before the order nobody else has started anything
             strip_t *l = strip(lead_of(r));
             int songs;
             if (!l) l = r;
@@ -1286,9 +1481,11 @@ static void watch_once(void)                       // about every quarter of a s
     if (now_ms() - S->mac_ms > 10000 && now_ms() - S->mac_try > 4000 && !mac_tell(false, 0, NULL, NULL, NULL) && now_ms() - S->mac_ms > MAC_LOST_MS) { halt("the Mac doesn't answer", false); return; }
     int turn = S->turn++;                          // two more questions each time, so that the mutes come round again soon
     strip_t *t = &S->r[turn % S->n];
+    if (S->quiet_at && !strcmp(t->uuid, own_lead())) return;   // one question at a time to it, and that is its mute
     int vol = volume(t);                           // (moved in an app a mute stays)
     if (vol >= 0 && vol != t->now_vol) { t->now_vol = vol; if (muted(t) == 0) unmuted_now(t, now_ms()); else halt("a volume was changed", true); return; }
     if (turn % 2 == 0) { watch_groups(lead); return; }
+    if (S->quiet_at) return;
     strip_t *l = order && *lead ? strip(lead) : NULL;
     if (!l) return;
     if (!S->own_first) {                           // its queue is the test's from the moment that it isn't the old one, unless its name says no
@@ -1297,7 +1494,7 @@ static void watch_once(void)                       // about every quarter of a s
         bool room;
         if (!loaded(l, &songs, &first, &room)) return;
         S->emptied |= !songs;
-        if (!songs || (untouched(l, first) && playing(l->ip) <= 0)) return;
+        if (!songs || (untouched(l, first) && state(l->ip) <= STANDS)) return;
         int64_t now = now_ms();
         int w = whose(l);
         if (w == THEIRS) { started_there(l); return; }
@@ -1315,10 +1512,10 @@ static void watch_once(void)                       // about every quarter of a s
         char uri[96];
         if (strcmp(lead_of(o), lead)) {
             S->seen_first = 0;
-            if (playing(o->ip) > 0 && uri_of(o->ip, uri, sizeof(uri), NULL, 0) && strncmp(uri, "x-rincon:", 9)) { started_there(o); return; }
+            if (state(o->ip) > STANDS && uri_of(o->ip, uri, sizeof(uri), NULL, 0) && strncmp(uri, "x-rincon:", 9) && state(o->ip) > STANDS) { started_there(o); return; }   // (its own word, before and after: what it followed a moment ago may play the test's)
         }
     }
-    int on = playing(l->ip);
+    int on = state(l->ip);                         // (the order's own leader)
     if (on < 0) return;
     if (!on) { if (S->move_ms) halt("the music was paused", true); return; }
     if (turn % 4 == 1) {
@@ -1363,15 +1560,21 @@ static bool mac_may_be_at_it(void)                 // no word from it for so lon
     for (int i = 0; i < S->n && !there; i++) there = topo(S->r[i].ip);
     return !there || ++S->without < 4;             // (the speakers answer, and it doesn't: it is off)
 }
+static int as_saved(const strip_t *r)              // after groups(). 1: its group, its queue and its song are as before; 0: not; -1: it didn't say
+{
+    int songs;
+    unsigned first;
+    if (strcmp(lead_of(r), r->coord)) return 0;
+    if (!r->loads) return 1;
+    if (!queue(r->ip, &songs, &first)) return -1;
+    return songs == r->songs && first == r->first && at_song(r);
+}
 static bool still_so(void)                         // a last look: a room that leaves late hands its queue to another one, which was done already
 {
     bool ok = groups();
     for (int i = 0; ok && i < S->n; i++) {
         strip_t *r = &S->r[i];
-        int songs;
-        unsigned first;
-        if (left_alone(r)) continue;
-        if (!strcmp(lead_of(r), r->coord) && (!r->loads || (queue(r->ip, &songs, &first) && songs == r->songs && first == r->first && at_song(r)))) continue;
+        if (left_alone(r) || as_saved(r) == 1) continue;
         r->done = ok = false;
     }
     return ok || ++S->looks > 3;
@@ -1379,9 +1582,9 @@ static bool still_so(void)                         // a last look: a room that l
 static bool late_start(void)                       // true: it came, or a room joined late, so everything once more. All is back, but an order that was never seen to arrive, or a second one, may still
 {
     bool order = *own_lead() && (S->ordered || S->recovered) && !(S->hushed && settled());
-    int64_t joins = S->join_ms ? S->join_ms + JOIN_MS : 0;
+    int64_t joins = atomic_load(&S->join_ms) ? atomic_load(&S->join_ms) + JOIN_MS : 0;
     if (!order && now_ms() >= joins) return !still_so();
-    int64_t by = S->recovered ? S->back_ms : S->last_order;
+    int64_t by = last_out();
     by = (by > S->hush_ms ? by : S->hush_ms) + (settled() ? SEEN_MS : UNSEEN_MS);
     if (!order) by = joins; else if (by < joins) by = joins;
     for (; now_ms() < by && !music_test_other_on() && !S->newer; vTaskDelay(pdMS_TO_TICKS(300))) {
@@ -1392,8 +1595,7 @@ static bool late_start(void)                       // true: it came, or a room j
         }
         if (!order) continue;
         strip_t *to = strip(own_lead()), *l = to && groups() ? strip(lead_of(to)) : NULL;   // it may follow another one again, as before
-        bool out = to && !l;
-        if (out) l = away();
+        if (to && !l) quiet();                     // (a person's group: looked at, and said)
         if (!l) continue;
         bool came = false;
         for (int i = 0; i < S->n; i++) {           // a room that was still on its way there
@@ -1401,13 +1603,12 @@ static bool late_start(void)                       // true: it came, or a room j
             if (r != to && !strcmp(lead_of(r), to->uuid) && strcmp(r->coord, to->uuid) && !left_alone(r)) { r->done = false; came = true; }
         }
         if (came && !rebuild()) return true;
-        if (state(l->ip) < PLAYS || whose(l) != OURS) continue;
+        if (truly(l->ip) < PLAYS || whose(l) != OURS) continue;
         if (!S->own_first) { S->own_first = S->seen_first; S->phase = 'P'; }
         plays_ours();
         if (!hush(l)) continue;
         S->hushed = true;
         S->hush_upd = S->arr_upd;
-        if (out) { use_log("sonos test: its music came late, in the group that a room was put into: stopped"); continue; }
         S->theirs &= ~(1u << (l - S->r));
         for (int i = 0; i < S->n; i++) if (!moved(&S->r[i])) S->r[i].done = false;
         use_log("sonos test: its music came late: stopped, and put back again");
@@ -1452,6 +1653,7 @@ static void put_back(bool begun)                   // till every room is as it w
     char *res = S->esc;                            // (not in use at the end)
     int64_t t0 = now_ms(), told = 0;
     int left = S->n, build = 0, gap = 1000;
+    if (S->quiet_at) answers("over meanwhile");    // (from here on it is asked like every other one)
     bool built = false, lists = false, busy = false, back = false;
     if (S->phase != 'D') {
         if (S->phase == 'S') left = 0;             // nothing was touched yet
@@ -1488,7 +1690,7 @@ static void put_back(bool begun)                   // till every room is as it w
                 atomic_store(&s_has_still, false);
                 if (now_ms() - t0 > TELL_MS) atomic_store(&s_hide, false);
             }
-            bool soon = now_ms() < late_by() || music_test_other_on();
+            bool soon = now_ms() < late_by() || joins_out() || music_test_other_on();
             vTaskDelay(pdMS_TO_TICKS(soon ? 700 : gap));
             if (!soon && (gap = gap * 3 / 2) > 20000) gap = 20000;
         }
@@ -1501,21 +1703,32 @@ static void put_back(bool begun)                   // till every room is as it w
         music_test_over(S->pick);
         int vols = 0, dark = 0, in = 0, of = 0;
         for (int i = 0; i < S->n; i++) { int v = S->phase == 'S' ? S->r[i].vol : volume(&S->r[i]); dark += v < 0; vols += v >= 0 && v != S->r[i].vol; in += S->r[i].plays; of += S->r[i].target; }
+        bool same = S->phase == 'S';               // what is said about groups and queues comes from the speakers, asked now, whoever has put them back
+        int off = 0, dim = 0, lost = 0;            // not as before; no answer; not as before, and nobody's doing that is known
+        for (int k = 0; !same && k < 3; k++) {
+            off = dim = lost = 0;
+            if (!groups()) dim = S->n;
+            else for (int i = 0; i < S->n; i++) { int v = as_saved(&S->r[i]); dim += v < 0; off += !v; lost += !v && !left_alone(&S->r[i]); }
+            if (!dim) break;
+            vTaskDelay(pdMS_TO_TICKS(1000));
+        }
+        same = same || !(dim + lost);
         const char *how = *S->stop ? S->stop : !begun ? "Puffs restarted in the middle" : proven() ? "it played" : "it didn't play";
         int k = snprintf(res, sizeof(S->esc), "{\"id\":\"%s\",\"ok\":%s,\"how\":\"%s\",\"rooms\":%d,\"in\":%d,\"lead\":\"%s\",\"head\":%d,\"late\":%d,\"mute_kept_on_join\":%d,"
-                         "\"ms\":{\"group\":%d,\"order\":%d,\"loaded\":%d,\"plays\":%d,\"moves\":%d,\"all\":%d,\"unmuted_to_paused\":%d,\"run\":%d,\"back\":%d},\"orders\":%d,\"joined_ms\":[",
+                         "\"ms\":{\"group\":%d,\"order\":%d,\"loaded\":%d,\"plays\":%d,\"moves\":%d,\"all\":%d,\"unmuted_to_paused\":%d,\"run\":%d,\"back\":%d,\"leader_quiet\":%d},\"plays_elsewhere\":%s,\"orders\":%d,\"joined_ms\":[",
                          S->id, proven() && !*S->stop ? "true" : "false", how, of, in, *S->lead ? "set" : "auto", S->head, S->late, S->probe_said,
                          since(S->group_ms), since(S->order_ms), since(S->load_ms), since(S->play_ms), since(S->move_ms), since(S->all_ms), S->unmuted ? S->stop_took : -1,
-                         begun ? (int)(t0 - S->t0) : -1, took, S->tries);
+                         begun ? (int)(t0 - S->t0) : -1, took, (int)S->quiet_ms, S->loose ? "true" : "false", S->tries);
         bool some = false;
         for (int i = 0; i < S->n; i++) if (S->r[i].target) { k += snprintf(res + k, sizeof(S->esc) - k, "%s%d", some ? "," : "", S->r[i].plays ? S->r[i].in_ms : -1); some = true; }
-        snprintf(res + k, sizeof(S->esc) - k, "],\"restored\":{\"rooms_left\":%d,\"groups_and_queues\":%s,\"theirs\":%s,\"not_known_whose\":%s,\"lists_gone\":%s,\"volumes_changed\":%d,\"volumes_not_known\":%d,\"passes\":%d,\"by_mac\":%s}}",
-                 left, S->phase == 'S' || built ? "true" : "false", S->theirs || S->moved ? "true" : "false", S->unknown ? "true" : "false", lists ? "true" : "false", vols, dark, S->pass + 1, back ? "true" : "false");
-        use_log("sonos test: %s; put back in %d ms: %s%s%s%s", how, took, S->phase == 'S' || built ? S->unknown ? "a queue was left loaded, not known whose, the rest as it was" : S->theirs || S->moved ? "what a person started was left, the rest as it was" : "groups and queues as they were" : "groups or queues NOT as they were",
+        snprintf(res + k, sizeof(S->esc) - k, "],\"restored\":{\"rooms_left\":%d,\"groups_and_queues\":%s,\"rooms_not_as_before\":%d,\"rooms_not_known\":%d,\"theirs\":%s,\"not_known_whose\":%s,\"lists_gone\":%s,\"volumes_changed\":%d,\"volumes_not_known\":%d,\"passes\":%d,\"by_mac\":%s}}",
+                 left, same ? "true" : "false", off, dim, S->theirs || (S->moved && S->shown) ? "true" : "false", S->unknown || (S->moved && !(S->shown && !S->doubted)) ? "true" : "false", lists ? "true" : "false", vols, dark, S->pass + 1, back ? "true" : "false");
+        use_log("sonos test: %s; put back in %d ms: %s%s%s%s", how, took, dim && !lost ? "groups or queues NOT known" : same ? S->moved && !(S->shown && !S->doubted) ? "a group was left as it is, not known whose, the rest as it was" : S->unknown ? "a queue was left loaded, not known whose, the rest as it was" : S->theirs || S->moved ? "what a person started was left, the rest as it was" : "groups and queues as they were" : "groups or queues NOT as they were",
                 vols ? ", a volume is another one" : "", dark ? ", a volume isn't known" : "", lists ? "" : ", a helper playlist is left");
         storage_append("sonostest.log", res);
         storage_append("sonostest.log", "\n");
         atomic_store(&s_hide, false);
+        asked_keep();
         int rest = 10000;                          // (the Mac takes over after two minutes without a word)
         for (int64_t by = now_ms() + 30 * 60 * 1000; !lists && now_ms() < by;) {   // Sonos can't be asked now: a while later
             if ((rest *= 2) > 80000) rest = 80000;
@@ -1663,6 +1876,8 @@ bool sonos_test_begin(const char *msg, char *why, size_t n)
             S->late = atoi(v);
             value(msg, "probe", v, sizeof(v));
             S->probe = atoi(v);
+            value(msg, "only", v, sizeof(v));
+            S->only = atoi(v);
             if (!*S->id || strspn(S->id, "0123456789abcdefghijklmnopqrstuvwxyz-") != strlen(S->id) || !*S->rooms || !*S->names || !*S->query || S->head > 5000) no = "the message isn't whole";
             s_head = S->head;
             s_late = S->late;

@@ -1,5 +1,6 @@
 """21 Dec: camera alerts reach the green dot in seconds. By day on battery the dot keeps Wi-Fi joined and
 the chip sleeps between its beacons; at night, on the charger, awake and with the Mac out of reach the old rules hold."""
+import re
 import ctypes, pathlib, subprocess, tempfile, unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -60,21 +61,13 @@ class DotLight(unittest.TestCase):
             self.assertIn(back, off)
         self.assertIn("pwrsleep_light(false);", s[s.index("void pwrsleep_now(void)"):][:80])   # deep sleep from the light dot
 
-    def test_the_time_sleeps_between_its_minutes(self):   # 30 Dec: it was 0% asleep, up to ten minutes after each use
+    def test_never_asleep_while_the_time_shows(self):   # 31 Dec: a tap that jolted the motion sensor too was lost then
         m = src("main.c")
-        i = m.index("bool timed = false;")
-        t = m[i:m.index("if (light != pwrsleep_light_on()) pwrsleep_light(light);", i)]
-        late = t[t.index("else if (now_ms() >= light_hold)"):]
-        order = [late.index(x) for x in ("pwrsleep_light(false);", 'screen_lock("time")', "vcface_rest_turn();", "TIME_LIGHT_HOLD_MS")]
-        self.assertEqual(order, sorted(order))                       # LVGL runs again before it is asked to draw
-        self.assertIn("if (!vcface_rest_late()) timed = vcface_rest_drawn();", t)
-        self.assertIn("s_screen == SCREEN_DOZING && on_battery && !s_ramp", t)
-        self.assertIn("(s_dot_light || timed) && sync_connected()", t)
-        self.assertIn("dot_nap_ok(s_screen == SCREEN_OFF || timed,", t)
+        t = m[m.index("bool light = s_dot_light && sync_connected()"):m.index("if (light != pwrsleep_light_on()) pwrsleep_light(light);")]
+        self.assertIn("dot_nap_ok(s_screen == SCREEN_OFF, on_battery", t)
+        self.assertNotIn("SCREEN_DOZING", t)
         self.assertIn("!sonos_test_on() &&", t)                      # awake while the silent test watches the mutes
-        f = src("voicechat_face.c")
-        self.assertIn("s_shown_min != tm.tm_hour * 60 + tm.tm_min", f)
-        self.assertIn("lv_timer_ready(s_clock_t);", f[f.index("void vcface_rest_turn(void)"):][:90])
+        self.assertEqual(re.findall(r"pwrsleep_light\(true\)", m), [])
         off = m[m.index("static void rest_level_tick(void)"):][:400]
         self.assertLess(off.index("pwrsleep_light(false);"), off.index("panel_pct("))
 

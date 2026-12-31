@@ -35,6 +35,7 @@
 #include "use_log.h"
 #include "music_log.h"
 #include "mem_note.h"
+#include "ui_gone.h"
 // the swipe bench's lines: on the serial log and in battery.log (the Mac reads that one; no USB serial)
 #define BENCH_LOG(...) do { ESP_LOGI(TAG, __VA_ARGS__); use_log(__VA_ARGS__); } while (0)
 #include "esp_timer.h"
@@ -70,6 +71,7 @@
 #include "esp_crt_bundle.h"
 #include "sonos_find.h"
 #include "sonos_find_logic.h"
+#include "wishes_logic.h"
 #include "camplay.h"
 #include "sonos_parse.h"
 #include "storage.h"
@@ -79,6 +81,7 @@
 #include "haptic.h"
 #include "bigbuf.h"
 #include "cam_alert.h"
+#include "watch.h"
 #include "hw_volume_logic.h"
 #include "hw_volume.h"   // nav_music_on_top
 #include "ui_fps.h"     // a real finger stops the bench
@@ -175,12 +178,11 @@ static int s_vol_cap;   // the controlled group's limit ("volume_max": its loude
 #define CAPS_NVS_KEY "sonos_caps"
 static char s_caps_line[SP_CAPS_N * 48];
 static ui_detent_t s_vdet;   // the volume drag's 1 % clicks
-static volatile bool s_vol_held;  // the volume slider is under a finger: no refresh under it
-static volatile bool vp_open_flag; // the Volume panel is up: ask each speaker's own volume too
+static volatile bool s_vol_held;  // a volume is under a finger: no refresh under it
 
 // pictures fetched by the worker, handed to the UI (music_tick) through these slots
 enum { PIC_BRIDGE, PIC_CARD, PIC_KEPT };   // where a cover came from ("music cover: ... source")
-typedef struct { char id[16]; uint32_t key; int n; uint16_t *px; bool card; uint8_t src; } mpic_t;
+typedef struct { char id[16]; uint32_t key; int n; uint16_t *px; bool card; uint8_t src; uint32_t col[3]; } mpic_t;   // col: a song's cover's (cover_cols)
 #define INBOX 6
 static mpic_t s_inbox[INBOX];
 
@@ -241,8 +243,19 @@ static uint16_t *pc_take(uint32_t key, int n)   // the kept picture, now the cal
     return px;
 }
 
+// The gradient's three colours from a cover: top left, top right, bottom. The worker's, with the picture: reading it through
+// under the display lock was time taken from a frame at every new song (31 Dec)
+static void cover_cols(const uint16_t *px, int n, uint32_t col[3])
+{
+    col[0] = music_region_avg(px, n, 0, n / 2, 0, n / 2, BACK_PCT);
+    col[1] = music_region_avg(px, n, n / 2, n, 0, n / 2, BACK_PCT);
+    col[2] = music_region_avg(px, n, 0, n, n / 2, n, BACK_PCT);
+}
+
 static bool inbox_put(const char *id, uint32_t key, int n, uint16_t *px, bool card, uint8_t src)   // to the UI
 {
+    uint32_t col[3] = { 0 };
+    if (n == ART_N && !card) cover_cols(px, n, col);   // before the lock
     xSemaphoreTake(s_mu, portMAX_DELAY);
     int slot = -1;
     // the playing song's: only the newest waits (29 Dec, Music up and the screen dark: each new song's stayed, 39 KB a time)
@@ -252,6 +265,7 @@ static bool inbox_put(const char *id, uint32_t key, int n, uint16_t *px, bool ca
     for (int i = 0; i < INBOX; i++) if (!s_inbox[i].px) { slot = i; break; }
     if (slot >= 0) {
         s_inbox[slot] = (mpic_t){ .key = key, .n = n, .px = px, .card = card, .src = src };
+        memcpy(s_inbox[slot].col, col, sizeof(col));
         snprintf(s_inbox[slot].id, sizeof(s_inbox[slot].id), "%s", id);
     }
     xSemaphoreGive(s_mu);
@@ -321,6 +335,7 @@ static int request_to(const char *path, esp_http_client_method_t m, char *out, i
 static void copy_str(char *dst, size_t n, const cJSON *j) { snprintf(dst, n, "%s", cJSON_IsString(j) ? j->valuestring : ""); }
 #define JS(o, k) cJSON_GetObjectItem((o), (k))
 
+static atomic_int s_song_at;   // when another cover's address came in with what plays (ms; 0: its fade is done with it)
 static void parse_now(const cJSON *n)
 {
     mnow_t *w = &s_d->now;
@@ -329,7 +344,9 @@ static void parse_now(const cJSON *n)
     copy_str(w->title, sizeof(w->title), JS(n, "title"));
     copy_str(w->artist, sizeof(w->artist), JS(n, "artist"));
     copy_str(w->container, sizeof(w->container), JS(n, "container"));
+    static char was[sizeof(w->art)];   // PSRAM (extram.lf)
     copy_str(w->art, sizeof(w->art), JS(n, "art"));
+    if (strcmp(was, w->art)) { snprintf(was, sizeof(was), "%s", w->art); atomic_store(&s_song_at, (int)now_ms()); }
     copy_str(w->state, sizeof(w->state), JS(n, "state"));
     copy_str(w->transport, sizeof(w->transport), JS(n, "transport"));   // the speakers' own word (direct only)
     copy_str(w->scheme, sizeof(w->scheme), JS(n, "scheme"));
@@ -341,7 +358,7 @@ static void parse_now(const cJSON *n)
     const cJSON *v = JS(n, "volume");
     if (!s_vol_held) w->volume = cJSON_IsNumber(v) ? v->valueint : 0;
     w->vol_known = cJSON_IsNumber(v);
-    if (s_vol_held) return;   // the Volume panel's numbers stay under the finger
+    if (s_vol_held) return;   // the rooms' numbers stay under the finger
     w->nmem = 0;
     const cJSON *m;
     cJSON_ArrayForEach(m, JS(n, "members")) {
@@ -413,7 +430,7 @@ static void groups_take(const cJSON *j)   // no line, or a bad one, keeps what P
 }
 
 // The rooms to ask about first (sonos_rooms_logic.h), with the groups: kept on the card. Never had, or not readable: a group
-// or "everywhere" starts nothing and they are asked which rooms (want_rooms), so a missing list never plays where someone sleeps
+// or "everywhere" starts nothing and they are asked which rooms (want_rooms), so a missing list never plays in a room that should be asked about
 #define ASK_FIRST_PATH STORAGE_ROOT "/puffs/music_ask_first.txt"
 static char s_first[SR_NAMES_MAX];
 static bool s_first_read, s_first_known;
@@ -524,7 +541,7 @@ static void parse_recents(const char *buf)
 }
 
 // ------------------------------------------------------------------ worker
-typedef enum { J_STATE, J_RECENTS, J_ACT, J_PLAY, J_ROOM, J_WAKE, J_CARD, J_SVOL, J_VOICE, J_LIMITS, J_AGAIN, J_NCOV } jkind_t;
+typedef enum { J_STATE, J_RECENTS, J_ACT, J_PLAY, J_ROOM, J_WAKE, J_CARD, J_SVOL, J_VOICE, J_LIMITS, J_AGAIN, J_NCOV, J_WISH } jkind_t;
 typedef struct { jkind_t k; char a[16]; char v[44]; unsigned asked; } job_t;   // asked: s_asked as it went in
 static QueueHandle_t s_q;
 static bool job_waits(void) { return s_q && uxQueueMessagesWaiting(s_q); }   // a turn of the volume, say: past HEARD_MS it isn't held up, short looks go on listening
@@ -940,6 +957,7 @@ static volatile int64_t s_fast_until;
 // the Recent list's copy exactly as big as the list
 #define MBUF (32 * 1024)
 static char *s_rec_json;    // PSRAM: the last list, for its play info
+static EXT_RAM_BSS_ATTR size_t s_rec_cap;    // its block's size
 #define REC_MINE STORAGE_ROOT "/puffs/music_recents_here.json"   // what Puffs noted itself, the Mac off (recents_logic.h)
 #define REC_MINE_MAX (16 * 1024)
 #define LEARN_AGAIN_MS (5 * 60 * 1000)
@@ -974,13 +992,19 @@ static void recents_keep(char *buf, bool save)   // save: it's the Mac's, from n
         if (f) { fputs(buf, f); fclose(f); }
     }
     if (save) recents_merge(buf, true);
-    size_t n = strlen(buf) + 1;
-    char *copy = heap_caps_malloc(n, MALLOC_CAP_SPIRAM);
-    if (copy) {
-        memcpy(copy, buf, n);
+    // One block, from PSRAM's top, and the same one for every list after (31 Dec: a new copy each time Music opened, ~17 KB, landed
+    // right above its bands and its slide's picture, and stayed there: the largest free piece went from 1344 to 736 KB)
+    const size_t n = strlen(buf) + 1;
+    if (n > s_rec_cap) {
+        const size_t cap = (n + 4095) & ~(size_t)4095;
+        char *at = psram_top_alloc(cap);
+        if (!at) return;   // the list before stays
         heap_caps_free(s_rec_json);
-        s_rec_json = copy;
+        s_rec_json = at;
+        s_rec_cap = cap;
     }
+    memcpy(s_rec_json, buf, n);
+    s_rec_json[s_rec_cap - 1] = 0;
 }
 static bool recents_from_card(char *buf)
 {
@@ -1132,7 +1156,7 @@ static bool direct_state(char *buf)
 {
     static bool measured;
     size_t before = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
-    int n = sd_summary(buf, MBUF, vp_open_flag);
+    int n = sd_summary(buf, MBUF, s_open && speaker_tiles_up());
     if (!measured && n > 0) {   // what one round with the speakers costs in internal RAM
         measured = true;
         ESP_LOGI(TAG, "direct: internal RAM %u free before, %u after (min ever %u)", (unsigned)before,
@@ -1152,6 +1176,8 @@ static struct { char action[12], room[FIND_ROOM_MAX], query[80], text[600], grou
 // goes as ever, also while the test is still winding down
 static TaskHandle_t s_test_task, s_worker_task;
 static atomic_bool s_test_job;               // what the worker does right now is the test's
+static mnow_t *s_keep;                       // s_mu. what Now showed as the silent test began: it stays till that is over (what plays elsewhere goes on, and the test's room is nobody's choice)
+__attribute__((unused)) static bool s_keep_plays;
 static unsigned s_test_asked, s_test_drops;  // s_asked as its request began, and how often it has dropped that itself since
 #ifndef ON_WORKER
 #define ON_WORKER (xTaskGetCurrentTaskHandle() == s_worker_task)
@@ -1395,7 +1421,7 @@ static void bring_first(char *out, size_t n)     // they said yes: in, once that
         sd_bring_t r = sd_bring(name, with);
         use_log("music: ask first: %s", LOG[r]);
         size_t k = strlen(out);
-        snprintf(out + k, n - k, r == SD_BROUGHT ? "%s%s plays along now, no louder than the others." : r == SD_BRING_OVER ? "%sThat music has stopped, so nothing changed in %s."
+        snprintf(out + k, n - k, r == SD_BROUGHT ? "%s%s plays along now, at the same volume." : r == SD_BRING_OVER ? "%sThat music has stopped, so nothing changed in %s."
                  : r == SD_BRING_TV ? "%sThe TV is on in %s, so it was left alone." : r == SD_BRING_LEVEL ? "%sNot added: the volume in %s couldn't be checked."
                  : "%s%s didn't join: the speakers didn't confirm it.", k ? " " : "", name);
     }
@@ -1478,7 +1504,7 @@ static bool want_form(char *out, size_t n)   // their leader is ready, the other
     int64_t t0 = now_ms();
     int asked = 1;
     for (const char *p = s_want; *p; p++) asked += *p == '|';
-    sd_form_t r = sd_form(s_want, s_apart_now, s_take, s_unsure, tv, sizeof(tv));
+    sd_form_t r = sd_form(s_want, s_apart_now, s_take, s_unsure, !s_new_music && !for_test(), tv, sizeof(tv));
     use_log("music: rooms: %d asked for: %s%s, %d ms", asked, r == SD_FORMED ? "one leads them" : r == SD_FORM_TV ? "not grouped, the TV is on"
             : r == SD_FORM_SILENT ? "not grouped, the speakers didn't answer" : "not grouped, no leader was ready",
             r == SD_FORMED && *tv ? ", one or more left out for the TV" : "", (int)(now_ms() - t0));   // no names
@@ -1529,6 +1555,12 @@ static bool plays_or_press(void)             // the leader took Play: it plays, 
     }
     return !still;                           // it is loading, or doesn't say
 }
+static sf_mark_t s_mark_was, s_mark_is;   // the leader before the order, and as last looked at (s_mu)
+static bool s_pressed;                    // worker only: this order had its one Play
+static int64_t s_sent_ms;                 // worker only: when Puffs' own order went to the leader
+static sd_play_t s_tap_sent;                 // worker only: how its latest order went
+static struct { char id[12]; sf_mark_t was; int64_t at; sd_play_t r; } s_out;   // worker only, PSRAM (extram.lf): voice_play's order went out and nobody knows how; the leader before it
+static atomic_llong s_out_ms;                // when it did; 0: none, or it plays
 static void voice_play(const char *query, char *buf, char *out, size_t n)   // a Recent entry by its name
 {
     if (!s_rec_json && recents_from_card(buf)) { recents_keep(buf, false); recents_show(buf); }
@@ -1550,7 +1582,19 @@ static void voice_play(const char *query, char *buf, char *out, size_t n)   // a
     if (!want_form(out, n)) return;
     char where[40];
     snprintf(where, sizeof(where), "%s", sd_room());
-    bool ok = recent_uri(id) && sd_play(s_play_uri, s_play_meta, where, NULL) == SD_PLAY_PLAYS && plays_or_press();   // the room they said, else the one picked in Music, as a tap does
+    static sf_mark_t was;                    // PSRAM (extram.lf)
+    sd_mark(&was, NULL);
+    xSemaphoreTake(s_mu, portMAX_DELAY);
+    s_mark_was = was;
+    memset(&s_mark_is, 0, sizeof(s_mark_is));
+    xSemaphoreGive(s_mu);
+    s_pressed = false;
+    s_sent_ms = now_ms();
+    s_tap_sent = recent_uri(id) ? sd_play(s_play_uri, s_play_meta, where, NULL) : SD_PLAY_NOT_SENT;   // the room they said, else the one picked in Music, as a tap does
+    bool ok = s_tap_sent == SD_PLAY_PLAYS && plays_or_press(), out_ = !ok && s_tap_sent > SD_PLAY_REFUSED;
+    memset(&s_out, 0, sizeof(s_out));
+    if (out_) { snprintf(s_out.id, sizeof(s_out.id), "%s", id); s_out.was = was; s_out.at = s_sent_ms; s_out.r = s_tap_sent; }
+    atomic_store(&s_out_ms, out_ ? s_sent_ms : 0);
     if (ok) {
         s_fast_until = now_ms() + FAST_POLL_MS;
         snprintf(out, n, "Started %s in %s.", title, sd_room());
@@ -1558,8 +1602,13 @@ static void voice_play(const char *query, char *buf, char *out, size_t n)   // a
 }
 #define WATCH_MS     40000
 #define WATCH_GAP_MS 2000
-static struct { unsigned asked; int64_t at; bool started, left; const char *no, *id; unsigned number; } s_try;   // one order's at a time (s_watching). id: a finger's Recent, NULL: asked for by name
-static bool s_pressed;                    // worker only: this order had its one Play
+static struct { unsigned asked; int64_t at; bool started, left, list; const char *no, *id; unsigned number; } s_try;   // one order's at a time (s_watching). id: a finger's Recent, NULL: asked for by name
+static bool by_list(void) { return s_try.id || s_try.list; }   // Puffs told the speaker itself: a Recent tap, or the same wish again
+static int64_t s_quiet_at;                // worker only: since when the leader says nothing (0: it speaks)
+static int64_t s_plays_ms;                // ...when the new music was seen to play
+static int s_quiet_ms;                    // ...and how long that was in all, for this request
+static atomic_uint s_wish_asks;           // s_asked of the request that starts what its words led to before
+#define WISH_READY_MS 6000
 static atomic_llong s_order_ms;           // when the order went out
 static atomic_bool s_test_pressed;
 static atomic_llong s_test_order_ms, s_other_order_ms;   // the silent test's latest, and anybody else's: each try once
@@ -1580,7 +1629,6 @@ static bool try_other(void) { return live_busy() || atomic_load(&s_asked) != s_t
 #define HEARD_LOGS 6
 #define FIND_MS   20000            // the search itself, sign-in and all
 #define ANY_MS    32000            // all of it but the listening: past this nothing more is started
-static sf_mark_t s_mark_was, s_mark_is;   // the leader before the order, and as last looked at (s_mu)
 static char s_zero_line[48];              // s_mu: the rooms at 0 as the last music started, for its card
 static atomic_bool s_silent;              // the last answer's rooms are all at 0 or muted: said, never changed
 #define SILENT_NOW   " The volume there is at 0, so nothing is heard until they turn it up: say so."
@@ -1594,23 +1642,36 @@ static void find_now(char *out, size_t n, bool *playing)
     snprintf(out, n, "%s|%s|%s", w->title, w->artist, w->container);
     xSemaphoreGive(s_mu);
 }
+static char s_talk_group[SF_GROUP_MAX];     // s_mu: asked for in a talk, the group it would play in as it is now; "": not grouped that way yet
+static bool wish_known(void);
+static bool recent_same(const char *query, char id[12], char *title, size_t n)   // Recent has just that title
+{
+    id[0] = 0;
+    xSemaphoreTake(s_mu, portMAX_DELAY);
+    for (int i = 0; i < s_d->nrec && !*id && !for_test(); i++) if (sf_same(query, s_d->rec[i].title)) { snprintf(id, 12, "%s", s_d->rec[i].id); snprintf(title, n, "%s", s_d->rec[i].title); }
+    xSemaphoreGive(s_mu);
+    return *id != 0;
+}
 static void voice_find(const char *query, char *buf, char *out, size_t n)   // out "": Sonos is to be asked, for group
 {
     if (!s_rec_json && recents_from_card(buf)) { recents_keep(buf, false); recents_show(buf); }
-    char title[64] = "", group[SF_GROUP_MAX];
-    xSemaphoreTake(s_mu, portMAX_DELAY);
-    for (int i = 0; i < s_d->nrec && !*title && !for_test(); i++) if (sf_same(query, s_d->rec[i].title)) snprintf(title, sizeof(title), "%s", s_d->rec[i].title);
-    xSemaphoreGive(s_mu);
-    if (*title) {   // surely that one: at once, as before, without asking Sonos
+    char title[64] = "", id[12], group[SF_GROUP_MAX];
+    if (live_busy() && recent_same(query, id, title, sizeof(title))) {   // surely that one: at once, in the talk. (Else wish_find sends it, and it is watched)
         voice_play(title, buf, out, n);
         if (!strncmp(out, "Started ", 8) || !strncmp(out, "Not played: the ", 16)) return;
-    }
+    }                                        // its answer got lost: looked at after the talk, before anything else goes out (wish_send)
     out[0] = 0;
     if (live_busy()) {                          // no search beside a call: the rooms are grouped when it starts, not now
         xSemaphoreTake(s_mu, portMAX_DELAY);    // where, for the pill: "" for several rooms
         snprintf(s_voice.room, sizeof(s_voice.room), "%s", strchr(s_want, '|') ? "" : *s_want ? s_want : sd_room());
         xSemaphoreGive(s_mu);
         atomic_store(&s_silent, sd_silent(*s_want ? s_want : NULL));   // said while they can still turn it up
+        // grouped that way already: the music is looked for now, and only its start waits (sonos_find_early). Known words need no search
+        char now[SF_GROUP_MAX] = "";
+        if (!for_test() && !*title && !wish_known()) sd_group_exact(s_want, now, sizeof(now));
+        xSemaphoreTake(s_mu, portMAX_DELAY);
+        snprintf(s_talk_group, sizeof(s_talk_group), "%s", now);
+        xSemaphoreGive(s_mu);
         return;
     }
     if (!want_form(out, n)) return;
@@ -1660,8 +1721,7 @@ static void ready_look(char *out, size_t n)   // the search has found it: out "1
 static struct { unsigned n, asked; char id[12], room[48]; int64_t at; } s_tap;   // s_mu: the newest one. room: "" none known, where it played before
 static atomic_bool s_tap_toast;              // it failed with Music closed: said once, unless Now's card says it
 static bool s_tap_lost;                      // worker only: its rooms don't agree who leads, so nothing may start
-static sd_play_t s_tap_sent;                 // worker only: how its latest order went
-static bool tap_took(void) { return s_try.id && s_tap_sent == SD_PLAY_PLAYS; }
+static bool tap_took(void) { return by_list() && s_tap_sent == SD_PLAY_PLAYS; }
 #define TAP_WAKE_MS 25000
 static sd_play_t tap_send(const char *id, const char *here, unsigned asked)
 {
@@ -1689,6 +1749,7 @@ static sd_play_t tap_send(const char *id, const char *here, unsigned asked)
     xSemaphoreGive(s_mu);
     snprintf(s_find_group, sizeof(s_find_group), "%s", m.group);
     // the chosen room as it's grouped now; none known: where it played, with its old group
+    s_sent_ms = now_ms();
     s_tap_sent = *here ? sd_play(s_play_uri, s_play_meta, here, NULL) : sd_play(s_play_uri, s_play_meta, s_play_room, s_play_group);
     static const char *const SAID[] = { "not sent", "refused", "no answer to the list", "no answer to Play", "Play taken" };
     use_log("music tap: order: %s, before: %s, %d songs", SAID[s_tap_sent], m.ok ? m.state : "not known", m.songs);   // no names
@@ -1727,7 +1788,7 @@ static void lead_next(void)   // nothing was loaded: another of its rooms leads,
     if (!s_order_unsure) sd_lead_failed(was);
     sd_lead_t r = sd_lead_better(was);
     memset(&m, 0, sizeof(m));                // LOST: no reading, so no second order (sf_again_no)
-    if (r != SD_LEAD_LOST) sd_mark(&m, was);   // (its group's leader now, and its number: rooms have joined since)
+    for (int k = 0; r != SD_LEAD_LOST && k < 3 && !m.ok && !try_other(); k++) { sd_ask_again(); sd_mark(&m, was); }   // (its group's leader now, and its number: rooms have joined since)
     if (r == SD_LEAD_KEPT && !m.ok) {        // alone, or no better one: the same leader once more, its group's number as last heard
         if (!*m.group) return;
         snprintf(s_mark_was.group, sizeof(s_mark_was.group), "%s", m.group);
@@ -1755,8 +1816,8 @@ static bool new_or_press(void)   // new_music; and if it was loaded and the lead
 {
     static sf_mark_t seen;
     seen = s_mark_is;
-    if (new_music()) return true;
-    if (s_pressed || try_other() || (s_try.id && s_tap_sent == SD_PLAY_ADDING)) return false;   // (a list that went in late: tap_rest)
+    if (new_music()) { s_plays_ms = now_ms(); return true; }
+    if (s_pressed || try_other() || (by_list() && s_tap_sent == SD_PLAY_ADDING)) return false;   // (a list that went in late: tap_rest)
     if (!sf_press_play(&s_mark_was, &seen, &s_mark_is, now_ms() - atomic_load(&s_order_ms))) return false;
     s_pressed = true;
     if (for_test()) {                              // the silent test's: only while every room says that it is muted
@@ -1768,20 +1829,50 @@ static bool new_or_press(void)   // new_music; and if it was loaded and the lead
     use_log("sonos find: it was loaded and stood still: Play sent once, %s", ok ? "taken" : sd_refused() ? "refused" : "no answer");
     return false;
 }
-static bool lead_awake(void)   // false: it answers nothing now, so it is loading, or away: nothing else is asked, nor decided
+#define HOLD_MS     20000         // one question stays open that long
+#define HOLD_2ND_MS 2500          // no answer yet: a second one beside it, in case it was lost, and that one anew every HOLD_NEXT_MS
+#define HOLD_NEXT_MS 6000
+static struct { char lead[40]; int64_t at[SD_HOLDS]; } s_open_q;   // at: when it was asked, 0: none
+static bool q_open(void) { return s_open_q.at[0] || s_open_q.at[1]; }
+static void q_drop(void) { for (int i = 0; i < SD_HOLDS; i++) { sd_hold_drop(i); s_open_q.at[i] = 0; } }
+static void q_ask(int i) { s_open_q.at[i] = sd_hold_ask(i, s_open_q.lead) ? now_ms() : 0; }
+static bool lead_speaks(int wait_ms)
 {
-    if (!*s_mark_was.lead || sd_awake(s_mark_was.lead)) return true;
+    if (q_open() && (strcmp(s_open_q.lead, s_mark_was.lead) || (s_open_q.at[0] ? s_open_q.at[0] : s_open_q.at[1]) < atomic_load(&s_order_ms))) q_drop();   // an older order's
+    snprintf(s_open_q.lead, sizeof(s_open_q.lead), "%s", s_mark_was.lead);
+    if (!s_quiet_at) s_quiet_at = now_ms();
+    for (int64_t t0 = now_ms();;) {
+        int64_t t = now_ms();
+        if (!s_open_q.at[0] || t - s_open_q.at[0] >= HOLD_MS) q_ask(0);
+        if (t - s_quiet_at >= HOLD_2ND_MS && (!s_open_q.at[1] || t - s_open_q.at[1] >= HOLD_NEXT_MS)) q_ask(1);
+        int r = sd_hold_wait(100);
+        if (r > 0) {
+            if (now_ms() - s_quiet_at > 1000) s_quiet_ms += (int)(now_ms() - s_quiet_at);
+            s_quiet_at = s_open_q.at[0] = s_open_q.at[1] = 0;
+            return true;
+        }
+        if (r < 0) { q_drop(); return false; }     // it can't even be reached
+        if (try_other()) { q_drop(); return false; }   // nobody waits for it any more
+        if (now_ms() - t0 >= wait_ms || job_waits()) return false;   // they stay open meanwhile
+    }
+}
+static bool lead_awake(int wait_ms)   // false: it answers nothing now, so it is loading, or away: nothing else is asked, nor decided
+{
+    if (!*s_mark_was.lead) return true;
+    if (for_test() ? sd_awake(s_mark_was.lead) : lead_speaks(wait_ms)) return true;
     xSemaphoreTake(s_mu, portMAX_DELAY);
     memset(&s_mark_is, 0, sizeof(s_mark_is));   // no reading
     xSemaphoreGive(s_mu);
     return false;
 }
+static void wish_plays(void);
 static void voice_look(char *buf, char *out, size_t n)   // one short look at the leader; out: "Playing ..." if the new music plays now, else ""
 {
     char group[SF_GROUP_MAX];
     out[0] = 0;
     sd_ask_again();
-    if (!lead_awake() || !new_or_press()) return;
+    if (!lead_awake(1500) || !new_or_press()) return;
+    wish_plays();
     if (sd_group_id(group, sizeof(group)) && !strcmp(group, s_mark_is.group) && direct_state(buf)) voice_now(out, n);
     if (strncmp(out, "Playing ", 8)) snprintf(out, n, "Playing now.");   // (Music shows another room meanwhile)
 }
@@ -1795,17 +1886,17 @@ static void voice_heard(const char *room, char *buf, char *out, size_t n)   // S
     static const int QUIET_GAP[] = { 500, 500, 1000, 2000 };   // the longer it says nothing, the more rarely it is asked
     int quiet = 0;                              // how many times in a row it said nothing
     bool loads = true;                          // no answer, or it changes over: longer than a leader that just stands there
-    while (!fresh && now_ms() - t0 < (loads && !job_waits() ? HEARD_QUIET_MS : HEARD_MS) && !try_other()) {   // (another press: that one's turn)
+    while (!fresh && now_ms() - t0 < (loads && !job_waits() ? HEARD_QUIET_MS : HEARD_MS) && !try_other() && !(quiet && !for_test() && job_waits())) {   // (another press: that one's turn)
         asked++;
         sd_ask_again();   // a speaker busy with new music may miss a question: asked on, not given up on (27 Dec, 5 PM)
         sd_miss_clear();
         if (!there) there = sd_select(room);
-        bool wakes = lead_awake();
+        bool wakes = lead_awake(2500), was_quiet = quiet > 0;
         fresh = wakes && new_or_press();
         bool got = s_mark_is.ok;
         quiet = got ? 0 : quiet + 1;
         loads = !got || !strcmp(s_mark_is.state, "TRANSITIONING");
-        if (!got && asked <= HEARD_LOGS)   // each one that got no answer, and why (27 Dec: 0 of 4, and nothing said why)
+        if (!got && asked <= HEARD_LOGS && (wakes || !q_open()))   // each one that got no answer, and why (27 Dec: 0 of 4, and nothing said why)
             use_log("sonos find: ask %d: %s", asked, *sd_miss() ? sd_miss() : there ? "no state" : "no such room");
         if (got) {
             answered++;
@@ -1813,6 +1904,9 @@ static void voice_heard(const char *room, char *buf, char *out, size_t n)   // S
             snprintf(state, sizeof(state), "%s", s_mark_is.state);
             if (!fresh && sf_failed(&s_mark_was, &s_mark_is)) { use_log("sonos find: the speaker says that it couldn't play it"); break; }
         }
+        if (got && by_list() && s_tap_sent == SD_PLAY_ADDING && s_mark_was.ok && s_mark_is.songs > s_mark_was.songs) break;   // its list is in after all: tap_rest
+        if (!wakes && q_open()) continue;   // (it was waited for)
+        if (!fresh && wakes && was_quiet) continue;   // it speaks again: looked at once more at once, so what stands still gets its Play
         if (!wakes) {                           // nor are the other rooms asked anything: they would ask the leader
             for (int64_t by = now_ms() + QUIET_GAP[quiet > 4 ? 3 : quiet - 1]; now_ms() < by && !try_other();) vTaskDelay(pdMS_TO_TICKS(100));
             continue;
@@ -1827,10 +1921,160 @@ static void voice_heard(const char *room, char *buf, char *out, size_t n)   // S
     use_log("sonos find: listened %d ms, the speaker answered %d of %d: %s%s; %d ms after the order, %d of %d rooms in", (int)(now_ms() - t0), answered, asked,   // no names
             fresh ? "something new plays" : !answered ? "never" : on ? "plays what it did before" : *state ? state : "nothing",
             moved ? "; its group is another one now" : "", (int)(now_ms() - atomic_load(&s_order_ms)), in, all);
+    if (fresh) wish_plays();
     if (fresh) { if (direct_state(buf)) voice_now(out, n); if (strncmp(out, "Playing ", 8)) snprintf(out, n, "Playing now."); }
     else if (!answered) snprintf(out, n, "Sonos took it, but the speakers didn't answer, so it may or may not play. Don't say that it plays.");
     else if (on) snprintf(out, n, "Sonos took it, but %s still plays what it did before. It may already have been that, or it is slow to start.", sd_room());
     else snprintf(out, n, "Sonos took it, but %s isn't playing. Don't say that it plays.", sd_room());
+}
+// ---- the same words again (wishes_logic.h): what they led to before, straight to the speaker, no search. Learned from what the
+// speaker says it was told to play, 15 s in and once more at 2 minutes: stopped or changed by then, and it is forgotten. Worker only
+#define WISHES STORAGE_ROOT "/puffs/music_wishes.txt"
+#define WISH_FIRST_MS 15000
+#define WISH_KEEP_MS  (2 * 60 * 1000)
+#define WISH_LATE_MS  (60 * 1000)            // no answer: asked again this long
+static wi_all_t s_wi;                        // PSRAM (extram.lf)
+static char s_wi_text[WI_TEXT];
+static bool s_wi_read;
+static struct { uint32_t words, uri, title; bool list, on, second; char id[12], lead[40]; int i; int64_t t0; } s_wish;   // uri, title: of what was picked, then of what plays
+static atomic_llong s_wish_due;
+#define OUT_KEEP_MS   (10 * 60 * 1000)       // an order sent in a talk: this long after it
+static uint32_t name_of(const char *title) { char t[sizeof(s_d->rec[0].title)]; snprintf(t, sizeof(t), "%s", title); return sf_name(t, sizeof(t)); }
+static void wishes_save(void)
+{
+    FILE *f = storage_ready() && wi_write(&s_wi, s_wi_text, sizeof(s_wi_text)) ? fopen(WISHES ".new", "w") : NULL;   // whole, or the old one stays
+    if (!f) return;
+    bool ok = fputs(s_wi_text, f) >= 0;
+    ok = fclose(f) == 0 && ok;
+    if (ok) { unlink(WISHES); rename(WISHES ".new", WISHES); }
+}
+static void wishes_load(void)
+{
+    FILE *f = !s_wi_read && storage_ready() ? fopen(WISHES, "r") : NULL;
+    if (s_wi_read || !storage_ready()) return;
+    s_wi_read = true;
+    size_t n = f ? fread(s_wi_text, 1, sizeof(s_wi_text) - 1, f) : 0;
+    if (f) fclose(f);
+    s_wi_text[n] = 0;
+    wi_read(&s_wi, s_wi_text);
+}
+static void wish_over(bool keep)             // what was asked for last: still what they want, or not
+{
+    atomic_store(&s_wish_due, 0);
+    if (!s_wish.on) return;
+    s_wish.on = false;
+    if (keep) wi_note(&s_wi, s_wish.words, s_wish.uri, s_wish.title, !s_wish.list);
+    else if (s_wish.list) wi_drop(&s_wi, s_wish.words, s_wish.uri, s_wish.title);
+    if (keep || s_wish.list) wishes_save();
+    use_log("music: same words next time: %s", keep ? "this again" : "not this");   // no names
+}
+static void wish_new(const char *query)      // another request, or the same one tried again
+{
+    wishes_load();
+    wish_over(false);                        // within 2 minutes: that wasn't it
+    memset(&s_wish, 0, sizeof(s_wish));
+    if (!wi_else(query)) s_wish.words = sf_name(query, strlen(query));
+}
+static bool wish_known(void) { wi_one_t e[WI_EACH]; return wi_known(&s_wi, s_wish.words, e) > 0; }
+static int wish_find(const char *query)      // 1: Recent still has what these words led to, and its turn has come
+{
+    static char said[sizeof(s_take_said)];   // PSRAM (extram.lf)
+    wi_one_t e[WI_EACH];
+    bool have[WI_EACH] = { false };
+    char ids[WI_EACH][sizeof(s_wish.id)] = { "" }, title[sizeof(s_d->rec[0].title)], id[sizeof(s_wish.id)];
+    if (recent_same(query, id, title, sizeof(title)) && recent_uri(id)) {
+        snprintf(s_wish.id, sizeof(s_wish.id), "%s", id);
+        s_wish.i = -1;
+        use_log("music: just what Recent calls it: started without a search");
+        return 1;
+    }
+    int n = wi_known(&s_wi, s_wish.words, e);
+    if (!n || !s_mark_was.ok) return 0;      // (without a whole reading nobody could tell that nothing was loaded)
+    xSemaphoreTake(s_mu, portMAX_DELAY);
+    memcpy(said, s_take_said, sizeof(said));
+    xSemaphoreGive(s_mu);
+    if (wi_else(said)) { use_log("music: known words, but something else was asked for: searched"); return 0; }
+    for (int k = 0; k < MAX_REC; k++) {
+        xSemaphoreTake(s_mu, portMAX_DELAY);
+        bool more = k < s_d->nrec;
+        if (more) { snprintf(id, sizeof(id), "%s", s_d->rec[k].id); snprintf(title, sizeof(title), "%s", s_d->rec[k].title); }
+        xSemaphoreGive(s_mu);
+        if (!more) break;
+        uint32_t t = name_of(title), u = recent_uri(id) ? sf_name(s_play_uri, sizeof(s_play_uri)) : 0;
+        for (int i = 0; u && i < WI_EACH; i++) if (e[i].at && !have[i] && (e[i].uri == u || e[i].title == t)) { have[i] = true; snprintf(ids[i], sizeof(ids[i]), "%s", id); }
+    }
+    s_wish.i = wi_pick(&s_wi, s_wish.words, have);
+    use_log("music: known words, %d of %d in Recent: %s", have[0] + have[1] + have[2], n, s_wish.i < 0 ? "searched, for something new" : "started without a search");
+    if (s_wish.i < 0) return 0;
+    snprintf(s_wish.id, sizeof(s_wish.id), "%s", ids[s_wish.i]);
+    s_wish.uri = e[s_wish.i].uri;
+    s_wish.title = e[s_wish.i].title;
+    return 1;
+}
+static sd_play_t wish_send(void)             // the leader is ready (go_now): its order, once
+{
+    char group[SF_GROUP_MAX];
+    s_tap_sent = SD_PLAY_NOT_SENT;
+    if (!sd_group_id(group, sizeof(group)) || strcmp(group, s_find_group) || atomic_load(&s_asked) != atomic_load(&s_wish_asks) || !recent_uri(s_wish.id)) return s_tap_sent;
+    s_sent_ms = now_ms();
+    // sent in the talk already, and its answer got lost: again only if the leader (read just now, s_mark_was) surely has nothing of it
+    bool out = s_out.at && !strcmp(s_out.id, s_wish.id) && s_sent_ms - s_out.at < OUT_KEEP_MS && !strcmp(s_out.was.lead, s_mark_was.lead) &&
+               sf_again_no(&s_out.was, &s_mark_was, true, false, 0);
+    if (out) {
+        xSemaphoreTake(s_mu, portMAX_DELAY);
+        s_mark_was = s_out.was;
+        xSemaphoreGive(s_mu);
+        s_tap_sent = s_out.r;
+        s_sent_ms = s_out.at;
+        atomic_store(&s_order_ms, s_out.at);
+        atomic_store(&s_other_order_ms, s_out.at);
+        use_log("music: it was sent in the talk already: only watched");
+    } else s_tap_sent = sd_play(s_play_uri, s_play_meta, sd_room(), NULL);
+    s_out.at = 0;
+    if (s_tap_sent > SD_PLAY_REFUSED) { s_wish.list = true; wi_started(&s_wi, s_wish.words, s_wish.i); }
+    else if (s_tap_sent == SD_PLAY_REFUSED && s_wish.i >= 0) wi_drop(&s_wi, s_wish.words, s_wish.uri, s_wish.title);   // it can't be played again: never tried again
+    if (s_tap_sent != SD_PLAY_NOT_SENT) wishes_save();
+    return s_tap_sent;
+}
+static void wish_plays(void)                 // what was asked for by name plays
+{
+    if (!s_wish.words || s_wish.on || s_try.id || for_test() || !*s_mark_is.lead) return;
+    s_wish.on = true;
+    s_wish.second = false;
+    s_wish.list = s_wish.list && s_try.list;   // (what was searched for after it is another one)
+    snprintf(s_wish.lead, sizeof(s_wish.lead), "%s", s_mark_is.lead);
+    s_wish.t0 = now_ms();
+    atomic_store(&s_wish_due, s_wish.t0 + WISH_FIRST_MS);
+}
+static void wish_look(void)                  // does it still play, and what is it? Only questions
+{
+    static sf_mark_t m;
+    if (!s_wish.on) return;
+    int64_t age = now_ms() - s_wish.t0;
+    bool told = false;
+    if (!live_busy()) {
+        sd_mark(&m, s_wish.lead);
+        if (*m.state && strcmp(m.state, "PLAYING") && strcmp(m.state, "TRANSITIONING")) { wish_over(false); return; }
+        told = !strcmp(m.state, "PLAYING") && sd_enqueued_at(s_wish.lead, s_play_uri, sizeof(s_play_uri), s_play_meta, sizeof(s_play_meta));
+    }
+    if (!told) {                             // nobody knows: asked again for a while, then nothing is learned from it
+        if (age < (s_wish.second ? WISH_KEEP_MS + WISH_LATE_MS : WISH_KEEP_MS)) atomic_store(&s_wish_due, now_ms() + 10000);
+        else s_wish.on = false;
+        return;
+    }
+    char title[96] = "", who[8], alb[8], art[8];
+    sp_didl(s_play_meta, title, sizeof(title), who, sizeof(who), alb, sizeof(alb), art, sizeof(art));
+    sp_device_text(title);
+    uint32_t u = sf_name(s_play_uri, sizeof(s_play_uri)), t = name_of(title);
+    if (!s_wish.second) {
+        s_wish.second = true;
+        s_wish.uri = u;
+        s_wish.title = t;
+        atomic_store(&s_wish_due, s_wish.t0 + WISH_KEEP_MS);
+        return;
+    }
+    wish_over(u == s_wish.uri || (t && t == s_wish.title));
+    post_job(J_RECENTS, NULL, NULL);         // it plays again only from Recent: there by the next time
 }
 static void voice_job(char *buf)
 {
@@ -1848,8 +2092,11 @@ static void voice_job(char *buf)
     bool skip = !strcmp(action, "next") || !strcmp(action, "previous"), less = false;   // less: a room to ask about left first
     atomic_store(&s_silent, false);
     if (!strcmp(action, "order")) { tap_order(query, buf, out, sizeof(out)); goto done; }
-    if (!strcmp(action, "testover")) { sd_join_stop(); sd_join_hold(0); if (*said) sd_select(said); out[0] = 0; goto done; }
+    if (!strcmp(action, "testover")) { sd_join_stop(); sd_join_hold(0); if (*said) { sd_select(said); direct_state(buf); } out[0] = 0; goto done; }   // (read again before Now shows it)
     if (!strcmp(action, "rest")) { tap_rest(out, sizeof(out)); goto done; }
+    if (!strcmp(action, "wish?")) { snprintf(out, sizeof(out), "%d", wish_find(query)); goto done; }
+    if (!strcmp(action, "wish")) { snprintf(out, sizeof(out), "%d", (int)wish_send()); goto done; }
+    if (!strcmp(action, "shut")) { q_drop(); out[0] = 0; goto done; }
     if (!strcmp(action, "look")) { voice_look(buf, out, sizeof(out)); goto done; }
     if (!strcmp(action, "other")) {             // since a request failed: does something else play there now? Only reads
         sd_ask_again();
@@ -1870,6 +2117,7 @@ static void voice_job(char *buf)
         memset(&s_mark_was, 0, sizeof(s_mark_was));   // the last request's
         s_had_music = !strcmp(s_d->now.state, "playing");
         xSemaphoreGive(s_mu);
+        if (!for_test()) wish_new(query);
     }
     if (find ? !sd_refresh(false) : !sd_ready() || !direct_state(buf)) { snprintf(out, sizeof(out), "The speakers didn't answer. Nothing changed."); goto done; }
     s_want[0] = s_rooms_note[0] = s_first_out[0] = s_take[0] = 0;
@@ -1976,7 +2224,7 @@ static bool voice_ask_at(const char *action, const char *room, const char *query
     xSemaphoreGive(s_mu);
     job_t j = { .k = J_VOICE };
     if (xQueueSendToFront(s_q, &j, pdMS_TO_TICKS(500)) != pdTRUE) { xSemaphoreGive(s_voice_one); snprintf(text, n, "The speakers are busy. Try again in a moment."); return false; }
-    bool ok = xSemaphoreTake(s_voice_done, pdMS_TO_TICKS(!strcmp(action, "heard") || !strcmp(action, "order") || !strcmp(action, "find") ? HEARD_WAIT_MS : VOICE_WAIT_MS)) == pdTRUE;
+    bool ok = xSemaphoreTake(s_voice_done, pdMS_TO_TICKS(!strcmp(action, "heard") || !strcmp(action, "order") || !strcmp(action, "wish") || !strcmp(action, "find") ? HEARD_WAIT_MS : VOICE_WAIT_MS)) == pdTRUE;
     xSemaphoreTake(s_mu, portMAX_DELAY);
     if (ok) snprintf(text, n, "%s", s_voice.text);
     if (group) snprintf(group, SF_GROUP_MAX, "%s", ok ? s_voice.group : "");
@@ -2102,7 +2350,13 @@ static void voice_wait(const char *said, const char *query, char *text, size_t n
 {
     if (for_test()) { snprintf(text, n, "A talk began."); return; }   // the silent test never comes back after it
     atomic_store(&s_careful, false);
+    char group[SF_GROUP_MAX];
+    xSemaphoreTake(s_mu, portMAX_DELAY);
+    snprintf(group, sizeof(group), "%s", s_talk_group);
+    s_talk_group[0] = 0;
+    xSemaphoreGive(s_mu);
     sonos_find_later(said, query);
+    sonos_find_early(group);
     pill_wait();
     if (*said == SR_AS_GROUPED) said += 1 + (said[1] == *SR_TAKE);
     snprintf(text, n, "Not playing yet. Puffs looks for it and starts it%s%s by itself as soon as this call ends, and the call ends "
@@ -2137,11 +2391,16 @@ static char *s_try_text;
 static size_t s_try_n;
 static bool try_still_ok(void)               // the second order's last look
 {
-    if (try_look(s_try_text, s_try_n) || s_try.no) return false;
+    for (int k = 0;; k++) {                  // found already: an answer that got lost doesn't cost a whole new search
+        if (try_look(s_try_text, s_try_n)) return false;
+        int64_t age = now_ms() - s_try.at;   // begun in time, and only the search took it past that: that much later is fine
+        if (age > SF_AGAIN_MS && age < SF_AGAIN_MS + FIND_MS) s_try.no = sf_again_no(&s_mark_was, &s_mark_is, s_try.started, try_other(), SF_AGAIN_MS);
+        if (!s_try.no) break;
+        if (k == 2 || s_mark_is.ok || try_other() || age > SF_AGAIN_MS + FIND_MS) return false;
+    }
     if (!for_test()) return true;
     char said[SF_GROUP_MAX], group[SF_GROUP_MAX];   // the silent test's: every room still muted, and on record, as before the first
     if (!voice_ask_at("ready", "", "", 0, said, sizeof(said), group, NULL) || *said != '1') { s_try.no = "not all of it is ready any more"; return false; }
-    atomic_store(&s_test_order_ms, now_ms());
     return true;
 }
 static find_t tap_again(const char *id)      // the same order once more, straight to the speakers
@@ -2153,13 +2412,14 @@ static find_t tap_again(const char *id)      // the same order once more, straig
     return r == SD_PLAY_NOT_SENT || r == SD_PLAY_REFUSED ? FIND_FAILED : r == SD_PLAY_PLAYS ? FIND_STARTED : FIND_UNSURE;
 }
 // id: a finger's Recent (query NULL), its first order sent by the worker already; else what was asked for by name
-static const char *order_watch(const char *id, const char *query, const char *group, const char *where, bool started, unsigned asked, int64_t at, char *text, size_t n)
+static const char *order_watch(const char *id, const char *query, const char *group, const char *where, bool started, bool list, unsigned asked, int64_t at, char *text, size_t n)
 {
     bool again = false, answered, rest = false;
     char moved[SF_GROUP_MAX];
     while (atomic_exchange(&s_watching, true)) vTaskDelay(pdMS_TO_TICKS(100));   // an older order's: it sees this press, and goes
     int64_t from = now_ms();
     s_try.id = id;
+    s_try.list = list;
     if (id) s_try.number = 0;               // no card in Messages for it
     s_try.asked = asked; s_try.at = at; s_try.started = started; s_try.no = NULL;
     s_try_text = text; s_try_n = n;
@@ -2167,14 +2427,18 @@ static const char *order_watch(const char *id, const char *query, const char *gr
     if (id) { atomic_store(&s_order_ms, at); atomic_store(&s_other_order_ms, at); }   // (one by name: as it went out)
     if (id) s_pressed = false;
     int sends = 1, tries = 0;
+    bool direct = by_list(), pressed = false;
+    int64_t first = direct ? s_sent_ms : at;
+    s_quiet_at = 0;
+    s_quiet_ms = 0;
     if (!id) atomic_store(&s_ask_why, "");
     ask_set(s_try.number, MUSIC_ASK_LISTENING);
     voice_ask("heard", where, "", 0, text, n);
     answered = !strstr(text, "speakers didn't answer");
-    while (!plays(text) && !try_other() && now_ms() - from < WATCH_MS) {
+    while (!plays(text) && !try_other() && (now_ms() - from < WATCH_MS || (!again && s_mark_was.ok && !s_mark_is.ok && now_ms() - at < SF_AGAIN_MS))) {   // (no whole reading yet: as long as a second order may go)
         if (try_look(text, n)) break;
         answered |= s_mark_is.ok;
-        if (id && !rest && s_mark_was.ok && s_mark_is.ok && s_mark_is.songs > s_mark_was.songs && s_tap_sent == SD_PLAY_ADDING
+        if (by_list() && !rest && s_mark_was.ok && s_mark_is.ok && s_mark_is.songs > s_mark_was.songs && s_tap_sent == SD_PLAY_ADDING
             && !strcmp(s_mark_is.lead, s_mark_was.lead) && strcmp(s_mark_is.state, "PLAYING") && !try_other()) {
             rest = true;                     // the speaker took its list after all, later than anyone waited: no second one
             char said[12];
@@ -2201,10 +2465,13 @@ static const char *order_watch(const char *id, const char *query, const char *gr
                 vTaskDelay(pdMS_TO_TICKS(WATCH_GAP_MS * tries));
                 continue;
             }
+            s_try.list = false;              // (the second one was searched for)
             sends++;
             atomic_store(&s_order_ms, now_ms());
             if (!for_test()) atomic_store(&s_other_order_ms, atomic_load(&s_order_ms));
             s_order_unsure = r == FIND_UNSURE;
+            direct = by_list();
+            pressed |= s_pressed;
             s_pressed = false;
             atomic_store(&s_ask_why, "");
             from = now_ms();
@@ -2216,15 +2483,19 @@ static const char *order_watch(const char *id, const char *query, const char *gr
     }
     use_log("sonos find: %s try: %s, %d s after the first order", sends > 1 ? "second" : "only", plays(text) ? "it plays" : try_other() ? "left, something else was asked for"
             : answered ? "it didn't start" : "the leader never answered", (int)((now_ms() - at) / 1000));
+    if (plays(text)) use_log("music: order to playing: %d ms, %s, %d order%s; the speaker said nothing for %d ms; Play needed: %s", (int)(s_plays_ms - first),   // no names
+                             direct ? "direct" : "cloud", sends, sends > 1 ? "s" : "", s_quiet_ms, pressed || s_pressed ? "yes" : "no");
+    if (q_open()) { char said[8]; voice_ask("shut", "", "", 0, said, sizeof(said)); }   // given up, or left: no question stays open
     s_try.left = !plays(text) && try_other();
     s_try.id = NULL;
+    s_try.list = false;
     atomic_store(&s_watching, false);
     if (again && !id && !atomic_load(&s_later_busy)) pill_off();   // (after a call, the pill says how it went: pill_tick)
     return answered ? "That music didn't start" : "Can't tell if it plays";
 }
-static const char *voice_watch(const char *query, const char *group, const char *where, bool started, unsigned asked, int64_t at, char *text, size_t n)
+static const char *voice_watch(const char *query, const char *group, const char *where, bool started, bool list, unsigned asked, int64_t at, char *text, size_t n)
 {
-    return order_watch(NULL, query, group, where, started, asked, at, text, n);
+    return order_watch(NULL, query, group, where, started, list, asked, at, text, n);
 }
 
 // ---- a finger's order after it went out (s_tap): its own task, so Now or Music may close and the worker goes on
@@ -2250,7 +2521,7 @@ static void tap_task(void *arg)
         int64_t at = s_tap.at;
         snprintf(id, sizeof(id), "%s", s_tap.id);
         xSemaphoreGive(s_mu);
-        const char *how = order_watch(id, NULL, s_find_group, "", true, asked, at, text, sizeof(text));
+        const char *how = order_watch(id, NULL, s_find_group, "", true, false, asked, at, text, sizeof(text));
         bool on = plays(text), other = !on && s_try.left;
         if (!on && !other) {
             if (!strcmp(how, "Can't tell if it plays")) snprintf(why, sizeof(why), "%.30s didn't answer", sd_room());
@@ -2348,7 +2619,7 @@ static bool go_now(void)                     // found, and nothing started yet: 
         if (*said == '1' || (*said == '-' && !for_test())) {   // (the silent test's only with every mute read and the order on record: ready_look)
             int64_t t = now_ms();
             atomic_store(&s_order_ms, t);
-            atomic_store(for_test() ? &s_test_order_ms : &s_other_order_ms, t);
+            if (!for_test()) atomic_store(&s_other_order_ms, t);   // (the silent test's: music_test_leaves)
             return true;
         }   // (no answer at home says nothing about Sonos' own way there)
         if (k == (*said ? 2 : 4)) break;
@@ -2356,6 +2627,22 @@ static bool go_now(void)                     // found, and nothing started yet: 
     }
     s_go.held = true;
     return false;
+}
+// The same words as before: what they led to goes to the speaker at once. *list: that order is out (or its group has another number), else search
+static find_t wish_go(const char *query, bool *list)
+{
+    char said[12];
+    atomic_store(&s_wish_asks, s_go.asks);
+    if (!voice_ask("wish?", "", query, 0, said, sizeof(said)) || *said != '1') return FIND_NOT_FOUND;
+    for (int64_t by = now_ms() + WISH_READY_MS; !go_now();) {   // the rooms have had no search's time to join yet
+        if (s_go.moved) { *list = true; return FIND_DROPPED; }
+        if (now_ms() > by || gone_on(s_go.asks) || live_busy()) return FIND_NOT_FOUND;
+    }
+    bool ok = voice_ask("wish", "", "", 0, said, sizeof(said));
+    int r = ok ? atoi(said) : SD_PLAY_UNSURE;    // (nobody knows: as if it went out, never a second one over it)
+    if (r <= SD_PLAY_REFUSED) { use_log("music: known words: %s, so searched", r == SD_PLAY_REFUSED ? "the speaker can't play that again" : "not sent"); return FIND_NOT_FOUND; }
+    *list = true;
+    return r == SD_PLAY_PLAYS ? FIND_STARTED : FIND_UNSURE;
 }
 static bool may_yet(const char *said)        // what the speakers didn't manage now they may in a moment
 {
@@ -2388,12 +2675,18 @@ static const char *voice_once(const char *room, const char *query, char *text, s
     s_go.moved = s_go.held = false;
     snprintf(s_go.group, sizeof(s_go.group), "%s", group);
     // the other rooms join while it searches (the worker, sd_join_step)
-    find_t r = sonos_find_if(query, group, left < FIND_MS ? left : FIND_MS, go_now);
+    bool list = false;                                            // the same words as before: what they led to, without a search
+    find_t r = for_test() ? FIND_NOT_FOUND : wish_go(query, &list);
+    if (!list) {
+        at = now_ms();
+        left = (int)(end - at);
+        r = sonos_find_if(query, group, left < FIND_MS ? left : FIND_MS, go_now);
+    }
     sd_join_hold(0);                                              // (in a call the rooms are clear, but not grouped yet: no group)
     if (r == FIND_STARTED || r == FIND_UNSURE) {
         if (!gone_on(asks)) atomic_store(&s_take_spent, true);   // (a newer request's words are its own)
         use_log("sonos find: the order: %s, %d ms after the search began", r == FIND_STARTED ? "taken" : "sent, no answer", (int)(atomic_load(&s_order_ms) - at));
-        return voice_watch(query, s_go.group, where, r == FIND_STARTED, asks, atomic_load(&s_order_ms), text, n);
+        return voice_watch(query, s_go.group, where, r == FIND_STARTED, list, asks, atomic_load(&s_order_ms), text, n);
     }
     if (r == FIND_IN_CALL) { voice_wait(in, query, text, n); if (silent) strlcat(text, SILENT_LATER, n); return ""; }
     if (r == FIND_DROPPED) {
@@ -2409,8 +2702,15 @@ static const char *voice_once(const char *room, const char *query, char *text, s
     bool later = r == FIND_FAILED || r == FIND_NO_MEMORY;
     if (later) *wait = r == FIND_FAILED ? "Waiting for Sonos" : "Low on memory, waiting";
     if ((!later || k) && now_ms() < end - 5000 && !gone_on(asks) && !for_test()) {   // Sonos can't be asked: what Puffs could do before
+        atomic_store(&s_out_ms, 0);
         voice_ask("play", room, query, 0, text, n);
         if (!strncmp(text, "Started ", 8)) { *wait = NULL; return ""; }
+        if (atomic_load(&s_out_ms)) {            // it went out: watched like any other, no second one until it's clear that nothing was loaded
+            *wait = NULL;
+            atomic_store(&s_order_ms, atomic_load(&s_out_ms));
+            atomic_store(&s_other_order_ms, atomic_load(&s_out_ms));
+            return voice_watch(query, s_go.group, where, false, true, asks, atomic_load(&s_out_ms), text, n);
+        }
     }
     static const struct { find_t r; const char *said, *shown; } WHY[] = {
         { FIND_NO_SIGNIN, "Puffs isn't signed in to Sonos yet, so it can only start music played recently, and that isn't there. Signing in is done once, on the Mac", "Sign in to Sonos first" },
@@ -2486,7 +2786,16 @@ static char s_later_room[FIND_ROOM_MAX], s_later_query[FIND_QUERY_MAX], s_later_
 static const char *_Atomic s_later_why;   // what the screen says, or NULL
 static atomic_bool s_later_played, s_later_silent;   // it plays: the pill says so, and that the volume is at 0
 // ---- the silent test's side (sonos_test.h): voice_try without a card, by the same way
-void music_test_mark(void) { s_test_drops = 0; s_test_asked = atomic_load(&s_asked); }
+void music_test_mark(void)
+{
+    s_test_drops = 0;
+    s_test_asked = atomic_load(&s_asked);
+    xSemaphoreTake(s_mu, portMAX_DELAY);
+    if (!s_keep) s_keep = heap_caps_malloc(sizeof(*s_keep), MALLOC_CAP_SPIRAM);   // (once)
+    if (s_keep) *s_keep = s_d->now;
+    s_keep_plays = s_d->any_playing || !strcmp(s_d->now.state, "playing");
+    xSemaphoreGive(s_mu);
+}
 const char *music_test_ask(const char *room, const char *said, const char *query, char *text, size_t n)
 {
     const char *was = atomic_load(&s_ask_why);
@@ -2517,7 +2826,18 @@ bool music_test_other_on(void)               // somebody's own request, and it i
 }
 bool music_test_mine(void) { return for_test(); }
 bool music_test_pressed(void) { return atomic_load(&s_test_pressed); }
-bool music_test_held(void) { return sonos_test_held() && ON_WORKER && atomic_load(&s_test_job); }
+bool music_test_job(void) { return ON_WORKER && atomic_load(&s_test_job); }
+bool music_test_held(void) { return sonos_test_held() && music_test_job(); }
+bool music_test_leaves(void)
+{
+    if (!s_test_task || xTaskGetCurrentTaskHandle() != s_test_task) return true;
+    int64_t was = atomic_load(&s_test_order_ms);
+    atomic_store(&s_test_order_ms, now_ms());
+    if (sonos_test_leaves('O', "")) return true;
+    atomic_store(&s_test_order_ms, was);
+    s_try.no = "the silent test has stopped";
+    return false;
+}
 void music_test_drop(void)
 {
     if (!sonos_test_asks()) return;          // its request is over
@@ -2664,6 +2984,8 @@ void music_later_tick(void)
         nav_toast(say);
         still_at = now_ms() + 60000;
     }
+    int64_t wish = atomic_load(&s_wish_due);     // is what was asked for still what plays?
+    if (wish && now_ms() >= wish && !live_busy() && post_job(J_WISH, NULL, NULL)) atomic_store(&s_wish_due, 0);
     if (live_busy()) called = true;
     else if (called) { called = false; copy_at = now_ms() + GROUPS_AFTER_CALL_MS; }
     else if (copy_at && now_ms() >= copy_at) { copy_at = 0; post_job(J_LIMITS, NULL, NULL); }
@@ -2727,6 +3049,8 @@ bool music_test_other_on(void) { return false; }
 bool music_test_mine(void) { return false; }
 bool music_test_pressed(void) { return false; }
 bool music_test_held(void) { return false; }
+bool music_test_job(void) { return false; }
+bool music_test_leaves(void) { return true; }
 void music_test_drop(void) {}
 void music_test_over(const char *room) { (void)room; }
 int64_t music_test_order(char *lead, size_t n) { (void)n; lead[0] = 0; return 0; }
@@ -2841,6 +3165,14 @@ static void press_done(bool play, bool ok, bool known)
     }
     atomic_store(&s_np_res, ok ? 1 : -1);
 }
+static bool art_wanted(void)   // the playing song's cover is still to be asked for: right after a job's answer named it, not a rest later
+{
+    if (!s_open || !sync_connected() || (!app_screen_awake() && now_ms() >= s_fast_until) || now_ms() < s_art_retry) return false;
+    xSemaphoreTake(s_mu, portMAX_DELAY);
+    const bool want = *s_d->now.art && strcmp(s_d->now.art, s_have_art);
+    xSemaphoreGive(s_mu);
+    return want;
+}
 static void worker(void *arg)
 {
     char *buf = heap_caps_malloc(MBUF, MALLOC_CAP_SPIRAM);
@@ -2853,7 +3185,7 @@ static void worker(void *arg)
         static int64_t join_at;   // rooms still to join: the next step then
         static unsigned join_for;
         static bool join_test;    // ... for the silent test
-        bool got_job = xQueueReceive(s_q, &j, pdMS_TO_TICKS(join_at && join_at - now_ms() < 250 ? 20 : pwrsleep_light_on() ? 1000 : 250)) == pdTRUE;
+        bool got_job = xQueueReceive(s_q, &j, pdMS_TO_TICKS(join_at && join_at - now_ms() < 250 ? 20 : pwrsleep_light_on() ? 1000 : art_wanted() ? 10 : 250)) == pdTRUE;
         bool volj = got_job && j.k == J_ACT && !strcmp(j.a, "vol");
         if (got_job && j.k == J_ACT && !strcmp(j.a, "play") && !sync_connected()) play_answered(false);
         if (got_job && j.k == J_ACT && (!strcmp(j.a, "play") || !strcmp(j.a, "pause")) && !sync_connected()) press_done(false, false, false);
@@ -2861,9 +3193,14 @@ static void worker(void *arg)
         if (!set_up && storage_ready()) { sd_setup(); set_up = true; sonos_test_boot(); }   // (a silent test that was cut off: put back first)
         if (join_at && join_for != atomic_load(&s_asked)) { sd_join_stop(); join_at = 0; }   // something else was asked for
         if (got_job && j.k == J_VOICE) { join_at = 1; join_for = atomic_load(&s_asked); join_test = s_voice.test; }
-        atomic_store(&s_test_job, !got_job && join_test);   // (a job of the test's says so itself, voice_job)
+        atomic_store(&s_test_job, false);   // (a job of the test's says so itself, voice_job; else only its joining is: left on, a finger's volume would be refused later)
         if (!got_job && join_at) {
-            if (now_ms() >= join_at) { int ms = sd_join_step(); join_at = ms < 0 ? 0 : now_ms() + ms; }
+            if (now_ms() >= join_at) {
+                atomic_store(&s_test_job, join_test);
+                int ms = sd_join_step();
+                atomic_store(&s_test_job, false);
+                join_at = ms < 0 ? 0 : now_ms() + ms;
+            }
             if (join_at && join_at - now_ms() < 250) continue;   // (a longer rest: Music goes on meanwhile)
         }
         static bool limits_asked;   // once Wi-Fi is up, then each time Music opens (music_shown)
@@ -2889,6 +3226,7 @@ static void worker(void *arg)
                     s_want_open = true;
                 }
                 break;
+            case J_WISH: wish_look(); direct = true; n = 0; break;
             case J_RECENTS: {
                 n = request("/music/recents", HTTP_METHOD_GET, buf, MBUF, 6000);
                 bool alone = n <= 0;
@@ -3002,9 +3340,9 @@ static void worker(void *arg)
                     atomic_store(&s_room_failed, true);
                 }
             }
-            if (n <= 0 && j.k != J_NCOV && j.k != J_CARD && j.k != J_WAKE && j.k != J_RECENTS && j.k != J_LIMITS)
+            if (n <= 0 && j.k != J_NCOV && j.k != J_CARD && j.k != J_WAKE && j.k != J_RECENTS && j.k != J_LIMITS && j.k != J_WISH)
                 music_log("%s didn't answer (job %d)", direct ? "the speakers" : "the Mac", j.k);
-            if (j.k != J_CARD && j.k != J_NCOV && j.k != J_LIMITS) next_state = now_ms() + (now_ms() < s_fast_until ? FAST_POLL_EVERY : 3000);
+            if (j.k != J_CARD && j.k != J_NCOV && j.k != J_LIMITS && j.k != J_WISH) next_state = now_ms() + (now_ms() < s_fast_until ? FAST_POLL_EVERY : 3000);
             if (volj) s_vol_done++;
             if (j.k == J_ACT && !strcmp(j.a, "play")) play_answered(n > 0);
             continue;
@@ -3128,19 +3466,6 @@ static bool pick_open(void);
 static lv_obj_t *s_np_prev, *s_np_play, *s_np_play_l, *s_np_next;   // the transport under the title (proposed-17)
 // Controls
 static lv_obj_t *s_ctl_room, *s_shuf, *s_play, *s_play_l, *s_prev, *s_next, *s_rep, *s_rep_one;
-// the Volume panel (over Controls)
-static lv_obj_t *s_vp, *s_vp_list, *s_vp_title, *s_vp_fade;
-static float s_vp_x = PAGE_W;            // its x: PAGE_W = away to the right (a finger dragging it off)
-EXT_RAM_BSS_ATTR static float s_vp_y;    // its pull down (0 = in place, 466 = gone): PSRAM, internal RAM stays flat
-static bool s_vp_folding;                // folding into, or out of, Controls' volume pill
-static uint32_t s_fold_col;
-static lv_color_t s_fold_bg;   // the Volume panel's own fill (black, or the flat colour when PSRAM is short): put back after a fold
-// a fill-style pill slider (iOS redesign): the track, a white fill from the left that is also the
-// clip for the dark copy of the label, and the percent (white over the track, dark over the fill)
-typedef struct { lv_obj_t *pill, *fill, *pct, *pct_d; bool pct_always; char room[40]; int vol; } slider_t;   // room "" = all speakers; vol: the real %
-static slider_t s_sl[MAX_MEMBERS + 1];
-static slider_t s_vsl;   // Controls' volume (the group)
-static int s_nsl;
 static struct { char id[16]; uint32_t key; uint16_t *px; lv_image_dsc_t dsc; } s_artpic, s_thumb[THUMB_SLOTS];
 // Recent and Speakers
 static lv_obj_t *s_rec_list, *s_rec_sub;
@@ -3186,9 +3511,13 @@ static lv_obj_t *glow_line(lv_obj_t *back, int w, lv_text_align_t a)
 static void dots_show(void) { ui_dots_set(s_dots, s_cur); }   // the page you're on: long, solid (ui_pager)
 
 static bool s_finger_down; // a touch is on the Music panel (drag_tick)
-static bool music_moving(void)   // a finger on it, or a page or the Volume panel still sliding
+static bool music_moving(void)   // a finger on it, or a page still sliding
 {
-    return s_finger_down || gp_spring_running(&s_off) || gp_spring_running(&s_vp_x) || gp_spring_running(&s_vp_y) || s_vp_folding;
+    return s_finger_down || gp_spring_running(&s_off);
+}
+static bool page_sliding(void)   // the strip off its page: under a finger, or on its way to rest
+{
+    return s_off != -PAGE_W * s_cur || gp_spring_running(&s_off);
 }
 static bool s_bg_have;     // the gradient has the cover's colours
 
@@ -3205,99 +3534,57 @@ static bool s_bg_have;     // the gradient has the cover's colours
 #define BACK_DEF_TR  0x3A2C44
 #define BACK_DEF_BOT 0x1E3A44
 static ui_backdrop_t s_bd;        // one set of bands,
-static lv_obj_t *s_bd_box[2];     // seen [0] behind the pages and [1] behind the Volume panel
-static void glow_init(lv_obj_t *par, int w)   // the backdrop's view, made once with the panel
-{
-    s_bd_box[w] = ui_backdrop_create(&s_bd, par, PAGE_W);
-}
+static lv_obj_t *s_bd_box;        // seen behind the pages
 #define BANDS_FLOOR (300 * 1024)   // PSRAM left free after the bands, or a flat colour instead
-// A new song's colours come in over two seconds (29 Dec). The bands are worked out again in
-// place (no second set in memory), and as little as looks the same: at most ten steps a second, only once a colour has
-// moved enough to see (music_fade_due), and each step a third of the screen a frame, so a long title keeps scrolling.
-// A finger, a page or the volume moving, or Music sliding in or out, comes first: the fade's own clock stands still
-// meanwhile and goes on from there.
-#define FADE_MS       2000
-#define FADE_STEP_MS  100
-#define FADE_TICK_MS  (FADE_STEP_MS / UI_BD_PARTS)
-static lv_timer_t *s_fd;                 // runs only during a fade
-static uint32_t s_fd_from[3], s_fd_to[3], s_fd_now[3], s_fd_last;
-static int s_fd_ms, s_fd_at, s_fd_part, s_fd_n;   // how far in; the last step's; the part drawn next; the steps drawn
-static void fade_stop(void) { if (s_fd) { lv_timer_delete(s_fd); s_fd = NULL; } }
+// A new song's colours come in over two seconds, the whole screen a step every frame (ui_backdrop_fade; 31 Dec: it was ten
+// steps a second at most, each split over three frames, and stood still under a finger). It waits only while a still picture
+// of Music is on the glass instead (sliding in or out, the volume screen): that can't change, and equals the page it gives
+// way to.
+#define FADE_MS 2000
+static int s_fd_wait;                    // from then to its fade's start (-1: not known)
 static void bands_free(void)   // Music closing: Pals needs the room
 {
-    fade_stop();
-    for (int w = 0; w < 2; w++) if (s_bd_box[w]) hide(s_bd_box[w], true);
+    if (s_bd_box) hide(s_bd_box, true);
     ui_backdrop_free(&s_bd);
 }
 static bool s_vg_on;   // (the volume screen, below)
-static bool fade_held(void)
+static bool fade_covered(void) { return s_vg_on || nav_music_sliding() || (s_panel && lv_obj_get_y(s_panel) != 0); }
+static void fade_done(const ui_bd_faded_t *f)
 {
-    return music_moving() || nav_music_sliding() || s_ring_held || s_vol_held || s_vg_on || (s_panel && lv_obj_get_y(s_panel) != 0);
-}
-static void fade_tick(lv_timer_t *t)
-{
-    (void)t;
-    uint32_t dt = lv_tick_elaps(s_fd_last);
-    s_fd_last = lv_tick_get();
-    if (!s_fd_part) {   // a new step (one begun is always finished: no edge left on the glass under a finger)
-        if (fade_held()) return;
-        s_fd_ms += dt > FADE_STEP_MS ? FADE_STEP_MS : (int)dt;   // a stall never makes it jump
-        bool end = s_fd_ms >= FADE_MS;
-        if (!end && s_fd_ms - s_fd_at < FADE_STEP_MS) return;
-        int f = end ? 1024 : (int)lv_cubic_bezier(s_fd_ms * 1024 / FADE_MS, LV_BEZIER_VAL_FLOAT(0.42), 0, LV_BEZIER_VAL_FLOAT(0.58), 1024);
-        for (int i = 0; i < 3; i++) s_fd_now[i] = music_fade_mix(s_fd_from[i], s_fd_to[i], f);
-        if (!end && !music_fade_due(s_bd.col, s_fd_now)) return;   // nothing you'd see yet: nothing drawn
-        s_fd_at = s_fd_ms;
-        s_fold_col = s_fd_now[2];
-        s_fd_n++;
-    } else s_fd_ms += dt > FADE_STEP_MS ? FADE_STEP_MS : (int)dt;
-    if (!ui_backdrop_fade_part(&s_bd, s_fd_now, s_fd_part)) { fade_stop(); return; }
-    s_fd_part = (s_fd_part + 1) % UI_BD_PARTS;
-    if (s_fd_part || memcmp(s_fd_now, s_fd_to, sizeof(s_fd_to))) return;
-    fade_stop();   // there
-    use_log("music colours: faded in %d ms, %d steps", s_fd_ms, s_fd_n);
+    char began[40] = "";
+    if (s_fd_wait >= 0) snprintf(began, sizeof(began), ", began %d ms after the song", s_fd_wait);
+    use_log("music colours: faded in %d ms, %d steps (%d whole), %d fps, slowest %d ms, held %d ms%s", f->ms, f->frames, f->whole,
+            f->busy > 0 ? (f->frames - 1) * 1000 / f->busy : 0, f->slowest, f->held, began);
 }
 static void fade_to(uint32_t tl, uint32_t tr, uint32_t bot)   // from what's on the glass now
 {
-    uint32_t to[3] = { tl, tr, bot };
-    if (!memcmp(to, s_fd ? s_fd_to : s_bd.col, sizeof(to))) return;   // there, or on its way
-    memcpy(s_fd_to, to, sizeof(to));
-    memcpy(s_fd_from, s_bd.col, sizeof(s_fd_from));   // (a step half drawn has its colours there, and is finished first)
-    s_fd_ms = s_fd_at = s_fd_n = 0;
-    s_fd_last = lv_tick_get();
-    if (s_fd) return;
-    s_fd_part = 0;
-    s_fd = lv_timer_create(fade_tick, FADE_TICK_MS, NULL);
+    const int at = atomic_exchange(&s_song_at, 0);
+    if (ui_backdrop_fade(&s_bd, (const uint32_t[3]){ tl, tr, bot }, FADE_MS, fade_covered, fade_done))
+        s_fd_wait = at ? (int)now_ms() - at : -1;
 }
-static void backdrop_tint(const uint16_t *px, int n)   // the cover's colours, or NULL: a quiet default
+static void backdrop_tint(const uint32_t *col)   // the cover's colours (cover_cols), or NULL: a quiet default
 {
     bool fresh = !ui_backdrop_ready(&s_bd);
     size_t all = ui_backdrop_bytes(PAGE_W);
-    bool art = px && n >= 4;   // no cover yet: slate and plum, never plain black
-    uint32_t tl = art ? music_region_avg(px, n, 0, n / 2, 0, n / 2, BACK_PCT) : BACK_DEF_TL;
-    uint32_t tr = art ? music_region_avg(px, n, n / 2, n, 0, n / 2, BACK_PCT) : BACK_DEF_TR;
-    uint32_t bot = art ? music_region_avg(px, n, 0, n, n / 2, n, BACK_PCT) : BACK_DEF_BOT;
-    s_fold_col = bot;   // the Volume panel's colour while it folds
+    // no cover yet: slate and plum, never plain black
+    uint32_t tl = col ? col[0] : BACK_DEF_TL;
+    uint32_t tr = col ? col[1] : BACK_DEF_TR;
+    uint32_t bot = col ? col[2] : BACK_DEF_BOT;
     // short of PSRAM: one flat colour from the cover instead of the bands (13 Dec)
     size_t free_now = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
     if (fresh && !music_bands_fit(free_now, all, BANDS_FLOOR)) {
         uint32_t c = music_mix3(tl, tr, bot);
         ESP_LOGW(TAG, "backdrop: flat colour, PSRAM free %u KB (the bands need %u KB + %u KB spare)",
                  (unsigned)(free_now / 1024), (unsigned)(all / 1024), (unsigned)(BANDS_FLOOR / 1024));
-        lv_obj_t *under[] = { s_panel, s_vp };
-        for (int i = 0; i < 2; i++) {
-            if (!under[i]) continue;
-            lv_obj_set_style_bg_color(under[i], lv_color_hex(c), 0);
-            lv_obj_set_style_bg_opa(under[i], LV_OPA_COVER, 0);
-        }
+        lv_obj_set_style_bg_color(s_panel, lv_color_hex(c), 0);
+        lv_obj_set_style_bg_opa(s_panel, LV_OPA_COVER, 0);
         return;
     }
     if (!fresh && s_open && nav_music_on_top() && !nav_music_sliding()) {   // you're looking at it
-        s_fold_col = s_bd.col[2];
         fade_to(tl, tr, bot);
         return;
     }
-    fade_stop();
+    atomic_store(&s_song_at, 0);
     if (!ui_backdrop_set(&s_bd, tl, tr, bot, 0)) {   // only what's missing is allocated
         ESP_LOGW(TAG, "backdrop: no room for the bands");
         bands_free();
@@ -3306,7 +3593,7 @@ static void backdrop_tint(const uint16_t *px, int n)   // the cover's colours, o
     if (fresh) ESP_LOGI(TAG, "backdrop: %d bands, %u KB; PSRAM free %u KB, largest %u KB", UI_BD_NBANDS, (unsigned)(all / 1024),
                         (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
                         (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
-    for (int w = 0; w < 2; w++) if (s_bd_box[w]) hide(s_bd_box[w], false);
+    if (s_bd_box) hide(s_bd_box, false);
 }
 
 static void strip_apply(void *o, int32_t v)
@@ -3531,71 +3818,6 @@ static void now_fill(void)
     ring_sync();
 }
 
-// ---- 2. Controls: shuffle + repeat, previous / play / next, the volume row
-// A fill-style pill slider (iOS redesign, 13 Dec): a translucent white track, a solid white
-// fill from the left (flat right edge, the pill's corners clip it), the label drawn white over the
-// track and dark (#111) where the fill passes under it. The dark copy lives inside the fill, which
-// clips it to the fill's width: no blending per frame, nothing scaled.
-#define PILL_DARK 0x111111
-#define PCT_W 70
-static void pill_text(lv_obj_t *par, const slider_t *s, int w, bool icon, const lv_font_t *f, const char *name,
-                      uint32_t col, lv_obj_t **pct)
-{
-    int x = 20;
-    if (icon) {   // the speaker glyph
-        lv_obj_t *i = label(par, &lv_font_montserrat_22, col, LV_SYMBOL_VOLUME_MAX);
-        lv_obj_align(i, LV_ALIGN_LEFT_MID, x, 0);
-        x += 34;
-    }
-    if (name) {
-        // one line; both copies get their text in the same tick, so a long name's marquees match
-        lv_obj_t *t = one_line(label(par, f, col, name), w - x - PCT_W - 20);
-        lv_obj_align(t, LV_ALIGN_LEFT_MID, x, 0);
-    }
-    *pct = label(par, &inter_semibold_20, col, "");
-    lv_obj_set_width(*pct, PCT_W);
-    lv_obj_set_style_text_align(*pct, LV_TEXT_ALIGN_RIGHT, 0);
-    lv_obj_align(*pct, LV_ALIGN_LEFT_MID, w - 20 - PCT_W, 0);   // from the left: the same place in the fill
-    hide(*pct, !s->pct_always);
-}
-static void pill_make(slider_t *s, lv_obj_t *par, int w, int h, lv_opa_t track, bool icon, const lv_font_t *f,
-                      const char *name, bool pct_always)
-{
-    s->pct_always = pct_always;
-    s->pill = box(par, w, h, LV_RADIUS_CIRCLE, 0xFFFFFF);
-    lv_obj_set_style_bg_opa(s->pill, track, 0);
-    lv_obj_set_style_clip_corner(s->pill, true, 0);
-    lv_obj_set_style_outline_color(s->pill, lv_color_hex(0xFFFFFF), 0);   // held: a soft ring
-    lv_obj_set_style_outline_opa(s->pill, 140, 0);
-    lv_obj_set_style_outline_width(s->pill, 0, 0);
-    pill_text(s->pill, s, w, icon, f, name, 0xFFFFFF, &s->pct);   // over the track
-    s->fill = box(s->pill, 0, h, 0, 0xFFFFFF);                    // the fill, and the dark copy's clip
-    lv_obj_set_pos(s->fill, 0, 0);
-    pill_text(s->fill, s, w, icon, f, name, PILL_DARK, &s->pct_d);
-}
-// a slider's travel: one speaker's own limit, or the group's
-static int slider_cap(const slider_t *s) { return *s->room ? sp_room_cap(s->room) : VOL_CAP; }
-static void pill_show(slider_t *s, int v)   // v: the real volume 0..100; the fill is at its place on the curve
-{
-    s->vol = v;   // -1: not known yet
-    v = v < 0 ? 0 : v > 100 ? 100 : v;
-    lv_obj_set_width(s->fill, lv_obj_get_style_width(s->pill, 0) * music_vol_to_pos_cap(v, slider_cap(s)) / 100);   // full past the cap
-    char b[8];
-    snprintf(b, sizeof(b), s->vol < 0 ? "" : "%d%%", v);
-    set_text(s->pct, b);
-    set_text(s->pct_d, b);
-}
-static int pill_now(const slider_t *s)   // the volume a slider shows, 0..100 (the real %, not its place)
-{
-    return s->vol;
-}
-static void pill_held(slider_t *s, bool on)   // a finger on it: the ring, and the percent
-{
-    lv_obj_set_style_outline_width(s->pill, on ? 3 : 0, 0);
-    hide(s->pct, !on && !s->pct_always);
-    hide(s->pct_d, !on && !s->pct_always);
-}
-
 // ---- 2. Controls (iOS redesign, proposed-20): the group, shuffle and repeat as 60 px round
 // buttons (white when on, translucent when off), previous / play / next, a 56 px fill-style volume
 static void shuf_rep_show(lv_obj_t *b, bool on)
@@ -3632,249 +3854,6 @@ static void ctrl_fill(void)
     shuf_rep_show(s_shuf, n->shuffle);   // no dot under it any more: the fill says on
     shuf_rep_show(s_rep, !strcmp(n->repeat, "all") || !strcmp(n->repeat, "one"));
     hide(s_rep_one, strcmp(n->repeat, "one") != 0);
-}
-
-// ---- 3. the Volume panel: all speakers together, then each one
-static void vp_apply(void *o, int32_t v)
-{
-    (void)o;
-    s_vp_x = v;
-    lv_obj_set_style_translate_x(s_vp, v, 0);
-    if (v >= PAGE_W) hide(s_vp, true);
-}
-static bool vp_open(void) { return s_vp && !lv_obj_has_flag(s_vp, LV_OBJ_FLAG_HIDDEN); }
-static void vp_fill(void);
-
-// Opening and closing fold the panel out of, and back into, Controls' volume pill (13 Dec):
-// ~250 ms ease-out on the one opaque container's own x, y, size and corner (no transform scale,
-// no layer), its list and title fading first, then the panel. It's hidden, not deleted, and is
-// over Controls the whole time, so closing always lands on Controls.
-#define VP_FOLD_MS 250
-// Controls' volume pill (build_ctrl: 346 x 56 centred at 233, 324), in panel coordinates: a constant,
-// so folding needs no layout pass
-#define VOL_PILL_X1 (233 - 346 / 2)
-#define VOL_PILL_Y1 (324 - 56 / 2)
-static const lv_area_t s_fold_pill = { VOL_PILL_X1, VOL_PILL_Y1, VOL_PILL_X1 + 345, VOL_PILL_Y1 + 55 };
-static lv_area_t s_fold_from;   // the panel's rect at the start
-static bool s_fold_close, s_fold_bands = true;
-static bool s_band_was;   // the Volume panel's backdrop view was showing (a flat fallback hides it; ui_backdrop: one object)
-static void vp_bands(bool on)
-{
-    if (on == s_fold_bands) return;
-    s_fold_bands = on;
-    if (s_bd_box[1]) hide(s_bd_box[1], !(on && s_band_was));
-}
-static void vp_restore(bool open)   // full size again; open: at x 0 with its list, closed: hidden off to the right
-{
-    vp_bands(true);
-    lv_obj_set_pos(s_vp, 0, 0);
-    lv_obj_set_size(s_vp, PAGE_W, 466);
-    lv_obj_set_style_radius(s_vp, 0, 0);
-    lv_obj_set_style_bg_color(s_vp, s_fold_bg, 0);
-    lv_obj_set_style_opa(s_vp, LV_OPA_COVER, 0);
-    lv_obj_t *kids[] = { s_vp_list, s_vp_title, s_vp_fade };
-    for (int i = 0; i < 3; i++) hide(kids[i], false);
-    s_vp_x = open ? 0 : PAGE_W;
-    lv_obj_set_style_translate_x(s_vp, (int32_t)s_vp_x, 0);
-    s_vp_y = 0;   // a pull down's offset gone too
-    lv_obj_set_style_translate_y(s_vp, 0, 0);
-    hide(s_vp, !open);
-}
-static void vp_fold_frame(void *o, int32_t v)   // v: 0 = the full panel .. 1000 = the pill
-{
-    (void)o;
-    const lv_area_t *a = &s_fold_from, *b = &s_fold_pill;
-    lv_obj_set_pos(s_vp, music_lerp(a->x1, b->x1, v), music_lerp(a->y1, b->y1, v));
-    lv_obj_set_size(s_vp, music_lerp(lv_area_get_width(a), lv_area_get_width(b), v),
-                    music_lerp(lv_area_get_height(a), lv_area_get_height(b), v));
-    lv_obj_set_style_radius(s_vp, music_lerp(0, lv_area_get_height(b) / 2, v), 0);
-    bool bands;
-    int po;
-    music_vp_fold(v, &bands, &po);
-    vp_bands(bands);   // the backdrop while it's big, then a plain rounded rect (its corners show)
-    lv_obj_set_style_opa(s_vp, po, 0);   // only on the small plain rect: cheap
-}
-static void vp_fold_done(lv_anim_t *a)
-{
-    (void)a;
-    s_vp_folding = false;
-    vp_restore(!s_fold_close);
-}
-static void vp_fold(bool close)
-{
-    lv_anim_delete(&s_vp_folding, vp_fold_frame);
-    gp_spring_stop(&s_vp_x);
-    gp_spring_stop(&s_vp_y);
-    lv_obj_set_style_translate_y(s_vp, 0, 0);
-    s_vp_y = 0;
-    if (!s_vp_folding) s_fold_bg = lv_obj_get_style_bg_color(s_vp, 0);
-    if (s_fold_bands)
-        s_band_was = s_bd_box[1] && !lv_obj_has_flag(s_bd_box[1], LV_OBJ_FLAG_HIDDEN);
-    int x0 = close ? (int)s_vp_x : 0;   // closing from a drag: from where the finger left it
-    s_fold_from = (lv_area_t){ x0, 0, x0 + PAGE_W - 1, 465 };
-    s_fold_close = close;
-    s_vp_folding = true;
-    // the list, title and fade go at once (13 Dec: fading them blended the whole list every frame,
-    // 38 ms frames); no corner clipping of its children (a masked full-screen redraw)
-    lv_obj_t *kids[] = { s_vp_list, s_vp_title, s_vp_fade };
-    for (int i = 0; i < 3; i++) hide(kids[i], true);
-    lv_obj_set_style_bg_color(s_vp, lv_color_hex(s_fold_col), 0);
-    lv_obj_set_style_translate_x(s_vp, 0, 0);
-    hide(s_vp, false);
-    vp_fold_frame(NULL, close ? 0 : 1000);
-    lv_anim_t an;
-    lv_anim_init(&an);
-    lv_anim_set_var(&an, &s_vp_folding);
-    lv_anim_set_exec_cb(&an, vp_fold_frame);
-    lv_anim_set_values(&an, close ? 0 : 1000, close ? 1000 : 0);
-    lv_anim_set_duration(&an, VP_FOLD_MS);
-    lv_anim_set_path_cb(&an, lv_anim_path_ease_out);
-    lv_anim_set_completed_cb(&an, vp_fold_done);
-    lv_anim_start(&an);
-}
-static void vp_hide_now(void)   // no motion (the screen dims, Music closes): just gone
-{
-    lv_anim_delete(&s_vp_folding, vp_fold_frame);
-    s_vp_folding = false;
-    gp_spring_stop(&s_vp_x);
-    gp_spring_stop(&s_vp_y);
-    vp_open_flag = false;
-    vp_restore(false);
-}
-// The pull down (27 Dec: a swipe down on the volume screen goes back to the player):
-// the panel follows the finger down 1:1, and on letting go past half the screen or on a flick (ui_drag_past_half,
-// as every app's pull down) it slides away with the finger's speed onto Now playing; short of that it springs back.
-// Only the panel moves: no volume is sent, no speaker asked.
-static void vp_apply_y(void *o, int32_t v)
-{
-    (void)o;
-    s_vp_y = v;
-    lv_obj_set_style_translate_y(s_vp, v, 0);
-}
-static void vp_pulled_away(void *o)
-{
-    (void)o;
-    s_vp_folding = false;
-    vp_open_flag = false;
-    vp_restore(false);
-}
-static void vp_pull_end(int dy, float v)
-{
-    bool gone = ui_drag_past_half((float)(dy > 0 ? dy : 0), v, 466);
-    use_log("volume panel pull: %d px, %.2f px/ms: %s", dy, (double)v, gone ? "Now playing" : "sprang back");
-    if (!gone) {
-        gp_spring(&s_vp_y, vp_apply_y, NULL, s_vp_y, 0, v, 0.40f, 0.90f);
-        return;
-    }
-    s_vp_folding = true;   // no new touch takes it while it goes (drag_tick: let the fold finish)
-    if (s_cur != PG_NOW) go_page(PG_NOW, 0);   // the main player under it as it slides away
-    gp_spring(&s_vp_y, vp_apply_y, vp_pulled_away, s_vp_y, 466, v, 0.40f, 1.0f);
-}
-static void vp_show(bool open, float v)
-{
-    if (open && vp_open() && !s_vp_folding) {   // a drag that didn't go far enough: springs back
-        gp_spring(&s_vp_x, vp_apply, NULL, s_vp_x, 0, v, 0.40f, 0.90f);
-        return;
-    }
-    if (open) {
-        ESP_LOGI(TAG, "volume panel");
-        vp_fill();
-        lv_obj_scroll_to_y(s_vp_list, 0, LV_ANIM_OFF);
-        post_job(J_STATE, NULL, NULL);   // each speaker's own volume, now
-    }
-    vp_open_flag = open;
-    vp_fold(!open);   // out of the pill, or back into it
-}
-
-// The Volume panel (iOS redesign, 13 Dec): "Volume" and a down chevron at the top (a tap
-// closes it), then a 280 px column: "All speakers" (66 px pill), "ROOMS", and a 56 px pill per
-// room, 12 px apart, scrolling up and down. The gutters beside the column never move a slider.
-#define VP_COL_W 280
-#define VP_LIST_Y 70
-static void build_vp(lv_obj_t *panel)
-{
-    s_vp = box(panel, PAGE_W, 466, 0, 0x000000);
-    lv_obj_set_pos(s_vp, 0, 0);
-    lv_obj_add_flag(s_vp, LV_OBJ_FLAG_CLICKABLE);   // touches stop here, not on Controls under it
-    glow_init(s_vp, 1);
-    s_vp_list = lv_obj_create(s_vp);   // full width, so up/down in the gutters scrolls it too
-    lv_obj_remove_style_all(s_vp_list);
-    lv_obj_set_size(s_vp_list, PAGE_W, 466 - VP_LIST_Y);
-    lv_obj_set_pos(s_vp_list, 0, VP_LIST_Y);
-    lv_obj_add_flag(s_vp_list, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_SCROLL_MOMENTUM);
-    ui_meas_scroll(s_vp_list, "music volume scroll");   // tear meter (27 Dec)
-    // follows the finger (17 Dec: one library for every page): the rubber band past
-    // its ends, and a short list stretches and springs back. Up and down here are always the list's
-    // (music_vol_gesture: MG_VERTICAL); sideways stays the sliders' and the swipe that closes it.
-    ui_page_follow(s_vp_list);
-    lv_obj_set_scroll_dir(s_vp_list, LV_DIR_VER);
-    lv_obj_set_scrollbar_mode(s_vp_list, LV_SCROLLBAR_MODE_OFF);
-    lv_obj_set_flex_flow(s_vp_list, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_flex_align(s_vp_list, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_top(s_vp_list, 82 - VP_LIST_Y, 0);
-    lv_obj_set_style_pad_bottom(s_vp_list, 90, 0);
-    lv_obj_set_style_pad_row(s_vp_list, 12, 0);
-
-    s_vp_title = lv_obj_create(s_vp);   // "Volume" ⌄: a tap on it closes the panel
-    lv_obj_remove_style_all(s_vp_title);
-    lv_obj_remove_flag(s_vp_title, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_size(s_vp_title, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-    lv_obj_set_flex_flow(s_vp_title, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(s_vp_title, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_column(s_vp_title, 8, 0);
-    glow_label(s_vp_title, &inter_semibold_24, 0xFFFFFF, "Volume");
-    lv_obj_t *chev = glow_label(s_vp_title, &lv_font_montserrat_16, 0xFFFFFF, LV_SYMBOL_DOWN);
-    lv_obj_align(s_vp_title, LV_ALIGN_TOP_MID, 0, 28);
-
-    s_vp_fade = box(s_vp, PAGE_W, 64, 0, 0x000000);   // a soft dark fade: the list goes on below
-    lv_obj_set_pos(s_vp_fade, 0, 466 - 64);
-    lv_obj_set_style_bg_grad_color(s_vp_fade, lv_color_hex(0x000000), 0);
-    lv_obj_set_style_bg_grad_dir(s_vp_fade, LV_GRAD_DIR_VER, 0);
-    lv_obj_set_style_bg_main_opa(s_vp_fade, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_bg_grad_opa(s_vp_fade, 200, 0);
-
-    s_vp_x = PAGE_W;
-    lv_obj_set_style_translate_x(s_vp, PAGE_W, 0);
-    hide(s_vp, true);
-}
-
-static void vp_row(const char *name, const char *room, int v, bool master)
-{
-    if (s_nsl > MAX_MEMBERS) return;
-    slider_t *s = &s_sl[s_nsl++];
-    snprintf(s->room, sizeof(s->room), "%s", room);
-    // every row's % always shown, each speaker's own
-    if (master) pill_make(s, s_vp_list, VP_COL_W, 66, 56, true, &inter_semibold_24, name, true);
-    else pill_make(s, s_vp_list, VP_COL_W, 56, 56, false, &inter_semibold_22, name, true);
-    pill_show(s, v);
-}
-
-static void vp_fill(void)
-{
-    lv_obj_clean(s_vp_list);
-    s_nsl = 0;
-    const mnow_t *n = &s_d->now;
-    vp_row(n->nmem > 1 ? "All speakers" : (*n->room ? n->room : "Volume"), "", n->vol_known ? n->volume : -1, true);
-    if (n->nmem > 1) {
-        lv_obj_t *rooms = glow_label(s_vp_list, &inter_semibold_15, 0xFFFFFF, "ROOMS");
-        lv_obj_set_style_text_letter_space(rooms, 2, 0);
-        lv_obj_set_style_text_letter_space(glow_front(rooms), 2, 0);
-        lv_obj_set_width(rooms, VP_COL_W - 16);
-        lv_obj_set_style_margin_top(rooms, 6, 0);
-        for (int i = 0; i < n->nmem; i++) vp_row(n->mem[i].name, n->mem[i].name, n->mem[i].volume, false);
-    }
-}
-
-static void vp_refresh(void)   // new numbers from the bridge, without rebuilding under a finger
-{
-    const mnow_t *n = &s_d->now;
-    if (s_nsl != (n->nmem > 1 ? n->nmem + 1 : 1)) { vp_fill(); return; }
-    for (int i = 0; i < s_nsl; i++) {
-        int v = n->vol_known ? n->volume : -1;
-        if (*s_sl[i].room)
-            for (int k = 0; k < n->nmem; k++) if (!strcmp(n->mem[k].name, s_sl[i].room)) v = n->mem[k].volume;
-        pill_show(&s_sl[i], v);
-    }
 }
 
 // a volume to the bridge: "" = the group (keeps each speaker's share), else one speaker
@@ -4550,7 +4529,7 @@ static void btn_show(int v)
     ring_width(RING_W_HELD, false);
     vg_show(v, false);   // the dimmed screen and the big number, no knob
     // (Controls has no volume row: the ring shows it)
-    if (vp_open() && s_nsl > 1) pill_show(&s_sl[0], v);   // "All speakers"
+    if (pick_open()) speaker_tiles_group(v, VOL_CAP);
     lv_timer_set_period(s_btn_timer, VG_BTN_MS);
     lv_timer_reset(s_btn_timer);
     lv_timer_resume(s_btn_timer);
@@ -4571,7 +4550,7 @@ static void zero_show(void)
 }
 static void zero_check(void)   // music_tick, display lock held
 {
-    const bool can = s_open && nav_music_on_top() && s_cur == PG_NOW && !vp_open() && !pick_open() && !s_ring_held && !s_vol_held &&
+    const bool can = s_open && nav_music_on_top() && s_cur == PG_NOW && !pick_open() && !s_ring_held && !s_vol_held &&
                      !s_vg_on && !s_pend.on && s_ring_pos >= 0 && s_d->now.vol_known &&
                      app_screen_awake() && !cam_quiet_now() && !cam_alert_showing() && !talk_busy() && !live_busy();   // never over a talk or an alert, nor on a resting screen
     if (s_d->now.ok && music_zero_due(&s_zero, !strcmp(s_d->now.state, "playing"), s_d->now.volume, now_ms(), can)) zero_show();
@@ -4727,49 +4706,107 @@ static void thumb_set(lv_obj_t *img, const char *id)
         }
 }
 
-static void rec_fill(void)
+// what the cards show, but for how long ago: the list that comes in with each opening is nearly always the one they show
+static uint32_t rec_key(void)
 {
+    uint32_t h = s_d->nrec ? (uint32_t)s_d->nrec : 100 + s_d->rec_never;
+    for (int i = 0; i < s_d->nrec; i++) {
+        const mrec_t *m = &s_d->rec[i];
+        const char *w[] = { m->id, m->title, m->kind, m->art, m->playing ? m->room : "" };
+        for (int k = 0; k < 5; k++) h = h * 16777619u ^ music_pic_key(w[k]);
+        h = h * 16777619u ^ m->playing;
+    }
+    return h;
+}
+static void rec_card(int i)
+{
+    const mrec_t *m = &s_d->rec[i];
+    snprintf(s_rec_ids[i], sizeof(s_rec_ids[i]), "%s", m->id);
+    lv_obj_t *c = list_card(s_rec_list, m->playing, rec_cb, (void *)(intptr_t)i);
+    ui_card_set_lead(c, THUMB_INSET + THUMB_N + THUMB_GAP);   // bigger covers, a gap before the text
+    lv_obj_t *lead = ui_card_lead(c);
+    lv_obj_t *ph = box(lead, THUMB_N, THUMB_N, THUMB_R, 0x3A3A3C);   // till the cover comes
+    lv_obj_align(ph, LV_ALIGN_LEFT_MID, THUMB_INSET, 0);
+    lv_obj_center(label(ph, &lv_font_montserrat_22, 0x6A6A6E, LV_SYMBOL_AUDIO));
+    lv_obj_t *img = lv_image_create(lead);
+    lv_obj_set_size(img, THUMB_N, THUMB_N);
+    lv_obj_set_style_radius(img, THUMB_R, 0);   // rounds itself (no clip_corner: see s_art)
+    lv_obj_align(img, LV_ALIGN_LEFT_MID, THUMB_INSET, 0);
+    lv_obj_remove_flag(img, LV_OBJ_FLAG_CLICKABLE);
+    s_rec_img[i] = img;
+    snprintf(s_rec_img_id[i], sizeof(s_rec_img_id[i]), "%s", m->art);
+    thumb_set(img, m->art);
+    ui_card_set_main(c, m->title);
+    // only the playing title scrolls when it's long (one marquee, not a page of them moving
+    // under every swipe); the rest end in "..."
+    if (m->playing) lv_label_set_long_mode(ui_card_main_label(c), LV_LABEL_LONG_SCROLL_CIRCULAR);
+    char line[96];
+    if (m->playing) snprintf(line, sizeof(line), *m->room ? "Playing \xc2\xb7 %s" : "Playing", m->room);
+    else music_rec_line(line, sizeof(line), m->kind, "", m->ago);   // no old room: it plays where Music is now
+    ui_card_set_sub(c, line);
+    lv_obj_set_style_text_color(ui_card_sub_label(c), lv_color_hex(0xFFFFFF), 0);   // white, not the library's grey (16 Dec: hard to see)
+    if (m->playing) equalizer(c);
+}
+// One card a call: the 16 took ~190 ms in one go (31 Dec), and they are made again at each opening, a closed Music keeps none.
+// True: all there. The same list's cards stay
+static EXT_RAM_BSS_ATTR uint32_t s_rec_key;    // the list the cards are of
+static EXT_RAM_BSS_ATTR bool s_rec_half;       // ... and not all of them are there yet
+static bool rec_may(void)     // not while you're scrolled into it, but for the rest of the same list, which comes in under it
+{
+    if (s_cur != PG_RECENT || lv_obj_get_scroll_y(s_rec_list) <= 0) return true;
+    xSemaphoreTake(s_mu, portMAX_DELAY);
+    const uint32_t key = rec_key();
+    xSemaphoreGive(s_mu);
+    return s_rec_half && key == s_rec_key;
+}
+static bool rec_fill(void)
+{
+    static EXT_RAM_BSS_ATTR int took, most;
+    xSemaphoreTake(s_mu, portMAX_DELAY);
+    const uint32_t key = rec_key();
+    xSemaphoreGive(s_mu);
+    const int there = (int)lv_obj_get_child_count(s_rec_list) - 2;   // (its title and subtitle)
+    if (key == s_rec_key && !s_rec_half && there == LV_MAX(s_d->nrec, 1)) {
+        for (int i = 0; i < s_d->nrec; i++) {
+            const mrec_t *m = &s_d->rec[i];
+            lv_obj_t *c = lv_obj_get_child(s_rec_list, 2 + i);
+            char line[96];
+            if (m->playing) continue;
+            music_rec_line(line, sizeof(line), m->kind, "", m->ago);
+            if (strcmp(lv_label_get_text(ui_card_sub_label(c)), line)) ui_card_set_sub(c, line);
+        }
+        return true;
+    }
+    const int64_t t0 = esp_timer_get_time();
     // cards after the title (and its empty subtitle). Each entry plays on the room Music controls now
     // (the chip), so its grey line names no room: its kind and when, only
-    while (lv_obj_get_child_count(s_rec_list) > 2) lv_obj_delete(lv_obj_get_child(s_rec_list, 2));
-    hide(s_rec_sub, true);
-    for (int i = 0; i < MAX_REC; i++) { s_rec_img[i] = NULL; s_rec_img_id[i][0] = 0; }
+    if (key != s_rec_key || !s_rec_half) {   // another list: from its first card
+        while (lv_obj_get_child_count(s_rec_list) > 2) lv_obj_delete(lv_obj_get_child(s_rec_list, 2));
+        hide(s_rec_sub, true);
+        for (int i = 0; i < MAX_REC; i++) { s_rec_img[i] = NULL; s_rec_img_id[i][0] = 0; }
+        s_rec_key = key;
+        s_rec_half = true;
+        took = most = 0;
+    }
     if (!s_d->nrec) {
         lv_obj_t *l = one_line(label(s_rec_list, &inter_semibold_17, 0xFFFFFF, s_d->rec_never
                                ? "Needs your Mac to list what you played." : "Play something on Sonos and it shows up here."), 320);
         lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+        s_rec_half = false;
+        return true;
     }
     // the card library (13 Dec): the cover in the lead slot, the title, a grey line like
     // "Playlist · Office + 5 · 57 min" ("Playing · Office + 5" for the one playing, first, with
     // the white equalizer on the right)
-    for (int i = 0; i < s_d->nrec; i++) {
-        const mrec_t *m = &s_d->rec[i];
-        snprintf(s_rec_ids[i], sizeof(s_rec_ids[i]), "%s", m->id);
-        lv_obj_t *c = list_card(s_rec_list, m->playing, rec_cb, (void *)(intptr_t)i);
-        ui_card_set_lead(c, THUMB_INSET + THUMB_N + THUMB_GAP);   // bigger covers, a gap before the text
-        lv_obj_t *lead = ui_card_lead(c);
-        lv_obj_t *ph = box(lead, THUMB_N, THUMB_N, THUMB_R, 0x3A3A3C);   // till the cover comes
-        lv_obj_align(ph, LV_ALIGN_LEFT_MID, THUMB_INSET, 0);
-        lv_obj_center(label(ph, &lv_font_montserrat_22, 0x6A6A6E, LV_SYMBOL_AUDIO));
-        lv_obj_t *img = lv_image_create(lead);
-        lv_obj_set_size(img, THUMB_N, THUMB_N);
-        lv_obj_set_style_radius(img, THUMB_R, 0);   // rounds itself (no clip_corner: see s_art)
-        lv_obj_align(img, LV_ALIGN_LEFT_MID, THUMB_INSET, 0);
-        lv_obj_remove_flag(img, LV_OBJ_FLAG_CLICKABLE);
-        s_rec_img[i] = img;
-        snprintf(s_rec_img_id[i], sizeof(s_rec_img_id[i]), "%s", m->art);
-        thumb_set(img, m->art);
-        ui_card_set_main(c, m->title);
-        // only the playing title scrolls when it's long (one marquee, not a page of them moving
-        // under every swipe); the rest end in "..."
-        if (m->playing) lv_label_set_long_mode(ui_card_main_label(c), LV_LABEL_LONG_SCROLL_CIRCULAR);
-        char line[96];
-        if (m->playing) snprintf(line, sizeof(line), *m->room ? "Playing \xc2\xb7 %s" : "Playing", m->room);
-        else music_rec_line(line, sizeof(line), m->kind, "", m->ago);   // no old room: it plays where Music is now
-        ui_card_set_sub(c, line);
-        lv_obj_set_style_text_color(ui_card_sub_label(c), lv_color_hex(0xFFFFFF), 0);   // white, not the library's grey (16 Dec: hard to see)
-        if (m->playing) equalizer(c);
-    }
+    const int i = (int)lv_obj_get_child_count(s_rec_list) - 2;
+    if (i < s_d->nrec) rec_card(i);
+    const int ms = (int)((esp_timer_get_time() - t0) / 1000);
+    took += ms;
+    if (ms > most) most = ms;
+    if (i + 1 < s_d->nrec) return false;
+    s_rec_half = false;
+    use_log("recent: %d cards made in %d ms, %d ms at most at once", s_d->nrec, took, most);
+    return true;
 }
 
 static int room_index(const char *name)
@@ -4815,17 +4852,56 @@ static void spk_take(const char *room)   // the "select" job: that room's group 
     post_job(J_ROOM, "select", name);
     chip_room(name, n);   // at once; the speakers' answer fills in the rest
 }
-static const st_ask_t SPK_ASK = { spk_join, spk_take };
+// A finger on the bar (room "": the group, in proportion) or on a room's own tile. Sent while it slides, one group order at a
+// time, and always the last one
+static void spk_vol(const char *room, int v, int from, bool last)
+{
+    static int sent, n;
+    static int64_t at;
+    if (!s_vol_held) { s_vol_held = true; s_vol_drag++; sent = from; n = 0; at = 0; }
+    mnow_t *w = &s_d->now;
+    if (!*room) w->volume = v;
+    else {
+        int sum = 0, known = 0;
+        for (int i = 0; i < w->nmem && i < MAX_MEMBERS; i++) {
+            if (!strcmp(w->mem[i].name, room)) w->mem[i].volume = v;
+            if (w->mem[i].volume >= 0) { sum += w->mem[i].volume; known++; }
+        }
+        if (known && known == w->nmem) w->volume = (sum + known / 2) / known;   // the group's is their average
+    }
+    const bool free_now = *room || !vol_in_flight();
+    if (!last) {
+        if (v == sent || !free_now || now_ms() - at < RING_SEND_MS) return;
+        at = now_ms();
+        n++;
+        sent = v;
+        send_volume(room, v, from, s_vol_drag);
+        return;
+    }
+    if (n || v != from) {                                     // never just for a touch
+        if (free_now) send_volume(room, v, from, s_vol_drag);
+        else { s_vol_final = v; s_vol_from = from; s_vol_final_drag = s_vol_drag; }   // music_tick sends it after the one on its way
+    }
+    s_vol_held = false;
+    ring_sync();
+}
+static const st_ask_t SPK_ASK = { spk_join, spk_take, spk_vol };
 static int spk_rooms(st_room_t *out, bool sorted)   // as they are now
 {
+    const mnow_t *w = &s_d->now;
     st_state_t s[MAX_ROOMS];
     int ord[MAX_ROOMS], n = s_d->nr;
     for (int i = 0; i < n; i++) { s[i] = st_state_of(s_d->rooms[i].selected, s_d->rooms[i].playing, s_d->rooms[i].tv); ord[i] = i; }
     if (sorted) st_order(s, n, ord);
     for (int k = 0; k < n; k++) {
         const mroom_t *m = &s_d->rooms[ord[k]];
-        out[k] = (st_room_t){ .state = s[ord[k]], .tv = m->tv };
+        const int cap = sp_room_cap(m->name);
+        out[k] = (st_room_t){ .state = s[ord[k]], .tv = m->tv, .vol = -1, .cap = cap };
         snprintf(out[k].name, sizeof(out[k].name), "%s", m->name);
+        for (int i = 0; i < w->nmem && i < MAX_MEMBERS; i++) if (!strcmp(w->mem[i].name, m->name)) out[k].vol = w->mem[i].volume;
+        if (out[k].vol < 0 && w->nmem <= 1 && w->vol_known && m->selected) out[k].vol = w->volume;   // alone: the group's is its own
+        out[k].guess = out[k].vol < 0;
+        if (out[k].guess) out[k].vol = LV_MIN(w->volume, cap);   // it joins at the group's volume
         music_tile_line(m->tv, m->with, m->line, out[k].line, sizeof(out[k].line));
     }
     return n;
@@ -4842,8 +4918,9 @@ static void spk_fill(void)   // while it's open: each tile in place, never in an
         nav_toast("Speakers didn't answer");
         use_log("speakers: the tap came to nothing");
     }
-    if (!pick_open()) return;
+    if (!pick_open() || s_vol_held) return;
     static EXT_RAM_BSS_ATTR st_room_t r[MAX_ROOMS];
+    speaker_tiles_group(s_d->now.vol_known ? s_d->now.volume : -1, VOL_CAP);
     speaker_tiles_set(r, spk_rooms(r, false));
 }
 static bool pick_open(void) { return speaker_tiles_up(); }
@@ -4854,9 +4931,11 @@ static void pick_show(bool on)
     if (pick_open()) return;
     static EXT_RAM_BSS_ATTR st_room_t r[MAX_ROOMS];
     const int n = spk_rooms(r, true);
-    const uint32_t *c = s_fd ? s_fd_to : s_bd.col;   // the song's colours, as behind Music
+    const uint32_t *c = ui_backdrop_to(&s_bd);   // the song's colours, as behind Music
     const uint32_t none[3] = { BACK_DEF_TL, BACK_DEF_TR, BACK_DEF_BOT };
+    speaker_tiles_group(s_d->now.vol_known ? s_d->now.volume : -1, VOL_CAP);
     speaker_tiles_open(s_panel, ui_backdrop_ready(&s_bd) ? c : none, r, n, &SPK_ASK);
+    post_job(J_STATE, NULL, NULL);   // each room's own volume, now
 }
 
 // ------------------------------------------------- the finger: pages sideways, sheets up/down
@@ -4865,19 +4944,9 @@ static void pick_show(bool on)
 // (ui_drag) and a spring with the finger's speed settles on the nearest page
 // (at most one page per swipe): past halfway, or a quick flick, turns the page.
 // Up and down go to nav: the drawer comes up over Music, the chat comes down.
-// A drag that starts on a volume slider is the slider's, never the page's (11 Dec).
 // Polled (like watch.c), so buttons and lists underneath keep their own touches.
-enum { D_NONE, D_WAIT, D_PAGE, D_SHEET, D_IGNORE, D_VOL, D_VPCLOSE, D_RING, D_VPDOWN };
+enum { D_NONE, D_WAIT, D_PAGE, D_SHEET, D_IGNORE, D_RING };
 static lv_timer_t *s_drag_timer;
-
-// "All speakers" while a room's slider moves: the group's volume is the rooms' average (Sonos)
-static void vp_master_follow(void)
-{
-    int sum = 0, n = 0;
-    for (int i = 0; i < s_nsl; i++) if (*s_sl[i].room && pill_now(&s_sl[i]) < 0) return;   // one not known: no average
-    for (int i = 0; i < s_nsl; i++) if (*s_sl[i].room) { sum += pill_now(&s_sl[i]); n++; }
-    if (n) pill_show(&s_sl[0], (sum + n / 2) / n);
-}
 
 static bool hit(lv_obj_t *o, lv_point_t p, int pad)
 {
@@ -4887,12 +4956,7 @@ static bool hit(lv_obj_t *o, lv_point_t p, int pad)
     return p.x >= a.x1 - pad && p.x <= a.x2 + pad && p.y >= a.y1 - pad && p.y <= a.y2 + pad;
 }
 
-// The finger on the Volume panel and the Controls volume row (11 Dec: swipes changed
-// volumes by accident). Nothing is decided until it has moved 10 px (music_vol_gesture): a mostly
-// vertical start is a scroll or a swipe for the whole gesture and never a volume; a volume only
-// from a sideways drag that started on that slider's row, moved from where its knob was (no jump
-// to the finger), so a tap never changes it.
-// Music took a drag (page, slider, sheet, closing the Volume panel): LVGL may already have moved a
+// Music took a drag (page, sheet, the ring): LVGL may already have moved a
 // list a few px (the rubber band, ui_page_follow's stretch) before drag_tick decided, and its reset
 // sends that list no release. Put each back at rest, inside its ends, unstretched.
 static void list_one_settle(lv_obj_t *l)
@@ -4906,14 +4970,12 @@ static void list_one_settle(lv_obj_t *l)
 static void list_settle(void)
 {
     list_one_settle(s_rec_list);
-    list_one_settle(s_vp_list);
 }
 
 // a press in the ring's band that's on none of the buttons inside it (they keep their taps): the ring's
-static bool ring_band(lv_point_t p)
+static bool ring_band(lv_point_t p)   // the bubble over its top counts too: a turn begun there is the volume, a tap or a hold stays its own
 {
-    if (!music_ring_hit(p.x, p.y)) return false;
-    if (sb_music_has(&s_bub, p.x, p.y)) return false;
+    if (!music_ring_at_end(p.x, p.y, s_ring_pos) && !music_ring_hit(p.x, p.y)) return false;
     lv_obj_t *own[] = { s_ctl_room, s_np_prev, s_np_play, s_np_next, s_prev, s_play, s_next, s_shuf, s_rep };
     for (size_t i = 0; i < sizeof(own) / sizeof(own[0]); i++)
         if (hit(own[i], p, 6)) return false;
@@ -4923,15 +4985,17 @@ static bool ring_band(lv_point_t p)
 static void drag_tick(lv_timer_t *t)
 {
     (void)t;
-    static int mode = D_NONE, start_page, sl;   // sl: the slider row under the finger (-1 = the Controls row)
+    static int mode = D_NONE, start_page;
     static bool rg;                             // the press began on the volume ring
+    static bool rg_own;                         // ...on the bubble, or inside the band by the level's end: only a turn counts, a tap isn't the ring's
+    static bool rg_end;                         // ...by the level's visible end
+    static bool r_first;                        // held in the ring's upper part: which way it goes first is still open
     static int rg_moved_ms = -1;                // it began there but moved before the hold: when (the near-miss log)
     static int rg_off, rg_r;                    // and how far off the ring's tangent it went, from how far out
     static int r_prev;                          // the held ring: the finger's last sweep
     static bool r_left;                         // ...it came well inside the ring: the volume stays till it lifts
     static int n_sent;                          // how often this turn sent (its log line)
-    static EXT_RAM_BSS_ATTR vol_drag_t vd;      // the volume under the finger: ring and sliders alike (music_logic.h)
-    static int x_prev;                          // a slider's finger, last tick
+    static EXT_RAM_BSS_ATTR vol_drag_t vd;      // the volume under the finger, as in the Speakers sheet (music_logic.h)
     static int64_t t_down;                      // when the finger went down (the hold's clock)
     static int v_now, v_begin, v_sent;   // v_begin: the volume when the finger took it; v_sent: the last sent
     static lv_point_t p0;
@@ -4945,46 +5009,26 @@ static void drag_tick(lv_timer_t *t)
     lv_indev_get_point(in, &p);
     bool pressed = lv_indev_get_state(in) == LV_INDEV_STATE_PRESSED;
     s_finger_down = pressed;
-    if (pressed && mode == D_NONE && s_vp_folding) { s_finger_down = true; return; }   // let the fold finish
     if (pressed && mode == D_NONE && pick_open()) { mode = D_IGNORE; return; }   // the Speakers sheet: its own scroll, pull and tiles (speaker_tiles.c)
     if (pressed && mode == D_NONE) {
         mode = D_WAIT;
         rg_moved_ms = -1;
-        rg = (s_cur == PG_NOW || s_cur == PG_CTRL) && !vp_open() && !gp_spring_running(&s_off) && ring_band(p);
+        rg = (s_cur == PG_NOW || s_cur == PG_CTRL) && !gp_spring_running(&s_off) && ring_band(p);
+        rg_own = rg && (sb_music_has(&s_bub, p.x, p.y) || !music_ring_hit(p.x, p.y));
+        rg_end = rg && music_ring_at_end(p.x, p.y, s_ring_pos);
         t_down = esp_timer_get_time();
         s_swiped = s_zero_on;   // the volume screen up by itself: the buttons under it take no tap
         p0 = p;
         off0 = s_off;
         start_page = s_cur;
-        sl = -2;
         ui_drag_begin(&gx, p.x);
         ui_drag_begin(&gy, p.y);
-        if (vp_open()) {   // only a slider's own row; the gutters beside the rows are free
-            for (int i = 0; i < s_nsl; i++)
-                if (p.y >= MUSIC_VP_PULL_BAND && s_sl[i].vol >= 0 && hit(s_sl[i].pill, p, 0)) { sl = i; break; }   // (not from the top edge, not before its volume is known)
-        }
         return;   // the direction decides, once it has moved
     }
     if (pressed) {
         ui_drag_move(&gx, p.x);
         ui_drag_move(&gy, p.y);
         int dx = p.x - p0.x, dy = p.y - p0.y;
-        if (mode == D_VOL) {
-            slider_t *s = sl == -1 ? &s_vsl : &s_sl[sl];
-            int v = v_now = music_vdrag_move(&vd, (p.x - x_prev) * 100.0f / lv_obj_get_width(s->pill), now_ms());   // along the curve, 0..its limit
-            x_prev = p.x;
-            pill_show(s, v);
-            ui_detent_move(&s_vdet, v, 0, 100);
-            if (sl == -1 || !*s->room) s_d->now.volume = v;
-            if (sl >= 0 && *s->room && s_nsl > 1) vp_master_follow();   // "All speakers" moves along live
-            if (v != v_sent && now_ms() - sent_at > 300) {   // live, a few times a second
-                sent_at = now_ms();
-                v_sent = v;
-                n_sent++;
-                send_volume(sl == -1 ? "" : s_sl[sl].room, v, v_begin, s_vol_drag);
-            }
-            return;
-        }
         if (mode == D_RING) {
             if (!s_open || !nav_music_on_top()) {   // Music left, an alert or a call over it: the hold ends, nothing more sent
                 ring_hold(false, v_now);
@@ -4997,6 +5041,12 @@ static void drag_tick(lv_timer_t *t)
             int now = music_ring_sweep(p.x, p.y);
             r_left = r_left || music_ring_left(p.x, p.y);   // through the middle the angle swings round: not followed
             if (r_left) return;
+            if (r_first) {                      // held, then straight down: nothing, never the volume
+                int g = music_ring_gesture(p0.x, p0.y, dx, dy, 0, true);
+                r_left = g == MG_IGNORE;
+                if (g != MG_TURN) return;
+                r_first = false;                // counted from where it was held; louder comes at its own pace
+            }
             int v = v_now = music_vdrag_move(&vd, music_ring_dsweep(r_prev, now) * 100.0f / RING_SPAN, now_ms());
             r_prev = now;
             int pos = music_vol_to_pos_cap(v, VOL_CAP);
@@ -5017,7 +5067,7 @@ static void drag_tick(lv_timer_t *t)
             // on the ring: a still hold, or a turn along it from the band's outer part (27 Dec), is the volume;
             // toward / away from the centre or at a slant is what it is anywhere else (music_ring_gesture)
             int ms = (int)((esp_timer_get_time() - t_down) / 1000);
-            int g = music_ring_gesture(p0.x, p0.y, dx, dy, ms);
+            int g = music_ring_gesture(p0.x, p0.y, dx, dy, rg_own ? 0 : ms, rg_end);
             if (g == MG_WAIT) return;
             if ((g == MG_RING || g == MG_TURN) && !s_d->now.vol_known) { mode = D_IGNORE; return; }   // not told the volume yet: nothing to turn from
             if (g == MG_RING || g == MG_TURN) {
@@ -5031,8 +5081,10 @@ static void drag_tick(lv_timer_t *t)
                              (int)lround(hypot(p0.x - RING_CX, p0.y - RING_CY)), ms);
                 r_prev = music_ring_sweep(p.x, p.y);   // a turn counts from here: the 14 px that decided it move nothing
                 r_left = false;
+                r_first = g == MG_RING && p0.y < RING_PULL_Y;
                 n_sent = 0;
                 music_vdrag_begin(&vd, v_begin, VOL_CAP, now_ms());
+                vd.gentle = p0.y < MUSIC_TOP_BAND;
                 bool felt = ui_micro_hold_buzz();   // a firm buzz as volume mode opens, every time (haptics off only stops it)
                 use_log("ring hold: buzz %s", felt ? "played" : "off (haptics off or no motor)");
                 ui_detent_begin(&s_vdet, v_now, 0, 100);
@@ -5051,40 +5103,12 @@ static void drag_tick(lv_timer_t *t)
             rg_r = (int)lround(hypot(p0.x - RING_CX, p0.y - RING_CY));
         }
         if (mode == D_WAIT) {
-            int g = music_vol_gesture(dx, dy, vp_open(), sl >= -1, p0.x);
+            int g = music_swipe_way(dx, dy);
             if (g == MG_WAIT) return;   // still a tap
-            if (g == MG_VOLUME) {       // sideways on a slider's row: that slider, from its knob
-                slider_t *s = sl == -1 ? &s_vsl : &s_sl[sl];
-                mode = D_VOL;
-                s_vol_drag++;
-                s_vol_held = true;
-                v_now = pill_now(s);
-                v_begin = v_sent = v_now;
-                n_sent = 0;
-                ui_detent_begin(&s_vdet, v_now, 0, 100);   // a click per 1 %, like every slider (17 Dec)
-                music_vdrag_begin(&vd, v_now, slider_cap(s), now_ms());
-                x_prev = p.x;
-                pill_held(s, true);   // the ring and its percent while the finger is on it
-                s_swiped = true;
-                list_settle();              // the Volume panel's list may have stretched first
-                ui_press_cancel();
-                lv_indev_reset(in, NULL);   // no page, no list scroll under it
-                lv_indev_wait_release(in);
-                p0 = p;                     // from here
-                return;
-            }
             if (s_zero_on) {   // up by itself: any swipe takes it away, and only that
                 vg_drop();
                 ring_width(RING_W, false);
                 mode = D_IGNORE;
-            } else if (vp_open()) {
-                if (g == MG_CLOSE) {        // swipe right from a gutter, the title or the left edge
-                    mode = D_VPCLOSE;
-                    gp_spring_stop(&s_vp_x);
-                } else if (music_vp_pull_closes(g, dy, p0.y, (int)lv_obj_get_scroll_y(s_vp_list), sl >= 0)) {
-                    mode = D_VPDOWN;        // down from the title, or with the list at its top: back to Now playing
-                    gp_spring_stop(&s_vp_y);
-                } else { mode = D_IGNORE; return; }       // up/down: its list scrolls
             } else if (g == MG_PAGE) {
                 mode = D_PAGE;
                 if (rg_moved_ms >= 0)   // a near miss: begun on the ring, a page swipe (the angles tune on it)
@@ -5123,10 +5147,6 @@ static void drag_tick(lv_timer_t *t)
         }
         if (mode == D_PAGE) {
             strip_apply(NULL, (int32_t)ui_carousel_follow(off0 + dx, PAGES, PAGE_W));   // 1:1, the ends stretch (ui_carousel)
-        } else if (mode == D_VPCLOSE) {
-            vp_apply(NULL, dx > 0 ? dx : 0);
-        } else if (mode == D_VPDOWN) {
-            vp_apply_y(NULL, dy > 0 ? dy : 0);   // 1:1 with the finger, never above its place
         } else if (mode == D_SHEET) {
             nav_music_sheet(1, dy, 0);
         }
@@ -5135,15 +5155,9 @@ static void drag_tick(lv_timer_t *t)
     // released
     if (mode == D_WAIT) {   // a tap: never a volume
         // a ring press that moved past the slop but chose no way yet (under RING_TURN_PX) is no tap (27 Dec)
-        if ((p.x - p0.x) * (p.x - p0.x) + (p.y - p0.y) * (p.y - p0.y) > RING_HOLD_SLOP * RING_HOLD_SLOP) rg = false;
+        if ((p.x - p0.x) * (p.x - p0.x) + (p.y - p0.y) * (p.y - p0.y) > RING_HOLD_SLOP * RING_HOLD_SLOP || rg_own) rg = false;
         if (s_zero_on) { ring_width(RING_W, false); vg_hide(); }        // up by itself: a tap closes it
-        else if (rg && s_d->now.nmem > 1) vp_show(true, 0);                  // the ring, grouped: each speaker's own volume
-        else if (vp_open() && hit(s_vp_title, p, 12)) vp_show(false, 0);  // the "Volume" title: closes it
-    } else if (mode == D_VOL) {
-        if (n_sent || v_now != v_begin) send_volume(sl == -1 ? "" : s_sl[sl].room, v_now, v_begin, s_vol_drag);   // never just for a touch
-        ui_detent_end();   // the 1 % clicks stop with the finger; no Music up / down any more (17 Dec)
-        pill_held(sl == -1 ? &s_vsl : &s_sl[sl], false);
-        s_vol_held = false;
+        else if (rg && s_d->now.nmem > 1) pick_show(true);                     // the ring, grouped: each speaker's own volume
     } else if (mode == D_RING) {
         if (n_sent || v_now != v_begin) { s_vol_final = v_now; s_vol_from = v_begin; s_vol_final_drag = s_vol_drag; }   // never just for a touch; music_tick sends it once nothing is in flight
         use_log("ring hold: %d -> %d, %s (%d on the way), from %d,%d, %d speakers%s", v_begin, v_now, n_sent || v_now != v_begin ? "sent" : "no change",
@@ -5154,11 +5168,6 @@ static void drag_tick(lv_timer_t *t)
     } else if (mode == D_PAGE) {
         float v = ui_drag_velocity(&gx);
         go_page(ui_carousel_target(s_off, v, start_page, PAGES, PAGE_W), v);   // the shared carousel's choice
-    } else if (mode == D_VPCLOSE) {
-        float v = ui_drag_velocity(&gx);
-        vp_show(!ui_drag_past_half(s_vp_x, v, PAGE_W), v);
-    } else if (mode == D_VPDOWN) {
-        vp_pull_end(p.y - p0.y, ui_drag_velocity(&gy));
     } else if (mode == D_SHEET) {
         nav_music_sheet(2, p.y - p0.y, ui_drag_velocity(&gy));
     }
@@ -5245,9 +5254,10 @@ static void rec_follow_scroll(void)
 }
 
 // Now playing's cover (and the gradient from its colours); the one it replaces goes to the cache
-static bool s_map_playing;   // this visit's "music playing" map was logged (26 Dec: what PSRAM looks like as it plays)
-static void art_show(uint16_t *px, uint32_t key, const char *id)
+static void art_show(uint16_t *px, uint32_t key, const char *id, const uint32_t *col)   // col: its colours; NULL: a stand-in's, read here
 {
+    uint32_t own[3];
+    if (!col) { cover_cols(px, ART_N, own); col = own; }
     lv_image_set_src(s_art, NULL);
     s_cfix_shown = 0;   // (the boot block's cover, if it showed, is off the glass: it stays in its block)
     pic_keep(&s_artpic.px, &s_artpic.dsc, s_artpic.key, ART_N);   // the last track's: kept
@@ -5259,8 +5269,7 @@ static void art_show(uint16_t *px, uint32_t key, const char *id)
     hide(s_art, false);
     if (s_open && !ui_meas_busy()) ui_meas_for("music art", 400);   // a new cover and its gradient (tear meter, 27 Dec)
     s_bg_have = true;
-    backdrop_tint(s_artpic.px, ART_N);   // its colours: the gradient behind every page
-    if (key && s_open && !s_map_playing && s_d && playing_now()) { s_map_playing = true; mem_map("music playing"); }
+    backdrop_tint(col);   // its colours: the gradient behind every page
 }
 
 // a tapped Recent's cover on Now playing at once: its 92 px card cover, made 176 here (a copy, so
@@ -5273,7 +5282,7 @@ static void pend_art(const char *art)
         uint16_t *px = heap_caps_malloc(ART_N * ART_N * 2, MALLOC_CAP_SPIRAM);
         if (!px) return;
         music_scale565(s_thumb[k].px, THUMB_N, px, ART_N);
-        art_show(px, 0, "");
+        art_show(px, 0, "", NULL);
         return;
     }
 }
@@ -5289,7 +5298,7 @@ static void ask_cover(void)
     int w = sonos_word.header.w, h = sonos_word.header.h, x0 = (ART_N - w) / 2, y0 = (ART_N - h) / 2;
     for (int y = 0; y < h; y++) for (int x = 0; x < w; x++)
         px[(y0 + y) * ART_N + x0 + x] = lv_color_to_u16(lv_color_mix(lv_color_white(), lv_color_hex(0x3A3A3C), sonos_word.data[y * w + x]));
-    art_show(px, 0, "");
+    art_show(px, 0, "", NULL);
 }
 static bool s_hang_due;   // the tap ended a talk: its hang-up (the link's close, a chime, the search) waits for the slide
 void music_slid(void)
@@ -5323,6 +5332,31 @@ void music_ask_song(char *song, size_t sn, char *room, size_t rn, int *more)
     *more = on && w->nmem > 1 ? w->nmem - 1 : 0;
 }
 
+static void song_pic(mpic_t p)
+{
+    art_show(p.px, p.key, p.id, p.col);
+    if (s_open_us && p.key) {
+        use_log("music cover: %d ms from open, source %s", (int)((esp_timer_get_time() - s_open_us) / 1000),
+                p.src == PIC_KEPT ? "kept" : p.src == PIC_CARD ? "card" : "bridge");
+        s_open_us = 0;
+    }
+}
+// Under a finger only the playing song's cover comes in, with its colours: a picture handed over and a fade begun (31 Dec:
+// it waited for the finger to lift, from when each new cover's gradient was drawn whole at once), but never while the pages
+// slide. Display lock held.
+static void take_song_pic(void)
+{
+    for (int i = 0; i < INBOX; i++) {
+        mpic_t p = { 0 };
+        xSemaphoreTake(s_mu, portMAX_DELAY);
+        if (s_inbox[i].px && s_inbox[i].n == ART_N && !s_inbox[i].card) {
+            p = s_inbox[i];
+            s_inbox[i].px = NULL;
+        }
+        xSemaphoreGive(s_mu);
+        if (p.px) song_pic(p);
+    }
+}
 static void take_pics(void)   // display lock held
 {
     for (int i = 0; i < INBOX; i++) {
@@ -5355,14 +5389,8 @@ static void take_pics(void)   // display lock held
             heap_caps_free(p.px);
             continue;
         }
-        if (p.n == ART_N) {
-            art_show(p.px, p.key, p.id);
-            if (s_open_us && p.key) {
-                use_log("music cover: %d ms from open, source %s", (int)((esp_timer_get_time() - s_open_us) / 1000),
-                        p.src == PIC_KEPT ? "kept" : p.src == PIC_CARD ? "card" : "bridge");
-                s_open_us = 0;
-            }
-        } else {   // a Recent cover: into a free slot, else one whose card is off screen
+        if (p.n == ART_N) song_pic(p);
+        else {   // a Recent cover: into a free slot, else one whose card is off screen
             int k = thumb_slot();
             if (k < 0) {   // every held cover is on screen: this one waits (asked again when it scrolls in)
                 thumb_forget(p.id);
@@ -5386,35 +5414,18 @@ static void take_pics(void)   // display lock held
 // ------------------------------------------------------------------ public
 // Frame times during real swipes, in the log (ui_fps times a fed-in swipe; this times yours):
 // "swipe: 41 frames, every 22 ms, slowest 38 ms, 3 over 25 ms"
-static struct { int n; int64_t sum, max, *last; } s_fold_log;
 static void swipe_frames(lv_event_t *e)
 {
     (void)e;
     static int64_t last, sum, worst;
     static int n, slow;
     int64_t t = esp_timer_get_time();
-    {   // the tear meter's movements (27 Dec): the Volume panel's slide or fold, else a page swipe
-        static bool vol_was, page_was;
-        bool vol = s_open && (s_vp_folding || gp_spring_running(&s_vp_x) || gp_spring_running(&s_vp_y));
-        ui_meas_track(&vol_was, vol, "music volume page");
-        ui_meas_track(&page_was, s_open && !vol && !s_vg_on && music_moving(), "music page");
+    {   // the tear meter's movements (27 Dec): a page swipe
+        static bool page_was;
+        ui_meas_track(&page_was, s_open && !s_vg_on && music_moving() && !speaker_tiles_up(), "music page");
     }
     if (s_vg_on && s_vg_dir == 0) vg_frame(t);   // the volume screen up: its slide frames
-    if (s_vp_folding) {   // timed apart: "vol fold: 14 frames, avg 18 ms, max 24 ms"
-        static int64_t fl, fsum, fmax;
-        static int fn;
-        if (fl && t - fl < 200000) { int64_t d = t - fl; fsum += d; fn++; if (d > fmax) fmax = d; }
-        else if (!fl) fsum = fmax = fn = 0;
-        fl = t;
-        s_fold_log.n = fn; s_fold_log.sum = fsum; s_fold_log.max = fmax; s_fold_log.last = &fl;
-        return;
-    }
-    if (s_fold_log.last && *s_fold_log.last) {
-        if (s_fold_log.n) ESP_LOGI(TAG, "vol fold: %d frames, avg %d ms, max %d ms", s_fold_log.n,
-                                   (int)(s_fold_log.sum / s_fold_log.n / 1000), (int)(s_fold_log.max / 1000));
-        *s_fold_log.last = 0;
-    }
-    if (s_open && music_moving() && !s_vg_on) {   // a page swipe (a ring hold is timed by the volume screen's line)
+    if (s_open && music_moving() && !s_vg_on && !speaker_tiles_up()) {   // a page swipe (a ring hold is timed by the volume screen's line)
         if (last && t - last < 200000) {
             int64_t d = t - last;
             sum += d; n++;
@@ -5432,12 +5443,18 @@ static void swipe_frames(lv_event_t *e)
 
 void music_build(lv_obj_t *panel)
 {
-    lv_display_add_event_cb(lv_display_get_default(), swipe_frames, LV_EVENT_REFR_READY, NULL);
+    static EXT_RAM_BSS_ATTR bool hooked;   // (built at each opening, 31 Dec: closed, it gives all of it back, music_freed)
+    if (!hooked) lv_display_add_event_cb(lv_display_get_default(), swipe_frames, LV_EVENT_REFR_READY, NULL);
+    hooked = true;
+    const int64_t t0 = esp_timer_get_time();
     s_panel = panel;
     lv_obj_set_style_bg_color(panel, lv_color_hex(0x000000), 0);
     // the cover's colours as a gradient behind every page: it stays put while the pages slide over
-    // it (11 Dec); the Volume panel has its own
-    glow_init(panel, 0);
+    // it (11 Dec)
+    s_bd_box = ui_backdrop_create(&s_bd, panel, PAGE_W);
+    // a fade's slabs, cut between Now playing's things; busy: the button at the top, the title, the artist, the transport
+    static const int16_t CUT[] = { 0, 40, 80, 240, 272, 304, 376 };
+    ui_backdrop_slabs(&s_bd, CUT, sizeof(CUT) / sizeof(CUT[0]), 1 << 1 | 1 << 3 | 1 << 4 | 1 << 5);
     s_strip = lv_obj_create(panel);
     lv_obj_remove_style_all(s_strip);
     lv_obj_set_size(s_strip, PAGE_W * PAGES, 466);
@@ -5456,14 +5473,40 @@ void music_build(lv_obj_t *panel)
     ui_meas_scroll(s_rec_list, "music recent scroll");   // tear meter (27 Dec)
     // page dots at the bottom
     s_dots = ui_dots_create(panel, PAGES);   // the shared dots (ui_pager)
-    build_vp(panel);   // over the pages and the dots
     btn_build(panel);    // the side buttons' pill, over everything
     s_cur = PG_NOW;
     strip_apply(NULL, -PAGE_W * PG_NOW);
     dots_show();
     now_fill();
     ctrl_fill();
-    backdrop_tint(NULL, 0);   // the default until a cover comes
+    xSemaphoreTake(s_mu, portMAX_DELAY);
+    if (s_d->nrec || s_d->rec_never) s_d->fresh_rec = true;   // the list as it is known: its cards are made once Music has landed
+    xSemaphoreGive(s_mu);
+    use_log("music: built in %d ms", (int)((esp_timer_get_time() - t0) / 1000));
+}
+// A press of the side buttons that began in Music isn't over, or the volume screen its end showed is still to be dropped
+// (music_tick): both need the panel
+bool music_btn_held(void) { return s_btn_before >= 0 || s_vg_on; }
+// Closed for a while (nav.c apps_free): the panel and all on it are deleted, and nothing here points at any of it. What stays is
+// data: what plays, the rooms, the volume, the Recent list. music_hidden has given the pictures back, stopped the finger's timer
+// and closed the Speakers sheet. Display lock held
+void music_freed(void)
+{
+    gp_spring_stop(&s_off);
+    if (s_btn_timer) lv_timer_delete(s_btn_timer);   // (it runs up to 4 s: past the close)
+    if (s_drag_timer) lv_timer_delete(s_drag_timer);
+    ui_backdrop_free(&s_bd);
+    s_ring_w = RING_W;   // what that timer would have put back
+    s_ring_knob = false;
+    s_pend.ring = NULL;
+    s_rec_half = false;
+    GONE(s_btn_timer); GONE(s_drag_timer);
+    GONE(s_panel); GONE(s_strip); GONE(s_page); GONE(s_dots); GONE(s_bd); GONE(s_bd_box); GONE(s_bub);
+    GONE(s_art); GONE(s_art_ph); GONE(s_title); GONE(s_sub); GONE(s_note); GONE(s_title_sh); GONE(s_sub_sh);
+    GONE(s_np_prev); GONE(s_np_play); GONE(s_np_play_l); GONE(s_np_next);
+    GONE(s_ctl_room); GONE(s_shuf); GONE(s_play); GONE(s_play_l); GONE(s_prev); GONE(s_next); GONE(s_rep); GONE(s_rep_one);
+    GONE(s_ring); GONE(s_btn_pill); GONE(s_btn_pill_l); GONE(s_vg); GONE(s_vg_num); GONE(s_vg_name); GONE(s_vg_hint);
+    GONE(s_rec_list); GONE(s_rec_sub); GONE(s_rec_img); GONE(s_rec_img_id);
 }
 
 static lv_image_dsc_t s_cfix_dsc;
@@ -5480,7 +5523,9 @@ static void cover_from_block(void)   // Music opening (display lock held): its c
     lv_image_set_src(s_art, &s_cfix_dsc);
     hide(s_art, false);
     s_bg_have = true;
-    backdrop_tint(s_cfix, ART_N);
+    uint32_t col[3];
+    cover_cols(s_cfix, ART_N, col);
+    backdrop_tint(col);
     s_cfix_shown = s_cfix_key;
     use_log("music cover: %d ms from open, source kept", (int)((esp_timer_get_time() - s_open_us) / 1000));
     s_open_us = 0;
@@ -5490,14 +5535,12 @@ void music_shown(void)
 {
     audio_click_warm();   // its taps' clacks play at once
     s_snz.on = false;   // opened by hand: home again while it plays
-    if (!ui_backdrop_ready(&s_bd)) backdrop_tint(NULL, 0);   // the bands again (freed on close), till the cover comes
     gp_spring_stop(&s_off);
     s_cur = PG_NOW;   // it always opens on Now playing
     strip_apply(NULL, -PAGE_W * PG_NOW);
     dots_show();
     lv_obj_scroll_to_y(s_rec_list, 0, LV_ANIM_OFF);
-    vp_hide_now();   // the Volume panel starts closed
-    pick_show(false);   // and the Speakers sheet
+    pick_show(false);   // the Speakers sheet starts closed
     post_job(J_LIMITS, NULL, NULL);   // the rooms' limits, fresh from the Mac: on the worker, never holding the open up
     s_open = true;
     s_have_art[0] = 0;   // pictures were freed when it closed
@@ -5505,6 +5548,8 @@ void music_shown(void)
     s_open_us = esp_timer_get_time();
     if (s_pend.on && s_pend.ask) { now_fill(); ask_cover(); }   // opened from its card in Messages: the request, not the last song
     else cover_from_block();   // the playing song's cover on the first frame, from the boot block
+    // the bands again (freed on close), till a cover comes; not first and then the cover's over them (31 Dec: ~15 ms before the slide)
+    if (!s_bg_have && !ui_backdrop_ready(&s_bd)) backdrop_tint(NULL);
     for (int i = 0; i < WANT_THUMBS; i++) { s_have_thumb[i][0] = 0; s_thumb_retry[i] = 0; }
     s_rec_from = 0;   // the list opens at the top
     if (!s_drag_timer) s_drag_timer = lv_timer_create(drag_tick, 15, NULL);
@@ -5512,8 +5557,6 @@ void music_shown(void)
     post_job(J_RECENTS, NULL, NULL);
     use_log("music open: PSRAM free %u KB, largest %u", (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
              (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
-    s_map_playing = false;
-    mem_map("music open");   // its pictures set up; the "music playing" one comes with the first cover as it plays
 }
 
 void music_hidden(void)
@@ -5528,12 +5571,10 @@ void music_hidden(void)
     }
     s_open = false;
     pick_show(false);
-    speaker_tiles_free();
     if (s_ring_held) ring_hold(false, 0);   // a hold ends with Music: no more volume from it
     vg_drop();   // the volume screen's block back at once
     s_vol_held = false;
     s_finger_down = false;   // its timer stops here: no finger is left "down" for next time
-    vp_open_flag = false;
     if (s_drag_timer) { lv_timer_delete(s_drag_timer); s_drag_timer = NULL; }
     // the thumbnails back to PSRAM (Pals and the chat's backdrop need it); the art is kept
     size_t before = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
@@ -5561,18 +5602,13 @@ void music_hidden(void)
              (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
 }
 
-// Perf runs (13 Dec): a page or the Volume panel shown as a swipe or a tap would, with no
+// Perf runs (13 Dec): a page or the Speakers sheet shown as a swipe or a tap would, with no
 // touch sent (a mis-aimed tap in Music could play something). Display lock held.
 bool music_perf_show(const char *what)
 {
     if (!s_open || !s_panel) return false;
     if (!strncmp(what, "musicpage ", 10)) { go_page(atoi(what + 10), 0); return true; }
     if (!strncmp(what, "musicsheet ", 11)) { pick_show(atoi(what + 11) != 0); return true; }   // perf_run: the Speakers sheet
-    if (!strcmp(what, "musicvol 1") || !strcmp(what, "musicvol 0")) {
-        bool on = what[9] == '1';
-        if (on != vp_open()) vp_show(on, 0);
-        return true;
-    }
     return false;
 }
 
@@ -5580,11 +5616,10 @@ bool music_is_home(void) { return s_open && s_as_home; }
 
 static bool home_wanted(void);
 bool music_wants_home(void) { return s_d && s_open && (s_as_home || home_wanted()); }
-bool music_off_now(void) { return s_open && (s_cur != PG_NOW || vp_open()); }
+bool music_off_now(void) { return s_open && (s_cur != PG_NOW || pick_open()); }
 void music_to_now(void)   // display lock held
 {
     if (!s_open) return;
-    if (vp_open()) vp_hide_now();   // idle: straight back to Now playing, no fold
     pick_show(false);
     if (s_cur != PG_NOW) go_page(PG_NOW, 0);
     s_as_home = true;
@@ -5592,7 +5627,7 @@ void music_to_now(void)   // display lock held
 }
 
 static bool home_wanted(void);
-// The screen dims while Sonos plays: whatever's up (another Music page, the Volume panel, another
+// The screen dims while Sonos plays: whatever's up (another Music page, the Speakers sheet, another
 // app, the drawer, an idle chat) goes back to Now playing, and it dozes there (11 Dec).
 // Called by main.c's screen timeout, display lock not held.
 bool music_doze(void)
@@ -5601,7 +5636,7 @@ bool music_doze(void)
     nav_close_sheets();
     if (s_open) {
         bsp_display_lock(-1);
-        if (vp_open()) vp_hide_now();
+        pick_show(false);
         if (s_cur != PG_NOW) go_page(PG_NOW, 0);
         bsp_display_unlock();
     } else {
@@ -5623,9 +5658,9 @@ static bool playing_now(void) { return sonos_test_on() ? false : s_d->any_playin
 // popped in once they answered). art_key: its cover (0: none)
 bool music_now_line(char *title, size_t tn, char *where, size_t wn, uint32_t *art_key, bool *paused)
 {
-    if (!s_d || !s_mu || sonos_test_on()) return false;
+    if (!s_d || !s_mu || (sonos_test_on() && !s_keep)) return false;
     xSemaphoreTake(s_mu, portMAX_DELAY);
-    const mnow_t *w = &s_d->now;
+    const mnow_t *w = sonos_test_on() && s_keep ? s_keep : &s_d->now;
     *paused = !strcmp(w->state, "paused");
     bool on = s_state_ms && w->ok && (*paused || !strcmp(w->state, "playing")) && (*w->title || *w->container);
     if (on) {
@@ -5645,8 +5680,10 @@ bool music_again_line(char *id, size_t in, char *title, size_t tn, char *where, 
     here_room(here, sizeof(here));
     xSemaphoreTake(s_mu, portMAX_DELAY);
     const mrec_t *r = &s_d->rec[0];
-    const mnow_t *w = &s_d->now;
-    bool on = !playing_now() && s_d->nrec > 0 && *r->title;
+    bool test = sonos_test_on() && s_keep;
+    const mnow_t *w = test ? s_keep : &s_d->now;
+    if (test) here[0] = 0;                   // (the worker controls the test's room now)
+    bool on = !(test ? s_keep_plays : playing_now()) && s_d->nrec > 0 && *r->title;
     if (on) {
         snprintf(id, in, "%s", r->id);
         snprintf(title, tn, "%s", r->title);
@@ -5673,7 +5710,7 @@ uint16_t *music_now_cover(uint32_t key, int side, uint32_t *col)
     xSemaphoreTake(s_mu, portMAX_DELAY);
     if (s_nc.px && s_nc.key == key && s_nc.px_side == side) { px = s_nc.px; *col = s_nc.col; s_nc.px = NULL; s_nc.tried = 0; }
     else if (s_nc.tried != key) {
-        const char *art = *s_d->now.art && music_pic_key(s_d->now.art) == key ? s_d->now.art
+        const char *art = sonos_test_on() && s_keep && *s_keep->art && music_pic_key(s_keep->art) == key ? s_keep->art : *s_d->now.art && music_pic_key(s_d->now.art) == key ? s_d->now.art
                           : s_d->nrec && music_pic_key(s_d->rec[0].art) == key ? s_d->rec[0].art : "";
         if (*art) { snprintf(s_nc.want, sizeof(s_nc.want), "%s", art); s_nc.side = side; s_nc.tried = key; ask = true; }
     }
@@ -5700,7 +5737,7 @@ bool music_now_press(bool pause)   // Now's button (LVGL task): what it said, by
 }
 int music_now_result(void) { return atomic_load(&s_np_res); }
 int music_again_result(void) { return s_play_res; }   // 0 not yet, 1 it plays, -1 it didn't start (music_again_why), 2 something else was asked for
-// The Watch face's Now playing card (home_watch.c): only while something plays; the title and the room
+// Home's Sonos button (home_mic.c): only while something plays; the title and the room
 bool music_now_playing(char *title, size_t tn, char *room, size_t rn)
 {
     if (!s_d || !s_mu) return false;
@@ -5847,7 +5884,7 @@ static void bench_poll(void)   // music_tick, display lock held
     int64_t now = esp_timer_get_time();
     uint32_t idle = lv_display_get_inactive_time(NULL);
     if (!s_bn.running) {
-        bool calm = s_open && nav_music_on_top() && s_cur == PG_NOW && !vp_open() && !pick_open() && !s_ring_held &&
+        bool calm = s_open && nav_music_on_top() && s_cur == PG_NOW && !pick_open() && !s_ring_held &&
                     !gp_spring_running(&s_off);
         bool go = (s_bn.armed || !s_bn.done_auto) && idle >= BENCH_IDLE_MS && idle <= BENCH_LATE_MS;
         if (!calm || !go) return;
@@ -5906,8 +5943,9 @@ void music_tick(void)
     // dozing too: the dimmed screen is Now playing, not the sleeping pal (11 Dec)
     bool home = nav_on_home();
     s_home_idle = home && !s_open;
+    home = home && !watch_active();   // Now or Alerts is over it
     if (s_snz.on) s_want_open = false;   // waking doesn't bring it back either
-    if (!s_open && (app_alert_only() || cam_alert_showing())) {   // it would come up behind the camera's player (30 Dec): after it
+    if (!s_open && (app_alert_only() || cam_alert_showing() || !nav_still())) {   // it would come up behind the camera's player (30 Dec), or under a sheet that moves (31 Dec): after it
     } else if (s_want_open || (home && !talk_busy() && home_open_wanted())) {
         bool asked = s_want_open;
         s_want_open = false;
@@ -5940,17 +5978,22 @@ void music_tick(void)
 #ifdef CONFIG_PUFFS_MUSIC_BENCH
     if (s_panel) { bsp_display_lock(-1); bench_poll(); bsp_display_unlock(); }   // the bench build's swipe bench
 #endif
+    if (s_panel && s_open && music_moving() && !nav_music_sliding() && !nav_sheet_busy()) {
+        bsp_display_lock(-1);
+        if (s_open && !nav_music_sliding() && !page_sliding()) take_song_pic();
+        bsp_display_unlock();
+    }
     if (s_panel && s_open && (music_moving() || nav_music_sliding() || nav_sheet_busy())) return;   // nor as it slides in, or out: a cover that came in then stood the
                                                                                                     // close still for 228 ms (30 Dec). Once it's gone, the cover is only kept
+    if (s_panel && s_open && !nav_still()) return;   // nor while any other sheet or spring moves: the Speakers sheet, which none of those know, stood still for 217 ms (31 Dec)
     bsp_display_lock(-1);
-    if (s_panel && s_open) ring_cache_warm();   // the ring's picture, made again once the volume stands still
     if (s_panel) rec_follow_scroll();
     take_pics();
     if (s_panel && s_open) {
         bubble_tick();
         xSemaphoreTake(s_mu, portMAX_DELAY);
-        bool fn = s_d->fresh_now, fr = s_d->fresh_rec;
-        s_d->fresh_now = s_d->fresh_rec = false;
+        bool fn = s_d->fresh_now;
+        s_d->fresh_now = false;
         xSemaphoreGive(s_mu);
         if (s_pend.on && s_pend.ask) {       // asked for by voice: till it plays, or doesn't
             music_ask_t st;
@@ -5970,16 +6013,13 @@ void music_tick(void)
             snooze_check();
             now_fill();
             ctrl_fill();
-            if (vp_open() && !s_vol_held) vp_refresh();
             spk_fill();   // in place, never in another order
             mc_follow();   // the chat's newest music card
             if (!*s_d->now.art && !s_pend.on) {
                 hide(s_art, true);
-                if (s_bg_have) { s_bg_have = false; backdrop_tint(NULL, 0); }
+                if (s_bg_have) { s_bg_have = false; backdrop_tint(NULL); }
             }
         }
-        if (fr && !(s_cur == PG_RECENT && lv_obj_get_scroll_y(s_rec_list) > 0)) rec_fill();
-        else if (fr) s_d->fresh_rec = true;   // not while you're scrolled into it
     }
     else if (s_d->fresh_now) {   // closed: the paused clock still runs (home routing)
         s_d->fresh_now = false;
@@ -5991,6 +6031,21 @@ void music_tick(void)
     if (s_mc.card && s_mc.playing && now_ms() - s_mc.drawn > 1000) mc_bar();   // its progress, once a second
     if (s_panel) zero_check();
     bsp_display_unlock();
+    // The page you see is right by now. What it doesn't show comes after, each by itself: the lock let go in between, so a finger
+    // or a sheet that begins waits for one of them at most
+    if (s_d->fresh_rec && s_panel && s_open) {
+        bsp_display_lock(-1);
+        if (s_panel && s_open && nav_still() && rec_may()) {
+            s_d->fresh_rec = false;   // (before it's read: a list that comes meanwhile is filled in next)
+            if (!rec_fill()) s_d->fresh_rec = true;   // the next card in the next round
+        }
+        bsp_display_unlock();
+    }
+    if (s_panel && s_open && !ring_cache_fresh()) {
+        bsp_display_lock(-1);
+        if (s_panel && s_open && nav_still()) ring_cache_warm();   // the ring's picture, made again once the volume stands still
+        bsp_display_unlock();
+    }
 }
 
 void music_on_wake(void)

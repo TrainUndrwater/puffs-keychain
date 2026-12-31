@@ -41,7 +41,7 @@ static void heap_caps_free(void *p) { live--; free(p); }
 static size_t heap_caps_get_free_size(int c) { return freeb; }
 static size_t heap_caps_get_largest_free_block(int c) { return freeb; }
 static int s_mu; static void xSemaphoreTake(int m, int d) { if (locked++) puts("LOCKED TWICE"); } static void xSemaphoreGive(int m) { locked--; }
-static void nav_theme(lv_obj_t *o) {} static bool screen_pass_running(void) { return false; } static void split_watch(lv_obj_t *o, bool c) {}
+static bool screen_pass_running(void) { return false; } static void split_watch(lv_obj_t *o, bool c) {}
 static bool over_gradient(void) { return false; } static void ui_backdrop_text_shadow(lv_obj_t *l) {}
 static char logged[1 << 20]; static void use_log(const char *f, ...) { va_list a; va_start(a, f); size_t n = strlen(logged); vsnprintf(logged + n, sizeof(logged) - n, f, a); va_end(a); strcat(logged, "\n"); }
 LV_FONT_DECLARE(inter_semibold_17); LV_FONT_DECLARE(inter_semibold_24); LV_FONT_DECLARE(inter_regular_23); LV_FONT_DECLARE(inter_semibold_15); LV_FONT_DECLARE(inter_bold_28);
@@ -135,7 +135,7 @@ int main(void) {
 
 def prog():
     code = "\n".join([H.func(W, "static lv_obj_t *label("), H.func(W, "static lv_obj_t *box("), H.func(W, "static lv_obj_t *on_gradient("), H.func(W, "static lv_obj_t *shadowed("),
-                      H.func(W, "static void page_title("), cut("static uint32_t alert_colour(", "// the Watch face's cards (home_watch.c)"),
+                      H.func(W, "static void page_title("), cut("static uint32_t alert_colour(", "// the card's age:"),
                       cut("#define AW_TILE  ", "// The Alerts scroll's draw split"), cut("// The words of an alert's card", "// The same Watch-style alert card for another caller")])
     data = "\n".join(re.search(p, W, re.M)[0] for p in (r"^#define MAX_ITEMS.*", r"^typedef struct \{ char id\[24\].*witem_t;"))
     return PROG.replace("@@DATA@@", data).replace("@@CODE@@", code)

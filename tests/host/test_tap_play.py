@@ -78,6 +78,12 @@ static bool recent_uri_rooms(const char *id) { return !strcmp(id, "r1"); } stati
 static void here_room(char *o, size_t n) { snprintf(o, n, "Den"); }
 static sd_lead_t sd_lead_better(const char *l) { (void)l; return lost ? SD_LEAD_LOST : SD_LEAD_KEPT; }
 static void sd_lead_failed(const char *l) { (void)l; }
+#define SD_HOLDS 2
+static bool sd_awake(const char *l);
+static bool s_hold1; static char s_hold1_lead[40];
+#define sd_hold_ask(i, l) (snprintf(s_hold1_lead, sizeof(s_hold1_lead), "%s", l), s_hold1 = true)
+#define sd_hold_wait(ms) (s_hold1 = false, sd_awake(s_hold1_lead) ? 1 : -1)
+#define sd_hold_drop(i) ((void)(i))
 static bool sd_awake(const char *l) { (void)l; bool q = silent(); tick(q ? 2500 : 20); return !q; }
 static bool sd_mark(sf_mark_t *m, const char *l) { (void)l; bool q = silent(); tick(q ? 2500 : 60); memset(m, 0, sizeof(*m)); if (q) return false; *m = sp; return true; }
 static sd_play_t sd_play(const char *u, const char *me, const char *w, const char *g)
@@ -91,6 +97,9 @@ static sd_play_t sd_play(const char *u, const char *me, const char *w, const cha
     return SD_PLAY_PLAYS;
 }
 static sd_play_t sd_play_rest(const char *l, int songs) { if (strcmp(l, "L") || songs != 29) return SD_PLAY_ADDING; n_rest++; n_play++; tick(300); plays_at = ms + slow; return SD_PLAY_PLAYS; }
+static int64_t s_sent_ms;
+static sd_play_t s_tap_sent; static bool s_pressed;
+static bool sd_group_exact(const char *w, char *o, size_t n) { (void)w; (void)n; o[0] = 0; return false; }
 static bool sd_group_id(char *o, size_t n) { snprintf(o, n, "G:1"); return !silent(); }
 static bool direct_state(char *b) { (void)b; tick(silent() ? 2500 : 60); return !silent(); }
 static void find_now(char *o, size_t n, bool *on) { *on = playing; snprintf(o, n, playing ? "Paper Boats||" : "||"); }
@@ -146,7 +155,7 @@ class TapPlay(unittest.TestCase):
     def setUpClass(cls):
         cls.tmp, cls.n = tempfile.TemporaryDirectory(), 0
         src = (PRE + cut("static struct { unsigned asked; int64_t at; bool started", "// ---- any music by name (sonos_find.h)")
-               + cut("// ---- a finger's order (a Recent card", "static void voice_job(char *buf)") + ASK
+               + cut("// ---- a finger's order (a Recent card", "// ---- the same words again (wishes_logic.h)") + "static void wish_plays(void) {}\n" + ASK
                + "#define WATCH_MS 40000\n#define WATCH_GAP_MS 2000\n"
                + cut("static bool try_look(char *text, size_t n)", "// The screen's words when it doesn't play and nobody listens any more (nav_toast") + POST)
         src = src.replace("#define WATCH_MS     40000\n#define WATCH_GAP_MS 2000\n", "")

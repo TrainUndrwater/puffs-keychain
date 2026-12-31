@@ -1,6 +1,6 @@
 """The curved scroll bar (22 Dec): one helper (ui_arcbar.c) for Messages, Alerts and Settings in
 place of the straight bar. An arc centre 233,233, radius 226, 7 px, round ends, -25 to +25 degrees around 3 o'clock;
-track white 26%, thumb solid white (black in light mode); only while scrolling, then a fade; none when it all fits;
+track white 26%, thumb solid white; only while scrolling, then a fade; none when it all fits;
 the thumb is the visible share; never takes touches; only its strip is redrawn. Real LVGL for where it lands."""
 import ctypes
 import math
@@ -85,7 +85,6 @@ int main(void)
     for (int i = 0; i < ROWS; i++) { lv_obj_t *r = lv_obj_create(list); lv_obj_remove_style_all(r); lv_obj_set_size(r, 300, 100); }
     ui_arcbar_attach(list);
     ui_arcbar_attach(list);   // twice: still one
-    if (LIGHT) { lv_obj_set_style_bg_color(lv_screen_active(), lv_color_white(), 0); ui_arcbar_set_light(list, true); }
     step(3);
     int before = lum(459, 233);
     ui_arcbar_flash(list);
@@ -111,8 +110,8 @@ int main(void)
 
 @unittest.skipUnless(H.available(), "no LVGL sources")
 class Drawn(unittest.TestCase):
-    def run_it(self, rows, light=0):
-        src = f"#define ROWS {rows}\n#define LIGHT {light}\n#include <math.h>\n" + SRC
+    def run_it(self, rows):
+        src = f"#define ROWS {rows}\n#include <math.h>\n" + SRC
         out = H.run(src, FW / "ui_arcbar.c", FW / "ui_arcbar_logic.c")
         return dict(line.split(" ", 1) for line in out.strip().splitlines())
 
@@ -135,11 +134,6 @@ class Drawn(unittest.TestCase):
         self.assertLess(int(o["after"]), 10)              # faded
         self.assertIn("deleted", o)
 
-    def test_light_is_black(self):
-        o = self.run_it(12, light=1)
-        b = self.nums("before " + o["before"])
-        self.assertLess(b["thumb"], 25)
-
     def test_fits_draws_nothing(self):
         o = self.run_it(3)
         b = self.nums("before " + o["before"])
@@ -154,7 +148,6 @@ class Wired(unittest.TestCase):
         self.assertIn("ui_arcbar_attach(s_set_scroll)", nav)
         self.assertIn("ui_arcbar_attach(s_list)", watch)
         self.assertNotIn("LV_PART_SCROLLBAR", nav)
-        self.assertIn("ui_arcbar_set_light(s_chat_list, s_light)", nav)
         cm = (FW / "CMakeLists.txt").read_text()
         self.assertIn('"ui_arcbar.c"', cm)
         self.assertIn('"ui_arcbar_logic.c"', cm)

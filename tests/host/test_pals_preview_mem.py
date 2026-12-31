@@ -52,7 +52,7 @@ class FourSizeTestSwitch(unittest.TestCase):
         self.assertIn("static volatile int s_pal_sizes_ask = 2, s_pal_sizes = 2;", N)
 
     def test_guard_on_open(self):
-        o = body(N, "static void open_pals(void)\n{")
+        o = body(N, "static void pals_up(void)\n{")
         self.assertIn("#define PAL_SIZES_MIN_FREE_KB 700", N)
         g = o[o.index("s_pal_sizes = 2;"):o.index("pals_show();")]
         self.assertIn("if (s_pal_sizes_ask == PAL_STEPS) {", g)
@@ -84,7 +84,7 @@ class TalkClosesThePicker(unittest.TestCase):
 
     def test_closing_frees_the_pictures(self):
         self.assertIn("panel_close_now();", body(N, "void nav_close_extras(void)"))
-        self.assertIn("if (a->var == s_pals) pals_closed();", body(N, "static void panel_closed(lv_anim_t *a)\n{"))
+        self.assertIn("if (app && app->closed) app->closed();", body(N, "static void panel_closed(lv_anim_t *a)\n{"))
         c = body(N, "static void pals_closed(void)\n{")
         self.assertIn("for (int i = 0; i < PALS_MAX; i++) pal_free(i);", c)
         self.assertIn("return s_pals_open && d <= 1;", body(N, "static bool pal_wanted(int i)"))   # a picture being made is dropped

@@ -177,7 +177,7 @@ class Parse(unittest.TestCase):
         self.assertEqual(out.value, b"")
 
     def test_queue_alt(self):
-        # the link the recents logger stored for the album that failed on Theater 11 Dec
+        # the link the recents logger stored for the album that failed on one speaker 11 Dec
         # (Apple Music; the account number replaced by 1 for the public repo)
         L = self.lib
         L.sp_queue_alt.restype = ctypes.c_bool
@@ -643,10 +643,19 @@ class VolumeCap(unittest.TestCase):
     def test_every_speaker_call_clamps(self):
         d = (FW / "sonos_direct.c").read_text()
         self.assertEqual(d.count('"SetVolume"'), 4)
-        b = d[d.index("sd_bring_t sd_bring("):]                                  # a room asked about first: only ever down, within its own
+        b = d[d.index("static bool join_level("):]                               # a room that joins: the group's, within its own
         b = b[:b.index("\n}\n")]
-        self.assertLess(b.index("low = sp_vol_clamp(low, sp_room_cap(z->name));"), b.index('if (had > low) {'))
-        self.assertEqual(b.count('"SetVolume"'), 1)
+        self.assertLess(b.index("want = sp_vol_clamp(want, sp_room_cap(z->name));"), b.index("level_set(z->ip, want)"))
+        for f in ("bool sd_room_in(", "sd_bring_t sd_bring("):
+            j = d[d.index(f):]
+            j = j[:j.index("\n}\n")]
+            self.assertLess(j.index("!join_level(z, c, &had)"), j.index('"SetAVTransportURI"'))
+        for f in ("sd_form_t sd_form(", "int sd_join_step(", "static bool lead_ready("):   # new music starts as it did (test_join_at_level.py)
+            j = d[d.index(f):]
+            self.assertNotIn("join_level", j[:j.index("\n}\n")])
+        self.assertEqual(d.count("s_level = goes_on && plays[l] && !music_test_mine();"), 1)
+        self.assertEqual(d.count("if (s_level && !m->was_in && !mate_level(m)) break;"), 1)
+        self.assertIn("s_unsure, !s_new_music && !for_test(), tv, sizeof(tv));", (FW / "music.c").read_text())
         self.assertNotIn('"SetGroupVolume"', d)   # it scales every member: one could pass its own limit
         sv = d[d.index("static bool set_volume("):]
         sv = sv[:sv.index("\n}\n")]
@@ -682,8 +691,8 @@ class VolumeCap(unittest.TestCase):
 
     def test_above_the_cap_is_shown_not_changed(self):
         m = (FW / "music.c").read_text()
-        self.assertIn("music_vol_to_pos_cap(v, slider_cap(s)) / 100);   // full past the cap", m)
-        self.assertIn("snprintf(b, sizeof(b), \"%d%%\", v);", m)            # the real %
+        self.assertIn("v = vol < 0 ? 0 : vol > cap ? cap : vol;", (FW / "speaker_tiles_logic.h").read_text())   # its tile: full past the cap
+        self.assertIn('lv_snprintf(b, sizeof(b), "%d%%", v);', (FW / "speaker_tiles.c").read_text())   # the real %
         self.assertIn("if (d->begin > d->cap && (pos >= 100 || want > d->begin)) want = d->begin;", (FW / "music_logic.c").read_text())
-        self.assertIn("if (v != v_sent && now_ms() - sent_at > 300) {", m)
-        self.assertIn("if (n_sent || v_now != v_begin) send_volume(", m)              # a touch sends nothing
+        self.assertIn("if (v == sent || !free_now || now_ms() - at < RING_SEND_MS) return;", m)
+        self.assertIn("if (n || v != from) {", m)              # a touch sends nothing

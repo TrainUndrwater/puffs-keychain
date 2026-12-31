@@ -30,3 +30,19 @@ const char *face_wd_reason(bool frames_out, bool rebuild_failed, bool no_file, b
     if (read_failing) return "frames won't read";
     return "no frame shown";
 }
+
+int face_stuck_step(face_stuck_t *w, bool awake, int64_t now_ms, int64_t round_ms)
+{
+    if (!round_ms) return 0;   // not started
+    if (!awake) { w->since_ms = 0; return 0; }   // asleep: its rounds may stop; counted from the wake
+    if (!w->since_ms) w->since_ms = now_ms;
+    int64_t from = round_ms > w->since_ms ? round_ms : w->since_ms;
+    if (now_ms - from < FACE_STUCK_MS) {
+        if (!w->said_ms || round_ms <= w->said_ms) return 0;
+        w->said_ms = 0;
+        return 2;
+    }
+    if (w->said_ms && now_ms - w->said_ms < FACE_STUCK_AGAIN_MS) return 0;
+    w->said_ms = now_ms;
+    return 1;
+}

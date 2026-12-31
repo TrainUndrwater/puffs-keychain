@@ -586,7 +586,7 @@ bool talk_start(void)
         s_busy = false;
         return false;
     }
-    if (voicechat_on()) voicechat_wake();   // Voice chat (beta): its record screen
+    voicechat_wake();   // Voice chat (beta): its record screen
     return true;
 }
 

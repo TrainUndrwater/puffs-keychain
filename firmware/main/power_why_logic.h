@@ -1,5 +1,5 @@
 // power_why_logic.h: the power chip's own record of why it last switched on and off, in words (29 Dec: Puffs started again
-// at 7:26:57 AM in a talk, "poweron", no crash, and nothing said whether the button, the voltage or a contact did it).
+// in a talk, "poweron", no crash, and nothing said whether the button, the voltage or a contact did it).
 // Pure, host-tested (tests/host/test_power_why.py). on, off: AXP2101 registers 0x20 and 0x21 as read, -1: not read.
 // Read only by the data sheet (V1.4, 6.13.2: "RO"). The off record is cleared when the chip itself loses power, so
 // "off by 0x00" after a power-on means the battery's own connection went, not a button or a low voltage

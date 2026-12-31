@@ -21,10 +21,12 @@ typedef struct {
     float off0;
     lv_point_t p0;
     ui_drag_t g;
+    lv_timer_t *tick;                // made once, kept
 } ui_pager_t;
 
 lv_obj_t *ui_dots_create(lv_obj_t *parent, int n);   // the dots alone (Sonos keeps its own strip)
 void ui_dots_set(lv_obj_t *dots, int cur);
 void ui_pager_create(ui_pager_t *pg, lv_obj_t *parent, int n, void (*changed)(int page));   // pg outlives parent
+void ui_pager_gone(ui_pager_t *pg);   // its parent was deleted: nothing of it is touched till it is created again
 void ui_pager_go(ui_pager_t *pg, int page, bool slide);   // not sliding (an app opening or closing): the finger is let go too
 bool ui_pager_dragging(void);   // a pager has the finger: the pull down that closes apps leaves it alone (nav.c)

@@ -242,7 +242,12 @@ class House:
             d = {"HTAudioIn": "33554434"}
         elif a == "GetVolume" and r in self.no_level:
             return -2
-        elif a in ("GetVolume", "GetGroupVolume"):
+        elif a == "GetGroupVolume" and r in self.no_level:
+            return -2
+        elif a == "GetGroupVolume":                # its rooms' average, as the speakers tell it
+            g = self.group(r)
+            d = {"CurrentVolume": str(round(sum(self.vol[x] for x in g) / len(g)))}
+        elif a == "GetVolume":
             d = {"CurrentVolume": str(self.vol[r])}
         elif a == "GetMute":
             d = {"CurrentMute": str(int(r in self.mute))}
@@ -325,6 +330,7 @@ static bool voice_ask(const char *action, const char *room, const char *query, i
 void first(const char *l) { s_first_read = true; s_first_known = l != NULL; snprintf(s_first, sizeof(s_first), "%s", l ? l : ""); }
 void next(const char *left, const char *said) { music_ask_first(left, said); }
 void starting(bool on) { s_going = on; }
+const char *talk_group(void) { return s_talk_group; }
 void request(void) { take_new(); }   // as music_voice does for new music
 void ordered(void) { atomic_store(&s_take_spent, true); }                                       // as voice_once does
 void answered(bool yes, bool own, const char *said, char *text) { music_include(yes, own, said, text, 600); }
@@ -335,7 +341,7 @@ const char *recent_room(void) { return s_play_room; }
 const char *recent_group(void) { return s_play_group; }
 """
         voice = m[m.index("#define VOICE_WAIT_MS"):m.index("// false: no answer. group, where")]
-        (d / "voice.c").write_text('static int job_waits(void) { return 0; }\n#include "shim.h"\n#include "music_part.h"\n#define TaskHandle_t int\n#define xTaskGetCurrentTaskHandle() 1\n#define ON_WORKER true\n' + kept + voice + answer + r"""
+        (d / "voice.c").write_text('static int job_waits(void) { return 0; }\n#include "shim.h"\n#include "music_part.h"\nenum { J_RECENTS }; static bool post_job(int k, const char *a, const char *v) { (void)k; (void)a; (void)v; return true; }\n#define TaskHandle_t int\n#define xTaskGetCurrentTaskHandle() 1\n#define ON_WORKER true\n' + kept + voice + answer + r"""
 static int s_step_calls; static bool s_joins = true;
 void ask(const char *action, const char *room, const char *query, int value, char *text, char *group)
 {
@@ -362,6 +368,7 @@ bool look(void) { return sd_refresh(false); }
 void failed(const char *u) { sd_lead_failed(u); }
 const char *marked_lead(void) { return s_mark_was.lead; }
 void pick(const char *r) { sd_select(r); }
+bool room_in(const char *r, bool in) { return sd_room_in(r, in); }
 void knows(const char *ip) { sd_learn(&ip, 1); }
 """)
         (d / "find.c").write_text('#include "shim.h"\nint sim_ssdp(char (*ips)[16], int max);\nstatic char s_f[16][16]; static int s_fn; int s_looked;\n'
@@ -370,7 +377,7 @@ void knows(const char *ip) { sd_learn(&ip, 1); }
                                   "int sim_ssdp(char (*ips)[16], int max) { s_looked++; (void)max; memcpy(ips, s_f, sizeof(s_f)); return s_fn; }\n")
         cls.so = d / "house.so"
         cc(cls.so, d / "sonos_direct.c", d / "voice.c", d / "find.c", SIM / "sim.c", FW / "sonos_parse.c", FW / "sonos_rooms_logic.c",
-           FW / "sonos_find_logic.c", FW / "recents_logic.c", FW / "music_logic.c", FW / "music_ask_logic.c", FW / "music_log.c", inc=(d, SIM))
+           FW / "sonos_find_logic.c", FW / "wishes_logic.c", FW / "recents_logic.c", FW / "music_logic.c", FW / "music_ask_logic.c", FW / "music_log.c", inc=(d, SIM))
 
     @classmethod
     def tearDownClass(cls):
@@ -1014,20 +1021,83 @@ void knows(const char *ip) { sd_learn(&ip, 1); }
         self.assertEqual(self.play()[0], "")
         self.h.playing.add(self.h.lead["Attic"])
 
-    def test_first_yes_brings_it_in_no_louder_than_the_others(self):
-        for den, others, want in ((40, 20, 20), (12, 20, 12), (20, 20, 20), (30, 0, 0)):
+    def test_in_a_talk_only_rooms_grouped_that_way_already_are_searched_for(self):   # sonos_find_early: another group's number is no use later
+        for lead, room, want in (({}, "Cinema", "Cinema"), ({"Cinema": "Attic"}, "Cinema", None), ({"Cinema": "Attic"}, "Attic and Cinema", "Attic"),
+                                 ({}, "Attic and Cinema", None), ({"Cinema": "Attic", "Bunk Room": "Attic"}, "Attic and Cinema", None)):
+            with self.subTest((lead, room)):
+                self.start(House(lead=lead))
+                self.c.talk_group.restype = ctypes.c_char_p
+                self.c.sim_call(True)
+                self.assertEqual(self.ask("find", room, "jazz")[0], "")
+                self.assertEqual(self.c.talk_group().decode(), self.h.id(want) + ":7" if want else "")
+                self.assertFalse([a for _, a, _ in self.h.calls if a[:3] not in ("Get", "Bro")])   # and nothing is changed in a talk
+
+    # 31 Dec: a room that joins what plays comes in at the group's volume, the ring's number; it was the quietest room's, only down
+    def joins(self, vol, caps=None, **k):
+        self.start(House(lead={"Cinema": "Attic"}, playing=["Attic"], **k))
+        self.c.pick(b"Attic")
+        self.h.vol.update(vol)
+        self.h.calls.clear()
+
+    def join(self, *rooms):
+        self.c.room_in.restype = ctypes.c_bool
+        return [self.c.room_in(r.encode(), True) for r in rooms]
+
+    def sets(self):
+        return [(r, a["DesiredVolume"] if n == "SetVolume" else "join") for r, n, a in self.h.calls if n in ("SetVolume", "SetAVTransportURI")]
+
+    def test_a_joining_room_takes_the_groups_volume_first(self):
+        for den in (5, 20, 40):
+            self.joins({"Attic": 16, "Cinema": 24, "Den": den})
+            self.assertEqual(self.join("Den"), [True])
+            self.assertEqual(self.sets(), ([("Den", "20")] if den != 20 else []) + [("Den", "join")])
+            self.assertEqual((self.h.vol["Attic"], self.h.vol["Cinema"], self.h.vol["Den"]), (16, 24, 20))   # the others as they were
+            self.assertEqual(self.h.did("SetMute", "SetGroupVolume"), [])
+
+    def test_its_own_limit_holds(self):
+        self.joins({"Attic": 80, "Cinema": 80, "Den": 5})
+        self.assertEqual(self.join("Den"), [True])
+        self.assertEqual(self.h.vol["Den"], 45)
+
+    def test_several_at_once_get_what_it_was_before_the_first(self):
+        self.joins({"Attic": 80, "Cinema": 10, "Den": 5, "Pantry": 60, "Bunk Room": 1})   # 45; the limit moves the average with each
+        self.assertEqual(self.join("Den", "Pantry", "Bunk Room"), [True] * 3)
+        self.assertEqual([self.h.vol[r] for r in ("Den", "Pantry", "Bunk Room")], [45] * 3)
+
+    def test_a_join_that_fails_puts_its_volume_back(self):
+        self.joins({"Attic": 20, "Cinema": 20, "Den": 7}, deaf=["Den"])
+        self.assertEqual(self.join("Den"), [False])
+        self.assertEqual(self.sets(), [("Den", "20"), ("Den", "join"), ("Den", "7")])
+        self.assertEqual((self.h.vol["Den"], self.h.lead["Den"]), (7, "Den"))
+
+    def test_a_volume_not_told_or_not_taken_is_never_louder(self):
+        for own, joined in ((40, False), (7, True)):              # takes none: in only when it is quieter already
+            self.joins({"Attic": 20, "Cinema": 20, "Den": own})
+            self.h.deafvol = {"Den"}
+            self.assertEqual((self.join("Den"), self.h.vol["Den"]), ([joined], own))
+        self.joins({"Attic": 20, "Cinema": 20, "Den": 40})           # it doesn't tell its own
+        self.h.no_level = {"Den"}
+        self.assertEqual((self.join("Den"), self.h.lead["Den"]), ([False], "Den"))
+
+    def test_quiet_music_leaves_the_volume(self):                  # a group put together before anything plays: as ever
+        self.joins({"Attic": 20, "Cinema": 20, "Den": 40})
+        self.h.playing = set()
+        self.assertEqual((self.join("Den"), self.sets()), ([True], [("Den", "join")]))
+
+    def test_first_yes_brings_it_in_at_the_groups_volume(self):
+        for den, others, want in ((40, 20, 21), (12, 20, 21), (21, 20, 21), (30, 0, 1)):
             self.started()
             self.h.vol = {**{r: others for r in ROOMS}, "Pantry": others + 5, "Den": den}
             self.h.mute = {"Den"}
             self.assertIn("plays along now", self.yes())
             self.assertEqual((self.h.group("Attic"), self.h.vol["Den"], self.h.mute), (sorted(self.UP + ["Den"]), want, {"Den"}))
             acts = [(r, a) for r, a, _ in self.h.calls if a in ("SetVolume", "SetAVTransportURI")]
-            self.assertEqual(acts, ([("Den", "SetVolume")] if den > others else []) + [("Den", "SetAVTransportURI")])   # down first
+            self.assertEqual(acts, ([("Den", "SetVolume")] if den != want else []) + [("Den", "SetAVTransportURI")])   # its volume first
             self.assertIn("ask first: yes", self.quiet_log())
 
     def test_first_a_volume_that_isnt_sure_keeps_it_out(self):
         for bad in ("deafvol", "no_level"):
-            for room in ("Den", "Pantry")[:1 if bad == "deafvol" else 2]:
+            for room in ("Den",):
                 self.started()
                 self.h.vol["Den"] = 40
                 setattr(self.h, bad, {room})

@@ -45,6 +45,7 @@
 #include "talk.h"
 #include "live.h"
 #include "owner_guard.h"
+#include "ui_fps.h"
 #include "live_chat.h"
 #include "live_kit.h"
 #include "sonos_find.h"
@@ -59,7 +60,6 @@
 #include "test.h"
 #include "voices.h"
 #include "watch.h"
-#include "home_watch.h"
 #include "use_log.h"
 #include "sonos_test.h"
 #include "touch_note.h"
@@ -82,6 +82,7 @@
 #include "music.h"
 #include "mac_status.h"
 #include "nav.h"
+#include "ui_meas.h"
 #include "vnotes.h"
 #include "vnotes_app.h"
 #include "voicechat.h"
@@ -281,7 +282,7 @@ static bool s_dot_light;   // the dot by day: Wi-Fi on lightly (dot_nap_logic.h)
 #else
 #define REST_WIFI_OFF 0
 #endif
-static int s_panel_pct = -1;   // the panel brightness last set (for battery.log)
+static int s_panel = -1;   // the panel's level last set, 0..255 (-1: not known)
 static const char *screen_stage(void);
 static void batlog(const char *what);
 static int64_t s_rest_req;   // a PWR press asked for rest (0 = no); it comes once nothing is busy
@@ -362,9 +363,13 @@ static void panel_power_on(void)   // display lock held, before anything is show
 // brightens to the slider while the face comes in. On LVGL's own task, a step a turn
 static lv_timer_t *s_ramp;
 static int64_t s_ramp_at;
+static int s_ramp_from = -1;      // back from a fade that was stopped: the level it had got to (-1: from the time's own)
+static rest_fade_t s_ramp_fade;   // ... and home's picture
 static bool s_ramp_time;   // still waiting for the time's own picture
 static void ramp_stop(void) { if (s_ramp) { lv_timer_delete(s_ramp); s_ramp = NULL; } }
-static void panel_pct(int pct) { if (pct != s_panel_pct) { s_panel_pct = pct; bsp_display_brightness_set(pct); } }
+#define PANEL_OF(pct) ((pct) * 255 / 100)   // (as the BSP turns the slider's percents)
+static void panel_level(int level) { if (level != s_panel) { s_panel = level; board_display_level(level); } }
+static void panel_pct(int pct) { panel_level(PANEL_OF(pct)); }
 static int rest_pct(void)   // the time's own level: day or night, worked out once a minute (rest_logic.h)
 {
     static int pct = REST_NIGHT_PCT, day = -1;
@@ -394,7 +399,7 @@ static int rest_pct(void)   // the time's own level: day or night, worked out on
 }
 static void rest_level_tick(void)   // sunrise or sunset while the time shows: the other level, in one step
 {
-    if (s_screen != SCREEN_DOZING || s_ramp || rest_pct() == s_panel_pct) return;
+    if (s_screen != SCREEN_DOZING || s_ramp || PANEL_OF(rest_pct()) == s_panel) return;
     pwrsleep_light(false);   // no panel command from a sleeping chip
     if (!screen_lock("level")) return;
     panel_pct(rest_pct());
@@ -412,12 +417,14 @@ static void ramp_cb(lv_timer_t *t)
         s_ramp_at = now_ms();
         return;
     }
-    panel_pct(rest_ramp_pct(rest_pct(), nav_brightness(), ms));
+    panel_level(rest_ramp_pct(s_ramp_from >= 0 ? s_ramp_from : PANEL_OF(rest_pct()), PANEL_OF(nav_brightness()), ms));
+    if (s_ramp_from >= 0) avatar_rest_fade(rest_fade_back(s_ramp_fade, (float)ms / WAKE_RAMP_MS));
     if (ms >= WAKE_RAMP_MS) ramp_stop();
 }
 static void ramp_start(bool from_off)   // display lock held
 {
     ramp_stop();
+    s_ramp_from = -1;
     s_ramp_time = from_off && vcface_clock_ready();
     if (s_ramp_time) avatar_rest(1);
     else avatar_rest(0);
@@ -425,12 +432,104 @@ static void ramp_start(bool from_off)   // display lock held
     s_ramp = lv_timer_create(ramp_cb, 10, NULL);
 }
 
+// The way to the time (rest_fade.h). The screen counts as awake till it's over, so a touch does what it always does, and the
+// chip's light sleep, Wi-Fi's slower ways and the held face all wait for the end. A step is one panel command on LVGL's task.
+// What the rest changes under the dark (home put back, its clock alone) is the main loop's, and the fade stands still for it.
+static struct {
+    lv_timer_t *t;
+    int64_t at, last;
+    int ms, from, steps, longest;
+    bool home;                 // home darkens round its clock; else the app goes dark first, by the panel alone
+    bool put_home;             // an idle rest leaves the app, the button's doesn't
+    volatile bool dark, over, touched;   // for the main loop
+    int64_t clock_at;          // an app's: home's clock was put there (0: not yet), the panel still at 0
+    int64_t time_at;           // the time counts on from here (an alert came over it), 0: from now
+    rest_fade_t now;
+} s_fade;
+bool app_screen_fading(void) { return s_fade.t; }
+static void fade_drop(void) { if (s_fade.t) { lv_timer_delete(s_fade.t); s_fade.t = NULL; } }
+static void fade_back(void)   // display lock held: up again from where it is
+{
+    ui_meas_took_t none;
+    ui_meas_take("sleep fade", &none);
+    fade_drop();
+    ramp_stop();
+    avatar_rest(0);   // (an app's, past the dark: from the clock alone, as from the time)
+    s_ramp_time = false;
+    s_ramp_from = s_panel;
+    s_ramp_fade = s_fade.now;
+    s_ramp_at = now_ms();
+    s_ramp = lv_timer_create(ramp_cb, 10, NULL);
+}
+static void fade_note(void)
+{
+    ui_meas_took_t m;
+    if (!ui_meas_take("sleep fade", &m)) m = (ui_meas_took_t){ 0 };
+    use_log("sleep fade: %d brightness steps, longest %d ms; %d pictures, draw %d ms each", s_fade.steps, s_fade.longest,
+            m.frames, m.frames ? m.draw_ms / m.frames : 0);
+}
+static float fade_step(int64_t now)   // the panel's next level; how far it is, 0..1
+{
+    const int step = (int)(now - s_fade.last), half = (int)(REST_FADE_DARK * REST_FADE_MS), was = s_fade.ms;
+    s_fade.last = now;
+    s_fade.ms += step;
+    if (!s_fade.home && was < half && s_fade.ms >= half) { s_fade.ms = half; s_fade.dark = true; }
+    s_fade.steps++;
+    if (step > s_fade.longest) s_fade.longest = step;
+    const float x = (float)s_fade.ms / REST_FADE_MS;
+    panel_level(rest_fade_level(s_fade.home, s_fade.from, PANEL_OF(rest_pct()), x));
+    return x;
+}
+// While a picture of home's is drawn the timer can't run (some 10 ms, and up to 17 more held for the panel's scan): a step that
+// is due goes out between two strips. The strip's own window commands wait there for the one before it as well: nothing waits more
+static void fade_strip_cb(lv_event_t *e)
+{
+    (void)e;
+    if (!s_fade.t || !s_fade.home || s_fade.over) return;
+    const int64_t now = now_ms();
+    if (now - s_fade.last >= REST_FADE_TICK_MS) fade_step(now);
+}
+static void fade_cb(lv_timer_t *t)
+{
+    (void)t;
+    const int64_t now = now_ms();
+    if ((int64_t)lv_display_get_inactive_time(NULL) + 20 < now - s_fade.at) { s_fade.touched = true; fade_back(); return; }
+    if (s_fade.over || s_fade.dark || (s_fade.clock_at && !vcface_rest_drawn() && now - s_fade.clock_at < 150)) {
+        s_fade.last = now;   // it stands still: the panel comes up on home's clock, not on what was there
+        return;
+    }
+    const float x = fade_step(now);
+    if (s_fade.home) avatar_rest_fade(s_fade.now = rest_fade_at(x));
+    if (x >= 1) { s_fade.over = true; fade_note(); }
+}
+static bool fade_start(bool put_home, int64_t time_at)   // false: no time to show, or the lock was busy
+{
+    const bool home = nav_home_settled() && !watch_active();
+    if (!screen_lock("fade")) return false;
+    const bool clock = vcface_clock_ready();
+    if (clock) {
+        ramp_stop();
+        fade_drop();
+        avatar_rest_fade((rest_fade_t){ 0 });   // (a way back that wasn't over)
+        s_panel = PANEL_OF(nav_brightness());   // (the slider sets the panel itself)
+        const int64_t now = now_ms();
+        s_fade = (typeof(s_fade)){ .at = now, .last = now, .from = s_panel, .home = home, .put_home = put_home, .time_at = time_at };
+        s_fade.t = lv_timer_create(fade_cb, REST_FADE_TICK_MS, NULL);
+        static bool strips;
+        if (!strips) { lv_display_add_event_cb(lv_display_get_default(), fade_strip_cb, LV_EVENT_FLUSH_START, NULL); strips = true; }
+        ui_meas_begin("sleep fade");
+    }
+    bsp_display_unlock();
+    return clock;
+}
+
 static void screen_off(const char *why)   // black now; rest_tick powers the panel down
 {
     if (!screen_lock("off")) return;   // next pass tries again
     ramp_stop();
+    fade_drop();
     avatar_rest(3);
-    s_panel_pct = -1;   // (the slider sets the panel itself)
+    s_panel = -1;   // (the slider sets the panel itself)
     panel_pct(0);
     s_black_at = now_ms();
     bsp_display_unlock();
@@ -482,11 +581,16 @@ static void screen_wake(void)
     if (s_screen != SCREEN_AWAKE) {
         board_display_idle(false);   // back to full color
         avatar_set_low_color(false);
+        nav_bright_wake();
         ramp_start(s_screen == SCREEN_OFF);   // the cover comes off and the panel comes up
         lv_obj_invalidate(lv_screen_active());
         bsp_display_unlock();
         batlog("wake");
         touch_note_woke();
+    }
+    if (s_fade.t && screen_lock("fade back")) {   // on its way there: back up
+        if (s_fade.t) fade_back();
+        bsp_display_unlock();
     }
     s_screen = SCREEN_AWAKE;
 }
@@ -497,6 +601,36 @@ static void screen_wake(void)
 // (9 Dec): talking to the pal, it thinking, then Messages.
 #define TALK_MIN_THINK_MS 1800
 
+// The touch line brought the chip up while the screen rested: that wakes it, whether or not the finger is still there to be read.
+// Each one in the log with where it came from, and whether a finger was read after it (several without: the line pulses by itself)
+static int64_t s_line_at;
+static const char *s_line_from;
+static void line_woke(void)
+{
+    if (s_screen == SCREEN_AWAKE) return;
+    s_line_from = screen_stage();
+    s_line_at = now_ms();
+    owner_mark("touch line");
+    ui_fps_eat();
+    screen_wake();
+}
+static void line_note(void)
+{
+    static int64_t none[3];
+    static int n;
+    if (!s_line_at || now_ms() - s_line_at < 600) return;
+    char l[96];
+    const int64_t read = ui_fps_real_press_at() / 1000 - s_line_at;
+    if (read >= 0) snprintf(l, sizeof(l), "touch line: woke from %s, a finger read after %d ms", s_line_from, (int)read);
+    else {
+        const bool often = none[n % 3] && s_line_at - none[n % 3] < 300000;   // the third before this one
+        none[n++ % 3] = s_line_at;
+        snprintf(l, sizeof(l), "touch line: woke from %s, already lifted%s", s_line_from, often ? ", 4 or more in 5 min" : "");
+    }
+    batlog(l);
+    s_line_at = 0;
+}
+
 static void screen_doze(void)   // home's clock alone (rest_logic.h)
 {
     watch_rest_close();   // an open Alerts closes as the screen rests
@@ -506,10 +640,14 @@ static void screen_doze(void)   // home's clock alone (rest_logic.h)
         if (s_screen != SCREEN_OFF) screen_off("rest: off, no clock");
         return;
     }
+    // the brightness someone used is learned, and written once nothing moves any more: the fade is over (a flash write holds
+    // up drawing). The tap that woke it came just before
+    if (s_screen == SCREEN_AWAKE) nav_bright_rest(owner_last_ms(NULL) >= s_woke_at - 2000);
     panel_power_on();
     ramp_stop();
+    fade_drop();
     avatar_rest(1);
-    s_panel_pct = -1;   // (the slider sets the panel itself)
+    s_panel = -1;   // (the slider sets the panel itself)
     panel_pct(rest_pct());
 #if CONFIG_PUFFS_DOZE_8_COLOR
     if (board_display_idle(true) == ESP_OK) avatar_set_low_color(true);   // 8 colors, lower power
@@ -522,20 +660,43 @@ static void screen_doze(void)   // home's clock alone (rest_logic.h)
 }
 static void screen_rest_now(void)   // PWR: the time, and off after its wait
 {
-    screen_doze();
+    if (!fade_start(false, 0)) screen_doze();
     s_rest_req = 0;
+}
+
+// What a rest leaves behind the dark: home, or with Sonos playing Music's Now playing; an open chat stays
+static void rest_put(bool home)
+{
+    watch_rest_close();
+    if (home && !music_doze() && !nav_chat_open()) nav_home();
+}
+static void fade_pass(void)   // the main loop's part of it
+{
+    s_rest_req = 0;   // (asked again while it goes: it's on its way)
+    if (s_fade.dark) {   // an app's, the panel at 0: home put back, and its clock alone, before the panel comes up again
+        rest_put(s_fade.put_home);
+        if (!screen_lock("fade dark")) return;   // next pass tries again
+        if (s_fade.t) { avatar_rest(1); s_fade.clock_at = now_ms(); s_fade.dark = false; }   // (not if a touch stopped it meanwhile)
+        bsp_display_unlock();
+    }
+    if (!s_fade.over) return;
+    if (s_fade.home) rest_put(s_fade.put_home);
+    screen_doze();
+    if (s_fade.time_at && s_screen == SCREEN_DOZING) s_time_at = s_fade.time_at;
 }
 
 static void screen_maybe_sleep(bool busy)
 {
+    if (s_fade.touched) { s_fade.touched = false; screen_wake(); }
     if (s_rest_req && now_ms() - s_rest_req > 30000) s_rest_req = 0;   // a turn that never went quiet: forget it
-    if (s_rest_req && !busy && s_screen == SCREEN_AWAKE) { screen_rest_now(); return; }
+    if (s_rest_req && !busy && !s_fade.t && s_screen == SCREEN_AWAKE) { screen_rest_now(); return; }
     if (CONFIG_PUFFS_SCREEN_TIMEOUT_SEC == 0 || busy) {
         if (busy) screen_wake();
         return;
     }
     if (live_busy()) { screen_wake(); return; }   // a live call: its screen stays on till it ends
     if (draw_busy()) { screen_wake(); return; }   // a drawing on its way: the screen (and so Wi-Fi) stays up till it lands
+    if (s_fade.t) { fade_pass(); return; }
     if (s_screen == SCREEN_AWAKE && camplay_holds_awake()) {   // a camera clip playing keeps the screen on, to 3 s after
         // it ends (18 Dec)
         int64_t hold = now_ms() - (int64_t)CONFIG_PUFFS_SCREEN_TIMEOUT_SEC * 1000 + 3000;
@@ -552,15 +713,17 @@ static void screen_maybe_sleep(bool busy)
         bool cam = app_alert_only(), cam_off = cam && s_cam_from == SCREEN_OFF;   // woke for a camera, untouched: as it was
         s_cam_off_activity = NO_CAM;
         s_cam_hello = false;
-        if (cam) {}   // (what's under it is as the last rest left it)
-        else if (!music_doze() && !nav_chat_open()) nav_home();
+        // (under a camera's alert it is as the last rest left it)
         if ((cam_off || ours) && s_on_battery) {
-            watch_rest_close();
+            rest_put(!cam);
             screen_off(ours ? "rest: off, only a remote step" : "rest: off, as before the camera");
             return;
         }
+        const int64_t since = cam && s_cam_from == SCREEN_DOZING ? s_cam_time_at : 0;
+        if (fade_start(!cam, since)) return;
+        rest_put(!cam);   // no time to show yet: as it is
         screen_doze();
-        if (cam && s_cam_from == SCREEN_DOZING && s_screen == SCREEN_DOZING) s_time_at = s_cam_time_at;
+        if (since && s_screen == SCREEN_DOZING) s_time_at = since;
     } else if (s_screen == SCREEN_DOZING && rest_off_due(s_on_battery, true, rest_dark(), now_ms() - s_time_at)) {
         screen_off("rest: off");
     }
@@ -1301,15 +1464,13 @@ void app_main(void)
                     status_until = now_ms() + 4000;
                 }
                 break;
-            case EV_BTN_NOTE_LONG:   // not posted any more (kept so old builds compile)
-                break;
             case EV_HW_VOL:   // a button in Messages: a volume step, or the press over (hw_volume.h)
                 hw_volume_event(ev.arg, woke_screen);
                 break;
             case EV_TOUCH:
                 s_rest_req = 0;
                 // a tap on the pal bounces it (9 Dec; no hearts since 10 Dec)
-                if (!woke_screen && !watch_active() && !watch_just_closed() && !watch_badge_hit((ev.arg >> 1) & 1023, (ev.arg >> 11) & 1023)) avatar_tap((ev.arg >> 1) & 1023, (ev.arg >> 11) & 1023, ev.arg & 1);
+                if (!woke_screen && !watch_active() && !watch_just_closed()) avatar_tap((ev.arg >> 1) & 1023, (ev.arg >> 11) & 1023, ev.arg & 1);
                 break;
             case EV_BTN_PWR:
                 owner_mark("button");
@@ -1360,7 +1521,7 @@ void app_main(void)
                 if (ev.type == EV_PTT_START && ev.arg == 3 && take_on) { take_press = true; break; }   // again: send it
                 // a press while an earlier question is still being worked on: record another (20 Dec).
                 // While it speaks with nothing waiting, the press cuts in as before (below)
-                if (MILESTONE >= 5 && ev.type == EV_PTT_START && ev.arg == 3 && voicechat_on() && !barge && !barge_ask &&
+                if (MILESTONE >= 5 && ev.type == EV_PTT_START && ev.arg == 3 && !barge && !barge_ask &&
                     !audio_note_active() && (talk == TALK_WAITING || (talk == TALK_SPEAKING && takes.n))) {
                     take_want = true;
                     take_about[0] = 0;
@@ -1385,7 +1546,7 @@ void app_main(void)
                         break;
                     }
                 }
-                if (ev.type == EV_PTT_START && ev.arg == 3 && voicechat_on()) home_mic_talk_pressed();   // the music icon goes at once
+                if (ev.type == EV_PTT_START && ev.arg == 3) home_mic_talk_pressed();   // the music icon goes at once
                 if (ev.type == EV_PTT_START) watch_warm_free();   // an ask: the Alerts picture made ahead gives its PSRAM back first
                 if (ev.type == EV_PTT_START && ev.arg == 3 && !barge_ask)
                     ESP_LOGI(TAG, "BOOT press (talk %d, words still typing %d)", (int)talk, (int)avatar_reply_busy());
@@ -1470,7 +1631,7 @@ void app_main(void)
                         talk = TALK_ASKING;
                         // a press on home (27 Dec): home and the glass bar until your first words are
                         // recognized, then Messages with them (nav.c, talk_home_logic.h). Wake words, follow-ups as ever
-                        if (ask_tap && voicechat_on() && !nav_chat_open() && nav_talk_base() && !watch_active()) nav_talk_home_begin();
+                        if (ask_tap && !nav_chat_open() && nav_talk_base() && !watch_active()) nav_talk_home_begin();
                         else nav_talk_home_cancel();
                         nav_chat_listen();   // your bubble, filled in as you talk
                     } else {
@@ -1504,10 +1665,6 @@ void app_main(void)
                         // already in it and the typing dots under them, over the blurred pal
                         ESP_LOGI(TAG, "ask: let go, Messages in");
                         nav_chat_show();
-                    } else if (!nav_chat_open() && !ask_dismissed && !voicechat_on()) {   // (v2: never on home)
-                        avatar_talk_wait(talk_partial());
-                        think_until = now_ms() + TALK_MIN_THINK_MS;
-                        sprites_hold(SPRITES_HOLD_TALK, false);   // the laptop animation plays from the card
                     }
                 }
                 break;
@@ -1528,11 +1685,7 @@ void app_main(void)
                 // so home shows exactly what Messages will, 9 Dec)
                 ESP_LOGI(TAG, "transcript from the Mac: %d chars (live guess was %d)%s", (int)strlen(talk_heard()),
                          (int)strlen(talk_partial()), (talk == TALK_ASKING || talk == TALK_WAITING) ? "" : ", too late for home");
-                // never after the ask was closed (a late transcript put the words back on home), and never
-                // in UI v2: dictation is never shown on home there (19 Dec)
-                if ((talk == TALK_ASKING || talk == TALK_WAITING) && *talk_heard() && !nav_chat_open() &&
-                    !ask_dismissed && !ask_swiped && !voicechat_on())
-                    avatar_talk_heard(talk_heard());
+                // (never on home: 19 Dec)
                 break;
             case EV_TALK_SPEAKING:
                 // the answer has started: the chat springs down and it types out there
@@ -1584,7 +1737,7 @@ void app_main(void)
                 // the bridge was down and "Hey Puff" just seemed not to work)
                 if (ev.arg == 0 && !ask_tap_started && !*talk_heard() && !strstr(talk_last_error(), "asleep or offline")) {
                     // woken by the word, but nothing the Mac heard: most likely a false
-                    // wake (10 Dec: a call to the dog to the dog from the kitchen gave
+                    // wake (10 Dec: a call from another room gave
                     // "(not heard)" and "Upload failed"). Not an error: end it quietly.
                     ESP_LOGI(TAG, "wake word ask failed with nothing heard (%s): dropped quietly", talk_last_error());
                     nav_chat_end(NULL, NULL);
@@ -1666,7 +1819,7 @@ void app_main(void)
                     if (talk == TALK_IDLE && !audio_note_active()) {
                         talk_ask_about(tid);   // the question carries the alert: a question about a name in it (11 Dec)
                         app_post(EV_PTT_START, 3);
-                    } else if (voicechat_on() && !take_on && !barge && (talk == TALK_WAITING || talk == TALK_SPEAKING)) {
+                    } else if (!take_on && !barge && (talk == TALK_WAITING || talk == TALK_SPEAKING)) {
                         take_want = true;   // still on an earlier one: recorded now, asked after it, about this alert
                         strlcpy(take_about, tid, sizeof(take_about));
                     }
@@ -1855,7 +2008,7 @@ void app_main(void)
         {   // green line at the bottom after boot, gone once any sheet opens (9 Dec):
             // repaint the whole screen once, a few seconds in, the way a sheet does
             static int64_t next_repaint = 5000;   // and every 10 s: nothing old stays on the edge
-            if (now_ms() > next_repaint || board_margin_dirty() || flushwatch_take_lost()) {   // and right after a theme change
+            if (now_ms() > next_repaint || flushwatch_take_lost()) {
 #if CONFIG_PUFFS_ROTATION != 0
                 next_repaint = now_ms() + 10000;
 #else
@@ -1948,7 +2101,7 @@ void app_main(void)
                     snprintf(line, sizeof(line), "tick %d%% %dmV usb %d chg %d stage %s wifi %d rssi %d cpu %d bright %d mic %d amp %d iram %u low %u blk %u ble %s psram %u pblk %u nap %u taps %u mstk %u",
                              p.percent, p.battery_mv, p.usb, p.charging, screen_stage(),
                              sync_connected(), sync_connected() ? sync_rssi() : 0,
-                             (int)(esp_clk_cpu_freq() / 1000000), s_panel_pct, audio_mic_on(), audio_amp_on(),
+                             (int)(esp_clk_cpu_freq() / 1000000), s_panel < 0 ? -1 : (s_panel * 100 + 254) / 255, audio_mic_on(), audio_amp_on(),
                              // internal RAM in KB: free now, lowest since boot, largest block (19 Dec: the
                              // Bluetooth build's +13 KB is judged against these; serial-only before)
                              (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
@@ -2232,7 +2385,7 @@ void app_main(void)
                     // Cancel / Watch it go under it (11 Dec: all of it in the chat)
                     strlcpy(prop_shown, wid, sizeof(prop_shown));
                     watch_propose(wid, talk_heard(), talk_result_plan());
-                } else if (*wid && strcmp(wid, prop_shown) && talk == TALK_IDLE && !avatar_reply_busy() && !ask_dismissed) {
+                } else if (*wid && strcmp(wid, prop_shown) && talk == TALK_IDLE && !avatar_reply_busy() && !ask_dismissed && nav_still()) {
                     strlcpy(prop_shown, wid, sizeof(prop_shown));
                     avatar_talk_clear();
                     home_conv_until = 0;
@@ -2242,7 +2395,7 @@ void app_main(void)
                 // the chat too (11 Dec: show it, don't read it out)
                 static char draft_shown[24];
                 const char *did = talk_result_draft();
-                if (*did && strcmp(did, draft_shown) && talk == TALK_IDLE && !avatar_reply_busy()) {
+                if (*did && strcmp(did, draft_shown) && talk == TALK_IDLE && !avatar_reply_busy() && nav_still()) {
                     strlcpy(draft_shown, did, sizeof(draft_shown));
                     // the email stays in Messages, as Puffs' bubble (11 Dec: no Watching screen)
                     home_conv_until = 0;
@@ -2397,7 +2550,7 @@ void app_main(void)
             // drawer instead of being taken as another cancel (9 Dec)
             s_speaking_now = (!ask_dismissed && (talk == TALK_SPEAKING || talk == TALK_WAITING || avatar_reply_busy())) ||
                              (talk == TALK_ASKING && !nav_chat_open()) || home_listening;
-            if (s_speaking_now && voicechat_on()) voicechat_wake();   // Voice chat (beta): the small pal's bob
+            if (s_speaking_now) voicechat_wake();   // Voice chat (beta): the small pal's bob
             {   // the battery every 10 s while the pal speaks (the speaker's peaks are the
                 // biggest draw; two crashes on battery mid-reply, 13 Dec), kept in events.log
                 static int64_t batt_at;
@@ -2544,10 +2697,6 @@ void app_main(void)
                 if (!nothing && !nav_chat_open() && voices_chat_replies() && !ask_handsfree && !ask_dismissed) {
                     ESP_LOGI(TAG, "ask: sent, Messages in");   // one chat (10 Dec)
                     nav_chat_show();
-                } else if (!nothing && !nav_chat_open() && !ask_dismissed && !voicechat_on()) {   // (v2: never on home)
-                    avatar_talk_wait(talk_partial());
-                    think_until = now_ms() + TALK_MIN_THINK_MS;
-                    sprites_hold(SPRITES_HOLD_TALK, false);
                 }
             }
         }
@@ -2603,10 +2752,6 @@ void app_main(void)
         STAGE("nav");
         nav_tick();
         watch_tick();
-        // the Watch home screen steps aside whenever the pal is needed on home (listening, thinking,
-        // speaking, a reply or a note there); the chat and panels go over it as over the pal
-        home_watch_tick(s_speaking_now || talk != TALK_IDLE || home_listening || reply_until || now_ms() < home_conv_until ||
-                        avatar_reply_busy());
         cam_alert_tick();
         STAGE("draw");
         draw_tick();
@@ -2619,6 +2764,7 @@ void app_main(void)
             if (s_screen != SCREEN_AWAKE) ESP_LOGI(TAG, "screen: touched while dozing");
             screen_wake();
         }
+        if (pwrsleep_light_touch()) line_woke();   // (it let go for the new minute just then)
         screen_maybe_sleep(audio_note_active() || syncing || talk != TALK_IDLE || now_ms() < home_conv_until);
         if (ota_take_close()) {   // an install wants the room the open app holds, resting (ota.c, 26 Dec)
             // woken since it asked: the app stays; an install taken (27 Dec) closes it awake too, never in a talk
@@ -2627,6 +2773,7 @@ void app_main(void)
             ota_close_done(resting);
         }
         rest_tick();
+        line_note();
 #if CONFIG_PUFFS_TEST_HOOKS
         {   // for the Mac's tests (GET /api/test/state)
             static int64_t last_pass;
@@ -2665,6 +2812,7 @@ void app_main(void)
             nap_wake_t w = pwrsleep_nap(DOT_NAP_MS);
             bsp_display_unlock();
             s_loop_at = esp_timer_get_time();   // asleep on purpose, not frozen
+            if (w == NAP_TOUCH) line_woke();
             if (w != NAP_NONE) {
                 vTaskDelay(pdMS_TO_TICKS(40));
                 continue;
@@ -2672,19 +2820,10 @@ void app_main(void)
         }
         // ...and by day it keeps Wi-Fi on lightly (s_dot_light, above): the chip sleeps by itself between beacons, and a pick-up,
         // a touch, a button, an alert or any event brings everything back before the loop acts on it
-        // The time too (30 Dec: ten minutes at 0% asleep after each use): the panel keeps its picture by itself, so the chip
-        // sleeps between the minutes and comes up for each new one
-        bool timed = false;
-        if (s_screen == SCREEN_DOZING && on_battery && !s_ramp) {
-            if (!vcface_rest_late()) timed = vcface_rest_drawn();
-            else if (now_ms() >= light_hold) {
-                pwrsleep_light(false);   // LVGL runs again
-                if (screen_lock("time")) { vcface_rest_turn(); bsp_display_unlock(); }
-                light_hold = now_ms() + TIME_LIGHT_HOLD_MS;
-            }
-        }
-        bool light = (s_dot_light || timed) && sync_connected() && now_ms() >= light_hold && !cam_alert_waiting() && !sonos_test_on() &&   // (the silent test looks at each mute four times a second)
-                     dot_nap_ok(s_screen == SCREEN_OFF || timed, on_battery, dot_since ? now_ms() - dot_since : 0, false, ota_pulling(), dot_idle,
+        // Never while the time shows (31 Dec; it did since 30 Dec): asleep, only the touch line tells of a tap, and one that also
+        // jolted the motion sensor was taken for a movement and lost
+        bool light = s_dot_light && sync_connected() && now_ms() >= light_hold && !cam_alert_waiting() && !sonos_test_on() &&   // (the silent test looks at each mute four times a second)
+                     dot_nap_ok(s_screen == SCREEN_OFF, on_battery, dot_since ? now_ms() - dot_since : 0, false, ota_pulling(), dot_idle,
                                 strcmp(ble_state_name(), "off") == 0, (int)lv_display_get_inactive_time(NULL));
         if (light != pwrsleep_light_on()) pwrsleep_light(light);
         if (pwrsleep_light_on()) {
@@ -2694,6 +2833,7 @@ void app_main(void)
             if (pwrsleep_light_pin() || uxQueueMessagesWaiting(s_events) || cam_alert_waiting()) {
                 pwrsleep_light(false);
                 light_hold = now_ms() + DOT_LIGHT_HOLD_MS;
+                if (pwrsleep_light_touch()) line_woke();
             }
             continue;
         }

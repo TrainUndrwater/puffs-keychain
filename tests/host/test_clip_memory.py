@@ -25,6 +25,8 @@ H = r'''
 #include <string.h>
 #include "bigbuf.h"
 #include "bigbuf_logic.h"
+int live_mem_state(void) { return 0; }
+bool calm_call_live(int s) { return s >= 1 && s <= 3; }
 int64_t t_us; size_t t_free = 1127 << 10, t_largest = 576 << 10; int t_allocs, t_compacts, t_wakes, t_norooms, t_waits;
 void *heap_caps_aligned_alloc(size_t a, size_t n, int c) { (void)c; if (n > t_largest) return NULL; t_allocs++; return aligned_alloc(a, (n + a - 1) / a * a); }
 void *heap_caps_malloc(size_t n, int c) { return heap_caps_aligned_alloc(16, n, c); }

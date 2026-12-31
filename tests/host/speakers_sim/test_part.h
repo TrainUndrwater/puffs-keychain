@@ -13,6 +13,14 @@ int64_t sim_now(void);
 void on(int ms);
 #define ST_NOW ((time_t)(s_clock + sim_now() / 1000))
 #define pdPASS 1
+int sim_mute_ask(const char *ip);
+int sim_mute_said(int k);
+#define sd_mute_ask sim_mute_ask
+#define sd_mute_said sim_mute_said
+void sim_mute_drop(int k);
+#define sd_mute_drop sim_mute_drop
+#define sync_rssi() (-70)
+#define sync_ap() 'A'
 extern int sim_task;
 static int run_task(void (*f)(void *), void *arg, int as) { int was = sim_task; sim_task = as; f(arg); sim_task = was; return 1; }
 #define xTaskCreateWithCaps(f, name, stack, arg, ...) run_task(f, arg, !strcmp(name, "sonostestask") ? 3 : 2)

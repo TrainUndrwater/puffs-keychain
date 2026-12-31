@@ -67,7 +67,7 @@ void draw_change_name(char *out, size_t n, const char *name, const char *change)
 // A change asked before the last one was made: both, in the order asked. The oldest words go when it's too long
 void draw_change_join(char *out, size_t n, const char *first, const char *then);
 // Does the changed one move? As the picture did, unless they asked for the other kind
-bool draw_change_moves(bool was_moving, bool asked_animated, const char *change);
+bool draw_change_moves(bool was_moving, const char *change);
 // After an edit that brought nothing: drawn from its words instead? Never after a refusal, a missing key, or a request
 // that may have been paid for (sent whole and then no answer, or a 200 cut off)
 bool draw_edit_from_words(int status, bool unsent, bool refused, bool nokey);
@@ -153,10 +153,18 @@ bool draw_reveal_take(unsigned revealed, unsigned seq);
 // Messages hiding still let them all go (player mode, camcards_release): the cache is for scrolling in Messages.
 #define DRAW_PIC_KEEP  3                         // bubbles' pictures kept, the ones in view included (3 x 217 KB at most)
 #define DRAW_PIC_FLOOR (300 * 1024)              // PSRAM's largest free block kept at least this while any is kept
+// Since 31 Dec (slow memory down to 75-176 KB free in talks about a drawing): one further out of view than a screen goes at
+// once, and comes back before it's in view, from DRAW_PIC_NEAR on, if there's room (draw_pic_near). Between the two nothing
+// happens, so a scroll back and forth doesn't take turns. The same for the pictures you sent (gallery_talk.c).
+#define DRAW_PIC_FAR  466                        // px outside the list
+#define DRAW_PIC_NEAR 233
 typedef struct {
     bool px, seen;                               // holds its picture; on the glass now
     int64_t at;                                  // when it was last on the glass (the LRU's order; bigger is newer)
+    bool far;                                    // more than DRAW_PIC_FAR out of view: it goes, room or not
 } draw_pic_t;
+// One of bytes (its largest part: part), off the glass but near it: wanted now? Never one that draw_pic_drop would take back
+bool draw_pic_near(const draw_pic_t *c, int n, int keep, int off, size_t free_b, size_t largest, size_t bytes, size_t part);
 // Which pictures go now: a bit per card (1 << i). keep: how many may hold one (the ones on the glass always do, even
 // past keep); largest: PSRAM's largest free block now. Off the glass, the least recently seen go first: all past keep,
 // and under the floor one more (the oldest left; again at the next look if still under)
@@ -193,13 +201,13 @@ bool draw_intent(const char *words);
     "whenever they ask you to draw, sketch, paint or picture something, the weather included: then draw only, " \
     "no weather. If they change a picture, still being drawn or already drawn, call it again each time with the whole new " \
     "description, every earlier change kept, the newest change first, under 300 characters. In a talk that began over a drawing, " \
-    "put only what they want different in change: that drawing itself is then changed, still or moving as it was. It shows in Messages in about a minute. It can make a moving picture too, a looping animation like a " \
+    "put only what they want different in change: that drawing itself is then changed, still or moving as it was: a still one moves only if they plainly ask to animate it. It shows in Messages in about a minute. It can make a moving picture too, a looping animation like a " \
     "GIF: set animated true when they ask for it to move. A picture already drawn can't be made to move: offer to draw it " \
     "again, moving.\"," \
     "\"parameters\":{\"type\":\"object\",\"properties\":{\"subject\":{\"type\":\"string\",\"description\":\"what to draw, " \
     "in a few words, or the whole changed picture\"},\"animated\":{\"type\":\"boolean\",\"description\":\"true only when they ask " \
-    "for it to move: animated, a GIF, dancing, waving\"},\"change\":{\"type\":\"string\",\"description\":\"only when this talk " \
-    "began over a drawing and they ask to change it or the one it became: just the change, such as give the dragon a red hat. Else empty\"}},\"required\":[\"subject\",\"animated\",\"change\"],\"additionalProperties\":false},\"strict\":true}"
+    "for it to move: animated, a GIF, dancing, waving. On a change, only when they ask to animate the picture itself\"},\"change\":{\"type\":\"string\",\"description\":\"only when this talk " \
+    "began over a drawing and they ask to change it or the one it became: just the change, such as give the dragon a red hat. If they plainly ask to animate it, begin with: animate it. Else empty\"}},\"required\":[\"subject\",\"animated\",\"change\"],\"additionalProperties\":false},\"strict\":true}"
 #define DRAW_TOOL_HINT \
     "When they ask you to draw, sketch, paint or show a picture of something, the weather too, call draw with the subject in a few words, then " \
     "say it's drawing and will show in Messages in a moment. Never describe the picture as if it were already there. draw can " \
@@ -218,12 +226,33 @@ bool draw_cut_retry(bool failed, int status, bool got, const char *why, int atte
 const char *draw_fail_line(bool refused, bool nokey, const char *why);
 
 // ---- the waiting bubble
-#define DRAW_EST_STILL_MS 25000   // before any drawing has been timed: a still, an animated one
-#define DRAW_EST_ANIM_MS  75000
-#define DRAW_TOOK_KEEP    8       // the last this many drawings' times, per kind, for the estimate
-// The estimate: the median of the times kept (n of them), or the default for its kind with none
-int draw_est_ms(const int *took, int n, bool anim);
-// The ring, per mille: 900 at the estimate, slowing after it, never past 950 (only the picture fills it)
+// How long they take, by kind (a new still, a new moving one, a changed still, a changed moving one), from the ask until
+// the picture is on the screen, and how much of the answer had come by then: the last DRAW_TOOK_KEEP of each, on the SD
+// card (draw.c). Never the practice's or the screen test's
+#define DRAW_TOOK_KEEP 8
+#define DRAW_KINDS     4
+typedef struct {
+    uint32_t magic;
+    uint16_t n[DRAW_KINDS];                      // how many ever (the slot is n % DRAW_TOOK_KEEP)
+    uint16_t ds[DRAW_KINDS][DRAW_TOOK_KEEP];     // tenths of a second
+    uint16_t kb[DRAW_KINDS][DRAW_TOOK_KEEP];
+    uint32_t sum;
+} draw_times_t;
+int draw_time_kind(bool change, bool moving);
+void draw_times_add(draw_times_t *t, int kind, int ms, int kb);   // ready to write after it
+bool draw_times_ok(const draw_times_t *t);       // as it was written; false: start again from {0}
+int draw_times_est(const draw_times_t *t, int kind);              // the median, ms; with none 17, 60, 20 and 23 s (31 Dec)
+// How much of an answer that says it's clen long (<= 0: it doesn't) comes before its picture shows. Its length alone isn't
+// that: a still's goes on for megabytes after its picture, a moving one is shown at its first frame. So what the last
+// ones needed (a still with none yet: DRAW_NEED_STILL), at most clen; 0: not known
+#define DRAW_NEED_STILL (140 * 1024)
+long draw_times_need(const draw_times_t *t, int kind, long clen);
+// The bar and the tiles, per mille: the estimate's curve until the picture starts coming in, then the bytes that came of
+// those it needs. Never backwards, whatever is asked again; never past DRAW_BAR_MOST: only the picture ends the wait
+#define DRAW_BAR_MOST 970
+typedef struct { int16_t at, dl0; } draw_bar_t;  // where it stands, and stood as the picture started coming in
+int draw_bar(draw_bar_t *b, int elapsed_ms, int est_ms, long rx, long need);   // need 0: not coming in yet, or not known
+// The estimate's curve: 900 at the estimate, slowing after it, never past 950
 int draw_ring_permille(int elapsed_ms, int est_ms);
 // The line under the ring: "Drawing <subject>" (or "Adding <change>"), the subject cut on a word to fit one line
 #define DRAW_RING_LINE_MAX 144   // "Adding " + RING_SUBJECT_MAX (120) + "…", with room

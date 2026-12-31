@@ -35,14 +35,14 @@ class Logic(unittest.TestCase):
         lib = cls.lib = ctypes.CDLL(str(so))
         lib.hm_shown.argtypes = [ctypes.c_bool, ctypes.c_bool, ctypes.c_int, ctypes.c_bool]
         lib.hm_shown.restype = ctypes.c_bool
-        lib.hm_bar_up.argtypes = [ctypes.c_bool] * 4
+        lib.hm_bar_up.argtypes = [ctypes.c_bool] * 3
         lib.hm_bar_up.restype = ctypes.c_bool
         lib.hm_music_tap_acts.argtypes = [ctypes.c_bool]
         lib.hm_music_tap_acts.restype = ctypes.c_bool
 
-    def shown(self, moving=False, call_home=False, demo=False, talk=False, pressed=False, settled=True, strip=True):
+    def shown(self, moving=False, call_home=False, demo=False, talk=False, pressed=False, settled=True):
         """home_mic_tick, as written: the bar counts as listening"""
-        bar = self.lib.hm_bar_up(moving, strip, call_home, demo)
+        bar = self.lib.hm_bar_up(moving, call_home, demo)
         return self.lib.hm_shown(settled, talk or pressed or bar, 0, False)
 
     def test_resting_home_shows_them(self):
@@ -72,9 +72,6 @@ class Logic(unittest.TestCase):
     def test_stop_pressed_line_still_closing(self):
         self.assertFalse(self.shown(call_home=True))                # bar gone, the call not over yet: still away
 
-    def test_classic_call_unchanged(self):
-        self.assertTrue(self.shown(call_home=True, strip=False))    # no bar in Classic: as before
-
     def test_note_tap_ignored_while_bar_up(self):
         self.assertFalse(self.lib.hm_music_tap_acts(True))
         self.assertTrue(self.lib.hm_music_tap_acts(False))
@@ -93,7 +90,7 @@ class Presence(unittest.TestCase):
 
     def test_bar_home_check(self):
         vc = read("voicechat.c")
-        self.assertIn("bool voicechat_bar_home(void) { return hm_bar_up(s_phase != VC_IDLE, s_on, s_call_home, s_demo); }", vc)
+        self.assertIn("bool voicechat_bar_home(void) { return hm_bar_up(s_phase != VC_IDLE, s_call_home, s_demo); }", vc)
         self.assertIn('#include "home_mic_logic.h"', vc)
         self.assertIn("bool voicechat_bar_home(void);", read("voicechat.h"))
 

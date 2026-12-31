@@ -47,9 +47,7 @@ class TextTick(unittest.TestCase):
         y = N[N.index("static void you_set(const char *text)"):]
         y = y[:y.index("\n}\n")]
         self.assertIn("ui_micro_text_shown(text, &was, true)", y)
-        h = A[A.index("static void heard_tick(lv_timer_t *t)"):]
-        h = h[:h.index("\n}\n")]
-        self.assertIn("ui_micro_text_tick(false);", h)
+
 
 if __name__ == "__main__":
     unittest.main()

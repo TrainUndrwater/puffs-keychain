@@ -126,7 +126,7 @@ int pal_fallback_pick(const char *const *names, int n)
     return best;
 }
 
-bool pals_res_claim(bool have, int owner, bool busy, int dist, bool light)
+bool pals_res_claim(bool have, int owner, bool busy, int dist)
 {
-    return have && owner < 0 && !busy && dist == 0 && !light;
+    return have && owner < 0 && !busy && dist == 0;
 }

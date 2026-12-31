@@ -11,7 +11,7 @@ your Mac** with whisper.cpp, and writes Markdown:
 
 `vault` is a folder of its own, `~/Documents/Puffs` by default, meant to be
 a dedicated Obsidian vault: in Obsidian choose "Open folder as vault" and
-pick it. Everything the puck writes lands there. To use a subfolder of a vault
+pick it. Everything The Puck writes lands there. To use a subfolder of a vault
 you already have instead, point `vault` at it and set `"folder": "Puffs"`.
 The path lives only in `~/.config/puffs/config.json`, which is never
 committed. Files are only deleted from the keychain after both the audio
@@ -95,8 +95,8 @@ Claude answers in a fixed shape the keychain understands: what to **say**,
 one short line to **show** (like "Added to Christmas list"), which pose to
 strike (**state**: idle, saved, working or weather) and whether it's
 **done**. The instructions are the same every time, so they're cheap. When
-something was saved, the puck hops and chimes. When a job you started with
-`puffs_bridge.py run` finishes, the puck tells you without being asked. Every
+something was saved, The Puck hops and chimes. When a job you started with
+`puffs_bridge.py run` finishes, The Puck tells you without being asked. Every
 exchange is also listed in `<vault>/Log.md` for a look back at the day.
 
 ```bash
@@ -120,7 +120,7 @@ Choose how Claude answers with `"brain"` in config.json:
 
 ### The voice (Chatterbox Turbo)
 
-The puck speaks with Chatterbox Turbo, run on the Mac with Apple's MLX
+The Puck speaks with Chatterbox Turbo, run on the Mac with Apple's MLX
 (`chatterbox_server.py`, port 8768, 127.0.0.1 only). Kokoro
 (`kokoro_server.py`, `.venv-tts`) stands in while it loads and is the
 fallback, then the Mac's `say`. Set `"tts": "chatterbox"` in config.json.
@@ -177,7 +177,7 @@ the Mac only makes the audio (16 kHz, about 32 KB a second, a sentence at
 a time, over your home Wi-Fi). If Claude uses a tool (the `claude-code`
 brain reading your vault, say), the critter shows its laptop until it talks.
 
-## What the puck can do on your Mac (api brain)
+## What The Puck can do on your Mac (api brain)
 
 With `"brain": "api"`, Claude can use these while it answers. All of them
 run on this Mac (puffs_tools.py). Only web search runs at Anthropic.
@@ -226,7 +226,7 @@ run on this Mac (puffs_tools.py). Only web search runs at Anthropic.
   `"mail_drafts": "fastmail"` + `"fastmail_token"` settings still work.
 * **Gmail, the quick way (app password):** turn on 2-Step Verification,
   make an app password at myaccount.google.com/apppasswords, and put it in
-  that account's `"app_password"`. The puck then saves drafts over IMAP. Simpler,
+  that account's `"app_password"`. The Puck then saves drafts over IMAP. Simpler,
   but an app password opens the whole mailbox (the Google Cloud way below
   is drafts-only). Revoke it on the same page.
 * **Keep these secrets in the macOS Keychain (recommended):** write
@@ -236,7 +236,7 @@ run on this Mac (puffs_tools.py). Only web search runs at Anthropic.
   `puffs-mail`. The bridge reads it at start. To rotate, run the same
   command with the new secret, then choose Restart from the Puffs menu bar app.
 * **Gmail, the drafts-only way (Google Cloud app) (once per Mac, then once per account):** no packages to
-  install. The puck asks Google only for `gmail.compose` (make and change
+  install. The Puck asks Google only for `gmail.compose` (make and change
   drafts), and it never sends them. The one exception is a picture you ask it to
   email: it goes to you (`mail_me`) or to people on your own list
   (`mail_send_to`: name, aliases, address), and is a draft for anyone else.

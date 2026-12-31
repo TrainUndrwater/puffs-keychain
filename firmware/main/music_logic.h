@@ -59,17 +59,10 @@ void music_ring_put(music_ring_t *r, uint32_t key, int n, const uint8_t *d, int 
 const uint8_t *music_ring_get(const music_ring_t *r, uint32_t key, int n, int *len);   // NULL: not kept
 // an RGB565 square sn x sn shrunk (or grown) to dn x dn, bilinear, once (the cover's fallback size)
 void music_scale565(const uint16_t *src, int sn, uint16_t *dst, int dn);
-// The Volume panel folding into (or out of) Controls' volume pill: t 0 = the full panel, 1000 = the
-// pill. Its list is hidden the whole way (no per-child blending); the backdrop shows for the first
-// half (*bands), then it's a plain rounded rect of the backdrop's colour, fading over the last 30%.
-void music_vp_fold(int t, bool *bands, int *panel_opa);
-int music_lerp(int a, int b, int t);   // a..b by t/1000
 void music_rec_line(char *out, size_t n, const char *kind, const char *room, const char *ago);
 
-// The gradient's fade to a new song's colours (29 Dec): see music_logic.c
-#define FADE_SEE 3
+// The gradient's fade to other colours (ui_backdrop_fade)
 uint32_t music_fade_mix(uint32_t a, uint32_t b, int f);              // f of 1024
-bool music_fade_due(const uint32_t *drawn, const uint32_t *now);     // three colours each
 // Music started with the group at 0: the volume screen comes up by itself, once a start (29 Dec). A start: playing after
 // ZERO_REST_MS or more of not playing (the gap between two songs isn't one), or an order just carried out (arm). It waits
 // ZERO_WAIT_MS at most for a moment it can show (can), and a start with any volume needs nothing.
@@ -87,30 +80,23 @@ uint32_t music_region_avg(const uint16_t *px, int n, int x0, int x1, int y0, int
 void music_grad_tile(uint32_t left, uint32_t right, uint16_t *dst, int w, int h);
 void music_band_tile(uint32_t left, uint32_t right, uint32_t bot, uint16_t *dst, int w, int rows,
                      int band_y, int band_h, int h, int start_y);
-enum { MG_WAIT, MG_VERTICAL, MG_VOLUME, MG_CLOSE, MG_PAGE, MG_IGNORE, MG_RING, MG_TURN };
-#define MG_EDGE_PX 40
-int music_vol_gesture(int dx, int dy, bool vp_open, bool on_row, int x0);
-// ---- a volume under a finger: the ring, a room's slider and "All speakers" all go through this (29 Dec: a pull down
+enum { MG_WAIT, MG_VERTICAL, MG_PAGE, MG_IGNORE, MG_RING, MG_TURN };
+int music_swipe_way(int dx, int dy);   // a swipe off the ring, once it has moved 10 px: up or down, or a page
+#define MUSIC_TOP_BAND 70              // a drag begun this near the top edge may be meant as the pull down
+// ---- a volume under a finger: the ring, a room's tile and the bar over them all go through this (29 Dec: a pull down
 // taken for a turn of the ring went through the middle, half the ring in one move, and sent 7 to 45 to the group).
 // The volume moves BY the finger (dpos: its travel, 100 = the whole ring or track, along the curve), from
 // what it was; down at once; up at most VOL_RISE_PS points a second and VOL_RISE_MAX in one gesture (lift and turn again
 // for more). What it returns is what is shown and what is sent.
 #define VOL_RISE_PS  10
 #define VOL_RISE_MAX 15
-typedef struct { float pos, back; int begin, vol, cap, bank; long long t; } vol_drag_t;
+// gentle, a drag that begins at the top of the ring (31 Dec): up at half that rate and VOL_RISE_SOFT at most; down as ever
+#define VOL_RISE_SOFT 8
+typedef struct { float pos, back; int begin, vol, cap, bank; long long t; bool gentle, even; } vol_drag_t;   // even: the travel in even steps (a tile, the bar), not along the ring's curve
 void music_vdrag_begin(vol_drag_t *d, int vol, int cap, long long now_ms);
 int music_vdrag_move(vol_drag_t *d, float dpos, long long now_ms);
+void music_vdrag_even(vol_drag_t *d);   // right after begin
 int music_vol_guard(int v, int from);   // the send's own guard: never over from + VOL_RISE_MAX (from < 0: no gesture, as asked)
-// A slider's row in the Volume panel: a drag within +-MG_ROW_DEG of sideways is that slider (27 Dec: steeper
-// = the list scrolls; was 35)
-#define MG_ROW_DEG 50
-// The Volume panel's pull down (27 Dec: a swipe down on the volume screen goes back to the
-// player): a gesture music_vol_gesture already called MG_VERTICAL that goes down, starts off the sliders (on_row
-// false: a drag begun on a slider never closes the panel, 27 Dec) and in the title strip (y0 <
-// MUSIC_VP_PULL_BAND) or with the list at its top, closes the panel to Now playing; anything else scrolls the list.
-// It never changes a volume.
-#define MUSIC_VP_PULL_BAND 70
-bool music_vp_pull_closes(int g, int dy, int y0, int list_scroll_y, bool on_row);
 // The dimmed volume screen the side buttons leave up (VG_BTN_MS): a swipe down (MG_VERTICAL, going down) takes it
 // away at once and does nothing else (a second swipe goes home); never while a finger holds the ring.
 bool music_vg_swipe_dismiss(bool vg_up, bool ring_held, int g, int dy);
@@ -180,9 +166,20 @@ int music_ring_hold(int dx, int dy, int held_ms);
 #define RING_TURN_IN  188
 #define RING_TURN_PX  14
 #define RING_TURN_DEG 30
-int music_ring_gesture(int x0, int y0, int dx, int dy, int held_ms);
-// 29 Dec: a touch that comes down in the top MUSIC_VP_PULL_BAND px is the pull down's (or a page's), never the ring's,
-// held or not. In the ring's upper part (above RING_PULL_Y) a move down counts as a turn only when it follows the ring
+// 31 Dec: the top edge turns too (since 29 Dec it never did, so a level that ends up there had nothing to grab). In the ring's
+// upper part (above RING_PULL_Y) the first RING_TURN_PX px decide: within RING_TOP_DEG of the ring and not steeper down than
+// RING_STEEP_DEG, the volume; steeper, only within RING_PULL_DEG; up to RING_UNSURE_DEG past that it waits, at most
+// RING_UNSURE_PX px, then it is the pull. at_end: the finger is by the level's visible end (music_ring_at_end), where the
+// band's inner part turns too.
+#define RING_TOP_DEG    35
+#define RING_STEEP_DEG  55
+#define RING_UNSURE_DEG 20
+#define RING_UNSURE_PX  28
+#define RING_END_IN     150   // by the level's end the band reaches in to here
+#define RING_END_PX     44    // ...this far along the ring to either side of it
+bool music_ring_at_end(int x, int y, int pos);      // pos: the ring's travel shown, -1: none
+int music_ring_gesture(int x0, int y0, int dx, int dy, int held_ms, bool at_end);
+// 29 Dec: in the ring's upper part (above RING_PULL_Y) a steep move down counts as a turn only when it follows the ring
 // closely (RING_PULL_DEG): straight down there is a pull. A turn that comes RING_LEAVE px or nearer to the centre has
 // left the ring: the volume stays where it is till the finger lifts.
 #define RING_PULL_Y   190

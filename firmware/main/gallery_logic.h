@@ -18,6 +18,7 @@
 #define GALLERY_GRID_H (466 - GALLERY_GRID_Y)
 #define GALLERY_AHEAD      2                    // rows made ready past the view each way, read while nothing moves
 #define GALLERY_AHEAD_BUSY 1                    // ... with a drawing open or on its way, or a call on: their room comes first
+#define GALLERY_FIRST      9                    // the first page: the tiles on the glass as it opens
 #define GALLERY_HOLD_ROWS  8                    // never more rows than this held (24 thumbnails, 1.1 MB of PSRAM)
 #define GALLERY_AHEAD_FREE (900 * 1024)         // PSRAM free for a row past the next one to be read (else not ahead)
 #define GALLERY_MAX    240                      // drawings listed (the oldest past it stay on the SD card)
@@ -27,14 +28,7 @@
 #define GALLERY_CALL_FREE  (1200 * 1024)
 typedef enum { GC_KEEP, GC_MOVE, GC_SMALL } gallery_call_t;
 gallery_call_t gallery_call_pic(bool in_frame_block, int frame_blocks_free, size_t free_now);
-// ---- your drawing as your own message (29 Dec, the approved mockup): a 184 px blue square, the picture in it 8 px in. Its
-// pixels are the thumbnail made GALLERY_MINE_PX wide once, its corners already in the bubble's blue: a plain picture, no
-// mask and no alpha as Messages scrolls
-#define GALLERY_MINE     184
-#define GALLERY_MINE_IN  8   // (the mockup said 7 with a rounder bubble: at Messages' own corner the square picture would poke out)
-#define GALLERY_MINE_PX  (GALLERY_MINE - 2 * GALLERY_MINE_IN)
 #define GALLERY_TALK_ON_S 180
-void gallery_mine_make(uint16_t *out, int d, int r, uint16_t edge, const uint16_t *thm, int s);
 #define GALLERY_THUMB_BYTES (GALLERY_TILE * GALLERY_TILE * 2)
 // full screen at the glass's size, shown 1:1 (when a piece is free). 464, not 466: the decoder's widest (CAM_ALERT_PX,
 // a multiple of 16); at 466 every decode failed ("didn't open (no decode)", 23 Dec) and the thumbnail stayed up

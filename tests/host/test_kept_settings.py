@@ -132,11 +132,6 @@ class OwnHapticSkipsTapClick(unittest.TestCase):
 
 class PullDownOverAlertsBadge(unittest.TestCase):
     """16 Dec: a pull down starting on the alerts badge opened alerts, not the chat."""
-    def test_badge_feeds_home_drag(self):
-        w = (FW / "watch.c").read_text()
-        self.assertIn("nav_home_drag_attach(s_badge);", w)   # a pull from the badge is home's pull: Alerts
-        self.assertNotIn("badge_cb", w)                        # and a tap does nothing (19 Dec)
-
     def test_drag_marks_and_tap_doesnt(self):
         n = (FW / "nav.c").read_text()
         self.assertIn("bool nav_last_was_drag(void) { return s_last_was_drag; }", n)

@@ -28,6 +28,8 @@ void nav_bright_still(void);   // it's its own size at once: Now's page is about
 void nav_bright_at(int y);     // ... and where it is now
 bool nav_bright_held(void);                // a finger drives it: no page moves under it
 int nav_brightness(void);                  // the Apps slider, 10-100 % (saved)
+void nav_bright_wake(void);                // the screen comes on: the slider goes to what was learned for now (display lock held)
+void nav_bright_rest(bool used);           // it rests: a level someone used is learned (display lock held)
 // voice notes (vnotes_app.c), all with the display lock held
 void nav_notes_open(void);                 // the app slides up: a recording's screen, else the list
 bool nav_notes_showing(void);
@@ -112,7 +114,11 @@ void nav_chat_card_preview(const char *json);
 // swipe up or after ~20 s with nothing happening.
 void nav_chat_released(void);
 void nav_chat_show(void);
-bool nav_chat_push(void (*under)(int32_t x), void (*done)(void));   // Messages in from the right; false: not now
+bool nav_sheets_moving(void);   // a finger or a spring has a sheet or an app (display lock held)
+void nav_alerts_made(lv_obj_t *sheet);   // watch.c: Now's, Alerts' and Watching's list, made; freed after its close as every app (apps_free)
+bool nav_still(void);           // nothing moves and no finger is down: only then may a screen open by itself
+// Messages in from the right, card (or NULL) in it already; begin: the other screen's own picture. false: not now
+bool nav_chat_push(void (*begin)(void), void (*under)(int32_t x), void (*done)(void), const char *card);
 bool nav_chat_settled(void);              // Messages fully in and still: safe to build into it
 bool nav_sheet_busy(void);                // any task: a sheet moves or holds its opening picture (a call waits)
 bool nav_chat_ready_for_voice(void);      // Messages is open and quiet: hands-free may listen
@@ -132,6 +138,8 @@ bool nav_chat_fold_in(const char *id, const char *title, const char *sub, uint16
                       void (*step)(float v, const uint16_t *still, bool drawn), void (*done)(void));   // a video's frame into its card (cam_alert.c); still is taken
 void nav_chat_fold_landed(void);
 bool nav_chat_fold_moving(void);
+int nav_chat_off(lv_obj_t *o);       // px it's outside Messages' list, 0: on the glass (display lock held)
+bool nav_chat_moving(void);          // Messages scrolls, glides or slides (display lock held)
 void nav_chat_mid_end(void);   // you've stopped talking: the video's words and Tell Puffs pill are back under it
 void nav_home_drag_attach(lv_obj_t *o);   // a top-layer control over home also drives its pull down / up
 bool nav_over_drawing(void);              // a Gallery drawing is full screen, nothing over it (29 Dec: a talk starts over it, as on home)
@@ -160,14 +168,19 @@ void nav_chat_camera_set(const char *id, uint16_t *px, const char *sub);
 // without them. All take the display lock (look never waits for it)
 bool nav_chat_drawing(const char *id, const char *subject, const char *when);
 void nav_chat_drawing_state(const char *id, int state, const char *words);
-void nav_chat_drawing_wait(const char *id, int permille, const char *line, int step);   // its waiting tiles, line and step (dw_step_t)
+void nav_chat_drawing_wait(const char *id, int permille, const char *line);   // its waiting tiles, bar and line
 void nav_chat_drawing_forget(const char *id);   // replaced by a newer ask: its waiting bubble goes
+void nav_chat_drawing_small(const char *id, const uint16_t *px, int side);   // full screen opens with px: the bubble's small picture from it
+int nav_chat_drawing_shows(const char *id);     // 2 its picture, 1 the small one, 0 black, -1 no picture bubble
 void nav_chat_drawing_drop_all(void);
+void nav_chat_drawing_order(char *out, size_t n);   // the drawings in Messages, top to bottom, for the log
 void nav_chat_drawing_drop_others(const char *id);   // full screen is opening: the other drawings' pictures go, this one's stays
 // pic: the bubble's four parts (cam_alert_logic.h media_pic_t), RGB565 filled. true: looked at (taken if its card is
 // there: pic emptied); false: no such card, pic stays the caller's
 bool nav_chat_drawing_bind(const char *id, media_pic_t *pic);
 void nav_chat_drawing_anim(const char *id);     // an animated drawing: its badge shows a play mark (it loops when opened)
+bool nav_chat_drawing_lend(const char *id, media_pic_t *m);   // its enlarged preview's parts, to decode its picture over
+bool nav_chat_drawing_lent(const char *id, media_pic_t *m, bool ok);   // ...done: its picture (false: its bubble let go meanwhile; m freed)
 void nav_chat_drawing_noroom(const char *id);   // still no room for its picture: "Tap to show the drawing", at the bottom
 void nav_chat_drawing_reveal_later(const char *id);   // no room to show it full screen now: once the call or ask is over
 void nav_chat_drawing_placeholder(const char *id);   // its full screen is up: the card in, dark, its picture after
@@ -199,7 +212,6 @@ extern bool (*nav_talking_hook)(void);   // set by main: is the pal speaking?
 bool nav_take_swipe_hush(void);          // a swipe up asked to stop it
 #define NAV_TAIL_OUT 13   // how far a bubble's tail sticks out past its side
 const lv_image_dsc_t *nav_tail(uint32_t rgb, int radius, bool left);   // iMessage tail, shared
-void nav_theme(lv_obj_t *root);   // recolour a page for light or dark mode
 // Music (music.c): open it on Now playing (the chat's card, a wake while music plays, /api/show "music")
 void nav_open_music(void);
 void nav_open_music_locked(void);         // the same, display lock already held (home's Sonos button)

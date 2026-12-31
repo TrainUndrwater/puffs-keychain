@@ -29,7 +29,7 @@ class MusicBench(unittest.TestCase):
     def test_no_speaker_volume_or_transport(self):
         b = bench()
         for bad in ("post_job", "send_volume", "request(", "request_to(", "sd_", "J_ACT", "J_PLAY", "J_SVOL", "J_ROOM",
-                    "music_hw_volume", "btn_cb", "ring_set", "vp_show", "pick_show", "play_cb", "next_cb", "prev_cb"):
+                    "music_hw_volume", "btn_cb", "ring_set", "pick_show", "play_cb", "next_cb", "prev_cb"):
             self.assertNotIn(bad, b, bad)
         # it moves pages only, PG_NOW and PG_CTRL (Recent would ask the Mac for its list)
         pages = set(re.findall(r"go_page\(([^,]+),", b))
@@ -49,7 +49,7 @@ class MusicBench(unittest.TestCase):
         self.assertNotIn("lv_display_trigger_activity", b)   # never keeps the screen awake
         self.assertIn("#define BENCH_IDLE_MS  10000", b)
         self.assertIn("if (ui_fps_real_press_at() > s_bn.t0 || !s_open || !nav_music_on_top()) { bench_stop(", b)
-        self.assertIn("!vp_open() && !pick_open() && !s_ring_held", b)
+        self.assertIn("!pick_open() && !s_ring_held", b)
         self.assertIn('if (!strncmp(out, "ok bench", 8)) music_bench_arm();', (FW / "main.c").read_text())
         br = (ROOT / "companion" / "puffs_bridge.py").read_text()
         self.assertIn('if self.path == "/api/music-bench" and self.client_address[0] in ("127.0.0.1", "::1"):', br)

@@ -18,16 +18,12 @@ class TickCarriesPsram(unittest.TestCase):
         self.assertIn("char line[200];", m)
 
 
-class VoiceArcOnlyWhileListening(unittest.TestCase):
-    def test_freed_when_hidden_made_when_shown(self):
-        s = (FW / "sprites.c").read_text()
-        t = body(s, "static void voice_tick(lv_timer_t *tm)")
-        self.assertIn("if (!retracting && s_vo_buf) { heap_caps_free(s_vo_buf); s_vo_buf = NULL; s_vo_dsc.data = NULL; }", t)
-        self.assertIn("s_vo_buf = heap_caps_calloc(1, VO_W * VO_H * 3, MALLOC_CAP_SPIRAM);", t)
-        self.assertLess(t.index("heap_caps_calloc"), t.index("sprites_voice_render"))   # made before it is drawn into
-        m = body(s, "static void voice_overlay_make(void)")
-        self.assertNotIn("heap_caps_calloc", m)                                         # not at start any more
-        self.assertNotIn("lv_image_set_src", m)                                         # no source till there is a picture
+class NoListeningArc(unittest.TestCase):
+    def test_gone_with_its_timer_and_picture(self):   # 30 Dec: hidden since 21 Dec, a timer 30 times a second and 400 lines behind it
+        for p in FW.glob("*.[ch]"):
+            t = p.read_text(errors="ignore")
+            for gone in ("voice_tick", "s_vo_buf", "sprites_voice_render", "sprites_voice_level", "ma_unfurl"):
+                self.assertNotIn(gone, t, p.name)
 
 
 class CameraJpegReuse(unittest.TestCase):
@@ -79,7 +75,7 @@ class CameraCardStillOnlyWhileMessagesIsOut(unittest.TestCase):
         self.assertIn("watch_camera_prefetch(s_camcard_newest);", body(self.NAV, "static void camcards_prefetch(void)   // display lock held"))
 
     def test_given_back_when_hidden(self):
-        self.assertIn("chat_backdrop(false); camcards_release(false); }", self.NAV)
+        self.assertIn("chat_backdrop(false); camcards_closed(); }", self.NAV)
         self.assertIn("if (all || !s_camcards[k].drawing) camcard_drop_px(k);", body(self.NAV, "static void camcards_release(bool all)   // display lock held"))
 
     def test_no_copy_on_arrival(self):   # 30 Dec: an alert leaves no card in Messages, so nothing is decoded for one

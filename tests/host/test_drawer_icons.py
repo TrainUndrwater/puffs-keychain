@@ -63,7 +63,7 @@ class DrawerIcons(unittest.TestCase):
 
     def test_settings_order(self):   # 21 Dec: Display, AI, Sound & voice, Haptics | General
         nav = (FW / "nav.c").read_text()
-        home = nav[nav.index("lv_obj_t *pg = s_mpage[MP_HOME] = m_page();"):nav.index("pg = s_mpage[MP_GENERAL] = m_page();")]
+        home = nav[nav.index("static void m_home(void)"):nav.index("static void m_general(void)")]
         i = [home.index(n) for n in ('"Display", MP_LOOK', '"AI", MP_AI', '"Sound & voice", MP_SOUND', '"Haptics"', '"General", MP_GENERAL')]
         self.assertEqual(i, sorted(i))
 

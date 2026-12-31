@@ -115,12 +115,10 @@ class Wiring(unittest.TestCase):
         self.assertNotIn("ui_drag_past_half(s_v[", n)
 
     def test_other_callers_unchanged(self):
-        # pages and cards keep their own rules: Music's volume page, the alerts card swipe,
+        # pages and cards keep their own rules: the alerts card swipe,
         # Pals paging, the drawer's notes pages, Messages' swipe-away
-        m = (FW / "music.c").read_text()
         w = (FW / "watch.c").read_text()
         n = (FW / "nav.c").read_text()
-        self.assertIn("vp_show(!ui_drag_past_half(s_vp_x, v, PAGE_W), v);", m)
         self.assertIn("int go = ui_drag_release(&s_cd.g, p.x, CARD_W, 12);", w)
         self.assertIn("2.0f * 466 / s_on->frac), v);", (FW / "ui_sheet_pull.c").read_text())   # Alerts, the camera player, Watching
         self.assertIn("s_pal_go = -ui_drag_release(&g, p.x, PAL_PAGE, PAL_TAP);", n)

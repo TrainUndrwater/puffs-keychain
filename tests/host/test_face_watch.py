@@ -39,6 +39,25 @@ class Sequence(unittest.TestCase):
         L.face_wd_reason.restype = ctypes.c_char_p
         L.face_wd_reason.argtypes = [ctypes.c_bool] * 4
 
+    def test_a_stuck_task_is_said(self):
+        """31 Dec: the face's task hung in its own lock and nothing said so. 10 s without a round, awake: one line,
+        then every 10 minutes; its return said once; asleep never."""
+        class W(ctypes.Structure):
+            _fields_ = [("since", ctypes.c_int64), ("said", ctypes.c_int64)]
+        f = self.L.face_stuck_step
+        f.argtypes = [ctypes.POINTER(W), ctypes.c_bool, ctypes.c_int64, ctypes.c_int64]
+        def run(end, last, awake=lambda t: True):   # last(t): its last round
+            w = W()
+            return [(t, r) for t in range(1000, end, 250) if (r := f(ctypes.byref(w), awake(t), t, last(t)))]
+        self.assertEqual(run(3600000, lambda t: t - 1000), [])
+        got = run(3600000, lambda t: min(t, 5000))
+        self.assertEqual(got[0], (15000, 1))
+        self.assertEqual([t for t, _ in got], list(range(15000, 3600000, 600000)))
+        self.assertEqual(run(60000, lambda t: t if t < 5000 or t >= 30000 else 5000), [(15000, 1), (30000, 2)])
+        self.assertEqual(run(60000, lambda t: 5000, lambda t: False), [])
+        self.assertEqual(run(60000, lambda t: 5000 if t < 40100 else t, lambda t: t >= 40000), [])   # woken: from the wake
+        self.assertEqual(run(60000, lambda t: 0), [])   # not started
+
     def run_day(self, music_open=0, music_close=4000, room_back=24000, end=40000, retry=True):
         """Music opens (the face lends its frames), PSRAM drops; Music closes while short; the room comes back later.
         The face tries every FACE_RETRY_MS (retry) or only when the watchdog kicks it. Returns (shown_at, fires)."""
@@ -106,6 +125,8 @@ class Firmware(unittest.TestCase):
         sp = rd("sprites.c")
         wd = body(sp, "static void face_wd_tick(lv_timer_t *tm)")
         self.assertIn("face_wd_step(&s_wd, eligible, closed, now, s_frame_ms)", wd)
+        self.assertIn("face_stuck_look(now);", wd)
+        self.assertEqual(sp.count("s_round_ms = esp_timer_get_time() / 1000;"), 1)
         self.assertIn("s_reopen = true;", wd)
         self.assertIn("s_wd_kick = true;", wd)
         for c in ("!s_paused", "!s_hold", "!s_rel_req", "!s_one_req", "!pwrsleep_light_on()", "lv_obj_is_visible(s_img)"):

@@ -70,6 +70,7 @@ void sync_http_auth(esp_http_client_handle_t c, int method, const char *url, boo
 int sync_http_read(esp_http_client_handle_t c, sync_seal_t *s, char *b, int n);
 bool sync_http_complete(sync_seal_t *s);
 void sync_http_done(sync_seal_t **s);
+void vTaskDelay(int ms);
 #ifndef __APPLE__
 size_t strlcpy(char *d, const char *s, size_t n);
 #endif

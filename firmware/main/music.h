@@ -15,15 +15,17 @@
 #include "lvgl.h"
 
 void music_init(void);                 // after Wi-Fi: starts the worker (no polling until needed)
-void music_build(lv_obj_t *panel);     // nav: fills the panel once (display lock held)
+void music_build(lv_obj_t *panel);     // nav: fills the panel, at each opening that finds none (display lock held)
 void music_slid(void);         // its slide in is over (nav.c): a talk its card's tap ends, ends now
 void music_shown(void);                // nav: the panel is opening (display lock held): Now playing, fresh data
 void music_hidden(void);               // nav: the panel went away (display lock held): pictures freed
+void music_freed(void);                // nav (apps_free): closed for a while, its panel deleted: forgets all of it (display lock held)
+bool music_btn_held(void);             // ... but not while a side button's press that began in Music is still down, or its volume screen up
 void music_tick(void);                 // main loop: applies what the worker fetched (takes the display lock)
 void music_on_wake(void);              // the screen woke: if a speaker is playing, open Now playing
 // the chat's card for a music answer (frame 'F' with "music"): NULL if json isn't one
 lv_obj_t *music_card_create(lv_obj_t *parent, const char *json);
-bool music_now_playing(char *title, size_t tn, char *room, size_t rn);   // the Watch face: playing now? (any task)
+bool music_now_playing(char *title, size_t tn, char *room, size_t rn);   // home's Sonos button: playing now? (any task)
 bool music_card_json(const char *json);   // is this card JSON a music card?
 
 // Home is Now playing while Sonos plays (11 Dec): Music was opened as home, and
@@ -32,8 +34,8 @@ bool music_is_home(void);
 // the idle return with Sonos playing (11 Dec): Music stays up and goes back to Now playing
 // instead of closing and opening again (that cost ~560 KB of PSRAM for a moment). Display lock held.
 bool music_wants_home(void);   // Music is up and Sonos plays (or Music is home already)
-bool music_off_now(void);      // ... but on another page or the Volume panel
-void music_to_now(void);       // back to Now playing, the Volume panel closed
+bool music_off_now(void);      // ... but on another page or the Speakers sheet
+void music_to_now(void);       // back to Now playing, the Speakers sheet closed
 bool music_doze(void);   // the screen dims: with Sonos playing, back to Now playing (true)
 // Another app is opening: the art Music kept goes back to PSRAM (Pals needs the room).
 void music_drop_pictures(void);

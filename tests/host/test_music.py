@@ -77,35 +77,12 @@ class Finger(unittest.TestCase):
         for cb in ("static void play_cb", "static void rec_cb", "static void rep_cb"):
             self.assertIn("if (s_swiped) return;", body(MUSIC, cb), cb)
 
-    def test_a_drag_on_a_slider_is_never_a_page(self):
-        # 11 Dec: a sideways drag on a slider's row is that slider, never the page;
-        # what it is gets decided once the finger has moved (music_vol_gesture)
-        d = body(MUSIC, "static void drag_tick(lv_timer_t *t)")
-        start = d[d.index("if (pressed && mode == D_NONE)"):d.index("if (pressed) {")]
-        self.assertNotIn("hit(s_vsl.pill", start)                                     # Controls has no volume row: the ring
-        self.assertIn("hit(s_sl[i].pill, p, 0)", start)                                 # a Volume panel slider
-        self.assertNotIn("mode = D_VOL;", start)                                       # not from the first touch
-        self.assertIn("int g = music_vol_gesture(dx, dy, vp_open(), sl >= -1, p0.x);", d)
-        vol = d[d.index("if (mode == D_VOL) {"):d.index("if (mode == D_WAIT) {")]
-        self.assertNotIn("strip_apply", vol)
-        self.assertNotIn("nav_music_sheet", vol)
-        self.assertIn("music_vdrag_move(&vd, (p.x - x_prev) * 100.0f / lv_obj_get_width(s->pill), now_ms())", vol)  # from where it was
-        self.assertIn("v_now = pill_now(s);", d)                                       # from where it was, on the curve
-        self.assertIn("music_vdrag_begin(&vd, v_now, slider_cap(s), now_ms());", d)
-
     def test_a_tap_on_the_ring_opens_the_panel(self):
         d = body(MUSIC, "static void drag_tick(lv_timer_t *t)")
         rel = d[d.index("    // released"):]
-        self.assertIn("if (rg && s_d->now.nmem > 1) vp_show(true, 0);", rel)   # a tap on the ring (no volume row now)
-        self.assertIn("vp_open() && hit(s_vp_title, p, 12)) vp_show(false, 0);", rel)   # a tap on "Volume" closes
-        tap = rel[rel.index("if (mode == D_WAIT) {"):rel.index("} else if (mode == D_VOL) {")]
+        self.assertIn("if (rg && s_d->now.nmem > 1) pick_show(true);", rel)   # a tap on the ring (no volume row now)
+        tap = rel[rel.index("if (mode == D_WAIT) {"):rel.index("} else if (mode == D_RING) {")]
         self.assertNotIn("send_volume", tap)                                          # a tap: never a volume
-
-    def test_volume_panel_closes_with_a_swipe_right(self):
-        d = body(MUSIC, "static void drag_tick(lv_timer_t *t)")
-        self.assertIn("if (g == MG_CLOSE) {", d)
-        self.assertIn("vp_show(!ui_drag_past_half(s_vp_x, v, PAGE_W), v);", d)
-        self.assertIn("#define VP_COL_W 280", MUSIC)   # a narrow column: wide gutters to swipe on (owner; 13 Dec)
 
 class Screens(unittest.TestCase):
     def test_opens_on_now_playing(self):
@@ -140,7 +117,7 @@ class Screens(unittest.TestCase):
     def test_chat_card(self):
         f = body(NAV, "static lv_obj_t *chat_card_create(lv_obj_t *row, const char *json)")   # one maker for both kinds
         self.assertIn("if (music_card_json(json)) return music_card_create(row, json);", f)
-        self.assertIn("lv_obj_t *card = weather_card_create(row, json, s_bubble_r);", f)
+        self.assertIn(": weather_card_create(row, json, s_bubble_r);", f)
         self.assertIn("if (!chat_card_create(crow, e->card))", NAV)   # restored from the history
         self.assertIn("lv_obj_t *card = chat_card_create(row, json);", NAV)
         self.assertIn("nav_open_music();", body(MUSIC, "static void card_cb(lv_event_t *e)"))
@@ -192,7 +169,7 @@ class Text(unittest.TestCase):
         for name in ("s_title", "s_sub", "s_note", "s_ctl_room"):
             m = re.search(rf"{name} = (one_line\(|glow_line\()?", MUSIC)
             self.assertTrue(m and m.group(1), name)
-        rec = body(MUSIC, "static void rec_fill(void)")   # the card library's lines are one line each (dots)
+        rec = body(MUSIC, "static void rec_card(int i)")   # the card library's lines are one line each (dots)
         self.assertIn("ui_card_set_main(c, m->title);", rec)
         self.assertIn("ui_card_set_sub(c, line);", rec)
         self.assertIn("LV_LABEL_LONG_SCROLL_CIRCULAR", body(MUSIC, "static lv_obj_t *one_line(lv_obj_t *l, int w)"))
@@ -200,7 +177,7 @@ class Text(unittest.TestCase):
     def test_recent_on_the_card_library(self):
         # owner approved the card library, 13 Dec: cover in the lead slot, title, grey line; the
         # playing one says "Playing \u00b7 <room>", has the equalizer and the only marquee
-        rec = body(MUSIC, "static void rec_fill(void)")
+        rec = body(MUSIC, "static void rec_card(int i)")
         self.assertIn("list_card(s_rec_list, m->playing, rec_cb", rec)
         self.assertIn("box(lead, THUMB_N, THUMB_N, THUMB_R, 0x3A3A3C)", rec)
         self.assertIn("lv_image_create(lead)", rec)
@@ -342,7 +319,7 @@ class Logic(unittest.TestCase):
 
     def test_dozing_with_sonos_playing_shows_now_playing(self):
         # 11 Dec: the sleeping pal showed while Sonos played
-        self.assertIn("if (!music_doze() && !nav_chat_open()) nav_home();", MAIN)   # dozes on Now playing
+        self.assertIn("if (home && !music_doze() && !nav_chat_open()) nav_home();", MAIN)   # dozes on Now playing
         t = body(MUSIC, "void music_tick(void)")
         self.assertNotIn("awake", t)                       # opens while dozing too
         self.assertIn("s_home_idle = home && !s_open;", t) # the 15 s check runs while dozing
@@ -369,10 +346,9 @@ class Logic(unittest.TestCase):
 
     def test_backdrop_behind_every_page(self):
         b = MUSIC[MUSIC.index("s_panel = panel;"):]
-        b = b[:b.index("build_vp(panel);")]
-        self.assertIn("glow_init(panel, 0);", b)        # the panel's, behind the strip
-        self.assertLess(b.index("glow_init(panel, 0);"), b.index("s_strip = lv_obj_create(panel);"))
-        self.assertIn("glow_init(s_vp, 1);", MUSIC)      # and the Volume panel's own
+        b = b[:b.index("\n}\n")]
+        self.assertIn("s_bd_box = ui_backdrop_create(&s_bd, panel, PAGE_W);", b)        # the panel's, behind the strip
+        self.assertLess(b.index("s_bd_box = ui_backdrop_create("), b.index("s_strip = lv_obj_create(panel);"))
 
     def test_kept_art_freed_when_another_app_opens(self):
         # 11 Dec run: kept art left Pals 136 KB in one piece
@@ -459,7 +435,7 @@ class Dec11Afternoon(unittest.TestCase):
         return b[:b.index("\n}\n")]
 
     def test_reset_unsquishes_the_card(self):
-        # LVGL 9's lv_indev_reset sends no PRESS_LOST: a card stayed at 86% (the inset Theater card)
+        # LVGL 9's lv_indev_reset sends no PRESS_LOST: a card stayed at 86% (the inset Cinema card)
         self.assertIn("void ui_press_cancel(void)", self.PRESS)
         self.assertIn("LV_EVENT_DELETE", self.PRESS)
         for src in (self.SRC, (FW / "watch.c").read_text()):
@@ -477,7 +453,7 @@ class Dec11Afternoon(unittest.TestCase):
         f = self.body("bool music_doze(void)")
         self.assertIn("!(s_open ? home_wanted() : home_open_wanted())", f)
         self.assertIn("nav_close_sheets();", f)                       # the drawer, an idle chat
-        self.assertIn("if (vp_open()) vp_hide_now();", f)         # the Volume panel
+        self.assertIn("pick_show(false);", f)         # the Speakers sheet
         self.assertIn("if (s_cur != PG_NOW) go_page(PG_NOW, 0);", f)  # Controls, Speakers, Recent
         self.assertIn("nav_open_music();", f)                         # another app, or home
         self.assertIn("talk_busy()", f)                               # not mid-conversation
@@ -513,10 +489,10 @@ class GradientBackdrop(unittest.TestCase):
         self.assertIsNone(re.search(r"\bBG_N\b", self.src))
 
     def test_colours_from_the_cover_at_65(self):
-        t = self.body("static void backdrop_tint(")
+        t = self.body("static void cover_cols(")
         self.assertIn("music_region_avg(px, n, 0, n / 2, 0, n / 2, BACK_PCT)", t)
         self.assertIn("#define BACK_PCT   65", self.src)
-        self.assertEqual(self.src.count("backdrop_tint(s_artpic.px, ART_N);"), 1)   # the undimmed 220 px cover
+        self.assertEqual(self.src.count("cover_cols(px, n, col);"), 1)   # the undimmed 220 px cover
         # an orange/brown cover (the candle photo, 1:11): clearly visible, ~65% of the source
         n = 16
         c565 = ((200 >> 3) << 11) | ((110 >> 2) << 5) | (40 >> 3)
@@ -533,7 +509,7 @@ class GradientBackdrop(unittest.TestCase):
         for k in ("BACK_DEF_TL", "BACK_DEF_TR", "BACK_DEF_BOT"):
             m = re.search(rf"#define {k} +0x([0-9A-Fa-f]{{6}})", self.src)
             self.assertGreater(sum(int(m.group(1)[i:i + 2], 16) for i in (0, 2, 4)), 90, k)
-        self.assertIn("backdrop_tint(NULL, 0);   // the default until a cover comes", self.src)
+        self.assertIn("if (!s_bg_have && !ui_backdrop_ready(&s_bd)) backdrop_tint(NULL);", self.src)
 
     def test_dithered_no_bands(self):
         f = self.lib.music_grad_tile
@@ -628,7 +604,7 @@ class GradientBackdrop(unittest.TestCase):
         self.assertIn("b->tile[i] = NULL;", lib)
         self.assertIn("lv_image_cache_drop(&b->dsc[i]);", lib)
         self.assertIn("bands_free();", self.body("void music_hidden(void)"))
-        self.assertIn("if (!ui_backdrop_ready(&s_bd)) backdrop_tint(NULL, 0);", self.body("void music_shown(void)"))
+        self.assertIn("if (!s_bg_have && !ui_backdrop_ready(&s_bd)) backdrop_tint(NULL);", self.body("void music_shown(void)"))
         self.assertIn("PSRAM free", self.body("void music_shown(void)"))      # logged at each open
         self.assertIn("PSRAM free", self.body("void music_hidden(void)"))     # and close
 
@@ -637,11 +613,11 @@ class GradientBackdrop(unittest.TestCase):
         for gone in ("ARGB8888", "music_glow_tile", "s_gl_img", "bg_opa(s_glow"):
             self.assertNotIn(gone, self.src, gone)
         lib = (FW / "ui_backdrop.c").read_text()   # 13 Dec: drawn by the shared library, still opaque and unscaled
-        self.assertIn("ui_backdrop_create(&s_bd, par, PAGE_W)", self.body("static void glow_init("))
+        self.assertIn("ui_backdrop_create(&s_bd, panel, PAGE_W)", self.body("void music_build("))
         self.assertIn(".cf = LV_COLOR_FORMAT_RGB565", lib)
         self.assertNotIn("lv_image_set_scale", lib)
         self.assertIn("bands_free();", self.body("void music_hidden(void)"))       # Pals gets the room back
-        self.assertIn("if (!ui_backdrop_ready(&s_bd)) backdrop_tint(NULL, 0);", self.body("void music_shown(void)"))
+        self.assertIn("if (!s_bg_have && !ui_backdrop_ready(&s_bd)) backdrop_tint(NULL);", self.body("void music_shown(void)"))
 
     def test_cache_keeps_one(self):
         self.assertIn("#define PC_KEEP  1 ", self.src)
@@ -671,55 +647,6 @@ class GradientBackdrop(unittest.TestCase):
         self.assertEqual(allocs, 1 + cap)
 
 
-class VolumeFinger(unittest.TestCase):
-    """11 Dec: swipes on the Volume panel changed volumes by accident."""
-    @classmethod
-    def setUpClass(cls):
-        cls.tmp = tempfile.TemporaryDirectory()
-        so = Path(cls.tmp.name) / "ml.so"
-        subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-o", str(so), str(FW / "music_logic.c")], check=True)
-        cls.lib = ctypes.CDLL(str(so))
-        cls.lib.music_vol_gesture.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_bool, ctypes.c_bool, ctypes.c_int]
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.tmp.cleanup()
-
-    WAIT, VERTICAL, VOLUME, CLOSE, PAGE, IGNORE = range(6)
-
-    def g(self, dx, dy, vp=True, row=True, x0=200):
-        return self.lib.music_vol_gesture(dx, dy, vp, row, x0)
-
-    def test_vertical_swipe_over_a_slider_is_no_volume(self):
-        self.assertEqual(self.g(3, -40), self.VERTICAL)
-        self.assertEqual(self.g(-12, 30), self.VERTICAL)
-        self.assertEqual(self.g(0, -40, vp=False), self.VERTICAL)   # the Controls row: the drawer, not volume
-
-    def test_tap_is_no_volume(self):
-        self.assertEqual(self.g(4, 5), self.WAIT)
-
-    def test_sideways_on_a_row_moves_from_the_knob(self):
-        self.assertEqual(self.g(-30, 4), self.VOLUME)
-        self.assertEqual(self.g(30, 4), self.VOLUME)
-
-    def test_swipe_right_from_a_gutter_closes(self):
-        self.assertEqual(self.g(40, 5, row=False, x0=80), self.CLOSE)
-        self.assertEqual(self.g(-40, 5, row=False, x0=420), self.IGNORE)
-
-    def test_swipe_right_from_a_row_does_not_close(self):
-        self.assertEqual(self.g(40, 5, row=True, x0=200), self.VOLUME)
-
-    def test_left_edge_closes_off_the_sliders(self):   # 27 Dec: a drag begun on a slider never closes
-        self.assertEqual(self.g(40, 5, row=False, x0=20), self.CLOSE)
-        self.assertEqual(self.g(40, 5, row=True, x0=20), self.VOLUME)
-
-    def test_controls_page(self):
-        self.assertEqual(self.g(40, 5, vp=False, row=True), self.VOLUME)
-        self.assertEqual(self.g(-40, 5, vp=False, row=False), self.PAGE)
-
-
-
-
 class BatteryDark(unittest.TestCase):
     """11 Dec: on battery the screen goes fully dark even while
     Sonos plays; plugged in it dozes dimmed on Now playing; waking lands on Now playing."""
@@ -747,7 +674,9 @@ class BatteryDark(unittest.TestCase):
     def test_plugged_in_and_playing_dozes_on_now_playing(self):
         m = self.body(self.MAIN, "static void screen_maybe_sleep(bool busy)")
         doze = m[:m.index("} else if (s_screen == SCREEN_DOZING && rest_off_due(")]
-        self.assertIn("if (!music_doze() && !nav_chat_open()) nav_home();", doze)
+        self.assertIn("fade_start(!cam, since)", doze)          # the fade's way there puts it back in the dark (test_sleep_fade)
+        self.assertIn("rest_put(!cam);", doze)                  # ... and without one, before the time
+        self.assertIn("if (home && !music_doze() && !nav_chat_open()) nav_home();", self.body(self.MAIN, "static void rest_put(bool home)"))
         self.assertNotIn("bsp_display_backlight_off();", m)    # plugged in rests like on battery (17 Dec)
 
     def test_waking_on_battery_while_playing_lands_on_now_playing(self):
@@ -778,7 +707,7 @@ class IdleReturnKeepsMusic(unittest.TestCase):
         # nav_tick runs before music_tick: home_wanted() is asked directly, not only s_as_home
         self.assertIn("bool music_wants_home(void) { return s_d && s_open && (s_as_home || home_wanted()); }", self.SRC)
         to_now = self.body(self.SRC, "void music_to_now(void)")
-        self.assertIn("vp_hide_now();", to_now)
+        self.assertIn("pick_show(false);", to_now)
         self.assertIn("go_page(PG_NOW, 0);", to_now)
         self.assertNotIn("nav_home", to_now)
         self.assertNotIn("music_hidden", to_now)
@@ -896,11 +825,11 @@ class SwipeStaysSmooth(unittest.TestCase):
         t = self.body("void music_tick(void)")
         gate = t.index("if (s_panel && s_open && (music_moving() || nav_music_sliding() || nav_sheet_busy())) return;")
         self.assertLess(gate, t.index("take_pics();"))      # the bands and art
-        self.assertLess(gate, t.index("rec_fill();"))       # the Recent cards
+        self.assertLess(gate, t.index("rec_fill()"))       # the Recent cards
         self.assertLess(gate, t.index("now_fill();"))
         self.assertLess(t.index("nav_open_music();"), gate) # opening as home isn't held up
         m = self.body("static bool music_moving(void)")
-        for k in ("s_finger_down", "gp_spring_running(&s_off)", "gp_spring_running(&s_vp_x)"):
+        for k in ("s_finger_down", "gp_spring_running(&s_off)"):
             self.assertIn(k, m)
         self.assertIn("s_finger_down = false;", self.body("void music_hidden(void)"))   # never stuck down
 
@@ -1045,112 +974,6 @@ class RecentBiggerCovers(unittest.TestCase):
         self.assertIn('"92": (92, 0, 1.0)', src)
 
 
-class VolumePanelIOS(unittest.TestCase):
-    """The Volume panel, Controls' volume (iOS redesign, 13 Dec): fill-style pill sliders, the
-    name two-tone through a clip that is the fill, the percent only while a finger drags. The real
-    pill_show / pill_now / pill_held, compiled against a stand-in for LVGL."""
-    SRC = (FW / "music.c").read_text()
-    STUB = r"""
-#include <stdio.h>
-#include <string.h>
-#include <stdbool.h>
-typedef struct lv_obj_t { int w, outline; bool hidden; char text[16]; } lv_obj_t;
-static int lv_obj_get_style_width(lv_obj_t *o, int p) { (void)p; return o->w; }
-static void lv_obj_set_width(lv_obj_t *o, int w) { o->w = w; }
-static void lv_obj_set_style_outline_width(lv_obj_t *o, int w, int p) { (void)p; o->outline = w; }
-static void set_text(lv_obj_t *l, const char *t) { snprintf(l->text, sizeof(l->text), "%s", t); }
-static void hide(lv_obj_t *o, bool h) { o->hidden = h; }
-typedef struct { lv_obj_t *pill, *fill, *pct, *pct_d; bool pct_always; char room[40]; int vol; } slider_t;
-static lv_obj_t pill, fill, pct, pct_d;
-static slider_t s = { &pill, &fill, &pct, &pct_d, false, "", 0 };
-int music_vol_to_pos_cap(int vol, int cap);
-#define VOL_CAP 25
-static int slider_cap(const slider_t *x) { (void)x; return VOL_CAP; }   // a speaker's own limit, or the group's
-void make(int w, bool always) { pill.w = w; fill.w = 0; pill.outline = 0; s.pct_always = always; pct.hidden = pct_d.hidden = !always; }
-int fill_w(void) { return fill.w; }
-int ring(void) { return pill.outline; }
-int pct_shown(void) { return !pct.hidden && !pct_d.hidden; }
-const char *pct_text(void) { return pct.text; }
-const char *pct_d_text(void) { return pct_d.text; }
-"""
-
-    @classmethod
-    def setUpClass(cls):
-        def fn(sig):
-            b = cls.SRC[cls.SRC.index(sig):]
-            return b[:b.index("\n}\n") + 3]
-        src = cls.STUB + "".join(fn(f) for f in ("static void pill_show(", "static int pill_now(", "static void pill_held("))
-        src += "void show(int v) { pill_show(&s, v); }\nint now(void) { return pill_now(&s); }\nvoid held(int on) { pill_held(&s, on); }\n"
-        cls.tmp = tempfile.TemporaryDirectory()
-        c, so = Path(cls.tmp.name) / "pill.c", Path(cls.tmp.name) / "pill.so"
-        c.write_text(src)
-        subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-o", str(so), str(c), str(FW / "music_logic.c")], check=True)
-        L = cls.L = ctypes.CDLL(str(so))
-        L.pct_text.restype = L.pct_d_text.restype = ctypes.c_char_p
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.tmp.cleanup()
-
-    def test_clip_is_the_fill(self):
-        # the dark copy of the name is a child of the fill, so the fill's width is the clip's
-        m = self.SRC[self.SRC.index("static void pill_make("):]
-        m = m[:m.index("\n}\n")]
-        self.assertLess(m.index("pill_text(s->pill, s, w, icon, f, name, 0xFFFFFF, &s->pct);"),
-                        m.index("s->fill = box(s->pill, 0, h, 0, 0xFFFFFF);"))       # white first, the fill over it
-        self.assertIn("pill_text(s->fill, s, w, icon, f, name, PILL_DARK, &s->pct_d);", m)
-        self.assertIn("lv_obj_set_style_clip_corner(s->pill, true, 0);", m)        # the pill's corners clip the fill
-        self.assertIn("#define PILL_DARK 0x111111", self.SRC)
-        L = self.L
-        # the fill sits at the volume's place on the curve, scaled to the 25% cap (13 Dec:
-        # half the travel for the low part; 15 Dec: capped at 25): 5% is half the pill, 25% all of it,
-        # and a volume above the cap (set in the Sonos app) shows the pill full
-        for v, w in ((0, 0), (5, 140), (15, 210), (25, 280), (42, 280), (130, 280), (-5, 0)):
-            L.make(280, False); L.show(v)
-            self.assertEqual(L.fill_w(), w)
-        L.make(280, False); L.show(42)
-        self.assertEqual(L.now(), 42)                                            # the real volume, as shown
-        self.assertEqual(L.pct_text(), b"42%")
-        self.assertEqual(L.pct_text(), L.pct_d_text())                           # both tones say the same
-
-    def test_percent_only_while_dragging(self):
-        L = self.L
-        L.make(280, False); L.show(30)
-        self.assertFalse(L.pct_shown()); self.assertEqual(L.ring(), 0)          # at rest: no number, no ring
-        L.held(1)
-        self.assertTrue(L.pct_shown()); self.assertEqual(L.ring(), 3)           # a finger on it
-        L.held(0)
-        self.assertFalse(L.pct_shown()); self.assertEqual(L.ring(), 0)
-        L.make(346, True); L.held(0)
-        self.assertTrue(L.pct_shown())                                           # Controls: always inside
-        L.make(280, True); L.show(15)                                            # a Volume panel row: always
-        self.assertTrue(L.pct_shown()); self.assertEqual(L.pct_text(), b"15%")
-        L.show(10)                                                               # follows the drag
-        self.assertEqual(L.pct_text(), b"10%")
-        L.held(1); L.held(0)
-        self.assertTrue(L.pct_shown()); self.assertEqual(L.ring(), 0)
-        d = self.SRC[self.SRC.index("static void drag_tick(lv_timer_t *t)"):]
-        self.assertIn("pill_held(s, true);", d[:d.index("if (vp_open()) {\n                if (g == MG_CLOSE)")])  # only once it's a volume drag
-        self.assertIn("pill_held(sl == -1 ? &s_vsl : &s_sl[sl], false);", d)
-
-    def test_closes_from_the_title_or_gutters(self):
-        d = self.SRC[self.SRC.index("static void drag_tick(lv_timer_t *t)"):]
-        self.assertIn("else if (vp_open() && hit(s_vp_title, p, 12)) vp_show(false, 0);", d)   # a tap on the title
-        self.assertIn("if (g == MG_CLOSE) {", d)                                                  # a swipe right off a gutter
-        self.assertIn('label(s_vp_title, &inter_semibold_24, 0xFFFFFF, "Volume");', self.SRC)
-        self.assertIn("LV_SYMBOL_DOWN", self.SRC)
-        # the list is the full width (up/down in a gutter scrolls it); only a pill moves a volume
-        self.assertIn("lv_obj_set_size(s_vp_list, PAGE_W, 466 - VP_LIST_Y);", self.SRC)
-        self.assertIn("s_sl[i].vol >= 0 && hit(s_sl[i].pill, p, 0)) { sl = i; break; }", d)
-
-    def test_layout(self):
-        self.assertIn("pill_make(s, s_vp_list, VP_COL_W, 66, 56, true, &inter_semibold_24, name, true);", self.SRC)
-        self.assertIn("pill_make(s, s_vp_list, VP_COL_W, 56, 56, false, &inter_semibold_22, name, true);", self.SRC)
-        self.assertIn('"ROOMS"', self.SRC)
-        self.assertIn("lv_obj_set_style_pad_row(s_vp_list, 12, 0);", self.SRC)
-        self.assertIn("vp_master_follow();", self.SRC)                         # "All speakers" moves along
-        self.assertNotIn("transform_scale", self.SRC)
-
 
 class CoverFallback(unittest.TestCase):
     """13 Dec: Now playing blank because the bridge (not restarted) didn't serve 176. A missing size
@@ -1198,96 +1021,14 @@ class GlowOnGradientText(unittest.TestCase):
     SRC = (FW / "music.c").read_text()
 
     def test_glow_everywhere(self):
-        for t in ('s_ctl_room = glow_line(glow_label(pg, &inter_semibold_22', 'glow_label(s_vp_title, &inter_semibold_24, 0xFFFFFF, "Volume");',
-                  'glow_label(s_vp_list, &inter_semibold_15, 0xFFFFFF, "ROOMS");', "glow_label(l, &inter_bold_28, 0xFFFFFF, title);",
+        for t in ('s_ctl_room = glow_line(glow_label(pg, &inter_semibold_22',
+                  "glow_label(l, &inter_bold_28, 0xFFFFFF, title);",
                   "glow_set(s_ctl_room, g);", "s_dots = ui_dots_create(panel, PAGES);"):
             self.assertIn(t, self.SRC)
         g = self.SRC[self.SRC.index("static lv_obj_t *glow_label("):]
         g = g[:g.index("\n}\n")]
         self.assertIn("lv_obj_set_style_text_opa(back, SHADOW_OPA, 0);", g)
         self.assertIn("lv_obj_set_pos(front, 0, -1);", g)   # the real text 1 px above its shadow
-
-
-class VolumeFold(unittest.TestCase):
-    """13 Dec: closing the Volume panel folds it back into Controls' volume pill and lands on
-    Controls; opening is the mirror. The panel is one object, hidden (not deleted) when it's done."""
-    SRC = (FW / "music.c").read_text()
-
-    @classmethod
-    def setUpClass(cls):
-        cls.tmp = tempfile.TemporaryDirectory()
-        so = Path(cls.tmp.name) / "ml.so"
-        subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-o", str(so), str(FW / "music_logic.c")], check=True)
-        cls.L = ctypes.CDLL(str(so))
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.tmp.cleanup()
-
-    def body(self, sig):
-        b = self.SRC[self.SRC.index(sig):]
-        return b[:b.index("\n}\n")]
-
-    def fold(self, t):
-        bands, po = ctypes.c_bool(), ctypes.c_int()
-        self.L.music_vp_fold(t, ctypes.byref(bands), ctypes.byref(po))
-        return bands.value, po.value
-
-    def test_fold_steps(self):
-        self.assertEqual(self.fold(0), (True, 255))       # the full panel, its backdrop
-        self.assertEqual(self.fold(499), (True, 255))
-        self.assertEqual(self.fold(500), (False, 255))    # then a plain rounded rect
-        self.assertEqual(self.fold(850), (False, 128))    # fading only over the last 30%
-        self.assertEqual(self.fold(1000), (False, 0))     # in the pill
-        self.assertEqual(self.L.music_lerp(466, 56, 1000), 56)
-        self.assertEqual(self.L.music_lerp(0, 296, 0), 0)
-
-    def test_cheap_frames(self):
-        # 13 Dec on hardware: the close ran 6 frames at 38 ms. No per-child fades, no clip_corner,
-        # no layout pass; the pill's rect is a constant
-        f = self.body("static void vp_fold(bool close)")
-        self.assertIn("for (int i = 0; i < 3; i++) hide(kids[i], true);", f)    # list, title, fade: gone at once
-        self.assertNotIn("update_layout", f)
-        self.assertNotIn("clip_corner", self.body("static void vp_fold_frame(void *o, int32_t v)") + f)
-        self.assertNotIn("lv_obj_set_style_opa(kids", self.body("static void vp_fold_frame(void *o, int32_t v)"))
-        self.assertIn("#define VOL_PILL_Y1 (324 - 56 / 2)", self.SRC)
-        self.assertIn('"vol fold: %d frames, avg %d ms, max %d ms"', self.SRC)   # timed on the device
-        # the flat-colour fallback's fill survives a fold (it was put back as black)
-        self.assertIn("if (!s_vp_folding) s_fold_bg = lv_obj_get_style_bg_color(s_vp, 0);", f)
-        self.assertIn("lv_obj_set_style_bg_color(s_vp, s_fold_bg, 0);", self.body("static void vp_restore(bool open)"))
-
-    def test_every_close_folds(self):
-        d = self.body("static void drag_tick(lv_timer_t *t)")
-        self.assertIn("else if (vp_open() && hit(s_vp_title, p, 12)) vp_show(false, 0);", d)   # title / chevron
-        self.assertIn("vp_show(!ui_drag_past_half(s_vp_x, v, PAGE_W), v);", d)                 # gutter, left edge
-        s = self.body("static void vp_show(bool open, float v)")
-        self.assertIn("vp_fold(!open);", s)
-        self.assertNotIn("go_page", s)               # stays over Controls: lands on Controls
-        self.assertNotIn("go_page", self.body("static void vp_fold_done(lv_anim_t *a)"))
-
-    def test_runs_and_finishes(self):
-        f = self.body("static void vp_fold(bool close)")
-        self.assertIn("lv_anim_set_duration(&an, VP_FOLD_MS);", f)
-        self.assertIn("lv_anim_set_path_cb(&an, lv_anim_path_ease_out);", f)
-        self.assertIn("lv_anim_set_completed_cb(&an, vp_fold_done);", f)
-        self.assertIn("s_fold_pill", self.body("static void vp_fold_frame(void *o, int32_t v)"))   # toward the pill
-        self.assertIn("#define VP_FOLD_MS 250", self.SRC)
-        done = self.body("static void vp_fold_done(lv_anim_t *a)")
-        self.assertIn("s_vp_folding = false;", done)
-        self.assertIn("vp_restore(!s_fold_close);", done)
-        r = self.body("static void vp_restore(bool open)")
-        self.assertIn("hide(s_vp, !open);", r)
-        for fn in ("static void vp_fold(bool close)", "static void vp_fold_frame(void *o, int32_t v)",
-                   "static void vp_fold_done(lv_anim_t *a)", "static void vp_restore(bool open)"):
-            b = self.body(fn)
-            self.assertNotIn("_create(", b, fn)          # nothing made while folding: nothing to leak
-            self.assertNotIn("transform_scale", b, fn)   # geometry, not a scaled layer
-            self.assertNotIn("opa_layered", b, fn)
-        self.assertIn("|| s_vp_folding;", self.body("static bool music_moving(void)"))   # no rebuilds mid-fold
-
-    def test_idle_closes_without_motion(self):
-        self.assertIn("if (vp_open()) vp_hide_now();", self.body("void music_to_now(void)"))
-        self.assertIn("if (vp_open()) vp_hide_now();", self.body("bool music_doze(void)"))
 
 
 class VolumeCurve(unittest.TestCase):
@@ -1321,8 +1062,7 @@ class VolumeCurve(unittest.TestCase):
 
     def test_wired_in(self):
         m = (FW / "music.c").read_text()
-        self.assertIn("music_vdrag_begin(&vd, v_now, slider_cap(s), now_ms());", m)   # the curve, scaled to its limit
-        self.assertIn("lv_obj_set_width(s->fill, lv_obj_get_style_width(s->pill, 0) * music_vol_to_pos_cap(v, slider_cap(s)) / 100);", m)
+        self.assertIn("music_vdrag_begin(&vd, v_begin, VOL_CAP, now_ms());", m)   # the curve, scaled to its limit
         self.assertNotIn("audio_volume_floor", m)  # the keychain's 10% floor is not applied to Sonos
 
 
@@ -1655,23 +1395,16 @@ class FollowFingerKeepsSwipes(unittest.TestCase):
         so = Path(cls.tmp.name) / "ml.so"
         subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-o", str(so), str(FW / "music_logic.c")], check=True)
         cls.lib = ctypes.CDLL(str(so))
-        cls.lib.music_vol_gesture.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_bool, ctypes.c_bool, ctypes.c_int]
 
     @classmethod
     def tearDownClass(cls):
         cls.tmp.cleanup()
 
-    def g(self, dx, dy, vp, row, x0=200):
-        return self.lib.music_vol_gesture(dx, dy, vp, row, x0)
-
-    def test_sideways_is_the_page_or_the_slider(self):
-        MG_VERTICAL, MG_VOLUME, MG_PAGE = 1, 2, 4
-        for dx, dy in ((30, 5), (-30, 5), (20, 13), (-20, -13)):   # within 35°: the slider, as ui_drag decides
-            self.assertEqual(self.g(dx, dy, False, True), MG_VOLUME, (dx, dy))
-            self.assertEqual(self.g(dx, dy, True, True), MG_VOLUME, (dx, dy))
+    def test_sideways_is_the_page(self):
+        MG_VERTICAL, MG_PAGE = 1, 2
         for dx, dy in ((30, 5), (-30, 5), (20, 18), (-20, -18)):   # a page turns up to 45° (42° here)
-            self.assertEqual(self.g(dx, dy, False, False), MG_PAGE, (dx, dy))
-        self.assertEqual(self.g(5, 30, True, True), MG_VERTICAL)   # up/down in the Volume panel: the list's
+            self.assertEqual(self.lib.music_swipe_way(dx, dy), MG_PAGE, (dx, dy))
+        self.assertEqual(self.lib.music_swipe_way(5, 30), MG_VERTICAL)
 
     def test_a_claimed_drag_puts_the_lists_back(self):
         d = MUSIC[MUSIC.index("static void drag_tick("):]
@@ -1681,11 +1414,10 @@ class FollowFingerKeepsSwipes(unittest.TestCase):
         for r in resets:
             self.assertTrue(any(0 < r - st < 300 for st in settles), r)
         s = MUSIC[MUSIC.index("static void list_one_settle("):MUSIC.index("static void drag_tick(")]
-        for n in ("lv_obj_set_style_translate_y(l, 0, 0);", "list_one_settle(s_rec_list);", "list_one_settle(s_vp_list);"):
+        for n in ("lv_obj_set_style_translate_y(l, 0, 0);", "list_one_settle(s_rec_list);"):
             self.assertIn(n, s)
 
     def test_lists_use_the_library(self):
-        self.assertIn("ui_page_follow(s_vp_list);", MUSIC)
         self.assertIn("ui_scroll_rubber(l);", MUSIC)   # Speakers, Recent: the band, not the stretch
         self.assertNotIn("LV_OBJ_FLAG_SCROLL_ELASTIC", MUSIC)   # no Music-local elastic left
 
@@ -1774,7 +1506,7 @@ class VolumeRingLogic(unittest.TestCase):
 
     def test_a_still_hold_is_volume_moving_first_is_a_swipe(self):
         L = self.L
-        MG_WAIT, MG_IGNORE, MG_RING = 0, 5, 6
+        MG_WAIT, MG_IGNORE, MG_RING = 0, 3, 4
         self.assertEqual(L.music_ring_hold(3, 2, 100), MG_WAIT)       # still, not long enough
         self.assertEqual(L.music_ring_hold(3, 2, 300), MG_RING)       # still for 300 ms: the hold
         self.assertEqual(L.music_ring_hold(12, 0, 100), MG_IGNORE)    # moved first: the pull down, a page

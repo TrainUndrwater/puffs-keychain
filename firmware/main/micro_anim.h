@@ -51,13 +51,6 @@ float ma_ring(int t_ms, float *opa);            // diameter factor 1 .. MA_RING_
 float ma_squish_pos(int t_ms, float travel_px);
 float ma_squish_w(int t_ms);                    // knob width factor, 1 .. 1.45 .. 1
 
-// ---- #10 Arc unfurls
-#define MA_UNFURL_MS       260
-#define MA_RETRACT_MS      200
-#define MA_UNFURL_BACK     1.3f                // ease-out-back constant: ~6% overshoot
-float ma_unfurl(int t_ms);                      // the arc's span 0 -> ~1.06 -> 1
-float ma_retract(int t_ms);                     // 1 -> 0, easing in
-
 // ---- Action animations (person, 17 Dec: picks 1, 2 and 9 from the action-animations mockup).
 // Everything stays inside the button (or the to-do's row); the action itself fires at once.
 //   1  Yes press   a green answer button squishes, its word fades, a white tick draws, it bounces back

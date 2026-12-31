@@ -37,6 +37,7 @@ void cam_alert_reveal(const char *id, const char *title, uint16_t *px, int side)
 void cam_alert_set_anim(const char *id, const char *clip);
 // its frames came after its still was shown (24 Dec: shown at frame 0): the player showing that drawing starts them
 void cam_alert_anim_late(const char *id, const char *clip);
+void cam_alert_place_credit(bool on);   // before cam_alert_picture: the next one is Mapbox's map, its makers named under the title
 void cam_alert_close(void);   // display lock held: the player goes, as a swipe would (the screen test)
 // Room for a drawing's full screen before it is decoded: on, what the player lets go once it lands goes now (the pal's
 // frames, the Alerts face's pictures, the cards' pixels), kept for the player; off, given back if no player came

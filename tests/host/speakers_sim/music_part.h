@@ -5,19 +5,27 @@
 #include "sonos_parse.h"
 #include "sonos_find.h"
 #include "sonos_find_logic.h"
+#include "wishes_logic.h"
+#include <unistd.h>
 #include "sonos_rooms_logic.h"
 #include "music_logic.h"
 #include "music_log.h"
 #include <stdatomic.h>
 #include "music_ask_logic.h"
 static const char *TAG = "music";
+// (the question that stays open needs a real connection: a short one here. start_part.h has a made-up one, test_open_question.py the real one)
+static bool s_hold1; static char s_hold1_lead[40];
+#define sd_hold_ask(i, l) (snprintf(s_hold1_lead, sizeof(s_hold1_lead), "%s", l), s_hold1 = true)
+#define sd_hold_wait(ms) (s_hold1 = false, sd_awake(s_hold1_lead) ? 1 : -1)
+#define sd_hold_drop(i) ((void)(i))
 #define MAX_ROOMS 10
 #define MAX_MEMBERS 9
 #define VOL_CAP 100
 #define FAST_POLL_MS 4000
 typedef struct { char id[12], title[64]; } mrec_t;
 typedef struct { char room[40], title[96], artist[64], container[64], state[12], error[96]; int volume, nmem; bool ok; } mnow_t;
-static struct { mnow_t now; mrec_t rec[2]; int nrec; bool fresh_now; } s_dd, *s_d = &s_dd;
+#define MAX_REC 4
+static struct { mnow_t now; mrec_t rec[MAX_REC]; int nrec; bool fresh_now, any_playing; } s_dd, *s_d = &s_dd;
 static atomic_uint s_asked;
 __attribute__((unused)) static bool s_open;
 static int s_mu, s_vol_cap;
@@ -29,7 +37,13 @@ static bool recents_from_card(char *b) { (void)b; return false; }
 static void recents_keep(const char *b, bool s) { (void)b; (void)s; }
 static bool recents_learn(void) { return false; }
 static void recents_show(char *b) { (void)b; }
-static bool recent_uri(const char *id) { (void)id; strcpy(s_play_uri, "x-rincon-cpcontainer:made-up"); return true; }
+static char s_rec_uri[MAX_REC][120];         // "": the one made-up entry's
+static bool recent_uri(const char *id)
+{
+    strcpy(s_play_uri, "x-rincon-cpcontainer:made-up");
+    for (int i = 0; i < MAX_REC; i++) if (*s_rec_uri[i] && !strcmp(s_d->rec[i].id, id)) strcpy(s_play_uri, s_rec_uri[i]);
+    return true;
+}
 static int64_t now_ms(void) { return esp_timer_get_time() / 1000; }
 static bool direct_state(char *b)
 {

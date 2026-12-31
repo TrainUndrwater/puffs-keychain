@@ -65,8 +65,8 @@ class App(unittest.TestCase):
     def test_in_the_drawer_and_freed_on_close(self):
         n = (FW / "nav.c").read_text()
         self.assertIn('&icon_cameras, "Cameras"', n)
-        self.assertIn("case TILE_CAMS: cams_open_panel(); break;", n)
-        self.assertEqual(n.count("camapp_hidden();"), 2)   # closed to home, or covered by another app
+        self.assertIn("case TILE_CAMS: app_open(&s_cams); break;", n)
+        self.assertIn("camapp_build, camapp_shown, camapp_hidden, .freed = camapp_freed }", n)   # told when it closes or is covered: test_app_panels
         self.assertIn('"cameras_app.c" "icons_z.c"', (FW / "CMakeLists.txt").read_text())   # its icon deflated in icons_z.c (27 Dec)
         self.assertIn("IZ_CAMERAS", (FW / "icons_z.h").read_text())
 
@@ -373,7 +373,7 @@ class LeavesNothingBehind(unittest.TestCase):
             self.assertNotIn(gone, self.watch)
         self.assertEqual(self.watch.count("nav_chat_camera(id,"), 1)   # Add context's
         self.assertIn("nav_chat_camera(id,", H.func(self.watch, "static void post_alerts(void)"))
-        for f in ("ui_status.c", "ui_status.h", "ui_status_logic.c", "status_bubble.c", "now.c", "home_watch.c"):
+        for f in ("ui_status.c", "ui_status.h", "ui_status_logic.c", "status_bubble.c", "now.c"):
             self.assertNotRegex((FW / f).read_text(), r"(?i)visitor|->cam\b|_CAMERA\b")
 
     def test_a_camera_is_never_an_item(self):
@@ -603,7 +603,7 @@ class LiveTakesOver(unittest.TestCase):
 
     def test_any_screen_not_only_home(self):
         tick = self.cam[self.cam.index("void cam_alert_tick(void)"):]
-        self.assertIn("if (s_wait.force || (!talking && !touching)) {", tick)   # a finger down defers it too
+        self.assertIn("if (s_wait.force ? !nav_sheets_moving() : !talking && still_here) {", tick)   # a finger down defers it too
         self.assertNotIn("cam_alert_may_show(", tick)
         self.assertNotIn("nav_on_home()", tick)
         self.assertNotIn("watch_active()", tick)   # the stack or Messages open is no reason to hide it
@@ -625,8 +625,8 @@ class LiveWaitsForTheFinger(unittest.TestCase):
 
     def test_deferred_while_touching(self):
         cam = (FW / "cam_alert.c").read_text()
-        self.assertIn("lv_indev_get_state(in) == LV_INDEV_STATE_PRESSED", cam)
-        self.assertIn("if (s_wait.force || (!talking && !touching)) {", cam)
+        self.assertIn("const bool still_here = nav_still();", cam)   # (what still is: test_sheets_rest.py)
+        self.assertIn("if (s_wait.force ? !nav_sheets_moving() : !talking && still_here) {", cam)
         self.assertIn('bool quiet = !s_wait.force && cam_quiet_now();', cam)
         self.assertIn("cam_pending_t what = quiet ? CAM_DROP", cam)
 
@@ -1008,7 +1008,6 @@ class PlayerModeFreesBehindTheClip(unittest.TestCase):
     def setUp(self):
         self.cam = (FW / "cam_alert.c").read_text()
         self.spr = (FW / "sprites.c").read_text()
-        self.hw = (FW / "home_watch.c").read_text()
 
     def body(self, src, head):
         b = src[src.index(head):]
@@ -1025,8 +1024,8 @@ class PlayerModeFreesBehindTheClip(unittest.TestCase):
     def test_one_owner_flag(self):
         pm = self.body(self.cam, "static void player_mode(bool on)")
         self.assertIn("if (on == s_player_mode) return;", pm)
-        for call in ("arena_lend(SPR_LEND_CAMERA, true);", "home_watch_release(true);", "nav_chat_camera_drop_px();",
-                     "arena_lend(SPR_LEND_CAMERA, false);", "home_watch_release(false);"):
+        for call in ("arena_lend(SPR_LEND_CAMERA, true);", "nav_chat_camera_drop_px();",
+                     "arena_lend(SPR_LEND_CAMERA, false);"):
             self.assertIn(call, pm)
         self.assertNotIn("ui_backdrop_free", pm)   # the chat's bands stay (taken at boot on purpose)
 
@@ -1046,15 +1045,6 @@ class PlayerModeFreesBehindTheClip(unittest.TestCase):
         api = self.body(self.spr, "void sprites_release_frames(bool on)")
         self.assertNotIn("vTaskDelay", api)   # the caller holds the display lock
         self.assertIn("if (s_lend || s_rel_req ||", self.spr)   # no stills loaded while it plays
-
-    def test_watch_face_lets_go_and_is_made_again(self):
-        rel = self.body(self.hw, "void home_watch_release(bool on)")
-        self.assertIn("pics_free_all();", rel)
-        self.assertIn("backdrop_free();", rel)
-        self.assertIn("premake_soon();", rel)
-        self.assertIn("if (s_bd_busy || s_released) return;", self.hw)
-        self.assertIn("if (s_pressed || s_dir || s_released) return;", self.hw)
-        self.assertIn("!strcmp(pal ? pal : \"\", s_bd_rel_pal)", self.hw)   # same colours, at once
 
     def test_one_perf_note(self):
         self.assertEqual(self.cam.count('\\"k\\":\\"playermode\\"'), 1)

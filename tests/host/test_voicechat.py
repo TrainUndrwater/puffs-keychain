@@ -68,7 +68,7 @@ class Logic(unittest.TestCase):
         lib.vc_capsule.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_int] + [ctypes.c_float] * 5 + [ctypes.c_uint16, ctypes.c_float]
         lib.vc_pills.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_int] + [ctypes.c_float] * 5 + [ctypes.c_uint16]
         lib.vc_downscale565.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
-        lib.vc_can_pause.argtypes = [ctypes.c_bool] * 7
+        lib.vc_can_pause.argtypes = [ctypes.c_bool] * 6
         lib.vc_can_pause.restype = ctypes.c_bool
         lib.vc_pack_rows.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_void_p]
         lib.vc_pack_rows.restype = ctypes.c_size_t
@@ -342,8 +342,8 @@ class Logic(unittest.TestCase):
         self.assertEqual(dst[0] >> 11, 15)                 # half red
 
     # ---- the idle pause (the 60 a second tick stops when nothing moves)
-    PAUSE_ARGS = ("on", "phase_idle", "talk_busy", "listen_raw", "handsfree", "pal_talking", "pal_settled")
-    AT_REST = dict(on=True, phase_idle=True, talk_busy=False, listen_raw=False, handsfree=False,
+    PAUSE_ARGS = ("phase_idle", "talk_busy", "listen_raw", "handsfree", "pal_talking", "pal_settled")
+    AT_REST = dict(phase_idle=True, talk_busy=False, listen_raw=False, handsfree=False,
                    pal_talking=False, pal_settled=True)
 
     def can_pause(self, **kw):
@@ -351,8 +351,7 @@ class Logic(unittest.TestCase):
         return self.lib.vc_can_pause(*(st[k] for k in self.PAUSE_ARGS))
 
     def test_the_tick_pauses_when_idle(self):
-        self.assertTrue(self.can_pause())                                        # home at rest, beta on
-        self.assertTrue(self.can_pause(on=False))                                # Classic: all taken down
+        self.assertTrue(self.can_pause())                                        # home at rest
 
     def test_anything_moving_keeps_the_tick(self):
         for k, v in (("phase_idle", False),       # record screen, opening, fold
@@ -362,7 +361,6 @@ class Logic(unittest.TestCase):
                      ("pal_talking", True),       # the small pal's bob
                      ("pal_settled", False)):     # the pal's stills still to make
             self.assertFalse(self.can_pause(**{k: v}), k)
-        self.assertFalse(self.can_pause(on=False, phase_idle=False))             # switching off: the overlay first
 
     # ---- v2
     def test_live_pal_frames_pack_and_unpack(self):
@@ -598,14 +596,6 @@ class Presence(unittest.TestCase):
     def read(self, name):
         return (FW / name).read_text()
 
-    def test_setting_key_and_classic_default(self):
-        vc = self.read("voicechat.c")
-        init = vc[vc.index("void voicechat_init(void)"):]
-        init = init[:init.index("\n}\n")]
-        self.assertIn("s_on = true;", init)               # UI v2 always (21 Dec), whatever NVS says
-        self.assertNotIn("nvs_get_u8", init)
-        self.assertIn("static bool s_on;", vc)
-
     def test_built_with_the_firmware(self):
         cm = self.read("CMakeLists.txt")
         self.assertIn('"voicechat.c"', cm)
@@ -616,20 +606,15 @@ class Presence(unittest.TestCase):
         self.assertNotIn('m_group(pg, "UI");', nav)   # no Classic | UI v2 choice any more (21 Dec)
         self.assertNotIn('"Classic"', nav)
         self.assertNotIn('"Voice strip (beta)"', nav)
-        self.assertNotIn("voicechat_set(", nav)
-        self.assertIn('m_choice(pg, "Faces", "Watch", home_watch_on(), home_pick_cb, 0);', nav)   # Home screen stays
         self.assertIn("voicechat_init();", nav)
 
-    def test_every_hook_is_guarded(self):
+    def test_hooks(self):
         nav = self.read("nav.c")
         # the voice message only in a call's row: nav_chat_live_wave, never a one-shot turn's you_typing
         self.assertNotIn("voicechat_wave_bubble(", nav[nav.index("static void you_typing(void)"):][:400])
-        for hook in ("? VC_CHAT_PAD_BOTTOM :",):
+        for hook in ("return VC_CHAT_PAD_BOTTOM;",):
             line = next(l for l in nav.splitlines() if hook in l and not l.lstrip().startswith("//"))
-            self.assertIn("voicechat_on()", line, hook)
-        self.assertNotIn("if (voicechat_on()) opening = false;", nav)   # 3:36 PM: UI v2 Messages on the gradient too
-        self.assertIn("if (!voicechat_on()) {   // (Classic", nav)   # partial captions: v2 waits for words, then fills (27 Dec)
-        self.assertIn("voicechat_on()", next(l for l in self.read("sprites.c").splitlines() if "watch_listening() ||" in l))
+            self.assertTrue(line)
         self.assertIn("voicechat_set_asking(mood == MOOD_ASKING);", self.read("avatar.c"))
         talk = self.read("talk.c")
         self.assertIn("bool talk_listening(void)", talk)
@@ -637,7 +622,7 @@ class Presence(unittest.TestCase):
     def test_starts_at_boot(self):   # UI v2 always (21 Dec)
         vc = self.read("voicechat.c")
         init = vc[vc.index("void voicechat_init(void)"):]
-        self.assertIn("    start();", init[:init.index("\n}\n")])
+        self.assertIn("s_timer = lv_timer_create(tick, 16, NULL);", init[:init.index("\n}\n")])
 
     def test_idle_pause_and_wake(self):
         vc = self.read("voicechat.c")
@@ -646,17 +631,16 @@ class Presence(unittest.TestCase):
         self.assertIn("lv_timer_pause(s_timer);", vc)
         self.assertIn("lv_timer_resume(s_timer);", vc)
         tick = vc[vc.index("static void tick(lv_timer_t *tm)"):vc.index("// ---------------------------------------------------------------- hooks")]
-        self.assertEqual(tick.count("timer_pause();"), 2)               # at rest, and once off
-        self.assertEqual(tick.count("vc_can_pause("), 2)
+        self.assertEqual(tick.count("timer_pause();"), 1)               # at rest
+        self.assertEqual(tick.count("vc_can_pause("), 1)
         for hook in ("void voicechat_set_asking(", "void voicechat_handsfree(", "void voicechat_chat_attach("):
             body = vc[vc.index(hook):]
             body = body[:body.index("\n}") + 2]
             self.assertIn("timer_resume();", body, hook)
-        self.assertIn("if (s_timer) { timer_resume(); return; }", vc)  # switched back on
-        # activity from elsewhere wakes it, guarded so Classic is untouched
-        self.assertIn("if (voicechat_on()) voicechat_wake();", self.read("talk.c"))
-        self.assertIn("if (s_speaking_now && voicechat_on()) voicechat_wake();", self.read("main.c"))
-        self.assertEqual(self.read("sprites.c").count("if (voicechat_on()) voicechat_wake();"), 2)
+        # activity from elsewhere wakes it
+        self.assertIn("voicechat_wake();", self.read("talk.c"))
+        self.assertIn("if (s_speaking_now) voicechat_wake();", self.read("main.c"))
+        self.assertEqual(self.read("sprites.c").count("voicechat_wake();"), 2)
 
     def test_v2_live_pal(self):
         vc, pal = self.read("voicechat.c"), self.read("voicechat_pal.c")
@@ -705,15 +689,12 @@ class Presence(unittest.TestCase):
         self.assertIn("&CLOCK_FONT", face)
         self.assertIn("sprites_set_mirror(s_pal);", face)               # the player's own frames, no second decoder
         self.assertIn("vcface_bake(", vc[vc.index("static void bake"):])
-        self.assertIn("vcface_tick(now, true, s_phase != VC_IDLE);", vc)
-        self.assertIn("vcface_tick(now, false, false);", vc)                    # off: the Pals home back
-        self.assertIn("face_show(s_on && !pal_busy && !voicechat_on());", self.read("home_watch.c"))
+        self.assertIn("vcface_tick(now, s_phase != VC_IDLE);", vc)
 
     def test_v2_review_fixes(self):
         av, vc, face = self.read("avatar.c"), self.read("voicechat.c"), self.read("voicechat_face.c")
         # the face hides the pal through avatar.c's one cover rule (no tug of war over HIDDEN)
         self.assertIn("if (off || s_vcface) lv_obj_add_flag(s_sprite, LV_OBJ_FLAG_HIDDEN);", av)
-        self.assertEqual(av.count("!s_face && !s_vcface)"), 2)            # its colours still read under the face
         self.assertIn("avatar_vcface(true);", face)
         self.assertNotIn("LV_OBJ_FLAG_HIDDEN); s_hid_spr", face)
         # no lost wake between the tick's look and its pause
@@ -799,10 +780,10 @@ class Presence(unittest.TestCase):
         face, w = self.read("voicechat_face.c"), self.read("watch.c")
         self.assertNotIn("vcface_alerts", face + w)
         self.assertNotIn("ui_status_alerts(", w)   # and from there to the Alerts app's icon (29 Dec)
-        self.assertIn("ui_status_pill(vface);", w)
+        self.assertIn("ui_status_pill(true);", w)
         # the orange badge never shows in UI v2 (home, record screen, Messages)
-        self.assertIn("|| home_watch_shown() || vface);", w)
-        self.assertIn("ui_status_time(!(vface && home_free));", w)
+        self.assertNotIn("s_badge,", w)
+        self.assertIn("ui_status_time(!home_free);", w)
         self.assertIn("show(s_time, !s_w_notime)", self.read("ui_status.c"))
 
     def test_strip_ignores_start_chime(self):

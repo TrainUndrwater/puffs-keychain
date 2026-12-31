@@ -176,6 +176,7 @@ static uint8_t rounded_alpha(int x, int y, int w, int h, int r)   // the rounded
 
 uint8_t media_bubble_alpha(int x, int y, int iw, int h, int r, int tail, int up)
 {
+    if (tail < 0) { tail = -tail; x = iw - 1 - x; }   // on the right: the same, mirrored
     uint8_t a = rounded_alpha(x - tail, y, iw - tail, h, r);
     if (a == 255 || x >= tail + r || y < h - r || x < 0 || y >= h) return a;
     int in = 0;   // the tail's corner and horn, bottom-left, as nav.c draws a reply's (4 x 4 samples)
@@ -188,11 +189,12 @@ uint8_t media_bubble_alpha(int x, int y, int iw, int h, int r, int tail, int up)
 
 media_part_t media_part(int i, int iw, int h, int r, int tail)
 {
-    int mid = h - 2 * r, m1 = mid / 2;
+    int mid = h - 2 * r, m1 = mid / 2, x = tail > 0 ? tail : 0;
+    if (tail < 0) tail = -tail;
     switch (i) {
-    case 0: return (media_part_t){ tail, 0, iw - tail, r, true };
-    case 1: return (media_part_t){ tail, r, iw - tail, m1, false };
-    case 2: return (media_part_t){ tail, r + m1, iw - tail, mid - m1, false };
+    case 0: return (media_part_t){ x, 0, iw - tail, r, true };
+    case 1: return (media_part_t){ x, r, iw - tail, m1, false };
+    case 2: return (media_part_t){ x, r + m1, iw - tail, mid - m1, false };
     default: return (media_part_t){ 0, h - r, iw, r, true };
     }
 }
@@ -259,26 +261,117 @@ void media_pic_round(media_pic_t *m, int iw, int h, int r, int tail, int up)
             }
     }
 }
+static uint32_t mix565(uint32_t a, uint32_t b, int t)   // a at t 0, b at t 32
+{
+    int r = ((a >> 11) * (32 - t) + (b >> 11) * t + 16) / 32, g = ((a >> 5 & 63) * (32 - t) + (b >> 5 & 63) * t + 16) / 32;
+    int l = ((a & 31) * (32 - t) + (b & 31) * t + 16) / 32;
+    return (uint32_t)(r << 11 | g << 5 | l);
+}
 void media_pic_make(media_pic_t *m, int iw, int h, int r, int tail, int up, const uint16_t *src, int s)
 {
-    uint16_t line[MEDIA_BUBBLE_IW];
     if (iw > MEDIA_BUBBLE_IW) return;
     int w = iw, off = (h < w ? w - h : 0) / 2;   // the source scaled to iw square, its middle h rows
-    for (int y = 0; y < h; y++) {
-        int y0 = (y + off) * s / w, y1 = (y + off + 1) * s / w;
-        if (y1 <= y0) y1 = y0 + 1;
-        if (y1 > s) y1 = s;
-        for (int x = 0; x < w; x++) {
-            int x0 = x * s / w, x1 = (x + 1) * s / w;
-            if (x1 <= x0) x1 = x0 + 1;
-            uint32_t R = 0, G = 0, B = 0, n = 0;
-            for (int sy = y0; sy < y1; sy++) {
-                const uint16_t *row = src + (size_t)sy * s;
-                for (int sx = x0; sx < x1; sx++, n++) { uint16_t p = row[sx]; R += p >> 11; G += (p >> 5) & 63; B += p & 31; }
+    const bool grow = s * 3 < w * 2;   // a thumbnail (155 px): repeated pixels would show; a still's 352 to 379 as ever
+    for (int i = 0; i < MEDIA_PARTS; i++) {   // straight into the parts: no row of its own on a small task's stack
+        media_part_t q = media_part(i, iw, h, r, tail);
+        if (!m->p[i]) continue;
+        for (int y = q.y; y < q.y + q.h; y++) {
+            uint16_t *out = (uint16_t *)m->p[i] + (size_t)(y - q.y) * q.w;
+            if (grow) {
+                int fy = (y + off) * (s - 1) * 32 / (w - 1);
+                const uint16_t *a = src + (size_t)(fy / 32) * s, *b = fy / 32 + 1 < s ? a + s : a;
+                for (int x = q.x; x < q.x + q.w; x++) {
+                    int fx = x * (s - 1) * 32 / (w - 1), x0 = fx / 32, x1 = x0 + 1 < s ? x0 + 1 : x0;
+                    *out++ = (uint16_t)mix565(mix565(a[x0], a[x1], fx % 32), mix565(b[x0], b[x1], fx % 32), fy % 32);
+                }
+                continue;
             }
-            line[x] = (uint16_t)(((R + n / 2) / n) << 11 | ((G + n / 2) / n) << 5 | ((B + n / 2) / n));
+            int y0 = (y + off) * s / w, y1 = (y + off + 1) * s / w;
+            if (y1 <= y0) y1 = y0 + 1;
+            if (y1 > s) y1 = s;
+            for (int x = q.x; x < q.x + q.w; x++) {
+                int x0 = x * s / w, x1 = (x + 1) * s / w;
+                if (x1 <= x0) x1 = x0 + 1;
+                uint32_t R = 0, G = 0, B = 0, n = 0;
+                for (int sy = y0; sy < y1; sy++) {
+                    const uint16_t *row = src + (size_t)sy * s;
+                    for (int sx = x0; sx < x1; sx++, n++) { uint16_t p = row[sx]; R += p >> 11; G += (p >> 5) & 63; B += p & 31; }
+                }
+                *out++ = (uint16_t)(((R + n / 2) / n) << 11 | ((G + n / 2) / n) << 5 | ((B + n / 2) / n));
+            }
         }
-        media_pic_put_row(m, iw, h, r, tail, y, line);
+    }
+    media_pic_round(m, iw, h, r, tail, up);
+}
+// Nine points of each small pixel's square. From a picture already made (src NULL) its shape is read back too: its corner
+// parts hold it, its middle ones are all in. Worked out again a point at a time it was 40-55 ms of the display's lock as a
+// talk about a drawing began (30 Dec: "made ahead in" 94-106 ms, 50-54 before the small one)
+void media_small_make(uint8_t *out, int sw, int sh, const uint16_t *src, int s, const media_pic_t *m, int iw, int h, int r, int tail, int up)
+{
+    uint16_t *rgb = (uint16_t *)out;
+    uint8_t *alpha = out + sw * sh * 2;
+    int off = (h < iw ? iw - h : 0) / 2;   // (media_pic_make's crop)
+    media_part_t q[MEDIA_PARTS];
+    for (int i = 0; i < MEDIA_PARTS; i++) q[i] = media_part(i, iw, h, r, tail);
+    for (int y = 0; y < sh; y++) {
+        int py[3], in[3];   // its three rows, and the part each is in
+        for (int j = 0; j < 3; j++) {
+            py[j] = (6 * y + 2 * j + 1) * h / (6 * sh);
+            for (in[j] = 0; in[j] < MEDIA_PARTS - 1 && py[j] >= q[in[j]].y + q[in[j]].h; in[j]++) {}
+        }
+        for (int x = 0; x < sw; x++) {
+            uint32_t R = 0, G = 0, B = 0, n = 0, A = 0;
+            for (int i = 0; i < 3; i++) {
+                int px = (6 * x + 2 * i + 1) * iw / (6 * sw);
+                for (int j = 0; j < 3; j++) {
+                    const media_part_t *k = &q[in[j]];
+                    const uint8_t *p = m ? m->p[in[j]] : NULL;
+                    bool inside = px >= k->x && px < k->x + k->w;
+                    size_t at = inside ? (size_t)(py[j] - k->y) * k->w + px - k->x : 0;
+                    uint8_t a = src || !p ? media_bubble_alpha(px, py[j], iw, h, r, tail, up) : !inside ? 0 : k->alpha ? p[(size_t)k->w * k->h * 2 + at] : 255;
+                    A += a;
+                    uint16_t c;
+                    if (src) c = src[(size_t)((py[j] + off) * s / iw) * s + px * s / iw];
+                    else if (a && inside && p) c = ((const uint16_t *)p)[at];
+                    else continue;   // (outside its shape the parts hold nothing)
+                    R += c >> 11; G += (c >> 5) & 63; B += c & 31; n++;
+                }
+            }
+            rgb[y * sw + x] = n ? (uint16_t)((R + n / 2) / n << 11 | (G + n / 2) / n << 5 | (B + n / 2) / n) : 0;
+            alpha[y * sw + x] = (uint8_t)(A / 9);
+        }
+    }
+}
+void media_soft_make(media_pic_t *m, uint8_t *small, int sw, int sh, int iw, int h, int r, int tail, int up)
+{
+    const int W = sw, H = sh;
+    uint16_t *px = (uint16_t *)small;
+    const uint8_t *alpha = small + W * H * 2;
+    for (int y = 0; y < H; y++) {   // outside its shape it may hold black: the nearest one inside instead, or the edges darken
+        int a = 0, b = W - 1;
+        while (a < W && alpha[y * W + a] < 128) a++;
+        while (b > a && alpha[y * W + b] < 128) b--;
+        if (a == W) continue;
+        for (int x = 0; x < a; x++) px[y * W + x] = px[y * W + a];
+        for (int x = b + 1; x < W; x++) px[y * W + x] = px[y * W + b];
+    }
+    for (int i = 0; i < MEDIA_PARTS; i++) {
+        media_part_t q = media_part(i, iw, h, r, tail);
+        if (!m->p[i]) continue;
+        uint16_t *out = (uint16_t *)m->p[i];
+        for (int y = q.y; y < q.y + q.h; y++) {   // pixel middles to pixel middles, in 32nds
+            int fy = (2 * y + 1) * H * 16 / h - 16;
+            if (fy < 0) fy = 0;
+            if (fy > (H - 1) * 32) fy = (H - 1) * 32;
+            const uint16_t *a = px + fy / 32 * W, *b = fy / 32 + 1 < H ? a + W : a;
+            for (int x = q.x; x < q.x + q.w; x++) {
+                int fx = (2 * x + 1) * W * 16 / iw - 16;
+                if (fx < 0) fx = 0;
+                if (fx > (W - 1) * 32) fx = (W - 1) * 32;
+                int x0 = fx / 32, x1 = x0 + 1 < W ? x0 + 1 : x0;
+                *out++ = (uint16_t)mix565(mix565(a[x0], a[x1], fx % 32), mix565(b[x0], b[x1], fx % 32), fy % 32);
+            }
+        }
     }
     media_pic_round(m, iw, h, r, tail, up);
 }

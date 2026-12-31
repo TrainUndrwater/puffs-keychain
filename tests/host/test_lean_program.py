@@ -109,7 +109,7 @@ class MontserratCut(unittest.TestCase):
         spec.loader.exec_module(self.cut)
 
     def test_full_fonts_off_and_cut_ones_built(self):
-        for px in (36, 48):
+        for px in (16, 22, 28, 36, 48):
             self.assertIn(f"\n# CONFIG_LV_FONT_MONTSERRAT_{px} is not set", DEFAULTS)
             self.assertNotIn(f"CONFIG_LV_FONT_MONTSERRAT_{px}=y", DEFAULTS + SHIPPED)
             self.assertIn(f'"montserrat_{px}_cut.c"', (FW / "main" / "CMakeLists.txt").read_text())
@@ -124,7 +124,28 @@ class MontserratCut(unittest.TestCase):
             have = _cut_font(FW / "main" / f"montserrat_{px}_cut.c")
             for ch in used:
                 self.assertIn(ord(ch), have, f"montserrat {px}: {ch!r} is drawn but not in the cut font")
+        used, _ = self.cut.used_symbols(syms)
+        self.assertGreater(len(used), 38)
+        for px in (28, 22, 16):
+            have = _cut_font(FW / "main" / f"montserrat_{px}_cut.c")
+            for ch in used:
+                self.assertIn(ord(ch), have, f"montserrat {px}: {ch!r} is drawn but not in the cut font")
         self.assertEqual(self.cut.main(["--check"]), 0, "run tools/cut_montserrat.py")
+
+    def test_28_22_and_16_are_asked_for_symbols_only(self):
+        for p in sources():
+            src = p.read_text(errors="ignore")
+            if p.name.startswith("inter_") and re.search(r"\.fallback = &lv_font_montserrat_(28|22|16)\b", src):   # an Inter font: it has every letter itself
+                r = [(int(a), int(b)) for a, b in re.findall(r"range_start = (\d+), \.range_length = (\d+)", src)]
+                for cp in [*range(32, 127), 0xB0, 0x2022]:   # (all that's in Montserrat besides its symbols)
+                    self.assertTrue(any(a <= cp < a + n for a, n in r), (p.name, hex(cp)))
+                continue
+            for st in self.cut.statements(src) if p.suffix == ".c" else []:
+                if re.search(r"&lv_font_montserrat_(28|22|16)\b", st):
+                    self.assertEqual("".join(re.findall(r'"([^"]*)"', st)), "", (p.name, st))
+        cm = (FW / "main" / "CMakeLists.txt").read_text()
+        for px in (28, 22, 16):
+            self.assertIn(f"LV_FONT_DECLARE(lv_font_montserrat_{px})", cm)
 
     def test_known_texts_found(self):
         syms = self.cut.symbols()
@@ -134,11 +155,11 @@ class MontserratCut(unittest.TestCase):
         for ch in "0123456789-%":   # the battery page's "85%" and "--"
             self.assertIn(ch, used48)
         used36, _ = self.cut.used_chars(36, syms)
-        for name in ("LV_SYMBOL_PLAY", "LV_SYMBOL_PAUSE", "LV_SYMBOL_BELL", "LV_SYMBOL_AUDIO"):
+        for name in ("LV_SYMBOL_PLAY", "LV_SYMBOL_PAUSE", "LV_SYMBOL_PREV", "LV_SYMBOL_NEXT"):
             self.assertIn(syms[name], used36, name)
 
     def test_same_pixels_metrics_and_kerning_as_lvgl(self):
-        for px in (48, 36):
+        for px in (48, 36, 28, 22, 16):
             full = self.cut.parse_font(px)
             have = _cut_font(FW / "main" / f"montserrat_{px}_cut.c")
             for cp, (d, pix) in have.items():
@@ -162,6 +183,30 @@ class MontserratCut(unittest.TestCase):
                         full["kv"][(full["kl"][ga] - 1) * full["rc"] + full["kr"][gb] - 1]
                     got = 0 if not (kl[i + 1] and kr[j + 1]) else kv[(kl[i + 1] - 1) * rc + kr[j + 1] - 1]
                     self.assertEqual(got, want, (hex(a), hex(b)))
+
+
+class BuiltSmall(unittest.TestCase):
+    """30 Dec: the program's copy in slow memory had grown by 0.5 MB in two days."""
+
+    def small(self):
+        cm = (FW / "main" / "CMakeLists.txt").read_text()
+        block = cm.split('PROPERTIES COMPILE_OPTIONS "-Os;-Wno-format-truncation")')[0].rsplit("set_source_files_properties(", 1)[1]
+        return re.findall(r'"([\w.]+)"', block)
+
+    def test_what_only_talks_to_the_network_is_built_small(self):
+        for f in ("sonos_test.c", "sonos_direct.c", "sync.c", "mailcal_logic.c", "power.cpp", "main.c"):
+            self.assertIn(f, self.small())
+
+    def test_what_draws_sounds_or_touches_stays_fast(self):
+        for f in self.small():
+            src = (FW / "main" / f).read_text()
+            for no in ("lv_draw_sw", "lv_draw_image", "lv_canvas", "i2s_channel_write", "LV_EVENT_PRESSING", "jpeg_dec_", "opus"):
+                self.assertNotIn(no, src, f)
+            self.assertFalse(re.match(r"(ui_|nav|sprites|avatar|gallery|watch|audio|haptic|touch|live\.|live_logic|live_rtc|voicechat|camplay|h264|music\.|draw\.|now)", f), f)
+
+    def test_the_usb_logs_info_lines_are_out(self):
+        self.assertIn("\nCONFIG_LOG_DEFAULT_LEVEL_WARN=y\n", (FW / "sdkconfig.defaults").read_text())
+        self.assertNotIn("ESP_LOG", (FW / "main" / "use_log.c").read_text())   # the card's log is its own
 
 
 if __name__ == "__main__":

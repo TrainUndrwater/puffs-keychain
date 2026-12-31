@@ -20,7 +20,7 @@
 #include "sprites.h"
 #include "wallclock.h"
 #include "rest_logic.h"
-#include "home_watch_logic.h"
+#include "rest_fade.h"
 #include "nav.h"
 #include "camplay.h"
 #include "cam_alert.h"
@@ -232,15 +232,48 @@ void vcface_rest(lv_obj_t *cover)
     rest_place();
 }
 bool vcface_rest_drawn(void) { return s_rest_drawn; }
-bool vcface_rest_late(void)
-{
-    time_t now = time(NULL);
-    struct tm tm;
-    localtime_r(&now, &tm);
-    return s_rest_clock && s_shown_min != tm.tm_hour * 60 + tm.tm_min;
-}
-void vcface_rest_turn(void) { if (s_clock_t) lv_timer_ready(s_clock_t); }
 bool vcface_clock_ready(void) { return s_face && s_cbuf && wallclock_valid() && !lv_obj_has_flag(s_face, LV_OBJ_FLAG_HIDDEN); }
+
+// The way to the rest screen (rest_fade.h, 31 Dec): the face goes to black by itself, multiplied as its frame is copied onto the
+// strip. A new level counts from the face's next frame, which draws its whole box anyway (sprites.c sets the picture), so no part
+// of it is ever drawn at another level than the rest; a face that stands still gets a step of its own
+static int s_dim, s_dim_to;            // drawn now, asked for
+static int64_t s_dim_at, s_frame_at;   // ms: that level's start, the face's last frame
+void vcface_dim(int black)
+{
+    s_dim_to = black;
+    if (!s_pal || black == s_dim) return;
+    const int64_t now = esp_timer_get_time() / 1000;
+    if (black && (now - s_frame_at < 150 || now - s_dim_at < REST_FADE_STEP_MS)) return;
+    s_dim = black;
+    s_dim_at = now;
+    lv_obj_invalidate(s_pal);
+}
+void vcface_frame_in(void)
+{
+    s_frame_at = esp_timer_get_time() / 1000;
+    s_dim = s_dim_to;
+}
+static void dim_draw_cb(lv_event_t *e)   // before the picture's own drawing, and after it
+{
+    if (!s_dim) return;
+    lv_layer_t *layer = lv_event_get_layer(e);
+    if (layer->color_format != LV_COLOR_FORMAT_RGB565 || !layer->draw_buf) return;
+    const lv_image_dsc_t *d = vcface_frame();
+    const bool copy = d && layer->opa >= LV_OPA_MAX && lv_image_get_scale_x(s_pal) == LV_SCALE_NONE && lv_image_get_scale_y(s_pal) == LV_SCALE_NONE &&
+                      lv_obj_get_width(s_pal) == d->header.w && lv_obj_get_height(s_pal) == d->header.h;
+    if (copy != (lv_event_get_code(e) == LV_EVENT_DRAW_MAIN)) return;   // a scaled one is drawn by LVGL, and darkened on the strip after
+    lv_area_t c;
+    const bool any = lv_area_intersect(&c, &layer->_clip_area, &layer->buf_area) && (!copy || lv_area_intersect(&c, &c, &s_pal->coords));
+    if (any && !ui_layer_drain(layer, "sleep fade")) return;
+    const int st = (int)layer->draw_buf->header.stride / 2, ss = copy ? (int)(d->header.stride ? d->header.stride / 2 : d->header.w) : 0;
+    for (int y = c.y1; any && y <= c.y2; y++) {
+        uint16_t *p = (uint16_t *)layer->draw_buf->data + (size_t)(y - layer->buf_area.y1) * st + (c.x1 - layer->buf_area.x1);
+        const uint16_t *s = copy ? (const uint16_t *)d->data + (size_t)(y - s_pal->coords.y1) * ss + (c.x1 - s_pal->coords.x1) : p;
+        rest_fade_copy(p, s, c.x2 - c.x1 + 1, s_dim);
+    }
+    if (copy) lv_event_stop_processing(e);   // drawn
+}
 
 // The clock onto the screen's own strip, above the pal's outline only
 static void clock_draw_cb(lv_event_t *e)
@@ -286,6 +319,11 @@ static void clock_draw_cb(lv_event_t *e)
             int b = ((s & 31) * t + (dd & 31) * (255 - t)) / 255;
             *dp = (uint16_t)((r << 11) | (g << 5) | b);
         }
+        for (int32_t y = y2 < c.y1 ? c.y1 : y2 + 1; s_dim && y <= c.y2; y++) {   // on the way to rest: what the face hides comes through
+            const int i = (y - box->coords.y1) * s_cw + (x - box->coords.x1);
+            uint16_t *dp = (uint16_t *)(layer->draw_buf->data + (size_t)(y - layer->buf_area.y1) * stride) + (x - layer->buf_area.x1);
+            if (al[i]) *dp = rest_fade_through(*dp, rgb[i], al[i], s_dim);
+        }
     }
 }
 
@@ -302,7 +340,7 @@ static void clock_cb(lv_timer_t *t)
     localtime_r(&now, &tm);
     int m = tm.tm_hour * 60 + tm.tm_min;
     if (m != s_shown_min || !s_cbuf) {   // (no picture: always tried again)
-        hw_clock_text(tm.tm_hour, tm.tm_min, s_ctext, sizeof(s_ctext));
+        vc_clock_text(tm.tm_hour, tm.tm_min, s_ctext, sizeof(s_ctext));
         if (!clock_bake()) { lv_timer_set_period(t, 5000); return; }
         s_shown_min = m;
     }
@@ -366,6 +404,8 @@ static void build(void)
     // pal's head covers the digits' feet (19 Dec)
     s_pal = lv_image_create(s_face);
     lv_obj_remove_flag(s_pal, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(s_pal, dim_draw_cb, (lv_event_code_t)(LV_EVENT_DRAW_MAIN | LV_EVENT_PREPROCESS), NULL);
+    lv_obj_add_event_cb(s_pal, dim_draw_cb, LV_EVENT_DRAW_POST, NULL);
 
     // the clock: the font's whole line, baseline at VCF_CLOCK_BASE, its picture's memory made now
     glyphs_load();
@@ -383,23 +423,16 @@ static void build(void)
     ESP_LOGI(TAG, "home face built");
 }
 
-static void show(bool on)
+static void show(void)
 {
-    if (!s_face || on != lv_obj_has_flag(s_face, LV_OBJ_FLAG_HIDDEN)) return;
-    if (on) {
-        lv_obj_remove_flag(s_face, LV_OBJ_FLAG_HIDDEN);
-        sprites_set_mirror(s_pal);   // (once: the same slot comes back) the player's frames, here too
-        s_shown_min = -1;
-        lv_timer_resume(s_clock_t);
-        lv_timer_ready(s_clock_t);
-        avatar_vcface(true);   // the full-size pal under the face: hidden (its frames redraw nothing), still playing
-        ESP_LOGI(TAG, "home face on");
-    } else {
-        lv_obj_add_flag(s_face, LV_OBJ_FLAG_HIDDEN);
-        lv_timer_pause(s_clock_t);
-        avatar_vcface(false);
-        ESP_LOGI(TAG, "home face off");
-    }
+    if (!lv_obj_has_flag(s_face, LV_OBJ_FLAG_HIDDEN)) return;
+    lv_obj_remove_flag(s_face, LV_OBJ_FLAG_HIDDEN);
+    sprites_set_mirror(s_pal);   // (once: the same slot comes back) the player's frames, here too
+    s_shown_min = -1;
+    lv_timer_resume(s_clock_t);
+    lv_timer_ready(s_clock_t);
+    avatar_vcface(true);   // the full-size pal under the face: hidden (its frames redraw nothing), still playing
+    ESP_LOGI(TAG, "home face on");
 }
 
 // What covers home right now (NULL: home itself is on screen), for the log of each return to home
@@ -436,11 +469,11 @@ static void clock_check(bool visible, const char *why)
     lv_timer_ready(s_clock_t);
 }
 
-void vcface_tick(int64_t now, bool on, bool recording)
+void vcface_tick(int64_t now, bool recording)
 {
-    if (on) build();
-    show(on && s_face);
-    if (!on || !s_face) return;
+    build();
+    if (!s_face) return;
+    show();
     // once a second at most: when home shows again, log the route and make sure the clock is there
     static int64_t next;
     static const char *was;
@@ -449,26 +482,6 @@ void vcface_tick(int64_t now, bool on, bool recording)
     const char *c = cover_now(recording);
     if (!c) clock_check(true, was);
     was = c;
-}
-
-// Classic (memory audit, 19 Dec: UI v2 held ~540 KB after going back): the face, its clock picture and
-// timer go; vcface_tick builds them again when UI v2 comes back, and the next pal still bake places the pal.
-void vcface_release(void)
-{
-    if (!s_face) return;
-    show(false);
-    sprites_clear_mirror(s_pal);
-    lv_timer_delete(s_clock_t);
-    lv_obj_delete(s_face);
-    s_face = s_pal = s_clock = NULL;
-    if (s_rest_clock) { lv_obj_delete(s_rest_clock); s_rest_clock = NULL; }
-    s_clock_t = NULL;
-    heap_caps_free(s_cmem);
-    s_cmem = s_cbuf = s_ca = NULL;
-    s_shown_min = -1;
-    s_cx = -1;
-    s_placed[0] = 0;
-    ESP_LOGI(TAG, "home face released");
 }
 
 static bool lit(uint16_t c) { return (c >> 11) > 3 || ((c >> 5) & 63) > 7 || (c & 31) > 3; }
@@ -493,14 +506,15 @@ static bool still_look(const uint16_t *px, int w, int h, int box[4], uint32_t *p
     *pal = ((sr / n) << 16) | ((sg / n) << 8) | (sb / n);
     return true;
 }
-static void tint_set(uint32_t top, uint32_t bot)
+static void tint_set(uint32_t top, uint32_t bot, bool later)
 {
     if (top == s_top && bot == s_bot && s_cbuf) return;   // the picker gave it already: the same picture
     s_top = top;
     s_bot = bot;
     s_shown_min = -1;
-    if (s_clock_t) lv_timer_ready(s_clock_t);
+    if (s_clock_t && !later) lv_timer_ready(s_clock_t);
 }
+void vcface_clock_now(void) { if (s_clock_t && s_shown_min < 0) clock_cb(s_clock_t); }
 static vc_place_t place_of(int w, int h, const int box[4], const char *profile)
 {
     (void)w; (void)h;
@@ -514,15 +528,12 @@ void vcface_bake(const uint16_t *px, int w, int h)
     if (!still_look(px, w, h, box, &pal)) return;
     if (s_cx < 0) vcface_place("", w, h, box, NULL);   // not placed from its rows (an unpacked set): from this still, automatic
     // the clock picks up the pal's colour, from its next picture on: made again now
-    tint_set(vc_clock_tint(CLOCK_TOP_COL, pal), vc_clock_tint(CLOCK_BOT_COL, pal));
+    tint_set(vc_clock_tint(CLOCK_TOP_COL, pal), vc_clock_tint(CLOCK_BOT_COL, pal), false);
     ESP_LOGI(TAG, "home face: clock tint %06lx -> %06lx / %06lx", (unsigned long)pal, (unsigned long)s_top, (unsigned long)s_bot);
 }
 
-bool vcface_look(vcf_look_t *l, const char *face, int w, int h, const int box[4], const char *profile, const uint16_t *still)
+bool vcface_look(vcf_look_t *l, const char *face, int w, int h, const int box[4], const char *profile, uint32_t pal)
 {
-    int b[4];
-    uint32_t pal;
-    if (!still_look(still, w, h, b, &pal)) return false;
     vc_place_t p = place_of(w, h, box, profile);
     *l = (vcf_look_t){ .w = w, .h = h, .cx = (box[0] + box[2]) / 2, .y0 = box[1], .scale = p.scale, .top = p.top, .dx = p.dx,
                        .clock_top = vc_clock_tint(CLOCK_TOP_COL, pal), .clock_bot = vc_clock_tint(CLOCK_BOT_COL, pal) };
@@ -550,15 +561,17 @@ void vcface_drawing_look(vcf_look_t *l, const char *name)
                        .clock_top = OVER_COL, .clock_bot = OVER_COL, .over = true };
     strlcpy(l->face, name, sizeof(l->face));
 }
-void vcface_set_look(const vcf_look_t *l)
+static void look_set(const vcf_look_t *l, bool later)
 {
     over_set(l->over);
     s_frame_w = l->w; s_frame_h = l->h;
     s_cx = l->cx; s_y0 = l->y0; s_scale = l->scale; s_pal_top = l->top; s_dx = l->dx;
     strlcpy(s_placed, l->face, sizeof(s_placed));
     pal_apply();
-    tint_set(l->clock_top, l->clock_bot);
+    tint_set(l->clock_top, l->clock_bot, later);
 }
+void vcface_set_look(const vcf_look_t *l) { look_set(l, false); }
+void vcface_set_look_later(const vcf_look_t *l) { look_set(l, true); }
 void vcface_clock(hp_clock_t *c, const vcf_look_t *l)
 {
     *c = (hp_clock_t){ .a = s_cbuf ? s_cbuf + (size_t)s_cw * s_ch * 2 : NULL, .w = s_cw, .h = s_ch, .x = (466 - s_cw) / 2,

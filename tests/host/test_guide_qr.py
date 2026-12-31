@@ -32,7 +32,7 @@ class GuideQr(unittest.TestCase):
     def test_drawer_tile(self):
         nav = (FW / "nav.c").read_text()
         self.assertIn('icon_tile(TILE_GUIDE, APPS_COL(2), APPS_ROW(1) + APPS_GRID_Y, &icon_guide, "Guide");', nav)   # second row, right (21 Dec)
-        self.assertIn("case TILE_GUIDE: guide_open_panel(); break;", nav)
+        self.assertIn("case TILE_GUIDE: app_open(&s_guide); break;", nav)
         cm = (FW / "CMakeLists.txt").read_text()
         self.assertIn('"icons_z.c"', cm)   # its icon deflated there (27 Dec)
         self.assertIn("IZ_GUIDE", (FW / "icons_z.h").read_text())
@@ -40,11 +40,10 @@ class GuideQr(unittest.TestCase):
 
     def test_page_draws_the_baked_picture(self):   # no QR maths on the keychain
         nav = (FW / "nav.c").read_text()
-        body = nav[nav.index("static void guide_open_panel(void)   // display lock held"):]
+        body = nav[nav.index("static void guide_build(lv_obj_t *panel)\n{"):]
         body = body[:body.index("\n}\n")]
         self.assertIn("lv_image_set_src(q, qr);", body)
         self.assertIn("guide_qr_image()", body)
-        self.assertIn("if (!s_guide)", body)   # made once
         self.assertNotIn("notes_drag_cb", body)   # closes by the shared pull (pull_down_tick), as every app
         self.assertNotIn("lv_qrcode", nav)
 
@@ -86,7 +85,7 @@ class GuideQr(unittest.TestCase):
         self.assertIn("heap_caps_malloc((size_t)side * side, MALLOC_CAP_SPIRAM)", f)
         self.assertIn("if (s_guide_qr.data) return &s_guide_qr;", f)   # painted once
         self.assertIn("? 0 : 255, m)", f)
-        body = nav[nav.index("static void guide_open_panel(void)   // display lock held"):]
+        body = nav[nav.index("static void guide_build(lv_obj_t *panel)\n{"):]
         body = body[:body.index("\n}\n")]
         self.assertIn('if (!qr) {   // the fallback: the address, plainly', body)
         self.assertIn('guide_qr_url + strlen("https://")', body)

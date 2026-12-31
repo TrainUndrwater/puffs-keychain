@@ -17,6 +17,7 @@
 #include "mapbox.h"
 #include "mycal.h"
 #include "nav.h"
+#include "place_card.h"
 #include "sync.h"
 #include "talk.h"
 #include "ui_backdrop.h"
@@ -76,8 +77,6 @@ static volatile bool s_sky_want;          // a page was made without its sky
 static now_again_t s_again;               // how its last tap goes ...
 static now_press_t s_press;               // ... and what that asked for
 static int64_t s_again_at;
-static volatile bool s_wx_due;            // the weather was tapped: its card once Messages is in
-static int64_t s_wx_due_at;
 
 typedef struct { uint16_t *px; lv_image_dsc_t d; uint32_t key; } pic_t;
 static pic_t s_sky, s_song, s_rec;        // rows: the sky (key: its kind), the playing song, play again
@@ -278,7 +277,7 @@ bool now_changed(void)
 
 // ---- taps: only a real tap, not a swipe up that began on a card, nor a touch while the page still moves
 enum { T_ALERT, T_MUSIC, T_WX, T_PLAY, T_EVENT };
-static now_event_t s_due_ev;      // PSRAM (extram.lf). The calendar card's, once Messages is in; end 0: the weather's
+static now_event_t s_due_ev;      // PSRAM (extram.lf). The calendar card's, as its words are made; end 0: the weather's
 static event_more_t s_made_more;  // a made-up one's (now_seed_event)
 static now_event_t s_made_ev;
 static struct { lv_point_t p0; bool no; } s_tp;
@@ -293,6 +292,8 @@ static void play_go(void)     // the button: what its icon said, once a tap, by 
     s_shown.b.press = s_again == AGAIN_IDLE ? 0 : s_press;
     music_look();                         // at the touch; how it went is seen by now_changed
 }
+static char *card_words(void);
+static void event_map(void);
 static void tap_go(void *u)   // not inside its own event: the page is made new, or goes
 {
     int what = (int)(intptr_t)u;
@@ -303,7 +304,11 @@ static void tap_go(void *u)   // not inside its own event: the page is made new,
     else if (what == T_MUSIC) { watch_close_now("music"); nav_open_music_locked(); }
     else if (what == T_WX || what == T_EVENT) {   // its card in Messages, no talk
         const now_event_t e = what == T_WX ? (now_event_t){ .end = 0 } : s_seed ? s_made_ev : s_shown.ev;
-        if (!talk_busy() && !live_busy() && watch_push_messages()) { s_due_ev = e; s_wx_due_at = now_ms(); s_wx_due = true; }
+        if (talk_busy() || live_busy()) return;
+        s_due_ev = e;
+        char *j = card_words();
+        if (j) watch_push_messages(j);        // in Messages before it moves: one move, and it is there
+        heap_caps_free(j);
     } else if (what == T_PLAY) play_go();
 }
 static struct { lv_obj_t *hit, *disc, *icon, *line, *dim, *bars, *note; int w; } s_card;   // the music card on the page
@@ -324,6 +329,7 @@ static void tap_cb(lv_event_t *e)
         s_tp.p0 = p;
         s_tp.no = watch_list_moving();
         press_look(o, true);
+        if (!s_tp.no && (int)(intptr_t)lv_event_get_user_data(e) == T_EVENT) event_map();   // (there already, unless the event came while Now was up)
     } else if (code == LV_EVENT_PRESSING || code == LV_EVENT_CLICKED) {
         if (!s_tp.no && (LV_ABS(p.x - s_tp.p0.x) > 12 || LV_ABS(p.y - s_tp.p0.y) > 12)) { s_tp.no = true; press_look(o, false); }
         if (code != LV_EVENT_CLICKED || s_tp.no) return;
@@ -669,6 +675,7 @@ void now_page(lv_obj_t *list)
 void now_opening(void) { music_now_cover_again(); }
 void now_opened(void)             // it's all there already; only what the words inside a row may still say is asked
 {
+    event_map();
     if (s_seed) return;
     music_now_refresh(0);
     lt_forecast_ask();
@@ -676,6 +683,7 @@ void now_opened(void)             // it's all there already; only what the words
 void now_closed(void)
 {
     if (s_again == AGAIN_FAILED) s_again = AGAIN_IDLE;
+    if (!nav_chat_open()) place_cards_release();   // the event's map, made ahead: its card's if Messages came in
     if (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) >= KEEP_ROOM) return;
     pic_free(&s_song);   // (nothing draws them: the page went first)
     pic_free(&s_rec);
@@ -717,6 +725,7 @@ void now_ready(void)
     }
     model_t *m = shown ? &s_shown : &s_next;
     if (!shown) { model_words(m); model_pics(m, false); }   // (asks for a camera's still, too)
+    if (!shown && !s_seed) pic_free(m->music ? &s_rec : &s_song);   // only one of the two is ever shown: 87 KB (31 Dec)
     now_sky_t k = m->wx ? now_sky(m->w.code, m->w.is_day) : SKY_NONE;
     if (s_sky.key == (uint32_t)k) k = SKY_NONE;
     char kind[sizeof(m->w.kind)] = "";
@@ -739,15 +748,36 @@ void now_ready(void)
     heap_caps_free(px);
     use_log("now ready:%s%s in %d ms", k != SKY_NONE ? " sky" : "", v.c ? " cover" : "", (int)(now_ms() - t));
 }
+static void event_more(const now_event_t *e, event_more_t *m)
+{
+    if (e->start == s_made_ev.start && e->end == s_made_ev.end) *m = s_made_more;
+    else { mycal_more(e, m); mapbox_more(e, m); }
+}
+static void event_map(void)                 // display lock held: the event's map, ready before its cell is tapped
+{
+    const now_event_t *e = s_seed ? &s_made_ev : &s_shown.ev;
+    if (!s_shown.event || !e->end || talk_busy() || live_busy()) return;
+    event_more_t *m = heap_caps_calloc(1, sizeof(*m), MALLOC_CAP_SPIRAM);
+    if (!m) return;
+    event_more(e, m);
+    place_map_ready(m->map);
+    heap_caps_free(m);
+}
 static bool event_json(char *j, size_t n)   // its words for this moment; the map only when the Mac is there to send it (then it's in the card from the start)
 {
     event_more_t *m = heap_caps_malloc(sizeof(*m), MALLOC_CAP_SPIRAM);
     if (!m) return false;
-    if (s_due_ev.start == s_made_ev.start && s_due_ev.end == s_made_ev.end) *m = s_made_more;
-    else { mycal_more(&s_due_ev, m); mapbox_more(&s_due_ev, m); }
+    event_more(&s_due_ev, m);
     const bool ok = event_card_json(j, n, &s_due_ev, m, time(NULL), m->map[0] == 'm' || sync_connected());
     heap_caps_free(m);
     return ok;
+}
+static char *card_words(void)               // the card's JSON, PSRAM, or NULL
+{
+    char *j = heap_caps_malloc(LT_CARD_MAX, MALLOC_CAP_SPIRAM);
+    if (j && (s_due_ev.end ? event_json(j, LT_CARD_MAX) : lt_forecast_card(j, LT_CARD_MAX))) return j;
+    heap_caps_free(j);
+    return NULL;
 }
 void now_seed_event(int which, const char *map)   // display lock held
 {
@@ -770,17 +800,10 @@ void now_seed_event(int which, const char *map)   // display lock held
     snprintf(s_made_more.notes, sizeof(s_made_more.notes), "%s", E[which].notes);
     snprintf(s_made_more.map, sizeof(s_made_more.map), "%s", *map == 'm' ? mapbox_demo() : map);   // "m": Mapbox's way, with a made-up picture
     s_made_more.drive_min = E[which].drive;
-    if (nav_chat_open()) { s_due_ev = s_made_ev; s_wx_due_at = now_ms(); s_wx_due = true; }
-}
-bool now_tick(void)
-{
-    if (!s_wx_due) return false;
-    if (now_ms() - s_wx_due_at > 5000 || talk_busy() || live_busy()) { s_wx_due = false; return false; }
-    if (!nav_chat_settled()) return true;
-    s_wx_due = false;
-    char *j = heap_caps_malloc(LT_CARD_MAX, MALLOC_CAP_SPIRAM);
-    if (j && (s_due_ev.end ? event_json(j, LT_CARD_MAX) : lt_forecast_card(j, LT_CARD_MAX))) nav_chat_card_now(j);
+    if (!nav_chat_open()) return;
+    s_due_ev = s_made_ev;
+    char *j = card_words();
+    if (j) nav_chat_card_now(j);
     heap_caps_free(j);
-    return false;
 }
 void now_seed(int k) { s_seed = k; s_again = AGAIN_IDLE; }

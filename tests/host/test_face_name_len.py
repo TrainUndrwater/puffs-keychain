@@ -12,7 +12,7 @@ class Names(unittest.TestCase):
         listed = int(re.search(r"char PAL_DIR\[PALS_MAX\]\[(\d+)\]", (M / "nav.c").read_text())[1])
         self.assertGreater(listed, len("mango-skateboard"))
         seen = 0
-        for f in [M / n for n in ("sprites.c", "voicechat_pal.c", "voicechat_face.c", "voicechat.c", "home_watch.c", "sync.c", "nav.c")]:
+        for f in [M / n for n in ("sprites.c", "voicechat_pal.c", "voicechat_face.c", "voicechat.c", "sync.c", "nav.c")]:
             for name, size in re.findall(r"\bchar (?:[^;\n]*, )?(\w*pal\w*|s_placed|saved)\[(\d+)\]", f.read_text()):
                 seen += 1
                 self.assertGreaterEqual(int(size), listed, f"{f.name}: {name}[{size}]")

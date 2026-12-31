@@ -74,8 +74,9 @@ class WiredIn(unittest.TestCase):
         # every rest stage is a full black cover on the top layer (the Z's ride on it): the face under it isn't seen
         a = rd("avatar.c")
         r = body(a, "void avatar_rest(int stage)")
-        self.assertIn("lv_obj_create(lv_layer_top())", r)
-        self.assertIn("lv_obj_set_style_bg_opa(s_rest, LV_OPA_COVER, 0);", r)
+        self.assertIn("rest_make();", r)
+        self.assertIn("s_rest = lv_obj_create(lv_layer_top());", body(a, "static void rest_make(void)"))
+        self.assertIn("lv_obj_set_style_bg_opa(s_rest, LV_OPA_COVER, 0);", body(a, "static void rest_make(void)"))
         self.assertNotIn("avatar_rest", body(rd("ota.c"), "static bool borrow_frames(bool all)"))
 
 

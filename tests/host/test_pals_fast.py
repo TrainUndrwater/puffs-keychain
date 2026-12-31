@@ -143,7 +143,7 @@ class Presence(unittest.TestCase):
         self.assertNotIn("image_opa", lay)
 
     def test_row_band_and_its_children(self):
-        self.assertIn("s_pal_row = box(s_pals, 466, PAL_ROW_H, 0, 0);", NAV)
+        self.assertIn("s_pal_row = box(panel, 466, PAL_ROW_H, 0, 0);", NAV)
         self.assertIn("lv_obj_set_pos(s_pal_row, 0, PAL_ROW_Y);", NAV)
         for o in ("s_pal_none[k], 233, PAL_Y", "s_pal_img[k], 233, PAL_Y", "s_pal_live, 233, PAL_Y",
                   "s_pal_check, 233 + PAL_BIG / 2 - 40, PAL_Y - PAL_BIG / 2 + 40"):

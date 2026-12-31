@@ -188,7 +188,7 @@ class GptVoice(unittest.TestCase):
         flush = self.body(n, "static void notes_flush(void)   // display lock held\n{")
         # 21 Dec: more space above it, and white
         self.assertIn("chat_row(s_note_call ? KIND_CALL : KIND_LINE);", flush)
-        self.assertIn("uint32_t c = s_light ? 0x000000 : 0xFFFFFF;", flush)
+        self.assertIn("uint32_t c = 0xFFFFFF;", flush)
         self.assertIn("regroup();", flush)
         self.assertIn("k == KIND_CALL ? CHAT_GAP_CALL", n)
         self.assertIn("nav_chat_call_over(s_why);", c)             # a cancelled question can't take it away

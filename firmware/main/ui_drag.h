@@ -13,6 +13,7 @@ typedef struct {
     int32_t p0, d;   // where the finger went down, and how far it has moved since
 } ui_drag_t;
 
+bool ui_finger_down(void);   // a finger (or a made-up one) is on the glass; display lock held
 void ui_drag_begin(ui_drag_t *g, int32_t pos);
 int32_t ui_drag_move(ui_drag_t *g, int32_t pos);   // the distance from the start; follow it 1:1
 

@@ -67,14 +67,14 @@ class Logic(unittest.TestCase):
 class Source(unittest.TestCase):
     def test_card_fits_its_lines(self):
         n = read("nav.c")
-        fit = body(n, "static void camcard_wait_fit(lv_obj_t *wait, lv_obj_t *rline, lv_obj_t *rstep)")
+        fit = body(n, "static void camcard_wait_fit(lv_obj_t *wait, lv_obj_t *rline, const char *line)")
         self.assertIn("draw_wait_lines(sz.y, lh, CAMCARD_WAIT_LINES)", fit)
-        self.assertIn("draw_wait_badge_y(wait, y);", fit)   # badge, words and step centred together
+        self.assertIn("draw_wait_place(wait, 98 - DW_BADGE / 2 - up, 194 + (lines - 1) * lh - up);", fit)   # badge, words and bar centred together
         self.assertIn("#define CAMCARD_WAIT_LINES 4", n)
-        self.assertIn("camcard_wait_fit(wait, rline, rstep);", body(n, "static void camcard_wait_make("))
-        self.assertIn("camcard_wait_fit(s_camcards[k].wait, s_camcards[k].rline, s_camcards[k].rstep);", n)
-        # four lines, the pencil and its step fit the bubble's height (274): 68 + 12 + 4 x 27 + 4 + 25
-        self.assertLess(68 + 12 + 4 * 27 + 4 + 25, 274)
+        self.assertIn("camcard_wait_fit(wait, rline, line);", body(n, "static void camcard_wait_make("))
+        self.assertIn("camcard_wait_fit(s_camcards[k].wait, s_camcards[k].rline, line);", n)
+        # four lines, the pencil and its bar fit the bubble's height (274): 64 to 206 with one line, half of three more each way
+        self.assertTrue(64 - 3 * 27 // 2 > 10 and 206 + 3 * 27 - 3 * 27 // 2 < 264)
 
     def test_landing_tells_the_call(self):
         lf = body(read("draw.c"), "static void landed(uint32_t seq, const char *how)")

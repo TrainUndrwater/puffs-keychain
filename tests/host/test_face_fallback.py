@@ -94,7 +94,7 @@ class HidingTheFaceShowing(unittest.TestCase):
         self.assertEqual(SP.count('opendir("/sdcard/puffs/sprites")'), 1)
 
     def test_ollie_after_hiding_pip(self):   # the card after the hide: Ollie stays the pick
-        self.assertEqual(pick("juniper", "finn", "ollie", "family"), 2)
+        self.assertEqual(pick("juniper", "finn", "ollie", "tansy"), 2)
 
 
 class Leftovers(unittest.TestCase):

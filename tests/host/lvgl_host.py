@@ -23,6 +23,7 @@ CONF = """#pragma once
 #define LV_USE_FLEX 1
 #define LV_BUILD_EXAMPLES 0
 #define LV_USE_LOG 0
+#define LV_TXT_BREAK_CHARS " -"
 """ + "".join(f"#define LV_FONT_MONTSERRAT_{n} 1\n" for n in (14, 16, 20, 22, 28, 36, 48))
 FLAGS = ["-O1", "-w", "-DLV_CONF_INCLUDE_SIMPLE", "-DLV_LVGL_H_INCLUDE_SIMPLE"]
 

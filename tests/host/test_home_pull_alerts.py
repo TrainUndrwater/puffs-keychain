@@ -28,7 +28,6 @@ class HomePullOpensNow(unittest.TestCase):
         self.assertIn("static void open_alert_stack(void) { close_all(); open_from_below(P_ALERTS); }", WATCH)
         self.assertIn("case TILE_ALERTS: go(s_home, LV_SCR_LOAD_ANIM_NONE); watch_open_alerts(); break;", NAV)
         self.assertNotIn("badge_cb", WATCH)   # no badge tap any more: the pull down is the way in
-        self.assertIn("nav_home_drag_attach(s_badge);", WATCH)   # a pull starting on the badge still opens Now
 
     def test_open_sheets_still_close_and_the_drawer_opens(self):
         d = self.drag()
@@ -61,7 +60,7 @@ class PullFollowsTheFinger(unittest.TestCase):
         self.assertIn("sw_apply(NULL, -466);", b)              # starts above the screen
         self.assertIn("sw_apply(NULL, watch_pull_y(dy));", b)
         e = WATCH[WATCH.index("void watch_pull_end(bool open, float v)"):]
-        self.assertIn("gp_spring(&s_sw_y, sw_apply, open ? pull_done_open : pull_done_close", e[:400])
+        self.assertIn("gp_spring(&s_sw_y, sw_apply, open ? pull_done_open : pull_done_close", e[:460])
         self.assertIn("DRAG_SHEET_RESPONSE, DRAG_SHEET_DAMPING);", e[:700])   # the drawer's settle
         self.assertIn("if (v > DRAG_SHEET_VMAX) v = DRAG_SHEET_VMAX;", e[:700])
         self.assertIn('ui_meas_begin("now pull");', b)          # a real-use fps line per pull

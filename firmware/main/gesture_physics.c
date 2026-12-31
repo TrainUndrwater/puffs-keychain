@@ -135,4 +135,9 @@ void gp_spring_stop(void *obj)
     if (s) s->obj = NULL;
 }
 
+bool gp_spring_any(void)
+{
+    for (int i = 0; i < SPRINGS; i++) if (s_spring[i].obj) return true;
+    return false;
+}
 bool gp_spring_running(void *obj) { return obj && find(obj) != NULL; }

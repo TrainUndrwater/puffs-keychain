@@ -292,8 +292,8 @@ def page(shots_dir) -> str:
              bubbles([("me", "Remember I like my coffee black."), ("p", "Got it. Black, no fuss."), ("n", "Saved to memory")]),
              "<b>Learns as you use it.</b> Tell it once and it remembers."),
         tile(screen(sharp("v2-alerts"), "Notifications") or '<div class="badge">2</div>',
-             "<b>Tells you what needs your attention.</b> Important emails, invites &amp; to-dos. Pull down from the top to see them. "
-             "Accept or decline an invite with a tap."),
+             "<b>Tells you what needs your attention.</b> To-dos and what you asked it to watch for, in Alerts. "
+             "Pull down on home for the weather, your next event and your music."),
         tile(screen(s("notes"), "Voice notes: a list of saved notes"),
              "<b>Takes notes.</b> Record a thought or a whole meeting. Your Mac writes up a title, a summary and the to-dos."),
         tile(screen(sharp("v2-messages"), "Messages"),
@@ -311,7 +311,7 @@ def page(shots_dir) -> str:
         tile(screen(s("cam-wake"), "A Nest camera alert, full screen"),
              "<b>Wakes up and shows you.</b> When something happens, a short clip plays full screen from any screen, with one line on what happened."),
         tile(screen(s("cam-card"), "Notifications with a camera alert"),
-             "<b>Missed it? It waits for you.</b> A still sits with your notifications. Tap it to play the clip full screen."),
+             "<b>Missed it? It’s in Cameras.</b> Today’s events are in the Cameras app. Tap one to play the clip again."),
         tile(screen(s("cam-messages"), "A camera card in Messages"),
              "<b>Says what happened.</b> You get one line on it: a car pulling in, a UPS driver at the door. It never guesses who a person is."),
         tile(screen_mo("cam-told", s("cam-told"), "Telling the puck that was you"),
@@ -320,7 +320,7 @@ def page(shots_dir) -> str:
     # Sonos (owner's review 20 Dec): one panel, Now playing, with the other three screens as lines of text
     music = (f'<div class="panel"><div class="pv">{render("sonos", "The puck playing music", "render")}</div><div class="pt">'
              '<p><b>Now playing.</b> When music is on, raise the puck to see the song and its cover.</p>'
-             '<p><b>Every room, any group.</b> Tap the room name on Now playing to pick which room or group the puck controls. Grouped, each speaker shows its own volume.</p>'
+             '<p><b>Every room, any group.</b> Tap the speakers at the top of Now playing, then tap a room to join or leave. Each room is a tile that fills with its volume and shows the percent.</p>'
              '<p><b>Volume ring.</b> Drag around the edge to set the volume, or press the two buttons while Sonos is open.</p>'
              '<p><b>Recently played.</b> Tap to start it again on the same speakers. Apple Music &amp; Spotify, side by side.</p>'
              '<p><b>Or just ask.</b> “Play Debussy in the kitchen.”</p></div></div>')
@@ -582,7 +582,7 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
 <section id="music"><div class="w">
   <p class="eyebrow">Music</p>
   <h2>Every Sonos speaker.<br>One little puck.</h2>
-  <p class="lede">The puck finds the Sonos speakers on your home Wi-Fi and controls them directly. No Sonos account, no sign-in, no cloud.</p>
+  <p class="lede">The puck finds the Sonos speakers on your home Wi-Fi and controls them directly.</p>
   {music}
 </div></section>
 
@@ -607,7 +607,7 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
 <section id="ai"><div class="w">
   <p class="eyebrow">How it thinks</p>
   <h2>You pick the AI.<br>The puck stays the same.</h2>
-  <p class="lede">The puck works with Anthropic or OpenAI, and you switch with one tap on your Mac. The model you pick powers everything: answers, sorting mail, watching for what needs you and describing camera clips.</p>
+  <p class="lede">The puck works with Anthropic or OpenAI, and you switch with one tap on your Mac. The model you pick powers everything: answers, reading mail when you ask, watching for what needs you and describing camera clips.</p>
   <div class="grid two">
     <div class="tile ai"><div class="vis"><div class="big"><b>Mac + Anthropic</b><span>on your Mac</span></div></div>
       <p><b>Press to talk.</b> Your Mac turns your voice into text and speaks the answer, so conversation audio stays on your Mac.</p></div>
@@ -620,7 +620,7 @@ footer {{ background:var(--soft); color:var(--muted); font-size:12px; padding:24
 <section id="mac"><div class="w">
   <p class="eyebrow">The Mac</p>
   <h2>The Mac does<br>the paperwork.</h2>
-  <p class="lede">A small menu bar app handles mail, calendar, camera alerts and writing up your voice notes. It starts by itself and stays out of the way.</p>
+  <p class="lede">A small menu bar app looks up mail and calendar, handles camera alerts and writes up your voice notes. It starts by itself and stays out of the way.</p>
   <div class="dtile dark macbox"><div class="dimg mac-mini">{mac_menu()}<div class="kc">{screen_mo("mac-home", s("mac-home"), "Ollie the otter on the puck")}</div></div></div>
 </div></section>
 
@@ -648,11 +648,18 @@ def main():
     ap.add_argument("--pals", help="ignored (the page no longer embeds pal pictures)")
     ap.add_argument("--shots", help="folder of keychain screenshots (listening.png, weather.png, ...)")
     ap.add_argument("--out", default=str(DOCS / "guide.html"))
+    ap.add_argument("--full", action="store_true", help="write the long single page instead of the tour and topic pages")
     a = ap.parse_args()
     out = Path(a.out)
     global OUT_DIR
     OUT_DIR = out.resolve().parent
-    out.write_text(page(a.shots))
+    full = page(a.shots)
+    if a.full:
+        out.write_text(full)
+    else:
+        # guide.html is a short tour; faces, chat, sonos and nest-cameras.html hold the detail (tools/build_tour.py)
+        import build_tour
+        build_tour.build(full, OUT_DIR)
     print(f"wrote {out} ({out.stat().st_size // 1024} KB)")
 
 

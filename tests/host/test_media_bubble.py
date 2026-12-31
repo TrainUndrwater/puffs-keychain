@@ -235,15 +235,6 @@ class Tails(unittest.TestCase):   # 22 Dec: tails like the other messages
         self.assertIn("media_pic_alloc(m, MEDIA_BUBBLE_IW, MEDIA_BUBBLE_H, r, MEDIA_BUBBLE_TAIL)", read("draw.c"))
         self.assertIn("camplay_decode_rows(jpg, jn, MEDIA_BUBBLE_IW, MEDIA_BUBBLE_H, put_row, &c);", read("draw.c"))
 
-    def test_weather_card_tail(self):
-        f = body(self.N, "static lv_obj_t *chat_card_create(lv_obj_t *row, const char *json)")
-        self.assertIn("const lv_image_dsc_t *td = s_tail_frost.data ? &s_tail_frost : NULL;", f)   # frosted, as the card
-        self.assertIn("lv_obj_align(tail, LV_ALIGN_BOTTOM_LEFT, CHAT_COL_X - CHAT_TAIL_OUT, 0);", f)
-        self.assertIn("lv_obj_move_to_index(tail, 0);", f)
-        n = self.N   # the same reply tail, the card's tint at its opacity, edge to edge with the corner (lap 0)
-        self.assertIn("make_see_through_tail(&s_tail_frost, WEATHER_CARD_TINT, WEATHER_CARD_TINT_A);", n)
-        self.assertIn("s_tail_lap = 0;", body(n, "static void make_see_through_tail(lv_image_dsc_t *d, uint32_t rgb, int opa)"))
-
 
 class SameAsATextBubble(unittest.TestCase):   # 22 Dec: a message bubble
     N = read("nav.c")

@@ -13,6 +13,7 @@
 #include "freertos/idf_additions.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "chores.h"
 #include "app.h"
 #include "live.h"
 #include "live_kit.h"
@@ -101,6 +102,7 @@ static void task(void *arg)
     (void)arg;
     look();
     atomic_store(&s_on, false);
+    chore_end();
     vTaskDeleteWithCaps(NULL);
 }
 static bool quiet(void)
@@ -114,17 +116,17 @@ void mycal_tick(void)
     const int64_t ms = esp_timer_get_time() / 1000, now = time(NULL);
     if (!s_mu || ms < next || now < 1735689600) return;
     next = ms + 1000;
-    if (atomic_load(&s_on) || !app_screen_awake() || app_idle_ms() < IDLE_MS) return;
+    if (atomic_load(&s_on) || app_idle_ms() < IDLE_MS) return;   // (the time showing too: awake on battery it is never this long untouched)
     struct tm a, b;
     lock();
     const time_t at = (time_t)s_kept.at, t = (time_t)now;
     unlock();
     localtime_r(&at, &a);
     localtime_r(&t, &b);
-    if (!mcl_due(now, at, s_tried, a.tm_yday != b.tm_yday || a.tm_year != b.tm_year) || !quiet()) return;
-    if (atomic_exchange(&s_on, true)) return;
+    if (!mcl_due(now, at, s_tried, a.tm_yday != b.tm_yday || a.tm_year != b.tm_year) || !quiet() || !chore_begin()) return;
+    atomic_store(&s_on, true);
     s_tried = now;
-    if (xTaskCreateWithCaps(task, "mycal", 8192, NULL, 2, NULL, MALLOC_CAP_SPIRAM) != pdPASS) atomic_store(&s_on, false);
+    if (xTaskCreateWithCaps(task, "mycal", 8192, NULL, 2, NULL, MALLOC_CAP_SPIRAM) != pdPASS) { atomic_store(&s_on, false); chore_end(); }
 }
 int mycal_long(now_event_t *ev, int most)
 {

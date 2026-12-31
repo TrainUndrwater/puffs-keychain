@@ -1,5 +1,4 @@
-// hw_volume: the one library for volume on the up/down buttons (21 Dec,
-// and 7:01 PM: one library for the up and down buttons).
+// hw_volume: the one library for volume on the up/down buttons (21 Dec).
 // On a screen that opts in (hw_volume_here: Messages with its on-screen mic, and Settings > Sound & voice > Voice),
 // a short press of the top button is one step louder and the bottom button one step quieter, held a step every
 // 250 ms. That is the device's own volume: Settings > Sound & voice > Volume's level (audio_set_volume, NVS "vol",

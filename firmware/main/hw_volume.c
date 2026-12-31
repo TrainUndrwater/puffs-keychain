@@ -22,7 +22,7 @@ bool hw_volume_here(void)
 #if CONFIG_PUFFS_SPEAKER
     // the screens that opt in: Messages, whose mic is how you talk there (Voice strip; Classic has none, so its
     // buttons stay as they were), and Settings > Sound & voice > Voice, where the samples play (21 Dec)
-    return (voicechat_on() && nav_chat_on_top()) || nav_voice_page_on_top();
+    return nav_chat_on_top() || nav_voice_page_on_top();
 #else
     return false;
 #endif
@@ -100,7 +100,7 @@ static void bar_show(int pct)   // display lock held; no allocation once it's ma
 }
 
 // The bar and Settings' row are redrawn on the LVGL task (lv_async_call), never on the main task: its 6144 B stack
-// ran out at 5:15 PM on 21 Dec (93f4b0b, the first build that drew this bar from main)
+// ran out on 21 Dec (93f4b0b, the first build that drew this bar from main)
 EXT_RAM_BSS_ATTR static volatile int s_ui_pct, s_ui_hide;
 static void ui_cb(void *arg)   // LVGL task, display lock held
 {

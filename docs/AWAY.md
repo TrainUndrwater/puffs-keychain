@@ -1,8 +1,8 @@
 ---
-title: The puck away from home (design, 2026-12-10)
+title: The Puck away from home (design, 2026-12-10)
 status: Option A chosen 2026-12-10 and built with sealed requests (off until set up); not yet tested on a hotspot
 ---
-# The puck away from home
+# The Puck away from home
 
 ## Goal
 - The keychain joins the person's phone hotspot and still reaches the Mac bridge at home.
@@ -22,9 +22,9 @@ status: Option A chosen 2026-12-10 and built with sealed requests (off until set
   - With no port forward on the router, neither side can accept the other's first packet.
   - So plain WireGuard alone can't do this without a public relay or a router port.
 - A real Tailscale client for the ESP32 now exists (MicroLink, MIT, in Espressif's registry).
-  - It needs ESP-IDF 6.0. The puck is on 5.5.5 with the Waveshare BSP pinned for 5.5, so it would mean a whole-firmware toolchain upgrade.
+  - It needs ESP-IDF 6.0. The Puck is on 5.5.5 with the Waveshare BSP pinned for 5.5, so it would mean a whole-firmware toolchain upgrade.
   - Public test reports show about 70 to 90 KB of internal RAM used, crashes fixed along the way, and slow relayed transfers (about 47 KB/s over DERP, faster once direct UDP works).
-  - Internal RAM on the puck is already tight (see the RAM notes in firmware/main).
+  - Internal RAM on The Puck is already tight (see the RAM notes in firmware/main).
 
 ## Options
 - A. Tailscale Funnel on the Mac, HTTPS from the keychain (CHOSEN 2026-12-10)
@@ -82,7 +82,7 @@ status: Option A chosen 2026-12-10 and built with sealed requests (off until set
 
 ## Lost keychain
 - The keychain's flash holds, unencrypted: home Wi-Fi name and password, hotspot name and password, the home token and the away key.
-- What a finder can do: talk to the puck from anywhere (ask about mail, calendar, notes; save drafts and list items). It can never send mail.
+- What a finder can do: talk to The Puck from anywhere (ask about mail, calendar, notes; save drafts and list items). It can never send mail.
 - What to do: change "away_key" in config.json and restart the bridge (the away address is dead at once), change "token", and change the two Wi-Fi passwords.
 - Options to shrink this, not built:
   - A one-line "lost keychain" command on the Mac that swaps both keys and restarts the bridge.

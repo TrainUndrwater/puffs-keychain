@@ -314,10 +314,12 @@ class Present(unittest.TestCase):
         n, w, m = read("now.c"), read("watch.c"), read("music.c")
         self.assertNotIn("lv_timer_create", n)
         r = body(n, "void now_ready(void)")
+        self.assertIn("if (!shown && !s_seed) pic_free(m->music ? &s_rec : &s_song);", r)   # one of the two at a time, never under the page
+        self.assertIn("m->again = rec && !m->music;", n)
         self.assertLess(r.index("if (!awake || up || t < READY_START_MS || talk_busy() || live_busy()) return;"), r.index("lt_forecast_ask();"))
         self.assertLess(r.index("if (!watch_home_quiet()) return;"), r.index("lt_forecast_card_sync();"))   # the card never while a finger's down
         self.assertIn("now_ready();", body(w, "static void worker(void *arg)"))   # never on main's small stack
-        self.assertIn("!finger_down() && !list_moving()", body(w, "bool watch_home_quiet(void)"))
+        self.assertIn("!ui_finger_down() && !list_moving()", body(w, "bool watch_home_quiet(void)"))
         self.assertLess(r.index("bsp_display_unlock()"), r.index("now_sky_draw(sky, k)"))   # drawn off the lock
         self.assertLess(r.index("now_music_draw(px, v.c"), r.rindex("bsp_display_lock(-1)"))
         self.assertNotIn("music_now_refresh", next(x for x in n.splitlines() if x.startswith("void now_opening(void)")))   # the pull asks for no words
@@ -339,8 +341,8 @@ class Present(unittest.TestCase):
 
     def test_weather_opens_its_card_and_no_talk(self):
         n = read("now.c")
-        t = body(n, "bool now_tick(void)")
-        self.assertIn("lt_forecast_card(j, LT_CARD_MAX)", t)
+        t = body(n, "static void tap_go(void *u)")
+        self.assertIn("lt_forecast_card(j, LT_CARD_MAX)", body(n, "static char *card_words(void)   "))
         self.assertIn("talk_busy() || live_busy()", t)
         for never in ("live_start", "talk_start", "live_tools_find"):
             self.assertNotIn(never, n)

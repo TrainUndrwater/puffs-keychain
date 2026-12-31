@@ -46,8 +46,12 @@ int bigpool_fits(const bigpool_pool_t *p, size_t n, size_t heap_largest, size_t 
 // frees them (the 3 s trim, a mismatched ask's clearing of the pool and mem_rescue's trim only touch the pool's spares).
 // The face takes them for any frame size; anyone else only while the face lends them (arena_lend: Music, a clip,
 // Gallery, an install...), or before the face has started. So after a lend nothing slips in before the face is back.
-typedef struct { void *p[2]; uint8_t out[2]; uint8_t lent, face_on; } bigfix_t;
+typedef struct { void *p[2]; uint8_t out[2]; uint8_t lent, face_on; uint8_t used[2], last; } bigfix_t;
 int bigfix_of(const bigfix_t *f, const void *p);                // 0/1, -1: not one of the pair
 void *bigfix_take(bigfix_t *f, size_t n, int face);              // a free one, or NULL (never allocates)
 int bigfix_give(bigfix_t *f, const void *p);                     // 1: one of the pair, free again (never freed); 0: not
+// The face's last picture stays in its lent block till a borrower takes that one (31 Dec): others get the other block first
+void bigfix_keep(bigfix_t *f, const void *p);                    // it holds the face's picture (NULL: neither does)
+int bigfix_kept(const bigfix_t *f, const void *p);               // 1: nobody had it since, and it's the face's again
+void *bigfix_take_kept(bigfix_t *f, const void *p);              // the face takes that very block, or NULL
 int bigfix_free_for(const bigfix_t *f, int face);                // free ones this taker may have

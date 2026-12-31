@@ -557,7 +557,7 @@ MOTION_MIN = 0.5       # the busiest column's grey change per pixel per frame, o
 
 def motion_centre(mp4: Path, fmt: list[str]) -> tuple[float | None, int, int]:
     """Where across the frame things moved (owner picked option 3, 19 Dec: the crop
-    follows the movement; the 11:08 AM walker was at the left edge, outside a centre square).
+    follows the movement; a walker was at the left edge, outside a centre square).
     One answer for the whole event, so the crop never jitters. Returns (centre as a fraction of
     the width, or None if nothing moved; the frame's width and height)."""
     got = subprocess.run([ffmpeg(), "-loglevel", "info", "-nostats", "-protocol_whitelist", "file", *fmt,

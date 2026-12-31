@@ -82,7 +82,6 @@ _Static_assert(VC_CAP_X + VC_CAP_H / 2 == HOME_MUSIC_CX && VC_CAP_X + VC_CAP_W -
 #define VC_JOIN_MS   200          // the glass widens from the mic to the left as you start talking
 #define VC_JOIN_FPS  30           // under this the join is dropped: the bar just appears from then on
 
-static bool s_on;
 static volatile bool s_asking, s_hf;
 
 // ---------------------------------------------------------------- pictures
@@ -221,33 +220,29 @@ void voicechat_profiles_offer(const char *stamp)
 }
 
 // the face's profile line from the card's copy (voicechat_logic.h): false when it has none
+// The file is read into PSRAM (30 Dec: 2 KB on the main task's stack left 1,000 bytes of it when an app closed to home)
 static bool profile_for(const char *pal, char *line, size_t n) { return voicechat_face_profile(pal, line, n); }
 bool voicechat_face_profile(const char *pal, char *line, size_t n)
 {
-    FILE *f = fopen(FACE_PROFILES, "r");
-    if (!f) return false;
-    char text[2048];
-    size_t k = fread(text, 1, sizeof(text) - 1, f);
-    fclose(f);
-    text[k] = 0;
-    return vc_profile_line(text, pal, line, n);
-}
-
-// 27 Dec: the frame a picked face starts at (its profile's start=N, voicechat_logic.h): the sprites player, when a
-// face is chosen. The file is read into PSRAM, not onto the player's 8 KB stack.
-int voicechat_face_start(const char *pal, int frames)
-{
-    char *text = heap_caps_malloc(2048 + 160, MALLOC_CAP_SPIRAM);
+    char *text = heap_caps_malloc(2048, MALLOC_CAP_SPIRAM);
     FILE *f = text ? fopen(FACE_PROFILES, "r") : NULL;
-    int start = 0;
+    bool found = false;
     if (f) {
         size_t k = fread(text, 1, 2047, f);
         fclose(f);
         text[k] = 0;
-        if (vc_profile_line(text, pal, text + 2048, 160)) start = vc_profile_start(text + 2048, frames);
+        found = vc_profile_line(text, pal, line, n);
     }
     heap_caps_free(text);
-    return start;
+    return found;
+}
+
+// 27 Dec: the frame a picked face starts at (its profile's start=N, voicechat_logic.h): the sprites player, when a
+// face is chosen.
+int voicechat_face_start(const char *pal, int frames)
+{
+    char line[160];
+    return voicechat_face_profile(pal, line, sizeof(line)) ? vc_profile_start(line, frames) : 0;
 }
 
 static void bake(int64_t now)
@@ -337,7 +332,7 @@ static void vc_hold(bool on)
 }
 // home's buttons stay away while the bar is up or a call from home / the demo waits for it (27 Dec: the note and the
 // mic were drawn over the bar's ends in a call from home)
-bool voicechat_bar_home(void) { return hm_bar_up(s_phase != VC_IDLE, s_on, s_call_home, s_demo); }
+bool voicechat_bar_home(void) { return hm_bar_up(s_phase != VC_IDLE, s_call_home, s_demo); }
 static vpic_t s_strip_pic;
 // your voice message in a call:
 // the fold restored as it was in 81e33c1f; see voicechat_wave_fold
@@ -405,32 +400,7 @@ static void send_cb(lv_event_t *e)
     send_act();
 }
 
-// Classic: the record screen, its pictures and the pal's still go, the face and its clock, the shared
-// frost area (memory audit, 19 Dec: ~540 KB of PSRAM held after going back). UI v2 makes them again.
 static void cover_drop(void);   // the band's cover (below)
-static void release(void)
-{
-    if (s_built) {
-        lv_obj_delete(s_ov);   // the strip, fold, pal, arrow and label with it
-        s_send_go = s_send_end = NULL;
-        s_ov = s_strip_img = s_send = s_listen = s_cap = NULL;
-        s_fold_img = NULL;
-        s_built = false;
-        ESP_LOGI(TAG, "voice strip released");
-    }
-    vpic_t *pics[] = { &s_strip_pic, &s_fold_pic };
-    for (int i = 0; i < 2; i++)
-        if (pics[i]->buf) {
-            lv_image_cache_drop(&pics[i]->dsc);
-            heap_caps_free(pics[i]->buf);
-            pics[i]->buf = NULL;
-        }
-    s_have_pal = false;
-    s_baked_pal[0] = 0;
-    cover_drop();
-    vcface_release();
-    ui_frost_release();
-}
 
 static void build(void)
 {
@@ -753,7 +723,7 @@ static void rise_begin(int64_t now)
 }
 void voicechat_rise(void)   // display lock held
 {
-    if (!s_on || s_phase != VC_IDLE) return;
+    if (s_phase != VC_IDLE) return;
     build();   // (made at the first talk, 28 Dec)
     if (!s_built) return;
     rise_begin(esp_timer_get_time() / 1000);
@@ -912,10 +882,9 @@ static bool bar_shown(void) { return s_ov && !lv_obj_has_flag(s_ov, LV_OBJ_FLAG_
 static void chat_tick(int64_t now, bool chat_open)
 {
     if (!s_chat_built) return;
-    bool on = s_on;
-    hide(s_mic, !on || bar_shown());   // while you talk the bar's end takes its place (27 Dec); never neither (29 Dec)
+    hide(s_mic, bar_shown());   // while you talk the bar's end takes its place (27 Dec); never neither (29 Dec)
     // the mic pulses while Messages listens for your next turn by itself (hands-free)
-    bool pulse = on && s_hf && chat_open && s_phase == VC_IDLE;
+    bool pulse = s_hf && chat_open && s_phase == VC_IDLE;
     if (pulse == lv_obj_has_flag(s_mic_ring, LV_OBJ_FLAG_HIDDEN)) {
         hide(s_mic_ring, !pulse);
         lv_anim_delete(s_mic_ring, ring_exec);
@@ -968,19 +937,10 @@ static void tick(lv_timer_t *tm)
     (void)tm;
     s_wake_req = false;   // what woke us is looked at below; a wake from here on keeps the next tick
     int64_t now = esp_timer_get_time() / 1000;
-    if (!s_on) {   // switched off: everything goes (nothing of this stays on screen in Classic)
-        if (s_phase != VC_IDLE) overlay_off();
-        chat_tick(now, false);
-        vcface_tick(now, false, false);   // Pals home (or Watch) back
-        release();                        // and its memory (Classic holds no UI v2 buffers)
-        if (vc_can_pause(false, s_phase == VC_IDLE, false, false, false, false, true))
-            timer_pause();
-        return;
-    }
     // the strip and its overlay (~41 KB of picture, ~12 objects) are made at the first talk (rec_begin, voicechat_rise),
     // not at boot (28 Dec)
     chat_build();
-    vcface_tick(now, true, s_phase != VC_IDLE);   // v2: the playground's home face
+    vcface_tick(now, s_phase != VC_IDLE);   // v2: the playground's home face
     if (s_phase == VC_IDLE) {
         bake(now);
         // (28 Dec: no moving copy made here any more. A new face's first show read its whole file and wrote ~7.5 MB
@@ -1041,7 +1001,7 @@ static void tick(lv_timer_t *tm)
         use_log("vchat: fault: Messages is up with no talking bar and no microphone (phase %d, call %d)", (int)s_phase, s_call);
     const char *pal = sprites_pal();
     bool pal_settled = !sprites_active() || !pal || (!s_place_due && (!strcmp(pal, s_baked_pal) || now < s_bake_retry));
-    if (vc_can_pause(true, s_phase == VC_IDLE, talk_busy(), raw, s_hf,
+    if (vc_can_pause(s_phase == VC_IDLE, talk_busy(), raw, s_hf,
                      nav_talking_hook && nav_talking_hook(), pal_settled) && !fail_looking(&neither, now))
         timer_pause();
 }
@@ -1270,36 +1230,7 @@ void voicechat_handsfree(bool armed)
 }
 void voicechat_chat_attach(lv_obj_t *sheet) { s_sheet = sheet; timer_resume(); }
 
-// ---------------------------------------------------------------- the setting
-bool voicechat_on(void) { return s_on; }
-
-static void start(void)
-{
-    if (s_timer) { timer_resume(); return; }
-    s_timer = lv_timer_create(tick, 16, NULL);   // ~60 a second: the strip slides a pixel or two each
-}
-
-void voicechat_set(bool on)
-{
-    nvs_handle_t n;
-    if (nvs_open("puffs", NVS_READWRITE, &n) == ESP_OK) {
-        nvs_set_u8(n, "chat_style", on ? 1 : 0);
-        nvs_commit(n);
-        nvs_close(n);
-    }
-    if (s_on == on) return;
-    s_on = on;
-    ESP_LOGI(TAG, "UI: %s", on ? "UI v2" : "Classic");
-    use_log("voice chat: %s", on ? "voice strip" : "classic");
-    if (on) start();   // the tick builds what it needs; off, it takes it all down (and then pauses)
-    else timer_resume();
-}
-
 void voicechat_init(void)
 {
-    // UI v2 always: Classic is gone (21 Dec), whatever
-    // NVS chat_style still says from before
-    s_on = true;
-    start();
-    ESP_LOGI(TAG, "UI: %s", s_on ? "UI v2" : "Classic");
+    s_timer = lv_timer_create(tick, 16, NULL);   // ~60 a second: the strip slides a pixel or two each
 }

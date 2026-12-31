@@ -70,7 +70,7 @@ class Wired(unittest.TestCase):
             self.assertNotIn("sprites_release_frames(", s, f)
             self.assertNotIn("sprites_lend_one(", re.sub(r"//.*", "", s), f)
             self.assertIn('#include "arena.h"', s, f)
-        self.assertIn("if (s_music && s_panel == s_music) arena_lend(SPR_LEND_MUSIC, true);", src("nav.c"))
+        self.assertIn("if (up && up->lend) arena_lend(up->lend, true);", src("nav.c"))
         self.assertIn("arena_lend(SPR_LEND_CAMERA, true);", src("cam_alert.c"))
         self.assertIn("arena_lend_one(true, need)", src("cam_alert.c"))
 

@@ -1,6 +1,7 @@
 // live_kit.h: the copy of the Mac's OpenAI key for calls while the Mac is off (21 Dec).
 // Plain NVS (the project has no
 // encrypted NVS). Everything big is in PSRAM; the key is never in a log line, and is zeroed wherever it was copied.
+#include "chores.h"
 #include "live_kit.h"
 #if CONFIG_PUFFS_LIVE_VOICE
 #include <stdatomic.h>
@@ -20,6 +21,7 @@
 #include "live.h"
 #include "live_kit_logic.h"
 #include "mac_status.h"
+#include "nav.h"
 #include "nvs.h"
 #include "sync.h"
 #include "talk.h"
@@ -110,6 +112,7 @@ void live_kit_nudge(void)
 void live_kit_tick(void)
 {
     if (!s_lock || !(atomic_load(&s_save_kit) || atomic_load(&s_erase_kit))) return;
+    if (!atomic_load(&s_erase_kit) && !nav_still()) return;   // a write to flash stops both cores: never while something moves (31 Dec)
     if (xSemaphoreTake(s_lock, 0) != pdTRUE) return;   // next time round: the main loop never waits
     nvs_handle_t h;
     if (nvs_open(NS, NVS_READWRITE, &h) == ESP_OK) {
@@ -231,12 +234,14 @@ static void kit_task(void *arg)
         if (!atomic_load(&s_due) || !sync_connected() || sync_away() || !mac_online() || live_busy() || talk_busy())
             continue;
         if (t - tried < RETRY_MS && t < next) continue;   // (once a minute at most)
+        if (!chore_begin()) continue;
         tried = t;
         atomic_store(&s_due, false);
         // its ~9 KB body only for the fetch (27 Dec memory batch: held all day for an hourly ask); none: in a minute
         char *body = heap_caps_malloc(BODY_MAX + 1, MALLOC_CAP_SPIRAM);
-        if (!body) { atomic_store(&s_due, true); continue; }
+        if (!body) { atomic_store(&s_due, true); chore_end(); continue; }
         fetch(body);
+        chore_end();
         heap_caps_free(body);   // (fetch zeroes it)
         if (!atomic_load(&s_due)) next = t + HOURLY_MS;
     }

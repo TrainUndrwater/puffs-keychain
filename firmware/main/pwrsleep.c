@@ -19,6 +19,7 @@
 #include "board.h"
 #include "buttons.h"
 #include "motion.h"
+#include "wake_touch_logic.h"
 #include "power.h"
 #include "sprites.h"
 #include "use_log.h"
@@ -130,13 +131,14 @@ nap_wake_t pwrsleep_nap(int max_ms)
     s_nap_ms_total += (uint32_t)(slept / 1000);
     if (c == ESP_SLEEP_WAKEUP_TIMER) return NAP_TIMER;
     if (gpio_get_level(PIN_IMU) == 1) { motion_kick(); return NAP_MOTION; }   // its edge came while asleep
-    return NAP_PIN;
+    return gpio_get_level(PIN_BOOT) == 0 ? NAP_PIN : NAP_TOUCH;   // (its pulse may be over by now)
 }
 
 uint32_t pwrsleep_nap_ms(void) { return s_nap_ms_total; }
 
 // ---------------------------------------------------------------- the dot by day: Wi-Fi on, lightly
-static volatile bool s_light, s_light_pin, s_light_moved;
+static volatile bool s_light, s_light_pin, s_light_moved, s_light_touch;
+static int64_t s_light_at;
 static SemaphoreHandle_t s_light_sem;
 static uint32_t s_light_type[3], s_light_ena[3];
 static volatile uint32_t s_light_sleeps;
@@ -150,7 +152,12 @@ static esp_err_t light_woke(int64_t slept_us, void *arg)
     s_nap_ms_total += (uint32_t)(us / 1000);
     us %= 1000;
     s_light_sleeps++;
-    bool pressed = gpio_get_level(PIN_BOOT) == 0 || gpio_get_level(PIN_TOUCH) == 0, moved = gpio_get_level(PIN_IMU) == 1;
+    const bool button = gpio_get_level(PIN_BOOT) == 0, moved = gpio_get_level(PIN_IMU) == 1;
+    const bool touch = esp_timer_get_time() - s_light_at > WT_DEAF_US &&
+                       wt_woke(gpio_get_level(PIN_TOUCH) == 0, GPIO.status & BIT(PIN_TOUCH), esp_sleep_get_wakeup_causes() & BIT(ESP_SLEEP_WAKEUP_GPIO), button, moved);
+    GPIO.status_w1tc = BIT(PIN_TOUCH);
+    if (touch) s_light_touch = true;
+    const bool pressed = button || touch;
     if ((pressed && !s_light_pin) || (moved && !s_light_moved)) {   // each told once: a line held low or high can't spin the loop
         if (pressed) s_light_pin = true;
         if (moved) s_light_moved = true;
@@ -206,6 +213,8 @@ bool pwrsleep_light(bool on)
     esp_sleep_enable_gpio_wakeup();
     esp_wifi_set_ps(WIFI_PS_MAX_MODEM);   // every 3rd beacon (sync.c listen_interval): ~0.3 s behind
     s_light_pin = s_light_moved = false;
+    s_light_at = esp_timer_get_time();
+    GPIO.status_w1tc = BIT(PIN_TOUCH);
     xSemaphoreTake(s_light_sem, 0);
     s_light = true;
     esp_pm_config_t pm = { .max_freq_mhz = 240, .min_freq_mhz = 80, .light_sleep_enable = true };
@@ -228,6 +237,7 @@ bool pwrsleep_light_pin(void)
     }
     return s_light_pin;
 }
+bool pwrsleep_light_touch(void) { const bool t = s_light_touch; if (t) s_light_touch = false; return t; }
 uint32_t pwrsleep_light_sleeps(void) { return s_light_sleeps; }
 void pwrsleep_exit_ram(unsigned *free_kb, unsigned *blk_kb) { *free_kb = s_exit_free; *blk_kb = s_exit_blk; }
 void pwrsleep_light_wait(int ms) { if (s_light_sem) xSemaphoreTake(s_light_sem, pdMS_TO_TICKS(ms)); }

@@ -208,10 +208,6 @@ menu "Puffs keychain recorder"
             int "Pal video clip size (px)"
             depends on PUFFS_VIDEO_PALS
             default 288
-        config PUFFS_VIDEO_LIGHT
-            bool "Light theme plays the pal-on-white clips (v<size>-<state>-light.bin)"
-            depends on PUFFS_VIDEO_PALS
-            default n
         config PUFFS_MUSIC_BENCH
             bool "Music swipe bench: page swipes timed with the ring live, left out and cached (logged)"
             default n

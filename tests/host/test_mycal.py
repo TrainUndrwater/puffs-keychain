@@ -24,7 +24,7 @@ class Raw(C.Structure):
 
 class Ev(C.Structure):
     _fields_ = [("start", C.c_int64), ("end", C.c_int64), ("title", C.c_char * 64), ("place", C.c_char * 64), ("street", C.c_char * 64),
-                ("notes", C.c_char * 256), ("ask", C.c_char * 160)]
+                ("notes", C.c_char * 256), ("ask", C.c_char * 212)]
 
 
 WHERE = [   # the calendar's words, then the place and the street line shown
@@ -109,7 +109,10 @@ class Logic(unittest.TestCase):
 
     def test_what_a_map_is_asked_for(self):   # an address, or a name that can only be one place: never a guess
         ask = lambda w: self.event(title="T", where=w).ask.decode()  # noqa: E731
-        self.assertEqual(ask("Sample Pool, 85 Main Street, Rivertown, IL 62001, USA"), "85 Main Street, Rivertown")
+        self.assertEqual(ask("Sample Pool, 85 Pike Street, Rivertown, WA 98001, USA"), "85 Pike Street, Rivertown, WA 98001, United States")
+        self.assertEqual(ask("85 Pike Street\nRivertown WA 98001"), "85 Pike Street, Rivertown, WA 98001")
+        self.assertEqual(ask("400 Example Way N, Rivertown, WA 98001"), "400 Example Way N, Rivertown, WA 98001")
+        self.assertEqual(ask("85 Pike Street, Rivertown"), "85 Pike Street, Rivertown")
         self.assertEqual(ask("Lakeview Community Center"), "Lakeview Community Center")
         self.assertEqual(ask("Cafe Example, Rivertown"), "Cafe Example, Rivertown")
         for w in ("Room 4", "Zoom", "TBD", "Maple Park", "https://zoom.example/j/1", "", "Online"):
@@ -179,7 +182,7 @@ class Logic(unittest.TestCase):
         e = Ev()
         self.l.mcl_event(C.byref(e), C.byref(g), b"")
         self.assertEqual(e.notes, b"Bring the blue bag, please. Park in back. And a towel")
-        self.assertEqual((e.place, e.street, e.ask), (b"Sample Pool", b"85 Main Street, Rivertown", b"85 Main Street, Rivertown"))
+        self.assertEqual((e.place, e.street, e.ask), (b"Sample Pool", b"85 Pike Street, Rivertown", b"85 Pike Street, Rivertown, WA"))
 
     def test_eight_at_most_the_soonest(self):
         many = [self.one(f"E{i:02d}", f"20261231T{i:02d}0000Z", f"20261231T{i + 3:02d}0000Z") for i in range(15, 3, -1)]
@@ -201,7 +204,7 @@ class Logic(unittest.TestCase):
         self.assertNotIn('"events"', read("watch.c"))     # the Mac sends none (30 Dec)
         self.assertIn("if (k->end <= now) continue;", t)  # the last good list, but nothing that is over
         self.assertFalse(list((ROOT / "companion").glob("puffs_longevents.py")) + list((ROOT / "companion").glob("puffs_eventcard.py")))
-        for w in ("!live_busy()", "!talk_busy()", "!nav_sheet_busy()", "RAM_FREE", "app_screen_awake()", "MALLOC_CAP_SPIRAM) != pdPASS"):
+        for w in ("!live_busy()", "!talk_busy()", "!nav_sheet_busy()", "RAM_FREE", "app_idle_ms() < IDLE_MS", "MALLOC_CAP_SPIRAM) != pdPASS"):
             self.assertIn(w, t)
         for line in t.splitlines():                       # no title, place or note in a log line
             if "use_log(" in line:

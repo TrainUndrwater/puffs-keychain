@@ -8,6 +8,8 @@
 #include "touch_note.h"
 #include "touch_sig.h"
 #include "use_log.h"
+#include "app.h"
+#include "wake_touch_logic.h"
 
 static const char *TAG = "fps";
 typedef struct { int16_t x0, y0, x1, y1; int32_t ms; } fps_stroke_t;
@@ -31,6 +33,17 @@ static void note_down(const lv_indev_data_t *d)
     ui_meas_finger(down, d->point.x, d->point.y);
     touch_note_read(down, d->point.x, d->point.y, s_at != 0);
 }
+static wt_t s_wt;
+static volatile bool s_line;
+void ui_fps_eat(void) { s_line = true; }
+static void eat(lv_indev_data_t *d)   // the touch that wakes the screen only wakes it
+{
+    const int64_t now = esp_timer_get_time() / 1000;
+    if (s_line) { s_line = false; wt_line(&s_wt, now); }
+    if (!wt_read(&s_wt, now, d->state == LV_INDEV_STATE_PRESSED, !app_screen_awake() || app_screen_fading())) return;
+    d->state = LV_INDEV_STATE_RELEASED;
+    lv_display_trigger_activity(NULL);   // what the main loop and the fade wake by
+}
 static void read_cb(lv_indev_t *in, lv_indev_data_t *d)
 {
     int64_t t0 = s_at;
@@ -49,6 +62,7 @@ static void read_cb(lv_indev_t *in, lv_indev_data_t *d)
             d->point = (lv_point_t){ px, py };
         }
         if (d->state == LV_INDEV_STATE_PRESSED) s_real_press = esp_timer_get_time();   // a finger (screen_pass.c)
+        eat(d);
         note_down(d);
         return;
     }
@@ -60,6 +74,7 @@ static void read_cb(lv_indev_t *in, lv_indev_data_t *d)
     d->point.y = s_st.y0 + (int)((s_st.y1 - s_st.y0) * u);
     d->state = t <= s_st.ms ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
     if (d->state == LV_INDEV_STATE_PRESSED) ui_touch_tick_wake();   // made up in front of the real read (ui_touch_tick.c)
+    eat(d);
     note_down(d);
     if (t > s_st.ms + 60) s_at = 0;    // released and read: back to the real screen
 }

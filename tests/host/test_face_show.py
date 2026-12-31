@@ -43,7 +43,7 @@ class Logic(unittest.TestCase):
     def test_names_on_screen(self):
         """28 Dec: a second otter, "Fishy Otter". Uploads take no space in a folder name."""
         self.assertEqual(self.title(b"fishy-otter"), b"Fishy Otter")
-        for f in (b"juniper", b"finn", b"family", b"ollie", b"pip", b"bramble", b"rowan", b"dog", b"beavers",      # shown
+        for f in (b"juniper", b"finn", b"ollie", b"pip", b"bramble", b"rowan", b"beavers",      # shown
                   b"tansy", b"flurry", b"moss", b"zip", b"santa", b"drizzle", b"fern", b"fox", b"christmas",       # hidden
                   b"creature", b"monster", b"reindeer", b"reindeer7", b"pip8", b"pip824", b"finn8", b"ollie8", b"juniper8"):
             self.assertEqual(self.title(f), f.capitalize())   # as before
@@ -107,12 +107,13 @@ class NeverSaved(unittest.TestCase):
         self.assertIn('if (!strncmp(what, "face ", 5)) return face_show_cmd(what + 5);', body(NAV, "static bool show_do(const char *what)"))
 
     def test_show_pal_is_set_pal_without_save_and_nvs_only_under_save(self):
-        self.assertIn("bool sprites_preview_pal(const char *pal) { return set_pal(pal, false); }", SPRITES)
-        self.assertIn("bool sprites_set_pal(const char *pal) { return set_pal(pal, true); }", SPRITES)
-        sp = body(SPRITES, "static bool set_pal(const char *pal, bool save)")
+        self.assertIn("bool sprites_preview_pal(const char *pal) { return set_pal(pal, false, NULL); }", SPRITES)
+        self.assertIn("bool sprites_set_pal(const char *pal) { return set_pal(pal, true, NULL); }", SPRITES)
+        sp = body(SPRITES, "static bool set_pal(const char *pal, bool save, const sprite_hdr_t *known)")
         guarded = body(sp, "    if (save) {", "\n    }\n")
-        self.assertEqual(sp.count("nvs_"), guarded.count("nvs_"))
-        self.assertIn('nvs_set_str(n, sprites_is_drawing(s_pal) ? "draw" : "pal", s_pal)', guarded)
+        self.assertNotIn("nvs_", sp)
+        self.assertEqual((sp.count("pal_save();"), guarded.count("pal_save();"), SPRITES.count("pal_save();")), (1, 1, 2))   # (and sprites_save_pal, for one owed)
+        self.assertEqual((sp.count("s_save_due = "), guarded.count("s_save_due = "), SPRITES.count("s_save_due = ")), (1, 1, 2))
         self.assertEqual(SPRITES.count('nvs_set_str(n, sprites_is_drawing'), 1)
 
     def test_the_timer_lives_until_the_show_ends(self):
@@ -123,7 +124,7 @@ class NeverSaved(unittest.TestCase):
         self.assertIn('"face show: %s (not saved)"', NAV)
         self.assertIn('"face back: %s%s"', NAV)
         # the placement line comes from any switch: set_pal wakes Voice chat, whose bake places a face not yet placed
-        self.assertIn("if (voicechat_on()) voicechat_wake();", body(SPRITES, "static bool set_pal(const char *pal, bool save)"))
+        self.assertIn("voicechat_wake();", body(SPRITES, "static bool set_pal(const char *pal, bool save, const sprite_hdr_t *known)"))
         vc = (FW / "voicechat.c").read_text()
         self.assertIn("if (strcmp(pal, vcface_placed()))", body(vc, "static void bake(int64_t now)"))
         self.assertIn("shown at %d%% from y %d", (FW / "voicechat_face.c").read_text())

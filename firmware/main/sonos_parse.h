@@ -67,7 +67,7 @@ void sp_device_text(char *s);
 void sp_fault(const char *xml, char *code, size_t n);
 
 // A container link Sonos reports while it plays (Apple Music "00040000album%3a123?sid=204&flags=0&sn=1")
-// that it refuses to queue again (11 Dec, UPnP 500 on Theater) -> the forms Sonos stores in
+// that it refuses to queue again (11 Dec, UPnP 500 on one speaker) -> the forms Sonos stores in
 // its own favorites. k = 0: x-rincon-cpcontainer:1004206calbum%3a123?sid=204&flags=8300&sn=1;
 // k = 1: the same without the ?.... The metadata's item id changed to match. false = no form k.
 // sn_now: the account number Sonos uses for Apple Music now (from a playing track), tried first; -1 = unknown.

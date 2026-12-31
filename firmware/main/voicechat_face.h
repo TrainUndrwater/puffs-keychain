@@ -22,11 +22,10 @@
 #define VCF_SCENE_BOTTOM 464   // a scene face's foot: on the screen's bottom edge
 #define VCF_PAL_W     340   // the pal's own width on the face (its native size if that's within 15%)
 
-void vcface_tick(int64_t now, bool on, bool recording);   // lock held: built, shown; recording: the record
+void vcface_tick(int64_t now, bool recording);   // lock held: built, shown; recording: the record
                                                           // screen is over home. Logs each return to home and
                                                           // puts a missing clock back (once a second at most)        // lock held: built, shown
 bool vcface_bounce(void);
-void vcface_release(void);   // lock held: Classic: the face and its clock's memory go (built again when UI v2 is on)   // lock held: the face's pal does the tap bounce; false if no face shows
 void vcface_bake(const uint16_t *still, int w, int h);   // once per pal: the clock's tint from its still
 // lock held: once per face (and when its profile changes): its place, from its art's box in its frame (x0, y0, x1, y1)
 // and its profile line (voicechat_logic.h vc_place; NULL: automatic)
@@ -36,14 +35,16 @@ void vcface_forget(void);          // any task: placed again at the next bake
 // A face's look on home before it's there (home_picker.c, 29 Dec): the same numbers vcface_place and vcface_bake come to
 typedef struct { char face[40]; int w, h, cx, y0, scale, top, dx; uint32_t clock_top, clock_bot; bool over; } vcf_look_t;   // over: a drawing, the clock on top
 void vcface_drawing_look(vcf_look_t *l, const char *name);   // any task: a drawing's (home_drawing.h), always the same: it fills home
-bool vcface_look(vcf_look_t *l, const char *face, int w, int h, const int box[4], const char *profile, const uint16_t *still);   // any task
+bool vcface_look(vcf_look_t *l, const char *face, int w, int h, const int box[4], const char *profile, uint32_t pal);   // any task; pal: its mean colour (sprites_measure_look)
 bool vcface_look_now(vcf_look_t *l);          // lock held: home's own (false: none placed yet)
 void vcface_set_look(const vcf_look_t *l);    // lock held: a face just chosen, before its first frame shows
+void vcface_set_look_later(const vcf_look_t *l);   // the same, but the clock's picture (its new grey) waits for vcface_clock_now: a zoom is moving
+void vcface_clock_now(void);                  // lock held: the clock's picture, if it's due, made here and now
 void vcface_clock(hp_clock_t *c, const vcf_look_t *l);   // lock held: home's clock now, in that face's grey (a NULL: no time)
 lv_obj_t *vcface_obj(void);                  // the face and its clock, 466 x 466, under everything else on home (NULL: not built)
+void vcface_dim(int black);                  // lock held: the face on its way to black (rest_fade.h, of REST_FADE_N), the clock as it is
+void vcface_frame_in(void);                  // lock held: home's face has just been given its next frame (sprites.c)
 void vcface_rest(lv_obj_t *cover);           // lock held: home's clock alone on the rest cover, where home has it (NULL: gone)
-bool vcface_rest_late(void);                 // any task: the minute has changed under the rest clock (LVGL's timers stand still in light sleep)
-void vcface_rest_turn(void);                 // lock held: it is made again at LVGL's next turn
 bool vcface_rest_drawn(void);                // lock held: it's been drawn since
 bool vcface_clock_ready(void);               // lock held: there's a time to show at rest
 int vcface_clock_gen(void);                   // another number each time the clock's picture is made

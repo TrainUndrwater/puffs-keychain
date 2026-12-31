@@ -162,6 +162,7 @@ static int pick2(const int8_t *s1, const int8_t *s2, int n, int cur, int cur_avg
         int v = still ? (s1[i] + s2[i]) : 2 * (s1[i] < s2[i] ? s1[i] : s2[i]);   // doubled: no rounding
         if (best < 0 || v > best_v) { best = i; best_v = v; }
     }
+    if (better == ROAM_LOCK_BETTER_DB && ref <= ROAM_POOR_RSSI) better = ROAM_MOVING_BETTER_DB;   // dying: no lock
     int need = 2 * (ref + (better ? better : bar_db(ref, false)));
     return best >= 0 && best_v >= need ? best : -1;
 }

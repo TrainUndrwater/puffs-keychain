@@ -34,7 +34,6 @@ class BadgeGap(unittest.TestCase):
 
     def test_row_uses_it(self):
         self.assertIn("#define STATUS_MID_Y     UI_HOME_ROW_MID", (M / "avatar.c").read_text())
-        self.assertIn("_Static_assert(BADGE_D == UI_HOME_BADGE_D", (M / "watch.c").read_text())
 
     def test_pal_five_below_the_badge(self):
         v = self.v

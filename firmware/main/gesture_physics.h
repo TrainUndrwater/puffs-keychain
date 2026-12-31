@@ -39,3 +39,4 @@ void gp_spring_ahead(int ms);
 void gp_spring_leaves(void *obj);
 void gp_spring_stop(void *obj);        // stop where it is (no done callback)
 bool gp_spring_running(void *obj);
+bool gp_spring_any(void);              // something is on its way

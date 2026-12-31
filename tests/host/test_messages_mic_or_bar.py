@@ -57,7 +57,7 @@ class MicOrBar(unittest.TestCase):
 
     def test_the_screen_follows_the_rule(self):
         vc = (FW / "voicechat.c").read_text()
-        self.assertIn("hide(s_mic, !on || bar_shown());", vc)          # the mic goes by the bar itself, not by the phase
+        self.assertIn("hide(s_mic, bar_shown());", vc)          # the mic goes by the bar itself, not by the phase
         self.assertIn("return s_ov && !lv_obj_has_flag(s_ov, LV_OBJ_FLAG_HIDDEN);", vc)
         tick = vc[vc.index("static void tick(lv_timer_t *tm)"):]
         self.assertLess(tick.index("hide(s_ov, away);"), tick.index("chat_tick(now, chat);"))

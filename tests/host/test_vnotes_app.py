@@ -11,7 +11,7 @@ APP = (H.FW / "vnotes_app.c").read_text()
 FILES = ("vnotes_logic.c", "note_icons.c", "inter_semibold_62_clock.c", "inter_semibold_85_clock.c", "inter_bold_28.c", "inter_semibold_26.c", "inter_semibold_24.c",
          "inter_semibold_22.c", "inter_semibold_17.c", "inter_semibold_16.c", "inter_regular_23.c", "inter_regular_21.c",
          "ui_card.c", "ui_card_fmt.c")
-KEEP = ("vnotes_app.h", "vnotes.h", "note_icons.h", "ui_card.h", "ui_status.h", "<")
+KEEP = ("ui_gone.h", "vnotes_app.h", "vnotes.h", "note_icons.h", "ui_card.h", "ui_status.h", "<")
 
 
 def program():
@@ -171,6 +171,10 @@ int main(int c, char **v)
     printf("asked records %d chat %d up %d\n", R, R_chat, UP); run(3000); vnotes_app_button(); done_rec("20261226T200950Z_note", true, VN_END_STOP); run(1700);
     printf("to chat %d\n", TO_CHAT); IT[0].state = VN_WRITING; REV++; run(200); shot("chat");
     R = true; MS = 5000; run(300); R = false; done_rec("20261226T200955Z_note", true, VN_END_BATTERY); run(300); printf("toast %s\n", TOAST);
+    /* closed: deleted and forgotten (nav.c apps_free), a recording ends with nothing built, and it opens as the first time */
+    home(); run(6000); printf("busy %d\n", vnapp_busy()); lv_obj_delete(PANEL); vnapp_freed(); run(300); printf("gone %d\n", !s_list && !s_fast && !s_pill);
+    R = true; run(300); R = false; done_rec("20261226T201000Z_note", true, VN_END_BATTERY); run(300);
+    PANEL = lv_obj_create(lv_screen_active()); lv_obj_remove_style_all(PANEL); lv_obj_set_size(PANEL, 466, 466); vnapp_build(PANEL); nav_notes_open(); run(400); printf("again %d\n", s_view == V_LIST && s_list && lv_obj_get_child_count(s_list) > 0);
     return 0;
 }
 '''
@@ -249,11 +253,15 @@ class VoiceNotesApp(unittest.TestCase):
             self.said(s)
         self.assertIn("Writing it up", self.words("chat"))
 
+    def test_closed_freed_and_opened_again(self):
+        for n in ("busy 0", "gone 1", "again 1"):
+            self.assertIn(n, self.out)
+
 
 class Presence(unittest.TestCase):
     def test_wired_in(self):
         nav = (H.FW / "nav.c").read_text()
-        for s in ("vnapp_tick();", "case TILE_NOTES: notes_open_panel(); break;", '&icon_notes, "Notes");', "vnapp_hidden();"):
+        for s in ("vnapp_tick();", "case TILE_NOTES: notes_open_panel(); break;", '&icon_notes, "Notes");', "vnapp_build, vnapp_shown, vnapp_hidden, .freed = vnapp_freed, .busy = vnapp_busy }"):
             self.assertIn(s, nav)
         m = (H.FW / "main.c").read_text()
         self.assertLess(m.index("vnotes_start();"), m.index("audio_start();"))

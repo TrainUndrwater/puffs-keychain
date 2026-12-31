@@ -31,12 +31,12 @@ class SlideAngle(unittest.TestCase):
         self.assertEqual(self.d(0, -12), -1)       # straight up
 
     def test_every_slider_uses_it_and_locks(self):
-        nav, lab, ml = rd("nav.c"), rd("haptic_lab.c"), rd("music_logic.c")
+        nav, lab, st = rd("nav.c"), rd("haptic_lab.c"), rd("speaker_tiles.c")
         self.assertIn("mode = drag_slide_decide(p.x - p0.x, p.y - p0.y);", nav)
         self.assertIn("if (s_set_scroll) lv_obj_remove_flag(s_set_scroll, LV_OBJ_FLAG_SCROLLABLE);   // the finger drives the slider now", nav)
         self.assertIn("int d = drag_slide_decide(p.x - p0.x, p.y - p0.y);", lab)
         self.assertIn("lv_obj_remove_flag(s_scroll, LV_OBJ_FLAG_SCROLLABLE);   // the finger drives the slider now", lab)
-        self.assertIn("on_row ? (dy < 0 ? -dy : dy) * 1000 > (dx < 0 ? -dx : dx) * 1192", ml)   # Sonos volume: +-50 deg (27 Dec)
+        self.assertIn("s_v.way = st_way(p.x - s_v.p0.x, p.y - s_v.p0.y);", st)   # a speaker's tile: 1.5 times as far sideways (31 Dec)
 
 
 class BackButton(unittest.TestCase):

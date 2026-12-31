@@ -71,12 +71,6 @@ class WeatherCardStays(unittest.TestCase):
         self.assertIn("IC_SUN, IC_MOON, IC_PARTLY", self.W)
         self.assertIn('"sun", "moon", "partly", "partly_night", "cloud", "fog"', self.W)
 
-    def test_frosted_tail_still_made(self):
-        self.assertIn("make_see_through_tail(&s_tail_frost, WEATHER_CARD_TINT, WEATHER_CARD_TINT_A);",
-                      body(self.N, "static void build_chat(void)"))
-        self.assertIn("s_tail_frost.data ? &s_tail_frost : NULL",
-                      body(self.N, "static lv_obj_t *chat_card_create(lv_obj_t *row, const char *json)"))
-
     def test_reads_over_the_plain_gradient(self):   # the card's sums, over Messages' own background now
         def lin(c):
             c /= 255

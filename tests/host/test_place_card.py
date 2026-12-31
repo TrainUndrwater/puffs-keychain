@@ -189,7 +189,7 @@ class Source(unittest.TestCase):
         c = self.CARD
         self.assertIn("#define C_CARD       0xFDFDFD", c)                       # a Puffs bubble's white
         self.assertIn("box(parent, CARD_W, LV_SIZE_CONTENT, r, C_CARD)", c)     # its corners, its width
-        self.assertIn("lv_obj_set_pos(col, 0, map ? PLACE_MAP_H : 0)", c)       # the words under the strip, or alone
+        self.assertIn("lv_obj_set_y(c->col, PLACE_MAP_H);", c)                  # the words under the strip, or alone
         self.assertIn("&inter_semibold_24, C_INK, p->name", c)
         self.assertIn("place_sub_line(line, sizeof(line), p)", c)
         self.assertIn("LV_SYMBOL_GPS", c)
@@ -200,13 +200,11 @@ class Source(unittest.TestCase):
 
     def test_messages_shows_it_and_keeps_it(self):
         cc = body(self.NAV, "static lv_obj_t *chat_card_create(lv_obj_t *row, const char *json)")
-        self.assertIn("if (place_is_json(json))", cc)
+        self.assertIn("place_is_json(json) ? place_card_create(row, json, s_bubble_r)", cc)
         self.assertIn("place_card_create(row, json, s_bubble_r)", cc)
-        self.assertIn("nav_tail(CHAT_C_PAL, s_bubble_r, true)", cc)             # a reply's white tail
         w = body(self.NAV, "void nav_chat_weather(const char *json)")
         self.assertIn("s_said_by_card = true", w)                               # that turn's words: spoken only
         self.assertIn("s_card_json = strdup(json)", w)                          # kept with the answer ("W" in the history)
-        self.assertIn("!place_is_json(json) && !event_is_json(json)) home_watch_weather(json)", w)      # never the Watch face's weather
         self.assertIn("place_cards_release();", body(self.NAV, "static void camcards_release(bool all)   //"))
 
     def test_tap_opens_full_screen_and_closes(self):   # tap -> full screen -> close
@@ -218,7 +216,8 @@ class Source(unittest.TestCase):
         full = body(c, "static void full_map(const char *id, const char *title, const char *addr)")
         self.assertIn('fetch(id, "full", &n, &status)', full)
         self.assertIn("camplay_decode_scaled(jpg, n, px, side)", full)
-        self.assertIn("cam_alert_picture(id, title, px, side)", full)           # the drawing's full-screen path
+        self.assertIn("cam_alert_picture(shown, title, px, side)", full)        # the drawing's full-screen path
+        self.assertIn("shown[0] = 'p';", full)                                 # Mapbox's too: its makers are named in the pill
         self.assertIn("cam_alert_make_room(false)", full)                       # nothing kept when it can't open
         ca = read("cam_alert.c")
         self.assertIn("s_still_words = still && id && id[0] == 'p';", ca)       # its name and address in the pill
@@ -227,11 +226,11 @@ class Source(unittest.TestCase):
 
     def test_one_map_at_a_time(self):
         c = self.CARD
-        cm = body(c, "static void card_map(const char *id, int r, bool foot)")
+        cm = body(c, "static void card_map(const char *id, int r, bool foot, bool ahead)")
         self.assertIn("unbind_all(true);\n    s_top = c.top;", cm)               # the old map goes as the new one lands
         self.assertIn("heap_caps_free(jpg);   // decoded", cm)
         self.assertIn("camplay_decode_rows(jpg, n, PLACE_MAP_W, PLACE_MAP_H, put_row, &c)", cm)   # straight to size
-        self.assertIn("if (held && !same) unbind_all(true);", c)                 # its card gone: its map too
+        self.assertIn("if (held && !same && !watch_now_up()) unbind_all(true);", c)                 # its card gone: its map too
 
     def test_no_internal_ram(self):
         c = self.CARD + read("place_logic.c")

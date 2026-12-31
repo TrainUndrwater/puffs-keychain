@@ -91,23 +91,6 @@ float ma_squish_w(int t)
     return 1 + MA_SQUISH_STRETCH * sinf((float)M_PI * t / MA_SQUISH_SLIDE_MS);
 }
 
-// ---- #10
-float ma_unfurl(int t)
-{
-    if (t <= 0) return 0;
-    if (t >= MA_UNFURL_MS) return 1;
-    float x = (float)t / MA_UNFURL_MS - 1, c1 = MA_UNFURL_BACK, c3 = c1 + 1;
-    return 1 + c3 * x * x * x + c1 * x * x;
-}
-
-float ma_retract(int t)
-{
-    if (t <= 0) return 1;
-    if (t >= MA_RETRACT_MS) return 0;
-    float x = (float)t / MA_RETRACT_MS;
-    return 1 - x * x;
-}
-
 // ---- Action animations
 float ma_press_scale(int t, bool yes)
 {

@@ -101,13 +101,34 @@ static int may(const bigfix_t *f, size_t n, int face)
 void *bigfix_take(bigfix_t *f, size_t n, int face)
 {
     if (!may(f, n, face)) return NULL;
-    for (int i = 0; i < 2; i++)
+    for (int k = 0; k < 2; k++) {
+        int i = !face && f->last == 1 ? 1 - k : k;   // the one with the face's picture last
         if (f->p[i] && !f->out[i]) {
             f->out[i] = 1;
             if (face) f->face_on = 1;
+            else f->used[i] = 1;
             return f->p[i];
         }
+    }
     return NULL;
+}
+void bigfix_keep(bigfix_t *f, const void *p)
+{
+    int i = bigfix_of(f, p);
+    f->last = (uint8_t)(i + 1);
+    if (i >= 0) f->used[i] = 0;
+}
+int bigfix_kept(const bigfix_t *f, const void *p)
+{
+    int i = bigfix_of(f, p);
+    return i >= 0 && f->last == i + 1 && !f->used[i] && !f->out[i] && !f->lent;
+}
+void *bigfix_take_kept(bigfix_t *f, const void *p)
+{
+    if (!bigfix_kept(f, p)) return NULL;
+    int i = bigfix_of(f, p);
+    f->out[i] = f->face_on = 1;
+    return f->p[i];
 }
 int bigfix_give(bigfix_t *f, const void *p)
 {

@@ -83,7 +83,7 @@ class BarGlassOnlyWhileSeen(unittest.TestCase):
         self.assertIn("s->g.fresh = true;", take)   # blurred (filled) before it is ever shown
         self.assertIn("s_bar_drop = lv_timer_create(bar_drop_cb, UI_FROST_BAR_DROP_MS, NULL);", f)
         self.assertIn("bar_pic_drop(s);", body(f, "static void del_cb(lv_event_t *e)"))
-        self.assertIn("bar_pic_drop(&s_slot[i]);", body(f, "void ui_frost_release(void)"))
+        self.assertIn("bar_pic_drop(&s_slot[i]);", body(f, "void ui_frost_drop_copies(void)"))
 
 
 class FaceRoom(unittest.TestCase):
@@ -118,7 +118,7 @@ class CallSim(unittest.TestCase):
         self.assertIn('if (!strcmp(what, "callsim")) return live_sim_start();', nav)
         # Music's soak commands are there already (no touches, no speaker calls)
         mus = read("music.c")
-        for x in ('"musicsheet "', '"musicvol 1"', '"musicpage "'):
+        for x in ('"musicsheet "', '"musicpage "'):
             self.assertIn(x, mus)
 
     def test_call_maps(self):

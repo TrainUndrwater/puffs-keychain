@@ -172,7 +172,7 @@ class ClipTest(unittest.TestCase):
         return mp4
 
     def test_crop_follows_movement_at_the_left_edge(self):
-        # owner picked option 3 (19 Dec): the 11:08 AM walker was at the far left,
+        # option 3 (19 Dec): a walker was at the far left,
         # outside the centre square; the crop slides to the movement, one x for the whole event
         mp4 = self._blob_clip("left.mp4", "10+6*n")   # walks right from x=10 to ~100
         f, iw, ih = puffs_cameras.motion_centre(mp4, ["-f", "mp4"])
@@ -940,7 +940,7 @@ class BackgroundExtrasArePartFiles(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("ffmpeg"), "needs ffmpeg")
 class LateLiveTry(unittest.TestCase):
-    """19 Dec (and 10:03 AM): the Front Yard live view failed twice (TimeoutError, then
+    """19 Dec: the Front Yard live view failed twice (TimeoutError, then
     MediaStreamError) and the player opened on a dark square. Now one more try LIVE_RETRY_S later, in
     the background; a picture it gets goes through the same face check first, then fills in the
     alert and tells the keychain again. Temp cache only."""

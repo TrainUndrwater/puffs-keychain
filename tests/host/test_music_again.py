@@ -70,6 +70,9 @@ enum { OFFER_NONE, OFFER_OPEN, OFFER_YES, OFFER_NO }; static atomic_int s_offer;
 static char again_for[200]; __attribute__((unused)) static int s_mu; static atomic_bool s_silent;
 static void sonos_find_later(const char *r, const char *q) { snprintf(again_for, sizeof(again_for), "%s/%s", r, q); }
 static void pill_again(void) { pills++; }
+static bool q_open(void) { return false; }
+static bool s_pressed;
+static int64_t s_sent_ms;
 static void pill_off(void) { offs++; }
 static volatile bool s_play_again; static int s_tap_sent; enum { SD_PLAY_NOT_SENT, SD_PLAY_REFUSED, SD_PLAY_ADDING, SD_PLAY_UNSURE, SD_PLAY_PLAYS };
 static find_t sonos_find_if(const char *q, const char *g, int w, bool (*ok)(void))
@@ -112,7 +115,7 @@ const char *run(bool started, char *text)
     ms = 1000000; int64_t at = ms;
     deaf += ms; if (late) late += ms; if (press) press += ms; if (calls) calls += ms;
     tick(8000);
-    snprintf(why, sizeof(why), "%s", voice_watch("jazz", "G:1", "Den", started, atomic_load(&s_asked), at, text, 600));
+    snprintf(why, sizeof(why), "%s", voice_watch("jazz", "G:1", "Den", started, false, atomic_load(&s_asked), at, text, 600));
     return why;
 }
 void stood(const char *st, int track, const char *pos) { strcpy(before.state, st); before.track = track; strcpy(before.pos, pos); }
@@ -209,7 +212,7 @@ class Again(unittest.TestCase):
                 self.assertEqual((n, self.c.n_pills()), (0, 0))
                 self.assertIn(said, self.log)
                 self.assertEqual(why, "Can't tell if it plays" if k.get("deaf") else "That music didn't start")
-                self.assertLess(self.c.took(), 52000)
+                self.assertLess(self.c.took(), 62000 if "missing" in said else 52000)   # (no whole reading yet: as long as a second one may go)
 
     def test_no_answer_to_the_order_or_a_new_group_number_gets_one_more(self):   # 30 Dec: the Wi-Fi went as it was sent
         self.assertEqual(self.run_(started=False)[:2], (1, "Playing Paper Boats"))
@@ -242,8 +245,9 @@ class Again(unittest.TestCase):
         self.assertEqual((n, text, self.c.n_pills()), (0, "Playing Paper Boats", 1))
         self.assertIn("second try: it plays", self.log)
 
-    def test_not_after_a_minute(self):
-        self.assertEqual(self.run_(search_ms=40000)[0], 0)
+    def test_begun_within_a_minute_and_out_within_80_s(self):   # 30 Dec: slow answers took the search past the minute, and nothing started
+        self.assertEqual(self.run_(search_ms=40000)[0], 1)
+        self.assertEqual(self.run_(search_ms=60000)[0], 0)
         self.assertIn("too late", self.log)
 
     def test_the_first_one_starting_late_needs_no_second(self):
@@ -295,7 +299,7 @@ class Again(unittest.TestCase):
 
     def test_in_the_build(self):
         m, d = (FW / "music.c").read_text(), (FW / "sonos_direct.c").read_text()
-        self.assertIn("return voice_watch(query, s_go.group, where, r == FIND_STARTED, asks, atomic_load(&s_order_ms), text, n);", m)
+        self.assertIn("return voice_watch(query, s_go.group, where, r == FIND_STARTED, list, asks, atomic_load(&s_order_ms), text, n);", m)
         self.assertIn("voice_try(room, query, ask_new(), text, n);", m)
         self.assertIn("ask_cancelled();", m[m.index("bool music_later_cancel(void)"):][:400])
         cancel = m[m.index("bool music_later_cancel(void)"):m.index("bool music_later_waiting(void)")]

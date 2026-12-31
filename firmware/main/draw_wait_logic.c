@@ -54,7 +54,5 @@ void dw_trail_pt(int k, float *x, float *y)
     *y = 13 + 5 * sinf(s * PI_F * 6) * (1 - 0.25f * s);
 }
 
-const char *dw_step_text(dw_step_t s)
-{
-    return s == DW_SENDING ? "Sending your idea" : s == DW_DRAWING ? "OpenAI is drawing it" : "Bringing it over";
-}
+int dw_bar_px(int permille) { return permille <= 0 ? 0 : DW_BAR_H + (permille > 1000 ? 1000 : permille) * (DW_BAR_W - DW_BAR_H) / 1000; }
+int dw_bar_at(int from, int to, int age_ms) { return age_ms >= DW_BAR_MS ? to : age_ms <= 0 ? from : from + (to - from) * age_ms / DW_BAR_MS; }

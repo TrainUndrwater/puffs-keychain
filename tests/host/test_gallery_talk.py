@@ -72,9 +72,9 @@ int main(void)
     at(&grid_o, true, 0, 0); press(EV_PTT_START, 3, "talk"); nav_chat_show(); printf("answer %d %d\n", closed, opened);
     at(&grid_o, true, 0, 0); nav_chat_show(); printf("other %d %d\n", closed, opened);   // not from this drawing: as before
     at(&grid_o, true, 0, 0); printf("wake %c\n", press(EV_WAKE_WORD, 0, "wake"));
-    at(&grid_o, false, 0, 0); printf("grid %c %d\n", press(EV_PTT_START, 3, "talk"), closed);
+    at(&grid_o, false, 0, 0); { char r = press(EV_PTT_START, 3, "talk"); printf("grid %c %d\n", r, closed); }
     at(&grid_o, true, 0, 0); shrinking = true; printf("shrinking %c\n", press(EV_PTT_START, 3, "talk"));
-    at(&pals_o, false, 0, 0); printf("app %c %d\n", press(EV_PTT_START, 3, "talk"), closed);
+    at(&pals_o, false, 0, 0); { char r = press(EV_PTT_START, 3, "talk"); printf("app %c %d\n", r, closed); }
     at(NULL, false, 0, 0); printf("home %c\n", press(EV_PTT_START, 3, "talk"));
     at(NULL, false, 1, 0); printf("drawer %c\n", press(EV_PTT_START, 3, "talk"));
     at(NULL, false, 0, 1); printf("messages %c\n", press(EV_PTT_START, 3, "talk"));

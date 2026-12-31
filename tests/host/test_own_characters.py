@@ -23,9 +23,9 @@ class OwnCharacters(unittest.TestCase):
             for m in re.findall(r"(?:docs/)?guide-images/[\w./-]+\.(?:png|jpg|webp|mp4)", (ROOT / d).read_text()):
                 self.assertTrue((ROOT / "docs" / m.removeprefix("docs/")).exists(), (d, m))
 
-    def test_guide_moves_all_four(self):   # 27 Dec: moving versions of all four across the page
-        g = (ROOT / "docs/guide.html").read_text()
-        for n in ("pip", "juniper", "finn", "ollie"):
+    def test_guide_moves_all_four(self):   # moving versions of all four on the page about faces
+        g = (ROOT / "docs/faces.html").read_text() + (ROOT / "docs/guide.html").read_text()
+        for n in ("pip", "bramble", "marky", "ollie"):
             self.assertIn(f"motion/face-{n}.mp4", g)
         for v in re.findall(r"<video[^>]*>", g):   # silent, nothing downloaded up front, a still to show first
             for a in ("muted", "playsinline", 'preload="none"', "poster="):

@@ -51,7 +51,6 @@ LV_FONT_DECLARE(inter_regular_22) LV_FONT_DECLARE(inter_semibold_20) LV_FONT_DEC
 static lv_obj_t *s_home, *s_settings, *s_set_scroll, *s_ai_val;
 static int s_m_back;
 static void ui_page_follow_back(lv_obj_t *o, const void *b) {}
-static bool s_light;
 static void ui_arcbar_attach(lv_obj_t *o) {}
 static void ui_meas_scroll(lv_obj_t *o, const char *n) {}   // the tear meter (27 Dec): not measured here
 static void ui_arcbar_set_light(lv_obj_t *o, bool l) {}
@@ -59,7 +58,6 @@ static void set_scroll_cb(lv_event_t *e) {} static void m_gesture_cb(lv_event_t 
 static void haptics_row_cb(lv_event_t *e) {} static void m_back_cb(lv_event_t *e) {} static void tile_open(int w) {}
 static void ui_press_click(lv_obj_t *o) {} static bool voices_gpt(void) { return false; }
 static lv_obj_t *ui_back_button(lv_obj_t *h, const lv_font_t *f, uint32_t c, const char *t, lv_event_cb_t cb, void *u, lv_obj_t **o) { return NULL; }
-static uint32_t theme_text(uint32_t c) { return c; }
 static void set_if_changed(lv_obj_t *l, const char *t) { lv_label_set_text(l, t); }
 static void set_fmt_if_changed(lv_obj_t *l, const char *fmt, ...) { char b[32]; va_list a; va_start(a, fmt); vsnprintf(b, sizeof b, fmt, a); va_end(a); lv_label_set_text(l, b); }
 typedef struct { bool battery, charging; int percent; } power_status_t;
@@ -99,14 +97,14 @@ static uint8_t *sprites_load_still(const char *pal, int *w, int *h)   /* the fir
 }
 ''', f("static lv_obj_t *label(lv_obj_t *parent"), f("static lv_obj_t *box(lv_obj_t *parent"), f("static lv_obj_t *new_screen(void)"),
         between("#define PAL_ROW_PIC", "static void pal_display_name("), f("static void pal_row_face(bool picture)"),
-        f("static void pal_row_bake(void)"),
+        f("static void pal_row_words(void)"), f("static void pal_row_again(void)"), f("static void pal_row_bake(void)"),
         "static lv_obj_t *s_mpage[MP_COUNT];\n", between("static lv_obj_t *s_m_grp;", "static lv_obj_t *m_group("),
         f("static lv_obj_t *m_group(lv_obj_t *pg"), f("static uint32_t m_tile_color(const char *sym)"), f("static lv_obj_t *m_page(void)"),
         f("static void m_title(lv_obj_t *pg"), f("static lv_obj_t *m_row(lv_obj_t *pg"), f("static lv_obj_t *m_value(lv_obj_t *r"),
         f("static lv_obj_t *m_link(lv_obj_t *pg"),
-        between("// Settings' character card", "// Only a change of the percent"), f("static void bat_bar_show(const power_detail_t *d)"),
-        "static void build_home(void)\n{\n" + between("    s_settings = new_screen();", "    lv_obj_t *r;\n") + "    lv_obj_t *r;\n"
-        + between("    lv_obj_t *pg = s_mpage[MP_HOME] = m_page();", "    s_m_round = false;\n") + "    s_m_round = false;\n}\n", r'''
+        between("// Settings' character card", "// Only a change of the percent"), f("static void bat_bar_draw(int pct, int chg)\n{"), f("static void bat_bar_show(const power_detail_t *d)"),
+        "static void build_home(void)\n{\n" + "    lv_obj_t *panel = s_settings = new_screen();\n" + between("    lv_obj_set_style_bg_color(panel, lv_color_black(), 0);\n    s_set_scroll", "    mem_mark(\"settings built\");")
+        + between("    lv_obj_t *r, *pg = s_mpage[MP_HOME] = m_page();", "    s_m_round = false;\n") + "    s_m_round = false;\n}\n", r'''
 static uint16_t fb[466 * 466];
 static void flush(lv_display_t *d, const lv_area_t *a, uint8_t *p) { lv_display_flush_ready(d); }
 #define N_EL 40

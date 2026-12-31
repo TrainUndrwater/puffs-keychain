@@ -1,4 +1,5 @@
 // sonos_find.h. Everything big is in PSRAM; nothing goes through cJSON (sonos_find_logic.h).
+#include "chores.h"
 #include "sonos_find.h"
 #if CONFIG_PUFFS_LIVE_VOICE
 #include <stdatomic.h>
@@ -20,6 +21,7 @@
 #include "nvs.h"
 #include "sonos_direct.h"
 #include "sonos_find_logic.h"
+#include "sonos_test.h"
 #include "sync.h"
 #include "talk.h"
 #include "use_log.h"
@@ -54,6 +56,25 @@ static atomic_bool s_flash;                  // s_keep's id is in flash: only th
 
 static EXT_RAM_BSS_ATTR struct { char room[FIND_ROOM_MAX], query[FIND_QUERY_MAX]; } s_later;   // s_mu
 static atomic_bool s_later_on;
+// ---- the search made while they still talk (sonos_find_early): only what Sonos would be told next, and it is told nothing before the talk is
+// over. s_mu; s_early_no: another request, or none any more, and what was found for the older one is no use
+#define EARLY_INT    (28 * 1024)             // internal RAM free before it: a search holds 3 to 5 KB of it (six measured, 27 to 30 Dec), and 20 KB stay
+#define EARLY_BLOCK  (12 * 1024)
+#define EARLY_LEAST  (20 * 1024)             // less than this meanwhile (the floor in a talk): given up, the talk goes first
+#define EARLY_PS     (64 * 1024)             // of PSRAM more than a search after the talk asks for: its connection's
+#define EARLY_MS     12000
+#define EARLY_KEEP_MS (3 * 60 * 1000)        // older: searched for anew
+static struct { char query[FIND_QUERY_MAX], group[SF_GROUP_MAX], approval[SF_APPROVAL_MAX]; char *out; int len; int64_t at; } s_early;
+static atomic_uint s_early_no;
+static atomic_bool s_early_on;               // its task runs
+static atomic_bool s_early_off;              // switched off (sonos_find_early_set), or by itself: one left the talk under EARLY_LEAST
+static void early_drop(void)                 // s_mu is held
+{
+    atomic_fetch_add(&s_early_no, 1);
+    if (s_early.out) memset(s_early.out, 0, (size_t)s_early.len);
+    heap_caps_free(s_early.out);
+    memset(&s_early, 0, sizeof(s_early));
+}
 static int64_t s_over_at, s_look_at;         // the main task's: since when no call is on; its next look at the memory
 static size_t s_was_ps, s_was_int;           // free at the last look
 
@@ -85,16 +106,29 @@ void sonos_find_init(void)
     atomic_store(&s_on, true);               // on unless they switched it off (nothing in flash: never touched)
     nvs_handle_t h;
     if (!s_mu || !s_saved || !s_one || nvs_open(NS, NVS_READONLY, &h) != ESP_OK) return;
-    uint8_t on = 1, told = 0;
+    uint8_t on = 1, told = 0, early_off = 0;
     size_t n = sizeof(s_line);
     nvs_get_u8(h, "on", &on);
     nvs_get_u8(h, "told", &told);
+    nvs_get_u8(h, "earlyoff", &early_off);
     if (nvs_get_str(h, "keep", s_line, &n) == ESP_OK) atomic_store(&s_have, sf_keep_read(&s_keep, s_line));
     memset(s_line, 0, sizeof(s_line));
     nvs_close(h);
     atomic_store(&s_flash, atomic_load(&s_have));
     atomic_store(&s_on, on == 1);
     atomic_store(&s_told, told == 1);
+    atomic_store(&s_early_off, early_off == 1);
+}
+void sonos_find_early_set(bool on)
+{
+    nvs_handle_t h;
+    if (nvs_open(NS, NVS_READWRITE, &h) == ESP_OK) {
+        nvs_set_u8(h, "earlyoff", !on);
+        nvs_commit(h);
+        nvs_close(h);
+    }
+    atomic_store(&s_early_off, !on);
+    use_log("sonos find: searching in a talk switched %s", on ? "on" : "off");
 }
 
 bool sonos_find_on(void) { return atomic_load(&s_on); }
@@ -209,6 +243,7 @@ static void kit_task(void *arg)
     } else kit_ask();
     use_log("sonos find: %s, stack left %u B", arg ? "got ready" : "asked the Mac", stack_left());
     atomic_store(&s_task_on, false);
+    chore_end();
     vTaskDeleteWithCaps(NULL);
 }
 
@@ -217,15 +252,15 @@ void sonos_find_tick(void)
     if (!s_mu) return;
     save_tick();
     bool want = !atomic_load(&s_have) || atomic_load(&s_ended) || !atomic_load(&s_told);
-    if (!atomic_load(&s_on) || atomic_load(&s_task_on) || !sync_connected() || sync_away() || live_busy() || talk_busy()) return;
+    if (!atomic_load(&s_on) || atomic_load(&s_task_on) || !sync_connected() || sync_away() || live_busy() || talk_busy() || atomic_load(&s_early_on)) return;
     bool kit = want && now_ms() >= s_ask_at && mac_online();
     bool warm = !kit && !want && atomic_load(&s_flash) && !atomic_load(&s_save) && now_ms() >= s_warm_at &&
                 (!s_access[0] || now_ms() >= s_access_until);
-    if (!kit && !warm) return;
+    if ((!kit && !warm) || !chore_begin()) return;
     if (kit) s_ask_at = now_ms() + (++s_asked > ASK_QUICK ? ASK_SLOW_MS : ASK_MS);
     else s_warm_at = now_ms() + WARM_MS;
     atomic_store(&s_task_on, true);
-    if (xTaskCreateWithCaps(kit_task, "sonoskit", 8192, warm ? (void *)1 : NULL, 2, NULL, MALLOC_CAP_SPIRAM) != pdPASS) atomic_store(&s_task_on, false);
+    if (xTaskCreateWithCaps(kit_task, "sonoskit", 8192, warm ? (void *)1 : NULL, 2, NULL, MALLOC_CAP_SPIRAM) != pdPASS) { atomic_store(&s_task_on, false); chore_end(); }
 }
 
 // ---- asked for in a call: started once it is over
@@ -235,12 +270,21 @@ void sonos_find_later(const char *room, const char *query)
     xSemaphoreTake(s_mu, portMAX_DELAY);
     strlcpy(s_later.room, room, sizeof(s_later.room));
     strlcpy(s_later.query, query, sizeof(s_later.query));
+    if (strcmp(s_early.query, s_later.query)) early_drop();   // what was said last counts
     atomic_store(&s_later_on, true);
     xSemaphoreGive(s_mu);
     use_log("sonos find: waits for the call's end");
 }
 bool sonos_find_later_on(void) { return atomic_load(&s_later_on); }
-bool sonos_find_later_drop(void) { return atomic_exchange(&s_later_on, false); }
+bool sonos_find_later_drop(void)
+{
+    if (s_mu) {
+        xSemaphoreTake(s_mu, portMAX_DELAY);
+        early_drop();
+        xSemaphoreGive(s_mu);
+    }
+    return atomic_exchange(&s_later_on, false);
+}
 bool sonos_find_later_due(char *room, char *query)
 {
     if (!atomic_load(&s_later_on) || live_busy()) { s_over_at = 0; return false; }
@@ -274,8 +318,16 @@ static void low(void)
 
 // ---- HTTPS, one deadline for the whole of it
 // Sends the parts one after another; the answer into got, packed. Its status; 0: no whole answer. *sent: all of it went out.
-// yield: given up as soon as a call starts, which needs the memory
-static int post(esp_http_client_handle_t c, const char *const *part, const int *len, int parts, char *got, int cap, int64_t end, bool yield, bool *sent, int *n)
+// yield: given up as soon as a call starts, which needs the memory; the one made in a call, as soon as it is no use or the call gets short of it
+#define DROPPED -1                         // order: the silent test has stopped, so nothing of it went out
+enum { STAY, YIELD, EARLY };
+static unsigned s_early_mine;                // the early task's
+static bool give_way(int yield)
+{
+    if (yield == EARLY) return atomic_load(&s_early_no) != s_early_mine || heap_caps_get_free_size(MALLOC_CAP_INTERNAL) < EARLY_LEAST;
+    return yield && live_busy();
+}
+static int post(esp_http_client_handle_t c, const char *const *part, const int *len, int parts, char *got, int cap, int64_t end, int yield, bool order, bool *sent, int *n)
 {
     int total = 0, status = 0, k = 0;
     js_pack_t pack = { 0 };
@@ -292,6 +344,7 @@ static int post(esp_http_client_handle_t c, const char *const *part, const int *
         if (esp_http_client_open(c, total) != ESP_OK) return 0;
     }
     low();
+    if (order && !music_test_leaves()) return DROPPED;   // (opening it may have taken seconds)
     for (int i = 0; i < parts; i++)
         for (int o = 0; o < len[i]; o += k)
             if ((k = esp_http_client_write(c, part[i] + o, len[i] - o)) <= 0 || now_ms() > end) return 0;
@@ -301,7 +354,7 @@ static int post(esp_http_client_handle_t c, const char *const *part, const int *
     if (esp_http_client_fetch_headers(c) < 0) return 0;
     low();
     status = esp_http_client_get_status_code(c);
-    while (*n < cap && (left = (int)(end - now_ms())) > 0 && !(yield && live_busy())) {
+    while (*n < cap && (left = (int)(end - now_ms())) > 0 && !give_way(yield)) {
         esp_http_client_set_timeout_ms(c, left);   // each piece only the time that is left
         if ((k = esp_http_client_read(c, got + *n, cap - *n < READ_MAX ? cap - *n : READ_MAX)) <= 0) break;
         *n += (int)js_pack(&pack, got + *n, k);
@@ -328,7 +381,7 @@ static find_t refresh(char *got, int cap, int64_t end)
     if (ready) {
         esp_http_client_set_header(c, "Content-Type", "application/x-www-form-urlencoded");
         int fl = (int)strlen(form);
-        status = post(c, (const char *const[]){ form }, &fl, 1, got, cap, by, false, &sent, &n);   // never cut short: it uses up the token
+        status = post(c, (const char *const[]){ form }, &fl, 1, got, cap, by, STAY, false, &sent, &n);   // never cut short: it uses up the token
     }
     if (status == 200) {
         xSemaphoreTake(s_mu, portMAX_DELAY);
@@ -358,6 +411,38 @@ static find_t pass(char *got, int cap, int64_t end)
 
 static atomic_uint s_title;
 unsigned sonos_find_title(void) { return atomic_load(&s_title); }
+// The first question: which music. FIND_STARTED: found, nothing started; its output (in got) and the approval it asks for
+typedef struct { int st, ms, n; sf_vet_t v; } asked_t;
+static find_t ask(const char *query, const char *group, char *got, char *body, const char *key, esp_http_client_handle_t *c, int64_t end, int yield,
+                  char *approval, js_t *out, asked_t *a)
+{
+    bool sent = false;
+    if (!sf_ask_body(body, BODY_MAX, query, group, s_access) || (!*c && !(*c = live_openai_post(RESPONSES, key, 10000)))) return FIND_FAILED;
+    int64_t t1 = now_ms();
+    int len = (int)strlen(body);
+    a->st = post(*c, (const char *const[]){ body }, &len, 1, got, ANSWER_MAX, end, yield, false, &sent, &a->n);
+    a->ms = (int)(now_ms() - t1);
+    if (give_way(yield)) return FIND_IN_CALL;
+    if (a->st != 200) return FIND_FAILED;
+    a->v = sf_vet(got, a->n, group, approval, SF_APPROVAL_MAX, out);
+    if (a->v == SF_NO_TOOLS) s_access[0] = 0;   // maybe the pass: a new one next time
+    if (a->v == SF_OK && sf_station_unasked(got, a->n, query)) use_log("sonos find: it picked a station, and they said neither station nor radio");   // (its own name, maybe)
+    return a->v == SF_OK ? FIND_STARTED : a->v == SF_NO_PICK || a->v == SF_REFUSED ? FIND_NOT_FOUND : FIND_FAILED;
+}
+static char *early_take(const char *query, const char *group, char *approval, int *len)   // found while they talked, for these very words and this group; the caller frees it
+{
+    char *p = NULL;
+    xSemaphoreTake(s_mu, portMAX_DELAY);
+    if (s_early.out && !strcmp(s_early.query, query) && !strcmp(s_early.group, group) && now_ms() - s_early.at < EARLY_KEEP_MS) {
+        p = s_early.out;
+        *len = s_early.len;
+        strlcpy(approval, s_early.approval, SF_APPROVAL_MAX);
+        s_early.out = NULL;
+    }
+    if (!strcmp(s_early.query, query) || !*s_early.query) early_drop();   // used once, or no use here
+    xSemaphoreGive(s_mu);
+    return p;
+}
 static find_t find_run(const char *query, const char *group, int wait_ms, bool (*still_ok)(void))
 {
     int64_t t0 = now_ms(), end = t0 + wait_ms;
@@ -365,60 +450,55 @@ static find_t find_run(const char *query, const char *group, int wait_ms, bool (
     if (!s_mu || !atomic_load(&s_have)) return FIND_NO_SIGNIN;
     if (atomic_load(&s_ended)) return FIND_SIGNIN_ENDED;
     if (live_busy() || !*group) return FIND_IN_CALL;   // before anything is opened or taken. No group: asked in a call, the rooms are grouped after it
+    while (atomic_load(&s_early_on) && now_ms() < end - 8000) vTaskDelay(pdMS_TO_TICKS(50));   // one at a time; it is nearly there
+    if (atomic_load(&s_early_on)) return FIND_FAILED;
+    char approval[SF_APPROVAL_MAX] = "";
+    int early_n = 0;
+    char *early = early_take(query, group, approval, &early_n);
     if (!have_room()) {
         use_log("sonos find: no memory for it (internal %u, PSRAM %u, largest %u KB)", (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
                 (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024), (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
+        heap_caps_free(early);
         return FIND_NO_MEMORY;
     }
     size_t ps0 = s_low_ps = heap_caps_get_free_size(MALLOC_CAP_SPIRAM), int0 = s_low_int = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
     char *got = ps(ANSWER_MAX + 1), *body = ps(BODY_MAX), *key = heap_caps_calloc(1, KIT_KEY_MAX + 1, MALLOC_CAP_SPIRAM);   // puffs-allow-secret: a buffer, filled from the kit at run time
-    char tail[SF_APPROVAL_MAX + 160], approval[SF_APPROVAL_MAX] = "";
+    char tail[SF_APPROVAL_MAX + 160];
     esp_http_client_handle_t c = NULL;
     find_t r = FIND_FAILED;
-    sf_vet_t v = SF_BAD;
     sf_ran_t ran = SF_UNSURE;
     js_t out = { NULL, NULL };
-    int st1 = 0, st2 = 0, n = 0, listed = 0, ms1 = 0;
-    bool sent = false, went = false, again = false;
+    asked_t a = { .v = SF_BAD };
+    int st2 = 0, n = 0;
+    bool went = false;
     if (!got || !body || !key) { r = FIND_NO_MEMORY; goto done; }   // no block that big in one piece
     if (!live_kit_key(key, KIT_KEY_MAX + 1)) goto done;
     if ((r = pass(got, ANSWER_MAX, end)) != FIND_STARTED) goto done;
+    if (early) use_log("sonos find: found while they talked");
+again:
     r = FIND_IN_CALL;                        // a call that starts meanwhile goes first, until Sonos has been told to play
     if (live_busy()) goto done;
+    if (!early && (r = ask(query, group, got, body, key, &c, end, YIELD, approval, &out, &a)) != FIND_STARTED) goto done;
     r = FIND_FAILED;
-    if (!sf_ask_body(body, BODY_MAX, query, group, s_access, false) || !(c = live_openai_post(RESPONSES, key, 10000))) goto done;
-    int64_t t1 = now_ms();
-    int len = (int)strlen(body);
-    st1 = post(c, (const char *const[]){ body }, &len, 1, got, ANSWER_MAX, end, true, &sent, &n);
-    ms1 = (int)(now_ms() - t1);
-    listed = n;
-    if (live_busy()) { r = FIND_IN_CALL; goto done; }
-    if (st1 != 200) goto done;
-    v = sf_vet(got, n, group, approval, sizeof(approval), &out);
-    if (v == SF_NO_TOOLS) s_access[0] = 0;   // maybe the pass: a new one next time
-    if (v == SF_OK && sf_station_unasked(got, n, query) && end - now_ms() > ms1 + ms1 / 2 + 5000) {   // time enough for that, and the order
-        again = true;
-        use_log("sonos find: a station, and none was asked for: asked once more");
-        if (!sf_ask_body(body, BODY_MAX, query, group, s_access, true)) goto done;
-        len = (int)strlen(body);
-        sent = false;
-        st1 = post(c, (const char *const[]){ body }, &len, 1, got, ANSWER_MAX, end, true, &sent, &n);
-        if (live_busy()) { r = FIND_IN_CALL; goto done; }
-        if (st1 != 200) goto done;
-        v = sf_vet(got, n, group, approval, sizeof(approval), &out);
-        use_log("sonos find: it picked %s, %d ms for both", v != SF_OK ? "nothing" : sf_station_unasked(got, n, query) ? "a station again" : "something else", (int)(now_ms() - t1));
-        if (v == SF_NO_PICK || v == SF_REFUSED) goto done;   // (it had something the first time: tried again)
-    }
-    if (v != SF_OK) { r = v == SF_NO_PICK || v == SF_REFUSED ? FIND_NOT_FOUND : FIND_FAILED; goto done; }
     if (end - now_ms() < 3000) goto done;    // too late to hear how it went: nothing started
-    if (!sf_go_body(body, BODY_MAX, tail, sizeof(tail), query, group, s_access, again, approval)) goto done;
+    if (!sf_go_body(body, BODY_MAX, tail, sizeof(tail), query, group, s_access, approval)) goto done;
+    if (!c && !(c = live_openai_post(RESPONSES, key, 10000))) goto done;
     if (still_ok) {
         if (!still_ok()) { r = FIND_DROPPED; goto done; }
         if (end - now_ms() < 3000) goto done;
     }
     // the same connection when it is still open; the first answer's output is sent from where it lies, then written over
-    st2 = post(c, (const char *const[]){ body, out.p + 1, tail }, (const int[]){ (int)strlen(body), (int)(out.e - out.p - 2), (int)strlen(tail) },
-               3, got, ANSWER_MAX, end, false, &went, &n);
+    st2 = post(c, (const char *const[]){ body, early ? early : out.p + 1, tail },
+               (const int[]){ (int)strlen(body), early ? early_n : (int)(out.e - out.p - 2), (int)strlen(tail) }, 3, got, ANSWER_MAX, end, STAY, true, &went, &n);
+    if (st2 == DROPPED) { st2 = 0; r = FIND_DROPPED; goto done; }
+    if (early && st2 >= 400 && st2 < 500 && st2 != 429) {   // it isn't taken any more, and nothing was started: searched for now
+        use_log("sonos find: what was found in the talk was refused (%d): searched for again", st2);
+        memset(early, 0, (size_t)early_n);
+        heap_caps_free(early);
+        early = NULL;
+        went = false;
+        goto again;
+    }
     if (st2 == 200) {
         char tool[40];
         bool trouble;
@@ -435,14 +515,101 @@ done:
     if (c) esp_http_client_cleanup(c);
     if (key) memset(key, 0, KIT_KEY_MAX + 1);
     if (body) memset(body, 0, BODY_MAX);
+    if (early) memset(early, 0, (size_t)early_n);
+    heap_caps_free(early);
     heap_caps_free(key);
     heap_caps_free(body);
     heap_caps_free(got);
-    use_log("sonos find: %d; asked %d in %d ms (%d B), check %d, started %d (%d); %d ms", r, st1, ms1, listed, v, st2, ran, (int)(now_ms() - t0));
+    use_log("sonos find: %d; asked %d in %d ms (%d B), check %d, started %d (%d); %d ms", r, a.st, a.ms, a.n, a.v, st2, ran, (int)(now_ms() - t0));
     use_log("sonos find: internal free %u B, lowest %u B; PSRAM largest %u KB; stack left %u B", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
             (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL), (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024), stack_left());
     use_log("sonos find: held at most %u KB of PSRAM and %u B internal (others' use counted in)", (unsigned)((ps0 - s_low_ps) / 1024), (unsigned)(int0 - s_low_int));
     return r;
+}
+
+// ---- in a talk, beside it: the music is looked for, and nothing is started. Never at the talk's cost
+static bool early_room(void)
+{
+    return heap_caps_get_free_size(MALLOC_CAP_INTERNAL) >= EARLY_INT && heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) >= EARLY_BLOCK &&
+           heap_caps_get_free_size(MALLOC_CAP_SPIRAM) >= ANSWER_MAX + 2 * BODY_MAX + PS_SPARE + EARLY_PS && have_room();
+}
+static void early_once(void)
+{
+    char query[FIND_QUERY_MAX], group[SF_GROUP_MAX], approval[SF_APPROVAL_MAX] = "";
+    int64_t t0 = now_ms(), end = t0 + EARLY_MS;
+    xSemaphoreTake(s_mu, portMAX_DELAY);
+    strlcpy(query, s_early.query, sizeof(query));
+    strlcpy(group, s_early.group, sizeof(group));
+    s_early_mine = atomic_load(&s_early_no);
+    xSemaphoreGive(s_mu);
+    size_t was = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL);   // the call's own lowest so far (live.c resets it by stage)
+    size_t int0 = s_low_int = heap_caps_get_free_size(MALLOC_CAP_INTERNAL), ps0 = s_low_ps = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+    char *got = ps(ANSWER_MAX + 1), *body = ps(BODY_MAX), *key = heap_caps_calloc(1, KIT_KEY_MAX + 1, MALLOC_CAP_SPIRAM), *keep = NULL;   // puffs-allow-secret: a buffer, filled from the kit at run time
+    esp_http_client_handle_t c = NULL;
+    js_t out = { NULL, NULL };
+    asked_t a = { .v = SF_BAD };
+    find_t r = FIND_NO_MEMORY;
+    if (got && body && key && *query) r = !live_kit_key(key, KIT_KEY_MAX + 1) ? FIND_FAILED : ask(query, group, got, body, key, &c, end, EARLY, approval, &out, &a);
+    if (c) esp_http_client_cleanup(c);
+    if (r == FIND_STARTED) {
+        int len = (int)(out.e - out.p - 2);
+        if ((keep = ps((size_t)len + 1))) memcpy(keep, out.p + 1, (size_t)len);
+        xSemaphoreTake(s_mu, portMAX_DELAY);
+        if (keep && atomic_load(&s_early_no) == s_early_mine) {   // still what they want
+            s_early.out = keep;
+            s_early.len = len;
+            s_early.at = now_ms();
+            strlcpy(s_early.approval, approval, sizeof(s_early.approval));
+            keep = NULL;
+        }
+        xSemaphoreGive(s_mu);
+        heap_caps_free(keep);
+    }
+    if (key) memset(key, 0, KIT_KEY_MAX + 1);
+    if (body) memset(body, 0, BODY_MAX);
+    heap_caps_free(key);
+    heap_caps_free(body);
+    heap_caps_free(got);
+    size_t least = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL);   // lower than it was: that was now, the handshake's moments too
+    if (least >= was || least > s_low_int) least = s_low_int;
+    use_log("sonos find: in the talk: %d; asked %d in %d ms (%d B), check %d; held at most %u KB of PSRAM; internal free %u B before, %u B at the lowest, %u B after; stack left %u B", r,
+            a.st, a.ms, a.n, a.v, (unsigned)((ps0 - s_low_ps) / 1024), (unsigned)int0, (unsigned)least, (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), stack_left());
+    if (least < EARLY_LEAST && !atomic_exchange(&s_early_off, true)) use_log("sonos find: that was too little for a talk: no more searching in one until the next restart");
+}
+static bool early_more(void)                 // they want something else since
+{
+    xSemaphoreTake(s_mu, portMAX_DELAY);
+    bool more = *s_early.query && atomic_load(&s_early_no) != s_early_mine;
+    xSemaphoreGive(s_mu);
+    return more && live_busy() && early_room();
+}
+static void early_task(void *arg)
+{
+    (void)arg;
+    for (int k = 0; !k || (k < 4 && early_more()); k++) early_once();
+    atomic_store(&s_early_on, false);
+    vTaskDeleteWithCaps(NULL);
+}
+void sonos_find_early(const char *group)
+{
+    if (atomic_load(&s_early_off) || !s_mu || !*group || !atomic_load(&s_later_on) || !live_busy() || !atomic_load(&s_on) || !atomic_load(&s_have) || atomic_load(&s_ended)) return;
+    if (!s_access[0] || now_ms() >= s_access_until) return;   // the pass comes first, and that is never asked for in a talk
+    if (!early_room()) {
+        use_log("sonos find: not searched in the talk: internal %u KB, largest %u KB, PSRAM %u KB", (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
+                (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024), (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
+        return;
+    }
+    xSemaphoreTake(s_mu, portMAX_DELAY);
+    bool same = !strcmp(s_early.query, s_later.query) && !strcmp(s_early.group, group);   // asked for again: found, or being looked for
+    if (!same) {
+        early_drop();
+        strlcpy(s_early.query, s_later.query, sizeof(s_early.query));
+        strlcpy(s_early.group, group, sizeof(s_early.group));
+    }
+    same = same && s_early.out;
+    xSemaphoreGive(s_mu);
+    if (same || atomic_exchange(&s_early_on, true)) return;   // (its task sees that it's another one now)
+    if (xTaskCreateWithCaps(early_task, "sonosearly", 8192, NULL, 2, NULL, MALLOC_CAP_SPIRAM) != pdPASS) atomic_store(&s_early_on, false);
 }
 // a search under way (roaming's after-stop look waits for it, 28 Dec)
 static atomic_int s_finding;

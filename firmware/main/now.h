@@ -12,7 +12,6 @@ void now_opened(void);               // settled open: asks once what plays and f
 void now_closed(void);
 void now_page(lv_obj_t *list);       // LVGL task: the page, made new (watch.c list_fill)
 bool now_changed(void);              // LVGL task, while it's up: what it would show isn't what it shows
-bool now_tick(void);                 // main task: a tap's work that needs Messages settled (the weather card)
 void now_seed(int k);                // /api/show "nowseed k": made-up states, taps do nothing; 0: the real ones
 
 // watch.c's side: the newest alert (never a camera's: those play full screen and go)
@@ -25,4 +24,4 @@ bool watch_list_moving(void);        // the sheet is being pulled or settles: a 
 void now_ready(void);                // the watch task, now and then on a quiet home: words asked for and pictures made before the next pull
 bool watch_home_quiet(void);         // home, or Now at rest over it, and no finger on it
 bool watch_now_up(void);             // its page is made (display lock held)
-bool watch_push_messages(void);      // Now goes off to the left as Messages comes in; false: not now
+bool watch_push_messages(const char *card);      // Now goes off to the left as Messages comes in; false: not now

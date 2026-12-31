@@ -70,7 +70,8 @@ static void answer_in(esp_http_client_handle_t c, int ms)   // the time an answe
     *c = keep;
     in = false;
 }
-int esp_http_client_open(esp_http_client_handle_t c, int len) { (void)c; (void)len; s_bn = 0; return 0; }
+int sim_opening;                           // ms a connection takes before the question itself goes out
+int esp_http_client_open(esp_http_client_handle_t c, int len) { (void)len; s_bn = 0; if (sim_opening && sim_task == 3) answer_in(c, sim_opening); s_bn = 0; return 0; }
 int esp_http_client_write(esp_http_client_handle_t c, const char *b, int n)
 {
     (void)c;
@@ -99,6 +100,7 @@ int esp_http_client_read(esp_http_client_handle_t c, char *b, int n)
     return k;
 }
 bool esp_http_client_is_complete_data_received(esp_http_client_handle_t c) { (void)c; return true; }
+int esp_http_client_get_errno(esp_http_client_handle_t c) { (void)c; return 110; }
 int esp_http_client_close(esp_http_client_handle_t c) { (void)c; return 0; }
 int esp_http_client_cleanup(esp_http_client_handle_t c) { (void)c; return 0; }
 // the silent test (sonos_test.c), where it isn't built in
@@ -114,7 +116,12 @@ WEAK void sonos_test_lifted(void) {}
 WEAK bool sonos_test_held(void) { return false; }
 WEAK bool music_test_held(void) { return false; }
 WEAK bool music_test_mine(void) { return false; }
+WEAK bool music_test_job(void) { return false; }
+WEAK bool music_test_leaves(void) { return true; }
+WEAK bool sonos_test_leaves(char what, const char *ip) { (void)what; (void)ip; return true; }
+WEAK void sonos_test_asked(const char *ip, const char *action, int64_t at, int status, void *http) { (void)ip; (void)action; (void)at; (void)status; (void)http; }
+WEAK bool sonos_test_own(const char *ip, const char *args) { (void)ip; (void)args; return true; }
 WEAK bool music_test_other(void) { return false; }
 WEAK void sonos_test_person(void) {}
-WEAK bool sonos_test_may(const char *ip, bool plays, const char *lead) { (void)ip; (void)plays; (void)lead; return true; }
+WEAK bool sonos_test_may(const char *ip, bool plays, const char *lead, const char *head) { (void)ip; (void)plays; (void)lead; (void)head; return true; }
 WEAK bool sonos_test_told(const char *ip, const char *action, const char *args) { (void)ip; (void)action; (void)args; return true; }

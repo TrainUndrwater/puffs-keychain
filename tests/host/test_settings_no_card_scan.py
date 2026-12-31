@@ -8,7 +8,7 @@ NAV = (Path(__file__).resolve().parents[2] / "firmware" / "main" / "nav.c").read
 
 class NoCardScanWhileScrolling(unittest.TestCase):
     def test(self):
-        t = NAV[NAV.index("static void settings_tick(void)"):]
+        t = NAV[NAV.index("static void settings_tick(void)\n{"):]
         t = t[:t.index("\n}\n")]
         # 19 Dec screen pass (Settings' first frame 0.5 s): never under the display lock any more
         self.assertNotIn("storage_count_inbox()", t)
@@ -28,7 +28,7 @@ class NoCardScanWhileScrolling(unittest.TestCase):
 class OnlyChangedLabels(unittest.TestCase):
     """The once-a-second refresh redrew every value label (a frame mid-scroll each second); only changes now."""
     def test(self):
-        for sig in ("static void settings_tick(void)", "static void battery_page_show(const power_detail_t *d)"):
+        for sig in ("static void settings_tick(void)\n{", "static void battery_page_show(const power_detail_t *d)"):
             t = NAV[NAV.index(sig):]
             t = t[:t.index("\n}\n")]
             self.assertNotIn("lv_label_set_text", t, sig)

@@ -14,6 +14,7 @@
 #include "psram_top.h"
 #include "sprites.h"
 #include "storage.h"
+#include "sync.h"
 #include "talk.h"
 #include "use_log.h"
 #include "esp_heap_caps.h"
@@ -215,15 +216,17 @@ static bool alone(void)
     bsp_display_lock(-1);
     bool a = lv_display_get_inactive_time(NULL) > ALONE_MS;
     bsp_display_unlock();
-    return a && !home_drawing_wait();
+    return a && !home_drawing_wait() && !sync_face_upload();
 }
 static bool touched(void) { return !alone(); }
 static void fill_task(void *arg)
 {
     (void)arg;
+    home_picker_keep(touched);
     uint32_t *g = heap_caps_malloc(GALLERY_MAX * sizeof(*g), MALLOC_CAP_SPIRAM);
     int n = g ? gallery_ids(g, GALLERY_MAX) : 0, move = 0, have = 0, now = 0, not = 0;
-    bool stop = false;
+    bool stop = touched();
+    if (stop) atomic_store(&s_due, true);
     for (int i = 0; i < n && !stop; i++) {
         char nm[48];
         bool anim = false;

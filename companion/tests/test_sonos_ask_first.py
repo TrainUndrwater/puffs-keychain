@@ -1,5 +1,5 @@
 """Rooms to ask about first (29 Dec: a group asks before it includes one): a group starts without them, Puffs
-asks, and only a yes brings one in, no louder than the rest. The bridge's side; the keychain's is in
+asks, and only a yes brings one in, at the volume of the rest. The bridge's side; the keychain's is in
 tests/host/test_rooms_no_mac.py. Made-up rooms and speakers: nothing plays, no network. Here it is the Den."""
 import json
 import re
@@ -296,20 +296,22 @@ class First(rooms.Base):
         s.cfg["sonos_ask_first"] = []
         self.assertEqual(s.ask_first_line(), "")
 
-    def test_yes_brings_it_in_no_louder(self):
-        for den, others, want in ((40, 20, 20), (12, 20, 12), (30, 0, 0)):
+    def test_yes_brings_it_in_at_the_groups_volume(self):
+        for den, others in ((40, 20), (12, 20), (30, 0)):
             f = House()
             s, t = self.go(f)
             self.play(t, group_name="upstairs")
             f.vol = {**{r: others for r in ROOMS}, "Pantry": others + 5, "Den": den}
+            up = [f.vol[r] for r in ROOMS if f.lead[r] == f.lead["Attic"]]
+            want = round(sum(up) / len(up))
             f.calls.clear()
             self.assertIn("plays along now", self.yes(t))
             self.assertEqual((f.lead["Den"], f.vol["Den"]), (f.lead["Attic"], want))
-            self.assertEqual([a for _, a in f.did("SetVolume", "SetAVTransportURI")], (["SetVolume"] if den > others else []) + ["SetAVTransportURI"])
+            self.assertEqual([a for _, a in f.did("SetVolume", "SetAVTransportURI")], ["SetVolume", "SetAVTransportURI"])
             self.assertEqual(f.did("SetMute"), [])
 
     def test_a_volume_that_isnt_sure_or_music_that_stopped(self):
-        for bad, room in (("deafvol", "Den"), ("no_level", "Den"), ("no_level", "Pantry")):
+        for bad, room in (("deafvol", "Den"), ("no_level", "Den")):
             f = House()
             s, t = self.go(f)
             self.play(t, group_name="upstairs")

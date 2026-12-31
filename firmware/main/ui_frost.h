@@ -37,7 +37,6 @@ lv_obj_t *ui_frost_button(lv_obj_t *parent, int d, int cx, int cy, const lv_imag
 lv_obj_t *ui_frost_bar(lv_obj_t *parent, int x, int y, int w, int h, const ui_frost_look_t *look);
 // Only the bar's right-hand show_w px are glass (its width while it widens from the right end; w: all of it)
 void ui_frost_bar_show(lv_obj_t *bar, int show_w);
-void ui_frost_release(void);   // the shared area back (Classic); made again at the next glass draw
 void ui_frost_drop_copies(void);   // display lock held: the bar's full-size copy (~61 KB) back now (an install, the face short of room)
 void ui_frost_freeze_blur(bool on);   // nav_show "talkbar blur 0/1": every glass keeps its last blur / blurs again
 // Messages moving (nav.c, each sheet step and list scroll step; LVGL task): every glass keeps its last blur and takes no

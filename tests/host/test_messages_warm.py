@@ -27,7 +27,7 @@ class MessagesNotWarmed(unittest.TestCase):
 
     def test_rows_added_before_the_open_read_it_first(self):
         self.assertIn("    chat_restore_once();\n", body("static void make_room(void)\n{"))
-        line = body("static void nav_chat_live_line_locked(const char *text)\n{")
+        line = body("static lv_obj_t *nav_chat_live_line_locked(const char *text)\n{")
         self.assertLess(line.index("chat_restore_once();"), line.index("chat_row(KIND_LINE)"))
         r = body("static void chat_restore_once(void)\n{")
         self.assertLess(r.index("s_chat_restored = true;"), r.index("chat_ex_rows("))   # its own rows don't call it again

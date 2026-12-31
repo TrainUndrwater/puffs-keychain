@@ -107,12 +107,13 @@ class PalLend(unittest.TestCase):
         self.assertIn("while (b < 6 && !((who >> b) & 1u)) b++;", sp)   # bit 4 names "Music", bit 5 the install, bit 6 the drawer's icons
         nav = (FW / "nav.c").read_text()
         po = nav[nav.index("static void panel_opened(lv_anim_t *a)"):][:1200]
-        self.assertIn("if (s_music && s_panel == s_music) arena_lend(SPR_LEND_MUSIC, true);", po)
+        self.assertRegex(nav, r'\{ &s_music, "Music",.*\.lend = SPR_LEND_MUSIC')
+        self.assertIn("if (up && up->lend) arena_lend(up->lend, true);", po)
         pu = nav[nav.index("static void pal_uncover(void)"):][:300]
-        self.assertLess(pu.index("arena_lend(SPR_LEND_MUSIC, false);"), pu.index("avatar_cover(false);"))
+        self.assertLess(pu.index("if (APPS[i].lend) arena_lend(APPS[i].lend, false);"), pu.index("avatar_cover(false);"))
         pc = nav[nav.index("static void panel_closed(lv_anim_t *a)\n{"):][:1200]
-        self.assertIn("arena_lend(SPR_LEND_MUSIC, false);", pc)
-        self.assertEqual(nav.count("arena_lend(SPR_LEND_MUSIC, true);"), 1)   # only once it covers
+        self.assertIn("if (app && app->lend) arena_lend(app->lend, false);", pc)
+        self.assertEqual(nav.count("lend, true);"), 1)   # only once it covers
 
     def test_wiring(self):
         sp = (FW / "sprites.c").read_text()
@@ -120,9 +121,9 @@ class PalLend(unittest.TestCase):
         self.assertIn("s_rel_req = now != 0;", sp)
         self.assertIn("void sprites_release_frames(bool on) { sprites_release_frames_for(SPR_LEND_CAMERA, on); }", sp)
         nav = (FW / "nav.c").read_text()
-        self.assertIn("if (s_gallery && s_panel == s_gallery) arena_lend(SPR_LEND_GALLERY, true);", nav)
+        self.assertRegex(nav, r'\{ &s_gallery, "Gallery",.*\.lend = SPR_LEND_GALLERY')
         pu = nav[nav.index("static void pal_uncover(void)"):][:200]
-        self.assertLess(pu.index("arena_lend(SPR_LEND_GALLERY, false);"), pu.index("avatar_cover(false);"))
+        self.assertLess(pu.index("if (APPS[i].lend) arena_lend(APPS[i].lend, false);"), pu.index("avatar_cover(false);"))
         self.assertEqual(nav.count("avatar_cover(false);"), 1)   # only inside pal_uncover: every drag and leave ends the hold
         self.assertIn("arena_lend(SPR_LEND_DRAWER, true);", nav)
         self.assertIn("arena_lend(SPR_LEND_DRAWER, false);", nav)

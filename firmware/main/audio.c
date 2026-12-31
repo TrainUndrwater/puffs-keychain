@@ -937,7 +937,7 @@ static int s_chime_n[7];
 // high-passed noise at about -26 dBFS with a 1.2 ms decay, was too faint for this speaker). Now a struck
 // tick: 3.2 kHz with a 1.6 kHz body, 2.5 ms decay over 15 ms, peaking at 30 % of full scale (a chime
 // peaks at 28 % after its trim, but rings for half a second, so the tick still reads far quieter).
-// 7:37 PM, still silent: a 15 ms tick right after unmuting is lost while the amplifier wakes (a
+// Still silent: a 15 ms tick right after unmuting is lost while the amplifier wakes (a
 // chime loses its first moment too, unnoticed). So the Haptics app keeps the speaker awake while it's
 // open (audio_click_warm, 30 s after the last use) and the tick plays at once; cold, it gets a
 // 250 ms lead and the buzz waits for it.

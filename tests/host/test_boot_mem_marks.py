@@ -18,8 +18,8 @@ class Marks(unittest.TestCase):
     def test_each_piece_marked(self):
         init = func(NAV, "void nav_init(lv_obj_t *home)")
         order = ["build_apps();", 'mem_mark("nav: drawer");', "build_chat();", 'mem_mark("nav: messages");',
-                 "home_watch_init();", 'mem_mark("nav: watch face");', "voicechat_init();", 'mem_mark("nav: voice chat");',
-                 'mem_mark("nav: sheets, theme, gestures");', "bsp_display_unlock();"]
+                 "voicechat_init();", 'mem_mark("nav: voice chat");',
+                 'mem_mark("nav: sheets, gestures");', "bsp_display_unlock();"]
         at = [init.index(x) for x in order]
         self.assertEqual(at, sorted(at))
         self.assertLess(init.index('mem_mark("nav: before");'), init.index("build_apps();"))

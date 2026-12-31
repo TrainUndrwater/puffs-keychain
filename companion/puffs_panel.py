@@ -1,4 +1,4 @@
-"""What the Mac app's panel shows beyond the switches (26 Dec; mockup OK'd 2:45 PM).
+"""What the Mac app's panel shows beyond the switches (26 Dec).
 
 warnings() goes with every /health, so the menu bar dot can say that something needs a person. It only looks at what
 the bridge already holds: no network, no files. panel() is asked for only while the panel is open (/health?panel=1).

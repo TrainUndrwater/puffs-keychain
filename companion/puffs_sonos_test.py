@@ -94,6 +94,7 @@ class Keeper:
         self.rec, self.back, self.at, self.began, self.told, self.muted_since = None, False, clock(), 0.0, False, 0.0
         self.working, self.next, self.tries = False, 0.0, 0
         self.left_path, self.left_next, self.kept_list = self.path.with_suffix(".left"), 0.0, False
+        self.left_own = set()                          # the rooms of the run whose helper playlist is looked for
         self.leads_now = {}
         self.unread = False                            # there is a record, and it can't be read
         try:
@@ -208,6 +209,8 @@ class Keeper:
         done = False
         try:
             left, done = self.put_back()
+            if done is True and not self.all_as_saved():   # what is said comes from the speakers, asked now
+                done = "part"
         finally:
             with self.lock:
                 self.working = False
@@ -215,7 +218,7 @@ class Keeper:
                     if self.kept_list:
                         self.kept_list = False
                         with self.left_path.open("a") as f:
-                            f.write(self.rec["id"] + "\n")
+                            f.write(" ".join([self.rec["id"], *(r["uuid"] for r in self.rec["rooms"])]) + "\n")
                         self.left_next = self.clock() + 60
                     self.log("sonos test: put back by the Mac" + (", all but a queue or a group" if done == "part" else ", only unmuted: it was too old" if done == "old" else ""))
                     self._result(json.dumps({"id": self.rec["id"], "ok": False, "how": "Puffs was gone, the Mac put it back", "complete": done is True}))
@@ -230,6 +233,11 @@ class Keeper:
                                                                 "Turn it up on the speaker or in the Sonos app; Puffs keeps trying.")
 
     def ask(self, r, action, service="AVTransport", args=()):
+        if not action.startswith("Get") and action != "Browse":   # the last look before it goes out: only the test's own rooms, and none is put with another one
+            to = str(dict(args).get("CurrentURI", ""))
+            mine = {x["uuid"] for x in self.rec["rooms"]} if self.rec else self.left_own
+            if r["uuid"] not in mine or (to.startswith("x-rincon:") and to[9:] not in mine):
+                raise ValueError("not a room of the test")
         return self.s.soap(r["ip"], service, action, ([] if service in ("ContentDirectory", "ZoneGroupTopology") else [("InstanceID", 0)]) + list(args))
 
     def tried(self, r, action, service="AVTransport", args=()) -> bool:
@@ -252,8 +260,12 @@ class Keeper:
         for r in self.rec["rooms"]:
             if r["uuid"] in z:
                 r["ip"] = z[r["uuid"]]["ip"]
+        self.all_now = {u: x["coord"] for u, x in z.items()}
         self.leads_now = {r["uuid"]: z[r["uuid"]]["coord"] if r["uuid"] in z else r["uuid"] for r in self.rec["rooms"]}
         return dict(self.leads_now)
+
+    def with_(self, lead) -> list:                     # every room of the home that plays with it
+        return [u for u, c in self.all_now.items() if c == lead]
 
     def queue(self, r) -> tuple[int, int]:
         o = self.ask(r, "Browse", "ContentDirectory", [("ObjectID", "Q:0"), ("BrowseFlag", "BrowseDirectChildren"), ("Filter", "dc:title,res"),
@@ -269,7 +281,17 @@ class Keeper:
         return int(self.ask(r, "GetMute", "RenderingControl", [("Channel", "Master")])["CurrentMute"])
 
     def playing(self, r) -> bool:
-        return self.state(r["ip"]) != "stands"
+        return self.truly(r) != "stands"
+
+    def truly(self, r) -> str:
+        """As state(), but a room that follows another one goes by that one's word: itself it says PLAYING also while its leader is paused."""
+        me = self.state(r["ip"])
+        if me == "stands":
+            return me
+        uri = self.ask(r, "GetMediaInfo")["CurrentURI"]
+        if not uri.startswith("x-rincon:"):
+            return self.state(r["ip"])               # (once more: it may have left its group between the two answers)
+        return self.state(next(x["ip"] for x in [*self.rec["rooms"], *self.s.topology_of(r["ip"])] if x["uuid"] == uri[9:]))
 
     def state(self, ip) -> str:
         return STATES[self.s.soap(ip, "AVTransport", "GetTransportInfo", [("InstanceID", 0)])["CurrentTransportState"]]   # (another word is no answer)
@@ -330,7 +352,7 @@ class Keeper:
         lead = z.get(z[r["uuid"]]["coord"])
         if not lead:
             return False
-        me = self.state(r["ip"])
+        me = self.truly(r)
         on = me if lead["uuid"] == r["uuid"] else self.state(lead["ip"])
         if "changes" in (me, on) or (me == "plays" and on == "stands"):
             return False
@@ -352,13 +374,16 @@ class Keeper:
         self.tried(r, "Stop")
         for k in range(8):
             try:
-                if not self.playing(r):
+                if self.state(r["ip"]) == "stands":
                     self.rec["hush_at"] = self.clock()
                     if self.ask(r, "GetMediaInfo")["CurrentURI"].startswith("x-rincon-queue:"):
                         n, first = self.queue(r)
                         if n and not self.old_queue(first) and first == self.first_heard:
                             self.tried(r, "RemoveAllTracksFromQueue")
                             r["done"] = False
+                    return True
+                if k == 3 and self.whose(r) == "theirs":   # the TV came on, or somebody's music, since the Stop: that goes on
+                    self.rec["hush_at"] = self.clock()
                     return True
             except Exception:                          # noqa: BLE001
                 pass
@@ -394,7 +419,7 @@ class Keeper:
             if c not in rooms:
                 continue
             try:
-                if (on := self.state(rooms[c]["ip"])) != "stands":
+                if (on := self.truly(rooms[c])) != "stands":
                     who = self.whose(rooms[c])
                     if who == "ours":
                         rec["after"] = 0
@@ -413,6 +438,12 @@ class Keeper:
                             r["done"] = False
                             if self.playing(r):
                                 held.add(r["uuid"])
+                    elif self.clock() - self.began > LATE_S and all(r["mute"] or not (r.get("back") or self.moved(r)) for r in group) and all(u in rooms for u in self.with_(c)):
+                        self.first_heard = None        # nobody can say whose it is, and nobody can hear it: stopped, so that they can all be heard again
+                        self.loaded(rooms[c])          # (no answer: not now)
+                        if not self.hush(rooms[c]):
+                            held |= {r["uuid"] for r in group}
+                        self.log("sonos test: music that nobody could hear, not known whose: stopped")
                     else:
                         held |= {r["uuid"] for r in group}
             except Exception:                          # noqa: BLE001 (no answer: it may play)
@@ -498,6 +529,17 @@ class Keeper:
             if not ok:
                 left.append(r["name"])
         return left
+
+    def all_as_saved(self) -> bool:                    # every room, a person's too; no answer: not known, so no
+        if self.rec["phase"] == "S":
+            return True
+        for _ in range(3):
+            try:
+                lead = self.where()
+                return all(lead[r["uuid"]] == r["coord"] and ("load" not in r or self.as_saved(r)) for r in self.rec["rooms"])
+            except Exception:                          # noqa: BLE001
+                self.sleep(1)
+        return False
 
     def as_saved(self, r) -> bool:
         q = r["load"]
@@ -627,8 +669,13 @@ class Keeper:
         if self.rec or not self.left_path.exists() or self.clock() < self.left_next:
             return
         self.left_next = self.clock() + LEFT_S
-        rooms = self.s.topology(fresh=True)
-        still = [t for t in self.left_path.read_text().split() if not self.lists_gone(t, rooms)]
+        zones, still = self.s.topology(fresh=True), []
+        for line in self.left_path.read_text().splitlines():
+            tid, *own = line.split() or [""]
+            self.left_own = set(own) or {z["uuid"] for z in zones}   # (an older version's line names no rooms)
+            rooms = [z for z in zones if z["uuid"] in self.left_own]
+            if tid and not (rooms and self.lists_gone(tid, rooms)):
+                still.append(line)
         if still:
             self.left_path.write_text("\n".join(still) + "\n")
         else:

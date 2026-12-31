@@ -226,7 +226,7 @@ class PicturesKept(unittest.TestCase):
         self.assertIn("size_t largest = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);", look)
         self.assertIn("if (off_held) {", look)   # (PSRAM asked only while one is kept off the glass)
         # a decode is asked for only when it has no picture: one kept comes back from the cache, nothing to decode
-        self.assertIn("if (seen && !px && s_camcards[k].dstate == DC_PICTURE && want && !want[0]) strlcpy(want, s_camcards[k].id, n);", look)
+        self.assertIn("else if ((!px || s_camcards[k].soft) && still && want && !want[0]) strlcpy(want, s_camcards[k].id, n);", look)
 
     def test_two_drawings_dont_take_turns(self):
         take = body(N, "static void camcard_take(int k, media_pic_t *m)")

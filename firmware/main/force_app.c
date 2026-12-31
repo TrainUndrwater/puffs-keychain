@@ -6,6 +6,7 @@
 //   Feel      the four pops (ui_micro.c): a tap plays one and it's THE pop from then on (29 Dec)
 // It opens on Teach till it was taught, then on Practice. While either runs no touch is read but by them: a swipe (two in Teach), a while with no
 // finger, sleep, a call or an alert ends it, and the buttons are there. Nothing runs while it's closed.
+#include "ui_gone.h"
 #include "force_app.h"
 #include <stdio.h>
 #include <string.h>
@@ -97,12 +98,12 @@ static void ring_set(int fill)            // only the parts that change are draw
     s_drawn = fill;
     for (int i = 0; i < PARTS; i++) lv_arc_set_value(s_part[i], LV_CLAMP(0, fill - i * 1000, 1000));
 }
+static int s_ring_d = RING_D;
 static void ring_size(float size)            // the sign and the push, on the ring
 {
     const int d = (int)(RING_D * size + 0.5f);
-    static int was = RING_D;
-    if (was == d) return;
-    was = d;
+    if (s_ring_d == d) return;
+    s_ring_d = d;
     for (int i = 0; i < PARTS; i++) {
         lv_obj_set_size(s_part[i], d, d);
         lv_obj_set_pos(s_part[i], 233 - d / 2, RING_CY - d / 2);
@@ -335,4 +336,11 @@ void forceapp_hidden(void)
     if (s_tick) { lv_timer_delete(s_tick); s_tick = NULL; }
     gp_spring_stop(&s_card_k);
     card_gone(NULL);
+}
+void forceapp_freed(void)
+{
+    GONE(s_panel); GONE(s_part); GONE(s_ask); GONE(s_card); GONE(s_card_l); GONE(s_mode); GONE(s_mode_l); GONE(s_dot);
+    GONE(s_feel); GONE(s_feel_l); GONE(s_done); GONE(s_done_l); GONE(s_count); GONE(s_hint); GONE(s_leave); GONE(s_tick);
+    s_drawn = -1;
+    s_ring_d = RING_D;
 }

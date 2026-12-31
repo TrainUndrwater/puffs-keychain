@@ -15,6 +15,69 @@ static char s_play_room[40], s_play_group[256], s_play_why[48];
 static volatile int s_play_res;
 static volatile bool s_play_again;
 static int s_last_status;
+typedef int (*told_t)(const char *lead, char *uri, char *title);   // what that speaker says it was told to play
+static told_t s_told;
+static bool sim_told(const char *lead, char *uri, size_t un, char *meta, size_t mn)
+{
+    char u[200] = "", t[100] = "";
+    if (!s_told || !s_told(lead, u, t)) return false;
+    snprintf(uri, un, "%s", u);
+    snprintf(meta, mn, "<DIDL-Lite><item><dc:title>%s</dc:title></item></DIDL-Lite>", t);
+    return true;
+}
+// The question that stays open, on the made-up clock: held says since when, and hears if it is answered by now (1), not yet (0), or can't be asked (-1)
+void sim_wait(int ms);
+int64_t sim_now(void);
+#undef sd_hold_ask
+#undef sd_hold_wait
+#undef sd_hold_drop
+typedef int (*held_t)(const char *lead, int i, int since_ms);
+static held_t s_held;
+static struct { char lead[40]; int64_t at; } s_holds[SD_HOLDS];
+static int s_held_n;
+static void sim_hold_drop(int i) { s_holds[i].at = 0; }
+static bool sim_hold_ask(int i, const char *l)
+{
+    s_holds[i].at = sim_now();
+    snprintf(s_holds[i].lead, sizeof(s_holds[i].lead), "%s", l);
+    s_held_n++;
+    return true;
+}
+static int sim_hold_wait(int ms)
+{
+    for (int64_t end = sim_now() + ms;;) {
+        int open = 0;
+        for (int i = 0; i < SD_HOLDS; i++) {
+            if (!s_holds[i].at) continue;
+            int r = s_held(s_holds[i].lead, i, (int)(s_holds[i].at - 100000));
+            if (r > 0) { for (int k = 0; k < SD_HOLDS; k++) s_holds[k].at = 0; return 1; }
+            if (r < 0) s_holds[i].at = 0;
+            else open++;
+        }
+        if (!open) return -1;
+        if (sim_now() >= end) return 0;
+        sim_wait(20);
+    }
+}
+int holds(void) { return s_held_n; }
+int left_open(void) { return (s_holds[0].at != 0) + (s_holds[1].at != 0); }
+void hears(held_t f) { s_held = f; }
+static int64_t s_mutes[8];                 // the silent test's own open questions about a mute (sd_mute_ask): held() with i from 2
+static char s_mute_ip[8][16];
+int s_mutes_n;
+int sim_mute_ask(const char *ip)
+{
+    int k = s_mutes_n++ % 8;
+    s_mutes[k] = sim_now();
+    snprintf(s_mute_ip[k], 16, "%s", ip);
+    return k;
+}
+void sim_mute_drop(int k) { (void)k; }
+int sim_mute_said(int k) { int r = s_held(s_mute_ip[k], 2 + k, (int)(s_mutes[k] - 100000)); return !r ? -2 : r < 0 ? -1 : r - 1; }   // 1: not muted, 2: muted
+#define sd_hold_ask sim_hold_ask
+#define sd_hold_wait sim_hold_wait
+#define sd_hold_drop sim_hold_drop
+#define sd_enqueued_at sim_told          // (the real one listens for the speaker's own word: test_recents_no_mac.py)
 typedef int (*cloud_t)(int kind, const char *group);   // 0: the search; its ms, or minus them when nothing comes. 1: the order; ms * 4 + 0 taken, 1 no answer, 2 couldn't, 3 not sent
 static cloud_t s_cloud;
 void sim_wait(int ms);
@@ -27,11 +90,13 @@ static unsigned s_said;                    // the title that Sonos says it start
 static bool s_mute_sonos;                  // it doesn't say
 unsigned sonos_find_title(void) { return s_said; }
 void sonos_says(bool on) { s_mute_sonos = !on; }
+static void (*s_wish_turn)(void);          // music_later_tick and J_WISH: is what was asked for still what plays?
 static void worker_turn(void)              // what the worker does when nobody asks it anything
 {
 #ifdef JOINS
     if (s_in_worker) return;
     s_in_worker = true;
+    if (s_wish_turn) s_wish_turn();
     if (s_step_at && sim_now() >= s_step_at) { int ms = sd_join_step(); s_step_at = ms < 0 ? 0 : sim_now() + ms; }
     s_in_worker = false;
 #endif
@@ -74,8 +139,11 @@ static int request_to(const char *p, int m, char *b, int c, int t, bool f) { (vo
 static void url_encode(char *d, size_t n, const char *s) { snprintf(d, n, "%s", s); }
 static void ui_status_music(const char *t, bool r, void (*f)(void)) { (void)t; (void)r; (void)f; }
 static bool s_waits; static char s_wait_room[FIND_ROOM_MAX];
+void sonos_find_early(const char *g) { (void)g; }
 void sonos_find_later(const char *r, const char *q) { (void)q; s_waits = true; snprintf(s_wait_room, sizeof(s_wait_room), "%s", r); }
 bool sonos_find_later_drop(void) { bool w = s_waits; s_waits = false; return w; }
+int sim_order_opening;
+bool music_test_leaves(void);
 static find_t find_it(const char *q, const char *g, int wait_ms, bool (*ok)(void))
 {
     if (live_busy() || !*g) return FIND_IN_CALL;
@@ -88,6 +156,8 @@ static find_t find_it(const char *q, const char *g, int wait_ms, bool (*ok)(void
     if (end - sim_now() < 3000) return FIND_FAILED;
     if (ok && !ok()) return FIND_DROPPED;
     if (end - sim_now() < 3000) return FIND_FAILED;
+    if (sim_order_opening) pass(sim_order_opening);   // the connection is made anew
+    if (!music_test_leaves()) return FIND_DROPPED;
     r = s_cloud(1, g);
     int how = r & 3;
     pass((r >> 2) < end - sim_now() ? r >> 2 : (int)(end - sim_now()));

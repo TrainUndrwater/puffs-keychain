@@ -86,6 +86,10 @@ class AskRooms(SonosError):
 OFFER_S = 600          # "Include the Den too?" can be answered this long
 
 
+class NotLevel(SonosError):
+    """A room that was to join doesn't: it may be louder than the music."""
+
+
 class NotGrouped(SonosError):
     """Asked to regroup, and the speakers don't all say they did: something may have changed, nothing was started."""
 
@@ -523,6 +527,7 @@ class Sonos:
         self.zones: list[dict] = []          # one per visible speaker: name, uuid, ip, coord (uuid)
         self.zones_at = 0.0
         self.live: dict[str, dict] = {}      # coordinator uuid -> latest transport facts
+        self.levels: dict[str, dict] = {}    # rooms set to the volume of what they are to join, till they are in (form_group)
         self.enqueued: dict[str, str] = {}   # coordinator uuid -> last container uri seen
         self.accounts: dict[str, str] = {}   # service id -> the account number (sn) its tracks use now
         self.art_asked = -1e9   # when the speakers were last asked about a link (art_ask_speakers)
@@ -855,7 +860,7 @@ class Sonos:
                 out.append(line)
         return "\n".join(out)
 
-    # ---- rooms to ask about first (29 Dec: a group asks before it includes one; someone sleeps there). A group or
+    # ---- rooms to ask about first (29 Dec: a group asks before it includes one). A group or
     # "everywhere" starts without them, and "Include the Den too?" is asked; only a yes brings one in, once the music
     # plays. The same rule as the keychain's (firmware music.c want_rooms, sonos_direct.c sd_leave_out, sd_bring)
     def ask_first(self) -> list[str] | None:
@@ -1116,9 +1121,100 @@ class Sonos:
             raise SonosError("it doesn't tell its volume")
         return int(v)
 
+    # A room that joins music that plays comes in at the group's volume, the number the ring shows, not at what it was last
+    # at (31 Dec; the keychain's own: sonos_direct.c join_level). Set before it joins, within its own limit; the others
+    # keep theirs. A start's rooms (form_group) only when what plays goes on, never for new music.
+    def ring_level(self, c: dict) -> int | None:
+        """What c's group is at while it plays; no answer: its last known, -1 none. None: it doesn't play."""
+        if self._state(c) not in ("PLAYING", "TRANSITIONING"):
+            return None
+        known = self.__dict__.setdefault("rings", {})
+        try:
+            if sum(m["coord"] == c["uuid"] for m in self.zones) > 1:
+                v = int(self.soap(c["ip"], "GroupRenderingControl", "GetGroupVolume", [("InstanceID", 0)])["CurrentVolume"])
+            else:
+                v = self._level(c)
+            known[c["uuid"]] = v
+        except (SonosError, KeyError, ValueError):
+            pass
+        return known.get(c["uuid"], -1)
+
+    def _set_level(self, z: dict, v: int) -> None:
+        self.soap(z["ip"], "RenderingControl", "SetVolume", [("InstanceID", 0), ("Channel", "Master"), ("DesiredVolume", v)])
+
+    def come_in(self, z: dict, to: dict, level: int | None = None) -> None:
+        """z joins to's group at level (ring_level, read once for several; None: it doesn't play, the volume stays). Raises
+        NotLevel when it may be louder than the music, so it doesn't join; what it was at is put back when it didn't."""
+        had = None if level is None else self._to_level(z, level)
+        try:
+            self.join(z, to)
+        except SonosError:
+            self._level_back(z, had)
+            raise
+
+    def _to_level(self, z: dict, level: int) -> int | None:
+        """z at level, within its own limit. What it was at, None: that already. Raises NotLevel, and it is as it was."""
+        had = None
+        try:
+            want, own = self.vol_clamp(level, z["name"]), self._level(z)
+            if level < 0:
+                raise SonosError("the group doesn't tell its volume")
+            if own != want:
+                had = own
+                self._set_level(z, want)
+                if self._level(z) > want:
+                    raise SonosError("not down")
+        except SonosError as e:
+            self._level_back(z, had)
+            raise NotLevel(str(e)) from None
+        return had
+
+    def _level_back(self, z: dict, had: int | None) -> None:
+        if had is not None:
+            try:
+                self._set_level(z, had)
+            except SonosError:
+                pass
+
+    # form_group's rooms may come in long after they were asked: what they were at goes back only once nobody asks them any more
+    def _lead_level(self, lead: dict) -> int | None:
+        """ring_level; -1 too when it doesn't say whether it plays."""
+        try:
+            return self.ring_level(lead)
+        except SonosError:
+            return -1
+
+    def _late_level(self, z: dict, lead: dict, level: int) -> None:
+        had, was = self._to_level(z, level), self.levels.get(z["uuid"])
+        if had is None:
+            return
+        if was and had == was["set"]:         # asked again: its own is the first one; else somebody has turned it since
+            had = was["had"]
+        self.levels[z["uuid"]] = {"z": z, "had": had, "set": self.vol_clamp(level, z["name"]), "lead": lead, "of": self.forming}
+
+    def _levels_in(self, late: list[dict], lead: dict) -> None:
+        out = {m["uuid"] for m in late}
+        for u, w in list(self.levels.items()):
+            if u not in out and w["lead"]["uuid"] == lead["uuid"]:
+                self.levels.pop(u, None)
+
+    def _levels_back(self, of: int | None = None) -> None:
+        """Who was set and never came: back to its own, unless somebody has turned it since. of: that request's only."""
+        for u, w in list(self.levels.items()):
+            if of is not None and w["of"] != of or self.levels.pop(u, None) is None:
+                continue
+            of_now = self._ask([w["lead"]["ip"], w["z"]["ip"], *(m["ip"] for m in self.zones)])
+            if not of_now or any(m["uuid"] == u and m["coord"] == w["lead"]["uuid"] for m in of_now):
+                continue                      # in by now; or nobody says, and it could play there, louder than the rest
+            try:
+                if self._level(w["z"]) != w["set"]:
+                    continue
+            except SonosError:
+                pass
+            self._level_back(w["z"], w["had"])
+
     def bring(self, name: str, room: str) -> str:
-        """name joins the music in room, if that still plays: turned down to its quietest room first when it is louder,
-        and read back. Never up, never unmuted."""
+        """name joins the music in room, if that still plays: at its volume, set first and read back. Never unmuted."""
         said = lambda log, text: (self.log(f"music: ask first: {log}"), text)[1]  # noqa: E731
         try:
             self.topology(fresh=True)
@@ -1133,16 +1229,11 @@ class Sonos:
                 if self.tv_on(z):
                     return said("not added, its TV is on", f"The TV is on in {name}, so it was left alone.")
                 try:
-                    low = self.vol_clamp(min(self._level(m) for m in ours), name)   # within its own limit too
-                    if self._level(z) > low:
-                        self.soap(z["ip"], "RenderingControl", "SetVolume", [("InstanceID", 0), ("Channel", "Master"), ("DesiredVolume", low)])
-                        if self._level(z) > low:
-                            raise SonosError("not down")
-                except SonosError:
+                    self.come_in(z, c, self.ring_level(c))
+                except NotLevel:
                     return said("not added, its volume wasn't confirmed", f"Not added: the volume in {name} couldn't be checked.")
-                self.join(z, c)
                 self._agree(ours + [z], {m["uuid"] for m in ours} | {z["uuid"]}, c["uuid"])
-            return said("it joined", f"{name} plays along now, no louder than the others.")
+            return said("it joined", f"{name} plays along now, at the same volume.")
         except SonosError:
             return said("it didn't join", f"{name} didn't join: the speakers didn't confirm it.")
         finally:
@@ -1224,7 +1315,8 @@ class Sonos:
         if want is not None and want != joining:
             return self.now_playing(self.room())
         if joining:
-            self.join(z, cur)
+            c = self.coordinator(cur)
+            self.come_in(z, c, self.ring_level(c))
         elif len(group) == 1:
             self._avt(z, "Pause")
             return self.now_playing(z)
@@ -1758,9 +1850,14 @@ class Sonos:
                 raise SonosError("repeat is off, all or one")
             self.set_mode(z, repeat=r)
         elif a == "everywhere":
+            c = self.coordinator(z)
+            level = self.ring_level(c)      # once: all get what it was at before the first
             for other in self.topology():
                 if other["coord"] != z["coord"] and (not self.is_ask_first(other["name"]) if only is None else other["name"] in only):
-                    self.join(other, z)
+                    try:
+                        self.come_in(other, c, level)
+                    except NotLevel:         # that one stays out; the others join
+                        self.log("music: everywhere: one left out, its volume wasn't confirmed")
             self.zones_at = 0
         elif a == "leave":
             self.soap(z["ip"], "AVTransport", "BecomeCoordinatorOfStandaloneGroup", [("InstanceID", 0)])
@@ -1790,7 +1887,7 @@ class Sonos:
         playing = next((c for c in self.topology() if c["uuid"] == c["coord"]
                         and self.live.get(c["coord"], {}).get("state") == "playing" and c["coord"] != z["coord"]), None)
         if playing:
-            self.join(z, playing)
+            self.come_in(z, playing, self.ring_level(playing))
             self.soap(playing["ip"], "AVTransport", "BecomeCoordinatorOfStandaloneGroup", [("InstanceID", 0)])
             self.zones_at = 0
             self.topology(fresh=True)
@@ -2034,13 +2131,16 @@ class Sonos:
             return (head and bool(self.plays_music(self.live.get(z["coord"], {}))), bool(z.get("wired")), head)
         return max(want, key=worth)   # (the first of equals)
 
-    def form_group(self, want: list[dict], apart=(), take=()) -> dict:
+    def form_group(self, want: list[dict], apart=(), take=(), goes_on: bool = False) -> dict:
         """One of the wanted rooms (pick_lead) leads, and nobody is with it who wasn't asked for: that is all the music waits for, by that
         speaker's own list. The others are asked to join and get a moment; who isn't in by then is asked again while it plays (join_later).
         (30 Dec: every speaker had to agree first, one missed an answer, and nothing was started.) Music playing apart in other rooms is
-        left alone, and no volume is touched. apart: rooms to ask about first that couldn't be confirmed out: the leader is one they aren't
+        left alone, and no volume is touched. goes_on: no new music was asked for; what plays in one of them goes on, and whoever joins it
+        comes in at that group's volume (31 Dec), or gets its own back. apart: rooms to ask about first that couldn't be confirmed out: the leader is one they aren't
         grouped with. take: rooms that play even off a TV (spare_tv); one whose TV is on leads only when no other can. {"lead", "left", "failed", "late"}."""
         self.forming = getattr(self, "forming", 0) + 1
+        self._levels_back()
+        goes_on = goes_on and not self.testing()   # the silent test's sound is nobody's music
         zones = {m["uuid"]: m for m in self.topology(fresh=True)}
         want = [zones[z["uuid"]] for z in want if z["uuid"] in zones]
         if not want:
@@ -2052,7 +2152,13 @@ class Sonos:
             self.select(lead["name"])
             return {"lead": lead, "left": [], "failed": [], "late": []}
         beside = {m["coord"] for m in zones.values() if m["name"] in apart}
-        left, lead, tried = [], None, set()
+        for z in want if goes_on else ():     # what plays right now: another room may lead it since one was taken out
+            if z["uuid"] == z["coord"]:
+                try:
+                    self.poll(z)
+                except SonosError:
+                    self.live.pop(z["coord"], None)
+        left, lead, tried, plays = [], None, set(), False
         while lead is None and self.clock() - t0 < 10:
             free = [z for z in want if z["uuid"] not in tried]
             if not free:
@@ -2060,6 +2166,7 @@ class Sonos:
             free = [m for m in free if m["uuid"] not in tvs] or free
             z = self.pick_lead([m for m in free if m["coord"] not in beside] or free)
             tried.add(z["uuid"])
+            plays = goes_on and z["uuid"] == z["coord"] and self.plays_music(self.live.get(z["coord"], {}))
             if self._lead_ready(z, wu, apart, left):
                 lead = {**z, "coord": z["uuid"]}
         if lead is None:
@@ -2068,19 +2175,21 @@ class Sonos:
             raise NotGrouped("the speakers didn't finish regrouping, so the music wasn't started")
         now = {m["uuid"]: m for m in self._ask([lead["ip"]])}   # as they are grouped since
         self.zones = list(now.values()) or self.zones
+        level = self._lead_level(lead) if plays else None   # once: all get what it was at before the first
         for m in self._not_in(want, lead):
-            self._join_once(now.get(m["uuid"], m), lead, wu)
+            self._join_once(now.get(m["uuid"], m), lead, wu, level)
         for k in range(6):                    # a moment for them, never more
             late = self._not_in(want, lead)
             if not late:
                 break
             self.sleep(0.25)
+        self._levels_in(late, lead)
         self.zones_at = 0
         self.topology(fresh=True)
         self.log(f"music: group: {len(want) - len(late)} of {len(want)} rooms play together" + (f", {len(left)} left it" if left else ""))
         self.select(lead["name"])
         if late:
-            self.join_later(late, lead, wu, apart, take=take)
+            self.join_later(late, lead, wu, apart, take=take, plays=plays)
         return {"lead": self.zone(lead["name"]) or lead, "left": left, "failed": [], "late": [m["name"] for m in late]}
 
     def _lead_ready(self, z: dict, wu: set, apart, left: list) -> bool:
@@ -2106,11 +2215,14 @@ class Sonos:
             self.sleep(0.25)
         return False
 
-    def _join_once(self, m: dict, lead: dict, wu: set) -> None:
-        """m is asked to join; one that leads rooms not asked for leaves them first, so it brings nobody along. No answer: seen in the leader's list."""
+    def _join_once(self, m: dict, lead: dict, wu: set, level: int | None = None) -> None:
+        """m is asked to join; one that leads rooms not asked for leaves them first, so it brings nobody along. No answer: seen in the leader's list.
+        level: what plays there is at that (None: the volume stays). It can't be set: not asked, it could be louder."""
         try:
             if m["coord"] == m["uuid"] and any(x["coord"] == m["uuid"] and x["uuid"] not in wu for x in self.zones):
                 self.soap(m["ip"], "AVTransport", "BecomeCoordinatorOfStandaloneGroup", [("InstanceID", 0)])
+            if level is not None:
+                self._late_level(m, lead, level)
             self.soap(m["ip"], "AVTransport", "SetAVTransportURI",
                       [("InstanceID", 0), ("CurrentURI", f"x-rincon:{lead['uuid']}"), ("CurrentURIMetaData", "")])
         except SonosError as e:
@@ -2123,27 +2235,31 @@ class Sonos:
 
     JOIN_LATER = (8.0, 8.0, 15.0, 30.0)       # not sooner: the keychain has its order out by then, and a join may change the group's number
 
-    def join_later(self, late: list[dict], lead: dict, wu: set, apart=(), k: int = 0, take=()) -> None:
-        """Asked again while the music goes on, a few times, until something else is asked for. No volume."""
+    def join_later(self, late: list[dict], lead: dict, wu: set, apart=(), k: int = 0, take=(), plays: bool = False) -> None:
+        """Asked again while the music goes on, a few times, until something else is asked for. No volume, unless it played already (plays)."""
         mine = self.forming
 
         def again():
             if self.forming != mine:
+                self._levels_back(mine)
                 return
             try:
                 of = self._ask([lead["ip"]])
                 if of and not any(m["uuid"] == lead["uuid"] == m["coord"] for m in of):
+                    self._levels_back(mine)
                     return                    # it follows another one now: someone regrouped them
                 for m in of:                  # one to ask about first never comes along
                     if m["coord"] == lead["uuid"] and m["name"] in apart:
                         self.soap(m["ip"], "AVTransport", "BecomeCoordinatorOfStandaloneGroup", [("InstanceID", 0)])
                         self._hush(m)
                 still = self._not_in(late, lead) if of else late
+                self._levels_in(still, lead)
+                level = self._lead_level(lead) if plays and still else None
                 off_tv = False
                 for m in still:
                     tv = self.tv_on(m)
                     if m["name"] in take or not tv:
-                        self._join_once(m, lead, wu)
+                        self._join_once(m, lead, wu, level)
                         off_tv = off_tv or tv
                 if off_tv:                    # in once: a TV that comes on after that stays on
                     self.sleep(0.5)
@@ -2153,7 +2269,9 @@ class Sonos:
             self.zones_at = 0
             self.log(f"music: group: {len(late) - len(still)} more joined, {len(still)} asked again")
             if still and k + 1 < len(self.JOIN_LATER):
-                self.join_later(still, lead, wu, apart, k + 1, take)
+                self.join_later(still, lead, wu, apart, k + 1, take, plays)
+            elif self.levels:                 # the last ones may still come
+                self.later(self.JOIN_LATER[0], lambda: self._levels_back(mine))
         self.later(self.JOIN_LATER[k], again)
 
     def move_rooms(self, want: list[dict], take=()) -> dict:
@@ -2164,15 +2282,15 @@ class Sonos:
         playing = next((c for c in zones.values() if c["uuid"] == c["coord"] and c["uuid"] not in wu
                         and self.live.get(c["coord"], {}).get("state") == "playing"), None)
         if not playing:
-            formed = self.form_group(want, take=take)
+            formed = self.form_group(want, take=take, goes_on=True)   # it plays in one of them already, or nowhere
             now = self.now_playing(formed["lead"])
             now["formed"] = formed
             return now
-        left, failed = [], []
+        left, failed, level = [], [], self.ring_level(playing)
         for m in want:
             if m["coord"] != playing["uuid"]:
                 try:
-                    self.join(zones.get(m["uuid"], m), playing)
+                    self.come_in(zones.get(m["uuid"], m), playing, level)
                 except SonosError:
                     failed.append(m["name"])
         out = sorted((m for m in zones.values() if m["coord"] == playing["uuid"] and m["uuid"] not in wu),

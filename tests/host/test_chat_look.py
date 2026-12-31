@@ -15,8 +15,8 @@ def body(start, n=4200):
 class ChatLook(unittest.TestCase):
     def test_timestamp_16(self):
         self.assertIn("#define CHAT_FONT_STAMP (&inter_semibold_16)", NAV)
-        self.assertIn("label(row, CHAT_FONT_STAMP, s_light ? 0x8E8E93 : CHAT_C_STAMP, t);", body("static void maybe_timestamp(void)", 1200))
-        self.assertIn("label(row, CHAT_FONT_STAMP, s_light ? 0x8E8E93 : CHAT_C_STAMP, st);", NAV)   # restored ones too
+        self.assertIn("label(row, CHAT_FONT_STAMP, CHAT_C_STAMP, t);", body("static void maybe_timestamp(void)", 1200))
+        self.assertIn("label(row, CHAT_FONT_STAMP, CHAT_C_STAMP, st);", NAV)   # restored ones too
         self.assertIn("#define CHAT_C_STAMP    0xFFFFFD", NAV)   # white in dark mode (19 Dec)
         self.assertIn("#define CHAT_FONT_TIME  (&inter_semibold_20)", NAV)                          # notes keep theirs
 

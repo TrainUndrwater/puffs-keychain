@@ -2,7 +2,7 @@ idf_component_register(
     SRCS
         "main.c"
         "now.c" "gallery_talk.c" "gallery_talk_logic.c" "now_logic.c" "now_pic.c" "now_scroll.c" "now_bars.c" "alerts_clear_logic.c" "face_show_logic.c" "ui_press.c" "ui_grow.c" "ui_grow_logic.c" "ui_status.c" "ui_status_logic.c" "status_bubble.c" "speaker_tiles.c" "status_bubble_logic.c" "ui_card.c" "ui_card_fmt.c" "cam_alert.c" "camplay.c" "camplay_logic.c" "bigbuf.c" "bigbuf_logic.c" "arena.c" "arena_logic.c" "mem_note.c" "ptt_rec.c" "cam_alert_logic.c" "cameras_app.c" "icons_z.c" "icons_inflate.c" "gallery.c" "gallery_menu.c" "gallery_logic.c" "vnotes.c" "vnotes_app.c" "vnotes_logic.c" "note_icons.c" "inter_semibold_62_clock.c" "inter_semibold_150_vol.c" "inter_semibold_85_clock.c" "drawer_edit_logic.c" "guide_qr.c" "pals_logic.c" "fbtrace.c" "margin.c" "haptic.c" "haptic_logic.c" "haptic_bus_logic.c" "haptic_event.c" "haptic_lab.c" "haptic_lab_logic.c" "icon_haptics.c" "drag_logic.c" "lockwatch.c" "lv_mask_keep.c" "flushwatch.c" "layer_fail_logic.c" "freeze_snap.c" "freeze_snap_logic.c" "batlog_tail_logic.c" "ui_touch_tick.c"
-        "ui_drag.c" "ui_pager.c" "ui_carousel.c" "ui_sheet_pull.c" "ui_fps.c" "ui_meas.c" "core_load.c" "core_load_logic.c" "touch_note.c" "touch_note_logic.c" "force_app.c" "press_force.c" "push_motion.c" "touch_sig.c" "touch_sig_logic.c" "music_ask_card.c" "music_ask_logic.c" "sonos_word.c" "ui_motion.c" "plug_logic.c" "wifi_weak_logic.c" "dot_nap_logic.c" "ota_retry_logic.c" "batlog_push_logic.c" "screen_pass.c" "owner_guard.c" "upload_guard_logic.c" "use_log.c" "iram_logic.c" "iram_trip.c" "mycal.c" "mycal_logic.c" "mapbox.c" "maps_logic.c" "png_rows.c" "png_rows_logic.c" "call_mem.c" "call_mem_line.c" "jpeg_mem.c" "perf.c" "perf_logic.c" "glyph_cache.c" "glyph_cache_logic.c" "translate_fast.c" "ui_cache.c" "ui_backdrop.c" "ui_drain.c" "mem_rescue.c" "mem_rescue_logic.c" "psram_top.c" "psram_top_logic.c" "psram_top_take.c" "ui_shot.c" "ui_slide.c"
+        "ui_drag.c" "ui_pager.c" "ui_carousel.c" "ui_sheet_pull.c" "ui_fps.c" "ui_meas.c" "core_load.c" "core_load_logic.c" "touch_note.c" "touch_note_logic.c" "force_app.c" "press_force.c" "push_motion.c" "touch_sig.c" "touch_sig_logic.c" "music_ask_card.c" "music_ask_logic.c" "sonos_word.c" "ui_motion.c" "plug_logic.c" "wifi_weak_logic.c" "dot_nap_logic.c" "ota_retry_logic.c" "batlog_push_logic.c" "screen_pass.c" "owner_guard.c" "upload_guard_logic.c" "use_log.c" "bright_learn.c" "iram_logic.c" "iram_trip.c" "chores.c" "mycal.c" "mycal_logic.c" "mapbox.c" "maps_logic.c" "png_rows.c" "png_rows_logic.c" "call_mem.c" "call_mem_line.c" "jpeg_mem.c" "perf.c" "perf_logic.c" "glyph_cache.c" "glyph_cache_logic.c" "translate_fast.c" "ui_cache.c" "ui_backdrop.c" "ui_drain.c" "mem_rescue.c" "mem_rescue_logic.c" "psram_top.c" "psram_top_logic.c" "psram_top_take.c" "ui_shot.c" "ui_slide.c"
         "lv_mem_psram.c"
         "board.c"
         "power.cpp"
@@ -21,13 +21,13 @@ idf_component_register(
         "seal.c"
         "talk.c" "talk_home_logic.c" "live_logic.c" "live_gate_logic.c" "live.c" "live_rtc.c" "live_kit.c" "live_kit_logic.c" "live_tools.c" "live_tools_logic.c" "forecast_logic.c" "mailcal.c" "mailcal_logic.c" "house_notes.c" "house_notes_logic.c" "mynotes.c" "mynotes_logic.c" "remember_logic.c" "live_app.c" "live_chat.c" "draw.c" "draw_logic.c" "draw_anim.c" "gif_logic.c" "clip8_logic.c" "clip8.c" "draw_wait.c" "draw_wait_logic.c"
         "voices.c"
-        "watch.c" "music.c" "music_logic.c" "sonos_parse.c" "sonos_direct.c" "sonos_test.c" "sonos_rooms_logic.c" "recents_logic.c" "music_log.c" "sonos_find.c" "sonos_find_logic.c" "weather_card.c" "place_card.c" "place_logic.c" "event_logic.c" "inter_bold_26.c" "inter_regular_19.c" "chat_fmt_logic.c" "weather_turn_logic.c" "inter_regular_80_num.c"
+        "watch.c" "music.c" "music_logic.c" "sonos_parse.c" "sonos_direct.c" "sonos_test.c" "sonos_rooms_logic.c" "recents_logic.c" "wishes_logic.c" "music_log.c" "sonos_find.c" "sonos_find_logic.c" "weather_card.c" "place_card.c" "place_logic.c" "event_logic.c" "inter_bold_26.c" "inter_regular_19.c" "chat_fmt_logic.c" "weather_turn_logic.c" "inter_regular_80_num.c"
         "mww.cc"
         "mac_status.c" "status_text.c"
         "sprites.c"
         "sprites_lend.c"
         "nav.c" "voicechat.c" "voicechat_logic.c" "voicechat_pal.c" "voicechat_face.c" "home_mic.c" "home_picker.c" "home_picker_logic.c" "home_drawing.c" "home_drawing_logic.c" "home_mic_logic.c" "panel_logic.c" "ui_glass_logic.c" "home_tiles.c" "ui_frost.c" "ui_frost_logic.c" "vc_icons.c" "ui_arcbar.c" "ui_arcbar_logic.c" "place_qr.c" "saved_tick.c" "saved_tick_logic.c"
-        "home_watch.c" "home_watch_logic.c" "oswald_110_clock.c" "oswald_180_clock.c" "inter_semibold_29.c" "inter_semibold_21.c" "inter_medium_22.c" "oswald_74_time.c" "oswald_54_time.c" "oswald_38_time.c" "oswald_58_time.c" "inter_medium_40_date.c" "inter_semibold_27.c"
+        "oswald_180_clock.c" "inter_semibold_29.c" "inter_semibold_21.c" "inter_medium_22.c" "oswald_74_time.c" "oswald_54_time.c" "oswald_38_time.c" "oswald_58_time.c" "inter_semibold_27.c"
         "gesture_physics.c"
         "motion.c" "motion_carry_logic.c"
         "wake.c"
@@ -41,7 +41,7 @@ idf_component_register(
         "inter_semibold_16.c"
         "inter_semibold_20.c"
         "inter_semibold_26.c" "inter_semibold_24.c"
-        "montserrat_48_cut.c" "montserrat_36_cut.c"
+        "montserrat_48_cut.c" "montserrat_36_cut.c" "montserrat_28_cut.c" "montserrat_22_cut.c" "montserrat_16_cut.c"
     INCLUDE_DIRS "."
     LDFRAGMENTS "extram.lf"
     REQUIRES
@@ -53,6 +53,20 @@ idf_component_register(
 # psram_top.c finds PSRAM's heap (heap_private.h, in the heap component's own folder)
 idf_component_get_property(heap_dir heap COMPONENT_DIR)
 set_source_files_properties("psram_top.c" PROPERTIES INCLUDE_DIRECTORIES "${heap_dir}" COMPILE_DEFINITIONS MULTI_HEAP_FREERTOS)   # as the heap itself is built
+# the symbols of LVGL's Montserrat 28, 22 and 16 (tools/cut_montserrat.py): lvgl.h declares them, as it did LVGL's own
+target_compile_definitions(${COMPONENT_LIB} PRIVATE
+    "LV_FONT_CUSTOM_DECLARE=LV_FONT_DECLARE(lv_font_montserrat_28) LV_FONT_DECLARE(lv_font_montserrat_22) LV_FONT_DECLARE(lv_font_montserrat_16)")
+# The program is copied into slow memory at every start (XIP), so its size is memory gone for good: 28 to 30 Dec it grew by
+# 0.5 MB. What only talks to the network, reads answers or keeps lists is built small (-Os); what draws, sounds, touches,
+# plays video or carries a talk's sound stays built fast (-O2). (Cut-off texts are meant there: -Os warns about more of them.)
+set_source_files_properties(
+    "main.c" "power.cpp" "sync.c" "nest.c" "nest_logic.c" "selftest.c" "seal.c"
+    "ota.c" "storage.c" "mac_status.c" "voices.c" "live_kit.c" "live_kit_logic.c" "live_tools.c"
+    "live_tools_logic.c" "forecast_logic.c" "mailcal.c" "mailcal_logic.c" "house_notes.c" "house_notes_logic.c" "mynotes.c"
+    "mynotes_logic.c" "chores.c" "mycal.c" "mycal_logic.c" "remember_logic.c" "wishes_logic.c" "recents_logic.c" "event_logic.c"
+    "place_logic.c" "mapbox.c" "maps_logic.c" "music_logic.c" "music_log.c" "sonos_parse.c" "sonos_direct.c"
+    "sonos_rooms_logic.c" "sonos_find.c" "sonos_find_logic.c" "sonos_test.c" "wifi_roam_logic.c" "draw_logic.c"
+    PROPERTIES COMPILE_OPTIONS "-Os;-Wno-format-truncation")
 # board.c catches the display's panel IO handle (for the CO5300 Idle mode).
 target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_lcd_new_panel_io_spi")
 # board.c also moves LVGL's draw buffers from PSRAM to internal RAM (faster drawing).

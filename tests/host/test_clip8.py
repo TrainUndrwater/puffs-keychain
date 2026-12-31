@@ -223,6 +223,8 @@ GLUE = r'''
 #include <string.h>
 #include "esp_heap_caps.h"
 #include "draw_logic.h"
+#include <stdatomic.h>
+static atomic_int s_dl_rx;   // draw.c: what the bar goes by
 #define CHUNK 2048
 #define vTaskDelay(n) (waits++)
 #define pdMS_TO_TICKS(n) (n)
@@ -292,7 +294,7 @@ class Wired(unittest.TestCase):
         f = f[:f.index("\n}\n")]
         self.assertLess(f.index("atomic_store(&s_now, 0);"), f.index("if (cancelled(seq)) return;"))
         self.assertLess(f.index("if (cancelled(seq)) return;"), f.index("reveal_now(seq);"))
-        self.assertIn("s_first_at ? (int)(s_first_at - t0) : wait_ms", self.D)   # the estimate: to the first picture
+        self.assertIn("took = (int)(s_first_at - d->t0);", self.D)   # the estimate: from the ask to the first picture
         self.assertIn('"drawing time: OpenAI %.1f s, download %.1f s%s; its stack left %u of %d"', self.D)
 
     def test_player(self):

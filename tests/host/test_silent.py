@@ -1,9 +1,11 @@
 """The silent test of music requests (firmware/main/sonos_test.c, companion/puffs_sonos_test.py) against a made-up home: nobody may
 hear it, and whatever happens in the middle, every speaker ends as it was. Nothing goes to any real speaker."""
 import copy
+import ctypes
 import json
 import os
 import pathlib
+import random
 import subprocess
 import sys
 import tempfile
@@ -13,8 +15,8 @@ import unittest
 import silent_world as S
 import start_world as W
 
-FW = W.HERE.parents[1] / "firmware/main"
-THEATER = dict(names="Cinema", rooms="cinema", said="play it in the cinema")
+FW = W.pathlib.Path(__file__).resolve().parents[2] / "firmware/main"
+CINEMA = dict(names="Cinema", rooms="cinema", said="play it in the cinema")
 SAME = ("lead", "mute", "vol", "lists", "alarms")
 QUEUE = ("items", "songs", "uri", "meta", "mode", "track", "pos")
 
@@ -65,7 +67,8 @@ class Silent(unittest.TestCase):
 
     def as_it_was(self, h, queues=True, why=""):
         why = (why, h.logs, h.maclog)
-        self.assertEqual({r for r in S.ROOMS if h.sounds(r)}, set(), why)
+        self.assertEqual({r for r in S.ROOMS if h.sounds(r) and r not in h.outside}, set(), why)
+        self.others_went_on(h)
         self.assertEqual({x: getattr(h, x) for x in SAME}, {x: self.before[x] for x in SAME}, why)
         for r in S.ROOMS:
             if queues and h.lead[r] == r:
@@ -73,6 +76,12 @@ class Silent(unittest.TestCase):
                 self.assertEqual({k: h.q[r][k] for k in keys}, {k: self.before["q"][r][k] for k in keys}, (r, *why))
         self.assertFalse(pathlib.Path("puffs/sonostest.txt").exists() or pathlib.Path("puffs/sonostest.txt.new").exists(), why)
         self.assertFalse(pathlib.Path("mac.txt").exists(), why)
+
+    def others_went_on(self, h, why=""):           # what plays elsewhere: no command, and never interrupted
+        self.assertEqual(h.sent_outside(), [], (why, h.logs, h.maclog))
+        for r in h.outside:
+            self.assertEqual({k: h.q[r].get(k) for k in (*QUEUE, "state")}, {k: self.before["q"][r].get(k) for k in (*QUEUE, "state")}, (r, why, h.logs))
+            self.assertEqual([getattr(h, x)[r] for x in ("lead", "mute", "vol")], [self.before[x][r] for x in ("lead", "mute", "vol")], (r, why, h.logs))
 
     def never_heard(self, h, ms=0):
         self.assertLessEqual(sum(b - a for a, b, _ in h.audible), ms, (h.audible, h.logs))
@@ -98,7 +107,7 @@ class Silent(unittest.TestCase):
                     self.assertTrue(r["restored"]["groups_and_queues"] and r["restored"]["lists_gone"])
                     self.no_names(h)
 
-    def test_the_theater(self):
+    def test_the_cinema(self):
         def tv(h):
             h.q["Cinema"].update(uri="x-sonos-htastream:" + h.id("Cinema") + ":spdif", items=[], songs=0, track=0, pos=0)
         def radio(h):
@@ -107,14 +116,91 @@ class Silent(unittest.TestCase):
             h.mute["Cinema"] = 1
         def shuffled(h):
             h.q["Cinema"]["mode"] = "SHUFFLE_NOREPEAT"
-        for change in (None, tv, radio, was_muted, shuffled):
+        h = self.home(radio, **CINEMA)                 # the order may bring that very station: nobody could tell the two apart
+        h.begin(self.sos, h.msg())
+        self.assertIn("a station is loaded. Nothing was muted", h.logs)
+        self.assertEqual((h.muted_ever, h.orders), (set(), 0))
+        self.as_it_was(h)
+        for change in (None, tv, was_muted, shuffled):
             with self.subTest(change and change.__name__):
-                h = self.home(change, **THEATER)
+                h = self.home(change, **CINEMA)
                 h.begin(self.sos, h.msg())
                 self.never_heard(h)
                 self.as_it_was(h)
                 self.assertTrue(self.result()["ok"], h.logs)
                 self.assertEqual({r for _, r, a in h.calls if a not in S.READS | {"order"} and not r.startswith("Mac") and a != "DestroyObject"}, {"Cinema"})   # no other room is touched
+
+    # ---- in the cinema, while others listen elsewhere
+    ELSEWHERE = staticmethod(lambda h: h.listen("Loft", "Attic", "Bunk Room", "Pantry", tv="Den"))
+
+    def test_the_cinema_while_others_listen_elsewhere(self):
+        def weak(h): h.lose = lambda room, a: h.r.random() < .06
+        def slow(h): h.slow_start = 29000
+        def slow2(h): h.slow_start = 45000
+        for change in (None, weak, slow, slow2):
+            for seed in range(4):
+                with self.subTest((change and change.__name__, seed)):
+                    h = self.home(lambda h: (self.ELSEWHERE(h), change and change(h)), seed=seed, **CINEMA)
+                    h.begin(self.sos, h.msg(only=1))
+                    self.never_heard(h)
+                    self.as_it_was(h)
+                    self.assertEqual(h.orders > 0, True, h.logs)
+                    self.assertTrue(change or self.result()["ok"], h.logs)
+                    self.assertEqual({r for _, r, a in h.calls if a not in S.READS | {"order"}} - {"Cinema", "Mac/Cinema"}, set())
+
+    def test_the_cinema_cut_off_while_others_listen_elsewhere(self):
+        for at in range(2000, 40000, 3000):
+            for back in (15, 118, None):
+                with self.subTest((at, back)):
+                    h = self.home(self.ELSEWHERE, seed=at, **CINEMA)
+                    h.step, h.die_at = 0, 10 ** 9
+                    try: self.cut(h, at, only=1)
+                    except AssertionError: continue   # over before that
+                    if back:
+                        h.t_off += back * 1000
+                        h.limit = h.t_off + 1500000
+                    else:
+                        h.alone_for(1500)
+                        h.limit = h.t_off + 900000
+                    h.begin(self.sos)
+                    self.never_heard(h)
+                    self.as_it_was(h)
+
+    def test_only_doesnt_begin(self):
+        def tv(h): h.q["Cinema"].update(uri="x-sonos-htastream:X:spdif"), h.tv.update(Cinema=33554434)
+        for change, only, why in ((lambda h: None, 0, "music plays"), (lambda h: h.q["Cinema"].update(state="PLAYING"), 1, "music plays"), (tv, 1, "a TV is on"),
+                                  (lambda h: h.lead.update(Cinema="Loft"), 1, "grouped with one that isn't"), (lambda h: h.lead.update(Den="Cinema"), 1, "grouped with one that isn't")):
+            with self.subTest(why):
+                h = self.home(lambda h: (h.listen("Loft", "Attic"), change(h)), **CINEMA)
+                h.begin(self.sos, h.msg(only=only))
+                self.assertIn(why, h.logs)
+                self.assertEqual((h.muted_ever, h.orders), (set(), 0))
+                self.assertEqual({a for _, _, a in h.calls} - S.READS - {"SaveQueue", "DestroyObject"}, set())
+                self.others_went_on(h)
+
+    def test_somebody_puts_a_room_with_the_cinema(self):   # a person: it stops, and the other room gets nothing from the test
+        for at in range(6000, 30000, 2000):
+            for how in (("Pantry", "Cinema"), ("Cinema", "Loft")):
+                with self.subTest((at, how)):
+                    h = self.home(lambda h: (h.listen("Loft", "Attic"), h.person.append((at, "regroup", *how))), seed=at, **CINEMA)
+                    h.begin(self.sos, h.msg(only=1))
+                    self.assertEqual(h.sent_outside(), [], h.logs)
+                    self.assertEqual(h.mute, self.before["mute"], h.logs)
+                    self.assertEqual(h.lead, {**self.before["lead"], how[0]: how[1]}, h.logs)
+                    elsewhere = self.result()["plays_elsewhere"]     # put there in the moment before the order came in: it plays in that group, and is said
+                    self.assertTrue(how[0] == "Cinema" or not elsewhere)
+                    if not elsewhere: self.never_heard(h, 2500)
+
+    def test_its_music_comes_where_a_person_has_put_the_cinema(self):   # it was asked for before: there it plays on, and the test sends that room nothing
+        came = 0
+        for at in range(8000, 30000, 1500):
+            with self.subTest(at):
+                h = self.home(lambda h: (h.listen("Loft", "Attic"), setattr(h, "slow_start", 12000), h.person.append((at, "regroup", "Cinema", "Loft"))), seed=at, **CINEMA)
+                h.begin(self.sos, h.msg(only=1))
+                came += h.tests(h.q["Loft"])
+                self.assertEqual(h.sent_outside(), [], h.logs)
+                self.assertEqual(h.mute, self.before["mute"], h.logs)
+        self.assertGreater(came, 0)
 
     def test_ways_to_start(self):
         for more, lead in ((dict(lead="Pantry"), "Pantry"), (dict(lead="Attic", head=0), "Attic"), (dict(late=1), None), (dict(head=4000), None)):
@@ -217,7 +303,7 @@ class Silent(unittest.TestCase):
 
     def test_someone_starts_music_in_the_middle(self):
         known = self.known()
-        self.starts("", 1)                          # nothing known yet: only one that comes within a second of the test's own can be mistaken for it
+        self.starts("", 4)                          # nothing known yet: only one that comes between the order and a second after its music can be mistaken for it (how many of the 50 that are is chance)
         self.starts(known, 0)                       # from then on a person always wins
 
     def starts(self, known, most):
@@ -233,8 +319,8 @@ class Silent(unittest.TestCase):
                     on = [r for r, q in h.q.items() if q.get("mine") and q["state"] == "PLAYING" and h.lead[r] == r]
                     if h.lost:                              # it came right as a room was being joined, or the order went out
                         ordered = next((t for t, r, a in h.calls if a == "order"), 10 ** 9)
-                        self.assertTrue(most and 0 < at - ordered < 4000, (at, ordered, h.lost, h.logs))
-                        lost += 1
+                        self.assertTrue(0 < at - ordered < 4000 and (most or h.lost[0][0] == "order"), (at, ordered, h.lost, h.logs))   # (known: only where Sonos' order was on its way already)
+                        lost += h.lost[0][0] != "order"
                     elif not h.person:
                         self.assertEqual(len(on), 1, h.logs)  # theirs goes on, and only where it was started
                         was = self.before["lead"]
@@ -266,11 +352,11 @@ class Silent(unittest.TestCase):
         return h.steps
 
     def test_a_restart_at_every_step(self):
-        for k, lead in ((THEATER, {}), ({}, {"Attic": "Den", "Loft": "Pantry"})):
+        for k, lead in ((CINEMA, {}), ({}, {"Attic": "Den", "Loft": "Pantry"})):
             n = self.steps(lead=lead, **k)
             self.assertGreater(n, 15)
             for step in range(1, n + 1):
-                with self.subTest((k and "theater", step)):
+                with self.subTest((k and "cinema", step)):
                     h = self.home(lead=lead, **k)
                     h.step, h.die_at = 0, step
                     h.begin(self.sos, h.msg(probe=1))
@@ -302,9 +388,9 @@ class Silent(unittest.TestCase):
                 self.as_it_was(h, why=(step, again))
 
     def test_puffs_never_comes_back(self):                      # the Mac does it, and only what was saved
-        for k, lead in ((THEATER, {}), ({}, {"Attic": "Den", "Loft": "Pantry"})):
+        for k, lead in ((CINEMA, {}), ({}, {"Attic": "Den", "Loft": "Pantry"})):
             for step in range(1, self.steps(lead=lead, **k) + 1):
-                with self.subTest((k and "theater", step)):
+                with self.subTest((k and "cinema", step)):
                     h = self.home(lead=lead, **k)
                     h.step, h.die_at = 0, step
                     h.begin(self.sos, h.msg(probe=1))
@@ -420,7 +506,7 @@ class Silent(unittest.TestCase):
             print(f"  {change.__name__}: {played} of 12 proven")
 
     # ---- the review of 30 Dec
-    def cut(self, h, at_ms):
+    def cut(self, h, at_ms, **msg):
         """Power lost at the first command after that time."""
         h.step, h.die_at = 0, 10 ** 9
         was = h.catch_up
@@ -429,7 +515,7 @@ class Silent(unittest.TestCase):
             if h.step is not None and h.now() >= at_ms:
                 h.die_at = h.step + 1
         h.catch_up = catch_up
-        h.begin(self.sos, h.msg())
+        h.begin(self.sos, h.msg(**msg))
         del h.catch_up
         h.step = h.die_at = None
         self.assertFalse(h.over, h.logs)
@@ -450,7 +536,6 @@ class Silent(unittest.TestCase):
                         order = self.order_at()
                         h = self.home(change, seed=1)
                         self.cut(h, order + after + 1200)
-                        head = pathlib.Path("mac.txt").read_text().split("\n")[0]
                         if who == "puffs":
                             h.t_off += gone * 1000
                             h.limit = h.t_off + 600000
@@ -458,9 +543,6 @@ class Silent(unittest.TestCase):
                         else:
                             h.alone_for(500)
                         self.never_heard(h)
-                        if who == "mac" and h.mute != self.before["mute"]:   # cut off in the second in which that music was looked at: nobody can say whose it is. Silent, and said
-                            self.assertTrue(after > 12000 and " O 00000000 " in head and "rooms may still be muted" in h.maclog[-1] and h.notices, (after, h.logs, h.maclog))
-                            continue
                         self.assertEqual({r: h.mute[r] for r in S.ROOMS}, self.before["mute"], (h.logs, h.maclog))
 
     def test_no_word_from_the_speaker_before_the_order(self):   # 30 Dec: then it went out unrecorded, its mutes not read; the Mac unmuted into it
@@ -473,7 +555,7 @@ class Silent(unittest.TestCase):
         self.never_heard(h)
 
     # ---- 30 Dec, evening: late starts, and no answer is never "fine"
-    HOMES = (("theater", THEATER), ("upstairs", dict(names="Attic|Bunk Room|Loft|Pantry", rooms="upstairs", said="play it upstairs")), ("with the Den", {}))
+    HOMES = (("cinema", CINEMA), ("upstairs", dict(names="Attic|Bunk Room|Loft|Pantry", rooms="upstairs", said="play it upstairs")), ("with the Den", {}))
 
     def test_late_starts(self):                                 # Sonos starts it 18, 28 or 45 s after the order: nobody hears it, with the power cut or not, and with speakers that freeze
         longest = {}
@@ -518,8 +600,82 @@ class Silent(unittest.TestCase):
                     self.never_heard(h)
                     self.as_it_was(h, why=(seed, cut))
 
+    def test_a_leader_that_says_nothing_while_it_loads(self):   # 29 and 30 Dec: 17 to 25 s. Waited for, muted, up to a minute; one order
+        for kind in (CINEMA, {}):
+            for quiet in (3000, 12000, 25000, 58000, 70000):
+                for takes in (0., 1.):
+                    with self.subTest((len(kind), quiet, takes)):
+                        h = self.home(lambda h: (setattr(h, "loads", (quiet, quiet)), setattr(h, "takes", takes)), seed=3, **kind)
+                        h.begin(self.sos, h.msg())
+                        self.never_heard(h)
+                        self.as_it_was(h)
+                        self.assertEqual(sum(a == "order" for _, _, a in h.calls), 1)
+                        x = self.result()
+                        self.assertEqual(x["ok"], quiet < 60000, h.logs)
+                        if quiet >= 12000:
+                            self.assertLess(abs(x["ms"]["leader_quiet"] - min(quiet, 60000)), 3000)
+                            head, sent = next((r, t) for t, r, a in h.calls if a == "order")
+                            during = [a for t, r, a in h.calls if r == head and sent + 6000 < t < sent + min(quiet, 60000) - 1000]
+                            self.assertLessEqual(during.count("GetMute"), quiet // 20000, during)   # one question stays open instead (30 Dec: every 0.3 s)
+                            self.assertLess(len(during), quiet / 2500, during)   # its request asks now and then too
+
+    def test_unmuted_by_hand_while_it_loads(self):              # and power that goes meanwhile
+        order = self.order_at(**CINEMA)
+        for quiet in (12000, 25000):
+            for after in range(3000, quiet, 4000):
+                h = self.home(lambda h: (setattr(h, "loads", (quiet, 0)), setattr(h, "person", [(order + after, "volume", "Cinema")])), seed=1, **CINEMA)
+                h.begin(self.sos, h.msg())
+                self.never_heard(h, 2000)
+                h = self.home(lambda h: setattr(h, "loads", (quiet, 0)), seed=1, **CINEMA)
+                self.cut(h, order + after)
+                h.t_off += 15000
+                h.limit = h.t_off + 600000
+                h.begin(self.sos)
+                self.never_heard(h)
+                self.as_it_was(h)
+
+    def test_unmuted_right_after_the_order_on_a_speaker_that_goes_silent(self):   # it didn't hear the Stop: its music was heard 3 to 13 s once it spoke again
+        order, worst = self.order_at(**CINEMA), 0
+        for seed in (116, 428, 720, 774):
+            for quiet in (12000, 18000, 25000, 40000):
+                for after in range(1500, 3600, 300):
+                    h = self.home(lambda h: h.__dict__.update(loads=(quiet, quiet), person=[(order + after, "volume", "Cinema")]), seed=seed, **CINEMA)
+                    h.begin(self.sos, h.msg())
+                    worst = max(worst, sum(b - a for a, b, _ in h.audible))
+        print(f"  unmuted right after the order, it was heard at most {worst} ms")
+        self.assertLess(worst, 3000)
+
+    def test_a_lost_open_question_hides_nothing(self):     # its first one, or the first two, never arrive: heard no longer than when it was asked again and again
+        order, worst = self.order_at(**CINEMA), 0
+        for lost in (1, 2):
+            for after in range(3000, 24000, 3000):
+                def change(h):
+                    left = [lost]
+                    def lose(r, a):                    # (the test's own only: task 2)
+                        mine = a == "open" and ctypes.c_int.in_dll(h.c, "sim_task").value == 2
+                        left[0] -= mine
+                        return mine and left[0] >= 0
+                    h.__dict__.update(loads=(25000, 0), lose=lose, person=[(order + after, "volume", "Cinema")])
+                h = self.home(change, seed=1, **CINEMA)
+                h.begin(self.sos, h.msg())
+                self.assertIn("said nothing for", h.logs)
+                worst = max(worst, sum(b - a for a, b, _ in h.audible))
+        print(f"  with open questions lost it was heard at most {worst} ms")
+        self.assertLess(worst, 2000)
+
+    def test_the_record_of_questions(self):                     # who asked which room what, how it went and how long it took: by number, no names
+        h = self.home(lambda h: setattr(h, "loads", (20000, 0)), seed=3)
+        h.begin(self.sos, h.msg())
+        t = next(p for p in pathlib.Path(".").rglob("sonosasks.log")).read_text()
+        self.assertGreater(len(t.splitlines()), 100)
+        self.assertLess(len(t), 80000)
+        for r in S.ROOMS:
+            self.assertNotIn(r, t)
+        self.assertNotIn("192.168", t)
+        self.assertNotIn("RINCON", t)
+
     def test_a_mute_that_isnt_known_stops_the_music(self):      # and Play is never sent into it
-        for kind in (THEATER, {}):
+        for kind in (CINEMA, {}):
             for stopped in (0., 1.):
                 order = self.order_at(**kind)
                 room = "Cinema" if kind else "Attic"
@@ -678,18 +834,38 @@ class Silent(unittest.TestCase):
             self.before["vol"] = h.vol
             self.as_it_was(h)
 
+    def test_its_request_sets_no_volume(self):    # the test puts none back: whatever its request comes to do one day, none goes out (the home fails at one)
+        for step in (0, 1):                       # as it searches, and as it orders
+            with self.subTest(step):
+                h = self.home()
+                cloud = h.cloud
+                def louder(kind, group):
+                    if kind == step:
+                        h.c.sd_miss.restype = ctypes.c_char_p
+                        self.assertEqual(ctypes.c_int.in_dll(h.c, "sim_task").value, 3)   # its own request
+                        self.assertFalse(h.c.sd_svol(b"Loft", 30) & 255)
+                        self.assertIn(b"the silent test sets no volume", h.c.sd_miss())
+                        h.calls.append((0, "Loft", "order"))       # (seen below: it was tried)
+                    return cloud(kind, group)
+                h.cloud = louder
+                h.begin(self.sos, h.msg())
+                self.never_heard(h)
+                self.as_it_was(h)
+                self.assertIn((0, "Loft", "order"), h.calls)
+                self.assertIn("it played", h.logs)
+
     def test_no_tv_is_taken(self):
-        order = self.order_at(**THEATER)
+        order = self.order_at(**CINEMA)
         for before in range(-6000, 9000, 700):
             with self.subTest(before):
-                h = self.home(lambda h: setattr(h, "person", [(order + before, "tv", "Cinema")]), seed=1, **THEATER)
+                h = self.home(lambda h: setattr(h, "person", [(order + before, "tv", "Cinema")]), seed=1, **CINEMA)
                 h.begin(self.sos, h.msg())
                 self.never_heard(h)
                 self.assertEqual(h.mute, self.before["mute"], h.logs)
                 if h.lost and h.lost[0][0] == "SetAVTransportURI":   # it came on between the last look and the command of the restore
                     self.assertLess(h.lost[0][1], 200)
                 elif h.lost and h.lost[0][0] in ("Stop", "Pause", "RemoveAllTracksFromQueue"):   # in the very second in which the test, over, stops its own music there
-                    self.assertTrue(before > 0 and h.lost[0][1] < 1000, (before, h.lost, h.logs))
+                    self.assertTrue(before > 0 and h.lost[0][1] < 200, (before, h.lost, h.logs))   # on its way already
                 elif h.lost:                                    # the order was already on its way as it came on: Sonos' own doing
                     self.assertEqual(h.lost[0][0], "order", (before, h.lost, h.logs))
                     self.assertGreater(before, -1500)
@@ -720,7 +896,7 @@ class Silent(unittest.TestCase):
                 self.before["vol"][r] += 3 * (not h.person)
                 self.as_it_was(h)
         print(f"  the music was stopped at most {worst} ms after a volume was moved in an app")
-        self.assertLess(worst, 5000)
+        self.assertLess(worst, 7500)                # (muted all the while: a volume moved in an app doesn't lift that)
 
     def test_a_group_that_someone_changed_stays(self):
         joined = 0
@@ -783,21 +959,22 @@ class Silent(unittest.TestCase):
 
     def test_a_request_elsewhere_doesnt_free_the_tests_room(self):   # the test's own order is still out, for another room
         for slow in (0, 12000):
-            h = self.home(lambda h: h.__dict__.update(slow_start=slow, names_known=False, person=[(12368, "request", 1, "upstairs", "my songs", 0)]), seed=31284, **THEATER)
+            h = self.home(lambda h: h.__dict__.update(slow_start=slow, names_known=False, person=[(12368, "request", 1, "upstairs", "my songs", 0)]), seed=31284, **CINEMA)
             h.begin(self.sos, h.msg())
             self.never_heard(h)
             self.assertEqual(h.mute, self.before["mute"], h.logs)
 
     def test_its_room_is_put_into_another_group(self):        # and then its music arrives, there
         for at in (9000, 13664, 16000):
-            h = self.home(lambda h: h.__dict__.update(slow_start=12000, person=[(at, "regroup", "Cinema", "Loft")]), seed=20137, **THEATER)
+            h = self.home(lambda h: h.__dict__.update(slow_start=12000, person=[(at, "regroup", "Cinema", "Loft")]), seed=20137, **CINEMA)
             h.begin(self.sos, h.msg())
-            self.never_heard(h, 2500)                          # (the other room was never the test's, so it isn't muted)
             self.assertEqual((h.mute, h.lead["Cinema"]), (self.before["mute"], h.lead["Loft"]), h.logs)
-            self.assertFalse(any(h.sounds(r) for r in S.ROOMS), h.logs)
+            self.assertEqual([x for x in h.calls if x[1] == "Loft" and x[2] not in S.READS], [], h.logs)   # never the test's, so nothing is sent there
+            on = h.tests(h.q["Loft"]) and h.sounds("Loft")
+            self.assertEqual(self.result()["plays_elsewhere"], on, h.logs)
 
     def test_a_second_try_as_it_is_stopped(self):            # both of its orders may still bring music
-        h = self.home(lambda h: (h.__dict__.update(slow_start=25000), h.gone.__setitem__("Den", (19189, 319189))), seed=62835, **THEATER)
+        h = self.home(lambda h: (h.__dict__.update(slow_start=25000), h.gone.__setitem__("Den", (19189, 319189))), seed=62835, **CINEMA)
         h.begin(self.sos, h.msg())
         self.never_heard(h, 1500)
         self.assertFalse(any(h.sounds(r) for r in S.ROOMS), h.logs)
@@ -859,11 +1036,73 @@ class Silent(unittest.TestCase):
             self.assertNotIn(never, t)
         self.assertNotIn("Volume\"", (FW.parents[1] / "companion/puffs_sonos_test.py").read_text())
 
+    def test_who_changed_a_group_is_said_only_when_it_shows(self):   # 30 Dec: "a person started" after nobody had touched anything: the test's own old command, done late
+        said = {}
+        for what in (("regroup", "Cinema", "Attic"), ("out", "Attic")):   # a room from outside is a person for sure; one of its own may be its own late command
+            for at in range(20000, 80000, 4000):
+                h = self.home(lambda h: h.person.append((at, *what)), seed=at, **dict(self.HOMES)["upstairs"])
+                h.begin(self.sos, h.msg())
+                text = "".join(l for l in h.logs.split("\n") if "stopped:" in l)
+                for words in ("a group was changed", "a group changed, not known why"):
+                    if words in text: said[what[0], words] = said.get((what[0], words), 0) + 1
+        print("  who changed a group:", said)
+        self.assertTrue(said.get(("regroup", "a group was changed")), said)
+        self.assertNotIn(("regroup", "a group changed, not known why"), said)
+        self.assertNotIn(("out", "a group was changed"), said)
+
     def test_starts_that_once_went_wrong(self):    # found by silent_faults.py: a leader that changed right before a cut, rooms that joined long after, a queue handed on
+        any_order = os.environ.get("SILENT_ORDER") or str(random.randrange(100000))   # the order of Python's sets decides too: another one each time, said when it fails
         for mode, seeds in (("with", "4300435 4301328 4401987 6201835 8102080 8204602 8302392 9201277 10101788 10105814"),
-                            ("without", "2201814 4101187 4201417 6200678 8103095 8204000 8303654"), ("theater", "8204646")):
-            r = subprocess.run([sys.executable, "-W", "ignore", str(pathlib.Path(__file__).with_name("silent_faults.py")), mode, "seeds", *seeds.split()], capture_output=True, text=True)
-            self.assertEqual(r.returncode, 0, r.stdout[-1500:] + r.stderr[-500:])
+                            ("without", "2201814 4101187 4201417 6200678 8103095 8204000 8303654"), ("cinema", "8204646")):
+            r = subprocess.run([sys.executable, "-W", "ignore", str(pathlib.Path(__file__).with_name("silent_faults.py")), mode, "seeds", *seeds.split()], capture_output=True, text=True,
+                               env={**os.environ, "PYTHONHASHSEED": any_order})
+            self.assertEqual(r.returncode, 0, f"again with: SILENT_ORDER={any_order} (mode {mode})\n" + r.stdout[-1500:] + r.stderr[-500:])
+        for order, mode, seed in (("84", "with", "7904296"), ("62", "with", "11204783"), ("32", "with", "11306249"), ("15", "with", "20101093"),
+                                  ("0", "with", "9313264"), ("0", "with", "8201085"), ("2", "without", "9700601137"), ("0", "without", "9700402537"), ("0", "without", "9700404895"), ("5", "cinema", "9910204950"), ("0", "without", "9910507878"),
+                                  ("72", "without", "14002502741"), ("61", "without", "14001305325"), ("60", "with", "34006002963")):   # (these need Python's set order too)
+            r = subprocess.run([sys.executable, "-W", "ignore", str(pathlib.Path(__file__).with_name("silent_faults.py")), mode, "seeds", seed], capture_output=True, text=True,
+                               env={**os.environ, "PYTHONHASHSEED": order})
+            self.assertEqual(r.returncode, 0, f"order {order}, mode {mode}, seed {seed}\n" + r.stdout[-1500:] + r.stderr[-500:])
+
+    def test_nothing_leaves_after_the_stop(self):  # 30 Dec: a second order went out 61 ms after it, and its music came once the first room was unmuted
+        for opening in ((100, 0), (700, 400), (0, 3000)):
+            for at in range(14000, 62000, 3000):       # a room that can't say whether it is muted stops it: while they group, search, join, wait and try again
+                with self.subTest((opening, at)):
+                    def change(h):
+                        h.opening, h.slow_start = opening, 29000
+                        h.gone["Pantry"] = (at, at + 25000)
+                    h = self.home(change, seed=at)
+                    h.begin(self.sos, h.msg())
+                    self.assertEqual(h.late_out, [], h.logs)
+                    self.never_heard(h)
+                    self.as_it_was(h)
+
+    def test_only_its_joining_counts_as_the_tests_while_the_worker_rests(self):   # left on, a finger's volume would be refused after a test (sonos_test_leaves)
+        m = (pathlib.Path(__file__).resolve().parents[2] / "firmware/main/music.c").read_text()
+        w = m[m.index("static void worker(void *arg)"):]
+        steps = [w.index(x) for x in ("atomic_store(&s_test_job, false);", "atomic_store(&s_test_job, join_test);", "sd_join_step();")]
+        self.assertEqual(steps, sorted(steps))
+        self.assertTrue(w[steps[2]:].split("\n")[1].strip().startswith("atomic_store(&s_test_job, false);"))
+        self.assertEqual(w.count("atomic_store(&s_test_job"), 3)
+
+    def test_the_report_comes_from_the_speakers(self):   # the Mac says that it was put back: Puffs asks them all the same
+        for then, words in ((None, "groups and queues as they were"), ("group", "NOT as they were"), ("queue", "NOT as they were"), ("silent", "NOT known")):
+            h = self.home()
+            self.cut(h, 25000)
+            h.alone_for(1500)
+            self.assertEqual((h.lead, h.mute), (self.before["lead"], self.before["mute"]), h.maclog)
+            if then == "group":
+                h.lead["Attic"] = "Loft" if h.lead["Attic"] != "Loft" else "Pantry"
+            if then == "queue":
+                h.q["Loft"]["items"].pop()
+            if then == "silent":
+                h.lose = lambda r, a: a == "GetZoneGroupState"
+            h.limit = h.t_off + 900000
+            h.begin(self.sos)
+            r = self.result()["restored"]
+            self.assertTrue(r["by_mac"])
+            self.assertIn(words, h.logs.rsplit("put back in", 1)[-1], then)
+            self.assertEqual((r["groups_and_queues"], r["rooms_not_as_before"] > 0, r["rooms_not_known"] > 0), (then is None, then in ("group", "queue"), then == "silent"), (then, r))
 
 
 if __name__ == "__main__":

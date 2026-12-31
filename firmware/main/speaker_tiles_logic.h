@@ -19,6 +19,23 @@ static inline st_do_t st_tap(st_state_t s, int dx, int dy)   // a short touch le
     return s == ST_OTHER ? ST_TAKE : ST_JOIN;
 }
 
+// The tile is that room's volume, too (31 Dec): the first ST_WAY_PX px of a touch say what it is, once. More than 1.5 times as far
+// sideways as up or down: the volume. As much up or down: the list scrolls, or the sheet is pulled down. In between: nothing.
+#define ST_WAY_PX 10
+typedef enum { ST_WAY_OPEN, ST_WAY_VOLUME, ST_WAY_LIST, ST_WAY_NONE } st_way_t;
+static inline st_way_t st_way(int dx, int dy)
+{
+    const int x = abs(dx), y = abs(dy);
+    if (x * x + y * y < ST_WAY_PX * ST_WAY_PX) return ST_WAY_OPEN;
+    return 2 * x > 3 * y ? ST_WAY_VOLUME : 2 * y > 3 * x ? ST_WAY_LIST : ST_WAY_NONE;
+}
+// How wide a tile is filled: all of it at the room's own limit (or past it), nothing at 0
+static inline int st_fill(int w, int vol, int cap)
+{
+    const int v = vol < 0 ? 0 : vol > cap ? cap : vol;
+    return cap <= 0 ? 0 : w * v / cap;
+}
+
 static inline st_state_t st_state_of(bool selected, bool playing, bool tv) { return selected ? ST_IN : playing || tv ? ST_OTHER : ST_QUIET; }
 static inline void st_order(const st_state_t *s, int n, int *ord)   // in the music, quiet, playing something else; else as they came
 {

@@ -192,7 +192,6 @@ class NoGlassWorkAndCover(unittest.TestCase):
         self.assertIn("lv_obj_set_size(s_cover, VC_BAND_W, VC_BAND_H);", mk)
         self.assertIn('#include "src/core/lv_obj_event_private.h"', vc)   # lv_cover_check_info_t's fields
         self.assertIn("cover_drop();", body(vc, "static void overlay_off(void)"))
-        self.assertIn("cover_drop();", body(vc, "static void release(void)\n{"))
         self.assertIn("if (!from_chat) cover_make();", body(vc, "static void rec_begin(bool from_chat, int64_t now)"))
         fc = body(read("ui_frost.c"), "bool ui_frost_covers(const lv_area_t *a)")
         self.assertIn("if (!s_inner || !s || !hole_ok(s)) return false;", fc)

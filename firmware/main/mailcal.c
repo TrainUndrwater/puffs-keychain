@@ -1,4 +1,5 @@
 // mailcal.h: the kit, Fastmail over HTTPS, the tools. Never in a log line: a word, a name, an address or a sign-in
+#include "chores.h"
 #include "mailcal.h"
 #if CONFIG_PUFFS_LIVE_VOICE
 #include <stdatomic.h>
@@ -26,6 +27,7 @@
 #include "mac_status.h"
 #include "mailcal_logic.h"
 #include "mbedtls/base64.h"
+#include "nav.h"
 #include "nvs.h"
 #include "sync.h"
 #include "talk.h"
@@ -130,6 +132,7 @@ static void kit_task(void *arg)
     (void)arg;
     kit_ask();
     atomic_store(&s_task_on, false);
+    chore_end();
     vTaskDeleteWithCaps(NULL);
 }
 
@@ -137,6 +140,7 @@ static void flash_tick(void)
 {
     static int64_t again_at;
     if (!(atomic_load(&s_save) || atomic_load(&s_erase) || atomic_load(&s_count_due)) || now_ms() < again_at) return;
+    if (!atomic_load(&s_erase) && !atomic_load(&s_count_due) && !nav_still()) return;   // the sign-in alone, which nobody waits for: a write to flash stops both cores, never while something moves (31 Dec)
     if (xSemaphoreTake(s_mu, 0) != pdTRUE) return;       // next time round: the main loop never waits
     nvs_handle_t h;
     esp_err_t e = nvs_open(NS, NVS_READWRITE, &h);
@@ -166,10 +170,10 @@ void mailcal_tick(void)
 {
     if (!s_mu) return;
     flash_tick();
-    if (now_ms() < s_ask_at || atomic_load(&s_task_on) || !sync_connected() || sync_away() || !mac_online() || live_busy() || talk_busy()) return;
+    if (now_ms() < s_ask_at || atomic_load(&s_task_on) || !sync_connected() || sync_away() || !mac_online() || live_busy() || talk_busy() || !chore_begin()) return;
     s_ask_at = now_ms() + (atomic_load(&s_have) ? HOURLY_MS : 5 * RETRY_MS);
     atomic_store(&s_task_on, true);
-    if (xTaskCreateWithCaps(kit_task, "mailkit", 8192, NULL, 2, NULL, MALLOC_CAP_SPIRAM) != pdPASS) atomic_store(&s_task_on, false);
+    if (xTaskCreateWithCaps(kit_task, "mailkit", 8192, NULL, 2, NULL, MALLOC_CAP_SPIRAM) != pdPASS) { atomic_store(&s_task_on, false); chore_end(); }
 }
 
 void mailcal_call_begin(void)

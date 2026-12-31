@@ -30,13 +30,12 @@ bool board_i2c_probe(uint8_t addr);
 // CO5300 Idle mode (8 colors, much lower panel power), for the dozing critter.
 esp_err_t board_display_idle(bool on);
 // Before deep sleep, and overnight on battery: display off and panel sleep-in. Undone by board_display_unsleep.
+void board_display_level(int level);   // the panel, 0..255 (LVGL's task, or the display lock held)
 void board_display_sleep(void);
 void board_display_unsleep(void);
 // Paint the controller memory LVGL never draws black (display lock held).
 void board_clear_margins(void);
 void board_margin_probe(bool on);   // the margin rows in probe colours (display lock held)
-void board_margin_light(bool light);   // the edge strip in the page colour
-bool board_margin_dirty(void);
 // Turn the picture a number of quarter turns (LVGL's display rotation, 0-3); the panel stays
 // upright. Takes the display lock; does nothing if already so turned.
 void board_set_rotation(int quarters);
@@ -44,6 +43,10 @@ void board_set_rotation(int quarters);
 #ifdef __cplusplus
 }
 #endif
+
+// The SD card's driver takes a buffer of its own from internal RAM for as long as a read into PSRAM (or a write from it)
+// lasts, 8 KB. small: 4 KB. Each read or write looks at it as it starts (any task)
+void board_card_small(bool small);
 
 // the LVGL draw buffers fell back to PSRAM (no internal RAM for them at start)
 bool board_draw_in_psram(void);

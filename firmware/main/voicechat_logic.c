@@ -264,10 +264,8 @@ bool vc_bar_away(bool away, bool in_chat, bool leaving, bool all_up, bool going)
     return away && (going || !all_up);
 }
 
-bool vc_can_pause(bool on, bool phase_idle, bool talk_busy, bool listen_raw, bool handsfree,
-                  bool pal_talking, bool pal_settled)
+bool vc_can_pause(bool phase_idle, bool talk_busy, bool listen_raw, bool handsfree, bool pal_talking, bool pal_settled)
 {
-    if (!on) return phase_idle;
     return phase_idle && !talk_busy && !listen_raw && !handsfree && !pal_talking && pal_settled;
 }
 
@@ -586,4 +584,10 @@ void vc_box_row(const uint16_t *px, int x0, int n, int *bx0, int *bx1)
         if (x < *bx0) *bx0 = x;
         if (x > *bx1) *bx1 = x;
     }
+}
+
+void vc_clock_text(int hour24, int min, char *buf, size_t n)
+{
+    int h = ((hour24 % 24) + 24) % 24 % 12;
+    snprintf(buf, n, "%d:%02d", h ? h : 12, ((min % 60) + 60) % 60);
 }

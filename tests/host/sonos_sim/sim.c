@@ -74,10 +74,12 @@ int xTaskCreateWithCaps(void (*f)(void *), const char *n, int st, void *a, int p
     return pdPASS;
 }
 void vTaskDeleteWithCaps(void *h) { (void)h; }
+void vTaskDelay(int ms) { s_ms += ms; }
 
 int nvs_open(const char *ns, int m, nvs_handle_t *h) { (void)ns; *h = 1; return m == NVS_READWRITE && s_flash_fail ? ESP_FAIL : ESP_OK; }
-int nvs_get_u8(nvs_handle_t h, const char *k, uint8_t *v) { (void)h; if (!strcmp(k, "on") && s_on > 1) return ESP_FAIL; *v = !strcmp(k, "on") ? s_on : s_told; return ESP_OK; }   // 2: never set
-int nvs_set_u8(nvs_handle_t h, const char *k, uint8_t v) { (void)h; if (!strcmp(k, "on")) s_on = v; else s_told = v; return ESP_OK; }
+static uint8_t s_early_off;               // "earlyoff": kept like the others
+int nvs_get_u8(nvs_handle_t h, const char *k, uint8_t *v) { if (!strcmp(k, "earlyoff")) { *v = s_early_off; return ESP_OK; } (void)h; if (!strcmp(k, "on") && s_on > 1) return ESP_FAIL; *v = !strcmp(k, "on") ? s_on : s_told; return ESP_OK; }   // 2: never set
+int nvs_set_u8(nvs_handle_t h, const char *k, uint8_t v) { if (!strcmp(k, "earlyoff")) { s_early_off = v; return ESP_OK; } (void)h; if (!strcmp(k, "on")) s_on = v; else s_told = v; return ESP_OK; }
 int nvs_get_str(nvs_handle_t h, const char *k, char *v, size_t *n)
 {
     (void)h; (void)k;
@@ -130,6 +132,7 @@ int esp_http_client_write(esp_http_client_handle_t c, const char *b, int n)
 }
 int64_t esp_http_client_fetch_headers(esp_http_client_handle_t c) { return spend(c, c->st->wait) ? 0 : -1; }
 int esp_http_client_get_status_code(esp_http_client_handle_t c) { return c->st->status; }
+static void (*s_hook)(void);
 int esp_http_client_read(esp_http_client_handle_t c, char *b, int n)
 {
     int end = c->st->drop == 3 ? c->st->n / 2 : c->st->n, k = end - c->o;
@@ -137,6 +140,7 @@ int esp_http_client_read(esp_http_client_handle_t c, char *b, int n)
     if (k > n) k = n;
     if (k <= 0) return 0;
     if (!spend(c, c->st->piece_ms)) return -1;
+    if (s_hook) { void (*f)(void) = s_hook; s_hook = NULL; f(); }
     memcpy(b, c->st->body + c->o, (size_t)k);
     c->o += k;
     return k;
@@ -148,10 +152,13 @@ int esp_http_client_cleanup(esp_http_client_handle_t c) { s_clients--; free(c); 
 
 static int s_busy, s_talk;
 static int64_t s_call_at;
+void sim_reading(void (*f)(void)) { s_hook = f; }      // once, as an answer comes in: what a person does meanwhile
 void sim_busy(int on) { s_busy = on; s_call_at = 0; }
 void sim_call_in(int ms) { s_call_at = s_ms + ms; }      // a call that starts by itself, whatever Puffs is doing then
 void sim_talk(int on) { s_talk = on; }
 bool live_busy(void) { return s_busy || (s_call_at && s_ms >= s_call_at); }
+bool chore_begin(void) { return !live_busy(); }   // (still for long enough: test_chores.py)
+void chore_end(void) {}
 bool live_kit_key(char *k, size_t n) { snprintf(k, n, "KEY"); return !s_no_key; }
 bool mac_online(void) { return true; }
 bool sd_heap_ok(void) { return true; }
@@ -177,3 +184,10 @@ void sync_http_done(sync_seal_t **s) { free(*s); *s = NULL; }
 #ifndef __APPLE__
 size_t strlcpy(char *d, const char *s, size_t n) { snprintf(d, n, "%s", s); return strlen(s); }
 #endif
+// the silent test's last word on an order (music.c): the connection is open, nothing of it is sent
+#include "sonos_test.h"
+static bool s_may_go = true;
+static int s_asked_to_go;
+bool music_test_leaves(void) { s_asked_to_go++; return s_may_go; }
+void sim_may_go(int on) { s_may_go = on; }
+int sim_asked_to_go(void) { return s_asked_to_go; }

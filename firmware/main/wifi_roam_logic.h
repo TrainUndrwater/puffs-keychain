@@ -119,7 +119,7 @@ int roam_pick2(const int8_t *s1, const int8_t *s2, int n, int cur, int cur_avg, 
 // Carried: against the signal right now. 29 Dec, a walk between two of them: four moves in 35 s. So for
 // ROAM_LOCK_MS after a move (moved_at, 0: none) another has to be ROAM_LOCK_BETTER_DB better: it stays, unless it's really worse
 #define ROAM_LOCK_MS        30000
-#define ROAM_LOCK_BETTER_DB 12
+#define ROAM_LOCK_BETTER_DB 12   // no lock at or under ROAM_POOR_RSSI: what was joined is dying
 int roam_moving_bar(int64_t moved_at, int64_t now_ms);
 int roam_pick_moving(const int8_t *s1, const int8_t *s2, int n, int cur, int live, int64_t moved_at, int64_t now_ms);
 // No look and no move under a finger or while something slides (a join stopped the picture 484 ms); at ROAM_HOLD_WEAK_RSSI

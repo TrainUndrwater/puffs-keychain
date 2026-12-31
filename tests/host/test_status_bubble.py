@@ -98,7 +98,11 @@ class Bubble(unittest.TestCase):
         b = H.func(m, "static void build_now(lv_obj_t *pg)")
         self.assertIn("sb_music_build(&s_bub, pg);", b)
         self.assertIn("pressable(s_bub.box, chip_cb, NULL);", b)
-        self.assertIn("if (sb_music_has(&s_bub, p.x, p.y)) return false;", H.func(m, "static bool ring_band(lv_point_t p)"))
+        # the bubble lies over the ring's top: a turn begun on it is the volume, a tap or a hold stays the bubble's own (31 Dec)
+        t = H.func(m, "static void drag_tick(lv_timer_t *t)")
+        self.assertIn("rg_own = rg && (sb_music_has(&s_bub, p.x, p.y) ||", t)
+        self.assertIn("rg_own ? 0 : ms", t)                 # a hold there never becomes the ring's
+        self.assertRegex(t, r"RING_HOLD_SLOP \|\| rg_own\) rg = false;")   # nor a tap
         self.assertEqual(m.count("bubble_tick();"), 2)                                     # as the page is filled (before it slides), and as it's up
         self.assertIn("s_open && !music_moving() && !nav_music_sliding() && nav_music_on_top());", H.func(m, "static void bubble_tick(void)"))   # its size at once in the sliding picture
         art, bottom = int(re.search(r"#define NP_ART_Y +(\d+)", read("music_logic.h"))[1]), int(re.search(r"#define SB_TOP +(\d+)", read("status_bubble_logic.h"))[1]) + self.said.h

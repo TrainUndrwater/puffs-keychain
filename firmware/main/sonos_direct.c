@@ -236,6 +236,7 @@ static char s_miss[64];   // why the last question had no good answer: the quest
 static void miss(const char *action, const char *what, int64_t t0) { snprintf(s_miss, sizeof(s_miss), "%s %s, %d ms", action, what, (int)(now_ms() - t0)); }
 const char *sd_miss(void) { return s_miss; }
 void sd_miss_clear(void) { s_miss[0] = 0; }
+static int plays_itself(const char *ip, char *with, char *head, size_t n);
 // The answer's body in s_rx; false if the speaker didn't answer 200.
 static bool soap(const char *ip, const svc_t *svc, const char *action, const char *args, int timeout_ms)
 {
@@ -243,18 +244,15 @@ static bool soap(const char *ip, const svc_t *svc, const char *action, const cha
     s_sent = false;
     if (!known_ip(ip) || !sd_heap_ok() || !bufs()) { miss(action, "not asked: memory or address", asked); return false; }   // (its buffers made on first use)
     bool reads = !strncmp(action, "Get", 3) || !strcmp(action, "Browse");
+    bool tests = music_test_mine();
+    if ((tests || music_test_job()) && !reads && strstr(action, "Volume")) { miss(action, "not sent: the silent test sets no volume", asked); return false; }   // it puts none back
     if (music_test_held() && (!reads || music_test_other())) return false;   // the silent test has stopped: nothing more for it, and somebody's own request doesn't wait for it
     if (music_test_mine() && (!strcmp(action, "BecomeCoordinatorOfStandaloneGroup") || !strcmp(action, "DelegateGroupCoordinationTo") ||
                               !strcmp(action, "SetAVTransportURI") || !strcmp(action, "RemoveAllTracksFromQueue"))) {   // each would end what plays there: looked at right before
-        char st[24] = "";
-        if (!soap(ip, &AVT, "GetTransportInfo", "<InstanceID>0</InstanceID>", 1500)) return false;
-        sp_text(s_rx, "CurrentTransportState", st, sizeof(st));
-        if (sonos_state(st) < 0) return false;     // (no answer is no "nothing plays")
-        char uri[64] = "";
-        if (!soap(ip, &AVT, "GetMediaInfo", "<InstanceID>0</InstanceID>", 1500)) return false;
-        if (!sp_text(s_rx, "CurrentURI", uri, sizeof(uri))) return false;
-        bool with = !strncmp(uri, "x-rincon:", 9);
-        if (!sonos_test_may(ip, !strcmp(st, "PLAYING") || !strcmp(st, "TRANSITIONING"), with ? uri + 9 : "")) return false;   // somebody plays there, or has just put it with that one
+        char with[64], head[64];
+        int on = plays_itself(ip, with, head, sizeof(with));
+        if (on < 0) return false;                  // (no answer is no "nothing plays")
+        if (!sonos_test_may(ip, on > 0, with, head)) return false;   // somebody plays there, or has just put it with that one
         if (!sonos_test_told(ip, action, args)) return false;   // (it couldn't be kept on record)
     }
     s_rx[0] = 0;
@@ -285,7 +283,14 @@ static bool soap(const char *ip, const svc_t *svc, const char *action, const cha
     for (int attempt = 0; attempt < 2 && !answered; attempt++) {
         if (attempt) esp_http_client_close(s_http);   // drop the dead socket; the next open reconnects
         int64_t t0 = now_ms();
-        if (esp_http_client_open(s_http, len) != ESP_OK || esp_http_client_write(s_http, s_tx, len) != len) continue;
+        if (tests && !reads && !sonos_test_own(ip, args)) { http_drop(); miss(action, "not sent: not a room of the silent test", asked); return false; }
+        if (esp_http_client_open(s_http, len) != ESP_OK) continue;
+        if (!reads && music_test_job() && !sonos_test_leaves(!strcmp(action, "Play") ? 'P' : 'G', ip)) {   // it has stopped meanwhile (the looks above and the connection take seconds)
+            http_drop();
+            miss(action, "not sent: the silent test has stopped", asked);
+            return false;
+        }
+        if (esp_http_client_write(s_http, s_tx, len) != len) continue;
         sent = true;
         if (esp_http_client_fetch_headers(s_http) < 0) {
             // closed under us = fails at once: send again. A slow failure (a timeout) may have
@@ -303,6 +308,7 @@ static bool soap(const char *ip, const svc_t *svc, const char *action, const cha
     }
     s_sent = sent;
     speaker_heard(ip, answered, asked);
+    if (tests) sonos_test_asked(ip, action, asked, !answered ? 0 : ok ? 200 : 500, s_http);
     if (!answered) http_drop();   // a fresh connection next time
     if (!ok) miss(action, !sent ? "couldn't connect" : !answered ? "no answer" : !s_rx[0] ? "empty" : "error", asked);
     if (!ok && s_rx[0]) {   // the speaker said no: why (its UPnP code)
@@ -310,6 +316,36 @@ static bool soap(const char *ip, const svc_t *svc, const char *action, const cha
         music_log("%s: a speaker said no (UPnP %.8s)", action, *s_err ? s_err : "?");
     } else if (!ok) music_log("speaker: %s", s_miss);
     return ok;
+}
+// The silent test's request: does it play, by its own word or its leader's? 1, 0, -1 no answer. One that follows says PLAYING also while its
+// leader is paused, and the one it follows may have been put with another one itself, or left, between two answers: nobody plays till it's sure.
+// with: the one it follows; head: the one that really leads it, "" itself
+static int plays_itself(const char *ip, char *with, char *head, size_t n)
+{
+    char at[16], st[24], uri[64];
+    snprintf(at, sizeof(at), "%s", ip);
+    with[0] = head[0] = 0;
+    for (int k = 0; k < 4; k++) {
+        if (!soap(at, &AVT, "GetTransportInfo", "<InstanceID>0</InstanceID>", 1500)) return -1;
+        sp_text(s_rx, "CurrentTransportState", st, sizeof(st));
+        int on = sonos_state(st);
+        if (on < 0) return -1;
+        if (!on && k) return 0;
+        if (!soap(at, &AVT, "GetMediaInfo", "<InstanceID>0</InstanceID>", 1500) || !sp_text(s_rx, "CurrentURI", uri, sizeof(uri))) return -1;
+        bool follows = !strncmp(uri, "x-rincon:", 9);
+        if (!k && follows) snprintf(with, n, "%s", uri + 9);
+        if (!on) return 0;
+        if (follows) snprintf(head, n, "%s", uri + 9);
+        if (!follows) {                            // once more: it may have followed when it was asked
+            if (!soap(at, &AVT, "GetTransportInfo", "<InstanceID>0</InstanceID>", 1500)) return -1;
+            sp_text(s_rx, "CurrentTransportState", st, sizeof(st));
+            return sonos_state(st) < 0 ? -1 : sonos_state(st) > 0;
+        }
+        at[0] = 0;
+        for (int i = 0; i < s_nz; i++) if (!strcmp(s_z[i].uuid, uri + 9)) snprintf(at, sizeof(at), "%s", s_z[i].ip);
+        if (!*at) return -1;
+    }
+    return -1;                                     // round and round
 }
 
 static bool avt(const char *ip, const char *action, const char *extra)
@@ -397,7 +433,8 @@ static bool topology_from(const char *ip)
 }
 
 // The rooms of a start: one leads, the others join while the music is looked for or plays already (sd_form, sd_join_step)
-typedef struct { char uuid[32], name[40], ip[16]; int64_t at; int tries; bool in, off, tried, take, tv; } mate_t;   // off: its TV is on, so left out. take: it plays all the same; tv: and it is on
+typedef struct { char uuid[32], name[40], ip[16]; int64_t at; int tries, had, set; bool in, off, tried, take, tv, was_in; } mate_t;   // off: its TV is on, so left out. take: it plays all the same; tv: and it is on.
+                                   // had: its volume before it was set to the group's (set), till it is in; -1: it wasn't
 static mate_t s_mate[SP_MAX_ZONES];
 static char s_took[256];           // "Den|Loft": off their TV and in the group by this request already
 static char s_apart[256];          // "Den|Loft": rooms to ask about first, never to come along
@@ -405,6 +442,7 @@ static int s_nm;
 static char s_lead[32], s_lead_ip[16];
 static int64_t s_lead_until;                        // till then who is in the group is asked of the leader first
 static bool s_join_on;
+static bool s_level;               // they join music that plays already and goes on: at its volume (mate_level)
 static atomic_llong s_join_hold;                    // till then nobody joins: the search was told the group's number, and a join may change it
 #define LEAD_FIRST_MS (2 * 60 * 1000)
 
@@ -514,6 +552,7 @@ static void jki(jb_t *b, const char *k, int v) { char t[16]; jstr(b, k); snprint
 static void jkb(jb_t *b, const char *k, bool v) { jstr(b, k); jraw(b, v ? ":true," : ":false,"); }
 static void jend(jb_t *b, char close) { if (b->o && b->p[b->o - 1] == ',') b->o--; b->p[b->o++] = close; b->p[b->o] = 0; }
 
+static void level_note(const char *lead, int v), level_moved(void);   // the joining rooms' (below)
 static int volume_of(const char *ip)   // -1: no answer (it used to be 0: a quiet room that isn't)
 {
     char v[8] = "";
@@ -577,6 +616,7 @@ int sd_summary(char *out, size_t n, bool members)
         if (soap(c->ip, &GRC, "GetGroupVolume", "<InstanceID>0</InstanceID>", 2000)) sp_text(s_rx, "CurrentVolume", v, sizeof(v));
         vol = *v ? atoi(v) : -1;
     } else vol = volume_of(z->ip);
+    level_note(c->uuid, vol);
     // a TV (HDMI/optical) or line-in "plays" too: for the keychain that's not music (12 Dec)
     const char *state = !sp_is_music(uri) ? "stopped"
                       : !strcmp(st, "PLAYING") || !strcmp(st, "TRANSITIONING") ? "playing"
@@ -614,7 +654,7 @@ int sd_summary(char *out, size_t n, bool members)
         if (strcmp(s_z[i].coord, z->coord)) continue;
         jraw(&b, "{");
         jkv(&b, "name", s_z[i].name);
-        int mv = members ? volume_of(s_z[i].ip) : -1;   // asked only while the Volume panel is up
+        int mv = members ? volume_of(s_z[i].ip) : -1;   // asked only while the Speakers sheet is up
         if (mv >= 0) jki(&b, "volume", mv);
         jki(&b, "max", sp_room_cap(s_z[i].name));
         jend(&b, '}');
@@ -673,8 +713,20 @@ bool sd_awake(const char *lead)   // one short question, to that one alone: a sp
     if (s_rx) s_rx[0] = 0;
     return !z || avt(z->ip, "GetTransportInfo", NULL) || (s_rx && s_rx[0]);   // (a no is an answer too)
 }
+// Each question of a reading once more when its answer got lost: only a whole reading decides anything, and with one answer in five
+// lost two of three readings were none (30 Dec). At most MARK_MISSES in one reading, so a leader that falls silent is noticed
+#define MARK_MISSES 3
+static bool mark_ask(const sp_zone_t *c, const char *action, int *left)   // NULL: its queue
+{
+    for (;;) {
+        if (action ? avt(c->ip, action, NULL) : queue_ask(c)) return true;
+        if (sd_refused() || (*left)-- <= 0) return false;
+        sd_ask_again();
+    }
+}
 bool sd_mark(sf_mark_t *m, const char *lead)
 {
+    int left = MARK_MISSES;
     char up[12] = "", n[12] = "", tr[12] = "";
     memset(m, 0, sizeof(*m));
     const sp_zone_t *z = NULL, *c;
@@ -685,18 +737,18 @@ bool sd_mark(sf_mark_t *m, const char *lead)
     if (!c) return false;
     snprintf(m->group, sizeof(m->group), "%s", z->group);
     snprintf(m->lead, sizeof(m->lead), "%s", c->uuid);
-    if (!avt(c->ip, "GetTransportInfo", NULL)) return false;
+    if (!mark_ask(c, "GetTransportInfo", &left)) return false;
     sp_text(s_rx, "CurrentTransportState", m->state, sizeof(m->state));
     char status[48] = "";
     sp_text(s_rx, "CurrentTransportStatus", status, sizeof(status));
     m->error = *status && strcmp(status, "OK");
-    if (!avt(c->ip, "GetMediaInfo", NULL)) return false;
+    if (!mark_ask(c, "GetMediaInfo", &left)) return false;
     sp_text(s_rx, "CurrentURI", m->uri, sizeof(m->uri));
-    if (!avt(c->ip, "GetPositionInfo", NULL)) return false;
+    if (!mark_ask(c, "GetPositionInfo", &left)) return false;
     sp_text(s_rx, "Track", tr, sizeof(tr));
     sp_text(s_rx, "RelTime", m->pos, sizeof(m->pos));
     m->track = atoi(tr);
-    if (!queue_ask(c)) return false;
+    if (!mark_ask(c, NULL, &left)) return false;
     sp_text(s_rx, "UpdateID", up, sizeof(up));
     sp_text(s_rx, "TotalMatches", n, sizeof(n));
     m->update = (unsigned)strtoul(up, NULL, 10);
@@ -789,6 +841,22 @@ bool sd_select(const char *name)
     return true;
 }
 const char *sd_room(void) { const sp_zone_t *z = room(); return z ? z->name : s_room; }
+bool sd_group_exact(const char *names, char *out, size_t n)
+{
+    out[0] = 0;
+    const sp_zone_t *z = *names ? NULL : room();
+    int want = 0, in = 0;
+    for (const char *p = names; *p; p += strcspn(p, "|"), p += *p == '|') want++;
+    for (int i = 0; i < s_nz && !z; i++) if (named(names, s_z[i].name)) z = &s_z[i];
+    if (!z) return false;
+    for (int i = 0; i < s_nz && *names; i++) {
+        if (strcmp(s_z[i].coord, z->coord)) continue;
+        if (!named(names, s_z[i].name)) return false;
+        in++;
+    }
+    if (in == want) snprintf(out, n, "%s", z->group);
+    return *out != 0;
+}
 bool sd_group_id(char *out, size_t n)
 {
     out[0] = 0;
@@ -833,6 +901,7 @@ static bool vol_rooms(const int *idx, int n, int target, int by, unsigned g, int
         for (int k = 0; k < n; k++) { snprintf(s_bal.id[k], sizeof(s_bal.id[k]), "%s", s_z[idx[k]].uuid); s_bal.base[k] = -1; }
     }
     *silent = 0;
+    level_moved();
     for (int k = 0; k < n; k++) {
         const sp_zone_t *m = &s_z[idx[k]];
         caps[k] = sp_room_cap(m->name);
@@ -981,9 +1050,71 @@ bool sd_act(const char *a, const char *v)
     return false;
 }
 
+static int level_of(const char *ip)   // -1: it doesn't tell (volume_of says 0 then)
+{
+    char v[8] = "";
+    return soap(ip, &RC, "GetVolume", "<InstanceID>0</InstanceID><Channel>Master</Channel>", 2000) && sp_text(s_rx, "CurrentVolume", v, sizeof(v)) && *v ? atoi(v) : -1;
+}
+static bool plays_now(const char *ip)
+{
+    for (int k = 0; k < 3; k++) {                      // (between two songs it may say something else for a moment)
+        char st[20] = "";
+        if (k) vTaskDelay(pdMS_TO_TICKS(500));
+        if (avt(ip, "GetTransportInfo", NULL)) sp_text(s_rx, "CurrentTransportState", st, sizeof(st));
+        if (!strcmp(st, "PLAYING")) return true;
+        if (!strcmp(st, "STOPPED") || !strcmp(st, "PAUSED_PLAYBACK") || !strcmp(st, "NO_MEDIA_PRESENT")) return false;
+    }
+    return false;
+}
+// ---- a room that joins music that plays comes in at the group's volume, the number the ring shows, not at what it was last at
+// (31 Dec). Set before it joins, within its own limit; the others keep theirs. Rooms of a start (sd_form) only when what plays goes on, never for new music.
+#define JOIN_SAME_MS 5000   // several asked in at once: all get what the group was at before the first
+static struct { char lead[sizeof(((sp_zone_t *)0)->uuid)]; int v; int64_t joined; } s_lvl = { .v = -1 };   // last known. Worker only
+static void level_note(const char *lead, int v)
+{
+    const bool same = !strcmp(s_lvl.lead, lead);
+    if (v < 0 || (same && s_lvl.joined && now_ms() - s_lvl.joined < JOIN_SAME_MS)) return;
+    snprintf(s_lvl.lead, sizeof(s_lvl.lead), "%s", lead);
+    s_lvl.v = v;
+    s_lvl.joined = 0;
+}
+static int group_level(const sp_zone_t *c)   // no answer: the last known of this group, -1: none
+{
+    char v[8] = "";
+    if (group_size(c) == 1) level_note(c->uuid, level_of(c->ip));
+    else if (soap(c->ip, &GRC, "GetGroupVolume", "<InstanceID>0</InstanceID>", 2000) && sp_text(s_rx, "CurrentVolume", v, sizeof(v)) && *v) level_note(c->uuid, atoi(v));
+    return !strcmp(s_lvl.lead, c->uuid) ? s_lvl.v : -1;
+}
+static void level_moved(void) { s_lvl.joined = 0; }   // someone changed a volume: it is read again
+static bool level_set(const char *ip, int v)
+{
+    char a[96];
+    snprintf(a, sizeof(a), "<InstanceID>0</InstanceID><Channel>Master</Channel><DesiredVolume>%d</DesiredVolume>", v);
+    return soap(ip, &RC, "SetVolume", a, 2000);
+}
+// false: it may be louder than the music, so it doesn't join. had: what it was at when that was changed, -1: it wasn't
+static bool join_level(const sp_zone_t *z, const sp_zone_t *c, int *had)
+{
+    int own = level_of(z->ip), want = group_level(c);
+    *had = -1;
+    if (want < 0) return false;
+    want = sp_vol_clamp(want, sp_room_cap(z->name));
+    if (own == want) return true;
+    if (level_set(z->ip, want)) {
+        *had = own;
+        own = level_of(z->ip);
+    }
+    return own >= 0 && own <= want;   // not taken, but quieter: it comes in as it is
+}
+static void join_done(const char *ip, const char *lead, bool in, int had)
+{
+    if (in) { if (!strcmp(s_lvl.lead, lead)) s_lvl.joined = now_ms(); }
+    else if (had >= 0) level_set(ip, had);
+}
 bool sd_svol(const char *name, int v)
 {
     if (!sd_refresh(false)) return false;
+    level_moved();
     const sp_zone_t *m = zone(name);
     if (!m) return false;
     char a[96];
@@ -1001,9 +1132,11 @@ bool sd_room_in(const char *name, bool in)
     if (!z || !cur) return false;
     const sp_zone_t *c = coord_of(cur);
     bool ok;
+    int had = -1;
     if (in == !strcmp(z->coord, cur->coord)) return true;
     if (strcmp(z->coord, cur->coord)) {   // not in the music: it joins the group
         char a[128];
+        if (plays_now(c->ip) && !join_level(z, c, &had)) { join_done(z->ip, c->uuid, false, had); return false; }
         snprintf(a, sizeof(a), "<CurrentURI>x-rincon:%s</CurrentURI><CurrentURIMetaData></CurrentURIMetaData>", c->uuid);
         ok = avt(z->ip, "SetAVTransportURI", a);
     } else if (group_size(cur) == 1) {    // the last one: it pauses instead of leaving
@@ -1022,7 +1155,9 @@ bool sd_room_in(const char *name, bool in)
     // Sonos takes a moment to report the new grouping: read it again until the room shows
     // where it went (up to ~2 s), so the ticks follow the real groups, not the old ones
     // (11 Dec: Sonos grouped it, the keychain's tick didn't move)
-    char zn[48], cn[48], zu[48];
+    char zn[48], cn[48], zu[48], zip[16], cu[48];
+    snprintf(zip, sizeof(zip), "%s", z->ip);
+    snprintf(cu, sizeof(cu), "%s", c->uuid);
     snprintf(zn, sizeof(zn), "%s", z->name);
     snprintf(cn, sizeof(cn), "%s", c->name);
     snprintf(zu, sizeof(zu), "%s", z->uuid);
@@ -1038,6 +1173,14 @@ bool sd_room_in(const char *name, bool in)
         if (sd_group_settled(joining, zz->coord, zz->uuid, cc->coord)
             && (joining || !mine || !sd_follows(mine->coord, zu))) break;
     }
+    if (joining) {
+        if (!ok) {                        // no answer isn't a no: as the speakers say it now
+            sd_refresh(true);
+            const sp_zone_t *zz = zone(zn);
+            ok = zz && !strcmp(zz->coord, cu);
+        }
+        join_done(zip, cu, ok, had);
+    }
     group_states(true);
     return ok;
 }
@@ -1048,6 +1191,7 @@ static void mate_add(int i)                       // room i is to play with the 
     strlcpy(m->uuid, s_z[i].uuid, sizeof(m->uuid));
     strlcpy(m->name, s_z[i].name, sizeof(m->name));
     strlcpy(m->ip, s_z[i].ip, sizeof(m->ip));
+    m->had = -1;
 }
 
 // ---- several rooms by voice, the Mac off
@@ -1157,7 +1301,42 @@ static bool lead_ready(const mate_t *l, int64_t by)     // it says that it leads
 #define JOIN_MS (90 * 1000)
 static int64_t s_join_from, s_list_at;                  // s_list_at: when the leader is asked who is in, 0: nobody was asked to join since
 static int s_hush_left;                                 // looks at the rooms in s_apart that couldn't be confirmed quiet
-void sd_join_stop(void) { s_join_on = false; s_nm = s_hush_left = 0; s_apart[0] = 0; }
+// Whoever was set to the group's volume and hasn't come: back to its own, unless somebody has turned it since
+static void levels_back(void)
+{
+    bool any = false;
+    for (int k = 0; k < s_nm; k++) any |= !s_mate[k].in && s_mate[k].had >= 0;
+    if (!any) return;
+    bool heard = topology_from(s_lead_ip);             // (it may be in by now)
+    for (int k = 0; k < s_nm; k++) {
+        mate_t *m = &s_mate[k];
+        if (m->in || m->had < 0) continue;
+        const sp_zone_t *z = heard ? by_id(m->uuid) : NULL;
+        m->in = z && !strcmp(z->coord, s_lead);
+        int v = m->in ? 0 : level_of(m->ip);
+        if (!m->in && (v < 0 || v == m->set)) join_done(m->ip, s_lead, false, m->had);
+        m->had = -1;
+    }
+    s_err[0] = 0;
+}
+// A room that is about to join what plays: at the group's volume. false: not now, it could be louder than that
+static bool mate_level(mate_t *m)
+{
+    const sp_zone_t *z = by_id(m->uuid), *c = by_id(s_lead);
+    char st[20] = "";
+    int had;
+    if (!z || !c || !avt(s_lead_ip, "GetTransportInfo", NULL)) return false;
+    sp_text(s_rx, "CurrentTransportState", st, sizeof(st));
+    if (sonos_state(st) < 0) return false;
+    if (!sonos_state(st)) return true;                 // it has been stopped since: nothing to be as loud as
+    bool ok = join_level(z, c, &had);
+    if (had >= 0) {
+        if (m->had < 0 || had != m->set) m->had = had; // (asked again: its own is the first one, or what somebody has turned it to since)
+        m->set = sp_vol_clamp(s_lvl.v, sp_room_cap(m->name));
+    }
+    return ok;
+}
+void sd_join_stop(void) { levels_back(); s_join_on = s_level = false; s_nm = s_hush_left = 0; s_apart[0] = 0; }
 static void lead_is(const mate_t *l, int64_t t0)        // s_z: its own list
 {
     int in = 0, all = 0;
@@ -1167,13 +1346,14 @@ static void lead_is(const mate_t *l, int64_t t0)        // s_z: its own list
     snprintf(s_room, sizeof(s_room), "%s", l->name);
     for (int k = 0; k < s_nm; k++) {
         const sp_zone_t *z = by_id(s_mate[k].uuid);
-        s_mate[k].in = z && !strcmp(z->coord, s_lead);
+        s_mate[k].in = s_mate[k].was_in = z && !strcmp(z->coord, s_lead);
         s_mate[k].tries = 0;
         s_mate[k].at = 0;
         all += !s_mate[k].off;
         in += s_mate[k].in;
     }
     s_join_on = in < all || s_hush_left;
+    s_level = false;
     s_join_from = t0;
     s_list_at = 0;
     s_topo_at = now_ms();
@@ -1184,13 +1364,14 @@ static void lead_is(const mate_t *l, int64_t t0)        // s_z: its own list
     use_log("music: rooms: the leader is ready (%s), %d of %d with it, %d ms", z && z->wired ? "wired" : "Wi-Fi", in, all, (int)(now_ms() - t0));
 }
 void sd_take_new(void) { s_took[0] = 0; }
-sd_form_t sd_form(const char *names, const char *apart, const char *take, bool unsure, char *tv, size_t n)
+sd_form_t sd_form(const char *names, const char *apart, const char *take, bool unsure, bool goes_on, char *tv, size_t n)
 {
     int64_t t0 = now_ms(), end = t0 + FORM_MS;
     bool want[SP_MAX_ZONES], plays[SP_MAX_ZONES], bad[SP_MAX_ZONES], answered = false;
     tv[0] = 0;
     sd_join_stop();
     if (!sd_refresh(true) || !marked(names, want)) return SD_FORM_SILENT;   // as they are grouped now
+    if (goes_on) group_states(false);                    // (asked again only when a room was taken out just now: another one may lead what plays)
     snprintf(s_apart, sizeof(s_apart), "%s", apart ? apart : "");
     s_hush_left = unsure ? 6 : 0;
     memset(s_mate, 0, sizeof(s_mate));
@@ -1242,6 +1423,7 @@ sd_form_t sd_form(const char *names, const char *apart, const char *take, bool u
         int64_t by = now_ms() + LEAD_MS;
         if (!lead_ready(m, by < end ? by : end)) continue;
         lead_is(m, t0);
+        s_level = goes_on && plays[l] && !music_test_mine();   // it played as they asked, and its leader stays
         return same && !stay && sd_lead_better(NULL) == SD_LEAD_LOST ? SD_FORM_NOT : SD_FORMED;
     }
     bool tvs = s_nm > 0;
@@ -1269,22 +1451,23 @@ int sd_lead_ok(char *out, size_t n)
 bool sd_group_muted(bool *plays)
 {
     const sp_zone_t *z = by_id(s_lead);
-    char ip[SP_MAX_ZONES][16];
+    char ip[SP_MAX_ZONES][16], head[16] = "";
     int n = 0;
     if (!z) z = room();
     if (!z) return false;
     for (int i = 0; i < s_nz; i++) if (!strcmp(s_z[i].coord, z->coord)) snprintf(ip[n++], sizeof(ip[0]), "%s", s_z[i].ip);
+    for (int k = 0; k < s_nz; k++) if (!strcmp(s_z[k].uuid, z->coord)) snprintf(head, sizeof(head), "%s", s_z[k].ip);
     for (int i = 0; i < n; i++) {
         char m[4] = "";
         if (!soap(ip[i], &RC, "GetMute", "<InstanceID>0</InstanceID><Channel>Master</Channel>", 2000)) return false;
         sp_text(s_rx, "CurrentMute", m, sizeof(m));
         if (strcmp(m, "1")) return false;
-        char st[24] = "";
-        if (!soap(ip[i], &AVT, "GetTransportInfo", "<InstanceID>0</InstanceID>", 2000)) return false;
-        sp_text(s_rx, "CurrentTransportState", st, sizeof(st));
-        if ((*plays = sonos_state(st) > 0) || sonos_state(st) < 0) return false;
+        if (strcmp(ip[i], head)) continue;         // (one that follows says PLAYING also while its leader is paused: 30 Dec)
+        char with[64], by[64];
+        int on = plays_itself(ip[i], with, by, sizeof(with));
+        if ((*plays = on > 0) || on < 0) return false;
     }
-    return n > 0;
+    return n > 0 && *head;
 }
 int sd_zones(sp_zone_t *out, int max, char *name, size_t n)
 {
@@ -1307,13 +1490,14 @@ void sd_not_with_lead(char *tv, char *late, size_t n)
 static int join_over(const char *how)
 {
     int in, all;
+    levels_back();
     sd_with_lead(&in, &all);
     use_log("music: rooms: %s: %d of %d play together, %d ms", how, in, all, (int)(now_ms() - s_join_from));
     s_join_on = false;
     return -1;
 }
 // One step for the rooms that aren't in yet: one of them is asked, or the leader who has come. Nobody waits for it, no volume is
-// touched. A room that leads others who weren't asked for leaves them first, so it brings nobody along. ms till the next; -1: done
+// touched but that of a room that joins music which plays already (s_level). A room that leads others who weren't asked for leaves them first, so it brings nobody along. ms till the next; -1: done
 void sd_join_hold(int ms) { atomic_store(&s_join_hold, ms ? now_ms() + ms : 0); }   // any task
 int sd_join_step(void)
 {
@@ -1342,6 +1526,7 @@ int sd_join_step(void)
             bool in = z && !strcmp(z->coord, s_lead);
             if (in && !s_mate[k].in) use_log("music: rooms: one joined, %d ms, asked %d times", (int)(now_ms() - s_join_from), s_mate[k].tries);
             s_mate[k].in = in;
+            if (in) s_mate[k].had = -1;
             if (in && s_mate[k].tv) {                   // off its TV: a TV that is on from now on was put on again
                 s_mate[k].take = s_mate[k].tv = false;
                 strlcat(s_took, *s_took ? "|" : "", sizeof(s_took));
@@ -1352,7 +1537,7 @@ int sd_join_step(void)
     bool sent = false, open = false;
     for (int k = 0; k < s_nm && !sent; k++) {
         mate_t *m = &s_mate[k];
-        if (m->in || m->off || m->tries >= JOIN_TRIES) continue;
+        if (m->in || m->off || (m->tries >= JOIN_TRIES && (m->had < 0 || m->at <= now))) continue;   // (one that was set may still come: its volume goes back after that)
         open = true;
         if (m->at > now) { if (!next || m->at < next) next = m->at; continue; }
         const sp_zone_t *z = by_id(m->uuid);
@@ -1365,7 +1550,9 @@ int sd_join_step(void)
         if (t || (others && !alone(m->ip))) break;      // no answer: later again
         char a[128];
         snprintf(a, sizeof(a), "<CurrentURI>x-rincon:%s</CurrentURI><CurrentURIMetaData></CurrentURIMetaData>", s_lead);
+        if (s_level && !m->was_in && !mate_level(m)) break;   // later again
         avt(m->ip, "SetAVTransportURI", a);
+        if (s_level) join_done(m->ip, s_lead, true, -1);      // (the next ones: what the group was at before)
         m->at = now_ms() + REST[m->tries - 1];
         s_err[0] = 0;
     }
@@ -1420,7 +1607,7 @@ sd_lead_t sd_lead_better(const char *leader)
     bool sent = soap(c->ip, &AVT, "DelegateGroupCoordinationTo", a, HAND_OVER_MS), refused = !sent && *s_err;
     char keep[sizeof(s_room)];
     snprintf(keep, sizeof(keep), "%s", s_room);
-    sd_lead_t r = !refused && leads_by(m.ip, m.uuid, now_ms() + FORM_SETTLE_MS) ? SD_LEAD_MOVED : leads(oip, old) ? SD_LEAD_KEPT : SD_LEAD_LOST;
+    sd_lead_t r = !refused && leads_by(m.ip, m.uuid, now_ms() + FORM_SETTLE_MS) ? SD_LEAD_MOVED : leads_by(oip, old, now_ms() + 4000) ? SD_LEAD_KEPT : SD_LEAD_LOST;
     s_lead_until = 0;
     if (r == SD_LEAD_MOVED) lead_is(&m, now_ms());
     if (leader && *keep) snprintf(s_room, sizeof(s_room), "%s", keep);   // (Music may show another room meanwhile)
@@ -1441,7 +1628,7 @@ bool sd_pause_rooms(const char *names)
     }
     return ok;
 }
-// ---- rooms asked about first (29 Dec: someone sleeps there): out of the group before anything plays, in only on a yes
+// ---- rooms asked about first (29 Dec): out of the group before anything plays, in only on a yes
 #define HUSH_MS 6000
 static bool hushed(const char *ip)   // it stands still, twice in a row. A room taken out may go on with its own old queue: paused
 {
@@ -1523,22 +1710,6 @@ bool sd_leave_out(const char *names, const char *want)
     s_err[0] = 0;
     return true;
 }
-static int level_of(const char *ip)   // -1: it doesn't tell (volume_of says 0 then)
-{
-    char v[8] = "";
-    return soap(ip, &RC, "GetVolume", "<InstanceID>0</InstanceID><Channel>Master</Channel>", 2000) && sp_text(s_rx, "CurrentVolume", v, sizeof(v)) && *v ? atoi(v) : -1;
-}
-static bool plays_now(const char *ip)
-{
-    for (int k = 0; k < 3; k++) {                      // (between two songs it may say something else for a moment)
-        char st[20] = "";
-        if (k) vTaskDelay(pdMS_TO_TICKS(500));
-        if (avt(ip, "GetTransportInfo", NULL)) sp_text(s_rx, "CurrentTransportState", st, sizeof(st));
-        if (!strcmp(st, "PLAYING")) return true;
-        if (!strcmp(st, "STOPPED") || !strcmp(st, "PAUSED_PLAYBACK") || !strcmp(st, "NO_MEDIA_PRESENT")) return false;
-    }
-    return false;
-}
 int sd_group_of(const char *room_, char *out, size_t n, bool *plays)
 {
     *plays = false;
@@ -1563,22 +1734,9 @@ sd_bring_t sd_bring(const char *name, const char *with)
     if (!plays_now(c->ip)) return SD_BRING_OVER;
     if (!strcmp(z->coord, c->uuid)) return SD_BROUGHT;  // it's in already
     if (tv_on(z->ip)) return SD_BRING_TV;
-    int low = 101, had = level_of(z->ip);
-    for (int i = 0; i < s_nz; i++) {
-        if (strcmp(s_z[i].coord, c->uuid)) continue;
-        int v = level_of(s_z[i].ip);
-        if (v < 0) return SD_BRING_LEVEL;
-        if (v < low) low = v;
-    }
-    if (had < 0 || low > 100) return SD_BRING_LEVEL;
-    low = sp_vol_clamp(low, sp_room_cap(z->name));     // within its own limit too
+    int had;
+    if (!join_level(z, c, &had)) { join_done(z->ip, c->uuid, false, had); return SD_BRING_LEVEL; }
     char a[128];
-    if (had > low) {
-        snprintf(a, sizeof(a), "<InstanceID>0</InstanceID><Channel>Master</Channel><DesiredVolume>%d</DesiredVolume>", low);
-        soap(z->ip, &RC, "SetVolume", a, 2000);
-        had = level_of(z->ip);
-        if (had < 0 || had > low) return SD_BRING_LEVEL;   // not down: it doesn't join
-    }
     char lu[sizeof(c->uuid)];
     snprintf(lu, sizeof(lu), "%s", c->uuid);
     snprintf(a, sizeof(a), "<CurrentURI>x-rincon:%s</CurrentURI><CurrentURIMetaData></CurrentURIMetaData>", lu);
@@ -1593,6 +1751,7 @@ sd_bring_t sd_bring(const char *name, const char *with)
         if (ok || now_ms() >= by) break;
         vTaskDelay(pdMS_TO_TICKS(250));
     }
+    if (z || (z = by_id(id))) join_done(z->ip, lu, ok, had);
     s_topo_at = now_ms();
     s_state_at = 0;
     s_err[0] = 0;
@@ -1653,14 +1812,16 @@ static int ev_read(int s, char *b, int cap, int64_t end)   // one HTTP message, 
 static const char *s_ev_why = "";   // how far the last one got, for the log
 const char *sd_enqueued_why(void) { return s_ev_why; }
 static bool enqueued_of(const char *ip, char *tx, size_t tn, char *rx, size_t rn, int wait_ms, char *uri, size_t un, char *meta, size_t mn, const char **why);
-bool sd_enqueued(char *uri, size_t un, char *meta, size_t mn)
+bool sd_enqueued(char *uri, size_t un, char *meta, size_t mn) { return sd_enqueued_at(NULL, uri, un, meta, mn); }
+bool sd_enqueued_at(const char *lead, char *uri, size_t un, char *meta, size_t mn)
 {
     uri[0] = meta[0] = 0;
     s_ev_why = "a call or low memory";
     if (live_busy() || !sd_heap_ok()) return false;
     s_ev_why = "the speakers didn't answer";
     if (!sd_refresh(false) || !bufs()) return false;
-    const sp_zone_t *z = room();
+    const sp_zone_t *z = lead ? NULL : room();
+    for (int i = 0; lead && i < s_nz && !z; i++) if (!strcmp(s_z[i].uuid, lead)) z = &s_z[i];   // whatever Music shows meanwhile
     if (!z) return false;
     char ip[16];
     snprintf(ip, sizeof(ip), "%s", coord_of(z)->ip);
@@ -1724,6 +1885,70 @@ done:
     close(in);
     ESP_LOGI(TAG, "what it was told to play: %s", ok ? "heard" : *sid ? "nothing named" : "not asked");
     return ok;
+}
+// One question left open on a connection of its own, till that speaker is free to answer it. A speaker that loads music takes a question
+// and says nothing for 17 to 25 s (30 Dec: five in a row, each given up on after 2.5 s): this one is answered the moment it can.
+// What it says isn't used: only that it speaks again, so an answer can never be from before something
+static struct { int s; bool on; } s_hold[SD_HOLDS];   // a second one, should the first have been lost on the way
+void sd_hold_drop(int i) { if (s_hold[i].on) close(s_hold[i].s); s_hold[i].on = false; }
+bool sd_hold_ask(int i, const char *lead)
+{
+    static const char Q[] = "<?xml version=\"1.0\"?><s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\" s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\">"
+        "<s:Body><u:GetTransportInfo xmlns:u=\"urn:schemas-upnp-org:service:AVTransport:1\"><InstanceID>0</InstanceID></u:GetTransportInfo></s:Body></s:Envelope>";
+    char b[800];
+    sd_hold_drop(i);
+    const sp_zone_t *z = NULL;
+    for (int k = 0; k < s_nz && !z; k++) if (!strcmp(s_z[k].uuid, lead)) z = &s_z[k];
+    if (!z || !known_ip(z->ip) || !sd_heap_ok() || (s_hold[i].s = ev_connect(z->ip)) < 0) return false;
+    s_hold[i].on = true;
+    int k = snprintf(b, sizeof(b), "POST /MediaRenderer/AVTransport/Control HTTP/1.1\r\nHOST: %s:1400\r\nCONTENT-TYPE: text/xml; charset=\"utf-8\"\r\n"
+                     "SOAPACTION: \"urn:schemas-upnp-org:service:AVTransport:1#GetTransportInfo\"\r\nCONTENT-LENGTH: %d\r\nCONNECTION: close\r\n\r\n%s", z->ip, (int)sizeof(Q) - 1, Q);
+    if (k < (int)sizeof(b) && send(s_hold[i].s, b, k, 0) == k) return true;
+    sd_hold_drop(i);
+    return false;
+}
+int sd_mute_ask(const char *ip)
+{
+    static const char Q[] = "<?xml version=\"1.0\"?><s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\" s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\">"
+        "<s:Body><u:GetMute xmlns:u=\"urn:schemas-upnp-org:service:RenderingControl:1\"><InstanceID>0</InstanceID><Channel>Master</Channel></u:GetMute></s:Body></s:Envelope>";
+    char b[800];
+    int s;
+    if (!sp_is_ip(ip) || !sd_heap_ok() || (s = ev_connect(ip)) < 0) return -1;
+    int k = snprintf(b, sizeof(b), "POST /MediaRenderer/RenderingControl/Control HTTP/1.1\r\nHOST: %s:1400\r\nCONTENT-TYPE: text/xml; charset=\"utf-8\"\r\n"
+                     "SOAPACTION: \"urn:schemas-upnp-org:service:RenderingControl:1#GetMute\"\r\nCONTENT-LENGTH: %d\r\nCONNECTION: close\r\n\r\n%s", ip, (int)sizeof(Q) - 1, Q);
+    if (k < (int)sizeof(b) && send(s, b, k, 0) == k) return s;
+    close(s);
+    return -1;
+}
+void sd_mute_drop(int s) { if (s >= 0) close(s); }
+int sd_mute_said(int s)
+{
+    char b[1200], v[4] = "";
+    if (s < 0) return -1;
+    if (!ev_ready(s, false, 0)) return -2;
+    bool yes = ev_read(s, b, sizeof(b), now_ms() + 500) && strstr(b, " 200 ") && sp_text(b, "CurrentMute", v, sizeof(v)) && *v;
+    close(s);
+    return yes ? atoi(v) != 0 : -1;
+}
+int sd_hold_wait(int wait_ms)
+{
+    int open = 0, max = -1;
+    fd_set r;
+    FD_ZERO(&r);
+    for (int i = 0; i < SD_HOLDS; i++) if (s_hold[i].on) { open++; FD_SET(s_hold[i].s, &r); if (s_hold[i].s > max) max = s_hold[i].s; }
+    if (!open) return -1;
+    struct timeval tv = { wait_ms / 1000, wait_ms % 1000 * 1000 };
+    if (select(max + 1, &r, NULL, NULL, &tv) <= 0) return 0;
+    bool spoke = false;
+    for (int i = 0; i < SD_HOLDS; i++) {
+        char b[256];
+        if (!s_hold[i].on || !FD_ISSET(s_hold[i].s, &r)) continue;
+        spoke |= recv(s_hold[i].s, b, sizeof(b), 0) > 0;   // (closed without a word: no answer)
+        sd_hold_drop(i);
+        open--;
+    }
+    if (spoke) for (int i = 0; i < SD_HOLDS; i++) sd_hold_drop(i);
+    return spoke ? 1 : open ? 0 : -1;
 }
 int sd_group_names(char *out, size_t n, char *lead, size_t ln, char *ip, size_t in)   // "Den|Loft": the rooms playing together, its leader first
 {

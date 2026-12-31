@@ -164,8 +164,26 @@ static void esc(sb_t *b, const char *s)   // inside a JSON string
     }
 }
 
+bool sf_word(const char *s, const char *word)   // whole, any case
+{
+    size_t n = strlen(word);
+    for (const char *p = s; *p; p++) {
+        if (p > s && isalnum((unsigned char)p[-1])) continue;
+        size_t i = 0;
+        while (i < n && tolower((unsigned char)p[i]) == word[i]) i++;
+        if (i == n && !isalnum((unsigned char)p[n])) return true;
+    }
+    return false;
+}
+static bool says_station(const char *query)
+{
+    static const char *const SAID[] = { "station", "stations", "radio", "fm" };
+    for (int i = 0; i < 4; i++) if (sf_word(query, SAID[i])) return true;
+    return false;
+}
+
 // What both requests start with. Only what they asked to hear and the group's id: never the talk, a note or an address
-static void start(sb_t *b, const char *query, const char *group, const char *token, bool no_station)
+static void start(sb_t *b, const char *query, const char *group, const char *token)
 {
     raw(b, "{\"model\":\"" SF_MODEL "\",\"store\":false,\"reasoning\":{\"effort\":\"none\"},\"max_output_tokens\":400,"
            "\"parallel_tool_calls\":false,\"include\":[\"reasoning.encrypted_content\"],\"instructions\":\"Start the music in the "
@@ -178,7 +196,7 @@ static void start(sb_t *b, const char *query, const char *group, const char *tok
     raw(b, ". A song, an album or an artist you surely know is that. Any other title is the name of a playlist, and so is a "
            "mood, a genre or an occasion: a station only if the user says station or radio. Name a music service only if "
            "the user did. Never change the volume, the speakers or anything else.");
-    if (no_station) raw(b, " This message doesn't say station or radio: call no tool that plays a station, unless the message is itself the "
+    if (!says_station(query)) raw(b, " This message doesn't say station or radio: call no tool that plays a station, unless the message is itself the "
                            "name of a radio station you know. A mood, a genre or an occasion is a playlist.");
     raw(b, "\",\"tools\":[{\"type\":\"mcp\","
            "\"server_label\":\"sonos\",\"server_url\":\"" SF_SERVER "\",\"require_approval\":\"always\",\"authorization\":\"");
@@ -188,19 +206,19 @@ static void start(sb_t *b, const char *query, const char *group, const char *tok
     raw(b, "\"}");
 }
 
-bool sf_ask_body(char *out, size_t n, const char *query, const char *group, const char *token, bool no_station)
+bool sf_ask_body(char *out, size_t n, const char *query, const char *group, const char *token)
 {
     sb_t b = { out, n, 0, false };
     if (!*query || !*group || !*token) return false;
-    start(&b, query, group, token, no_station);
+    start(&b, query, group, token);
     raw(&b, "],\"tool_choice\":\"auto\"}");   // free to call nothing: made to, it started a station called "turn it up" (24 Dec)
     return !b.full;
 }
 
-bool sf_go_body(char *head, size_t hn, char *tail, size_t tn, const char *query, const char *group, const char *token, bool no_station, const char *approval)
+bool sf_go_body(char *head, size_t hn, char *tail, size_t tn, const char *query, const char *group, const char *token, const char *approval)
 {
     sb_t b = { head, hn, 0, false }, t = { tail, tn, 0, false };
-    start(&b, query, group, token, no_station);
+    start(&b, query, group, token);
     raw(&b, ",");
     raw(&t, ",{\"type\":\"mcp_approval_response\",\"approve\":true,\"approval_request_id\":\"");
     esc(&t, approval);
@@ -222,21 +240,9 @@ static bool has(js_t v, const char *word)   // anywhere in its text, any case
 
 static js_t output_of(const char *answer, size_t n) { return js_get(js_of(answer, n), "output"); }
 
-static bool a_word(const char *s, const char *word)   // whole, any case
-{
-    size_t n = strlen(word);
-    for (const char *p = s; *p; p++) {
-        if (p > s && isalnum((unsigned char)p[-1])) continue;
-        size_t i = 0;
-        while (i < n && tolower((unsigned char)p[i]) == word[i]) i++;
-        if (i == n && !isalnum((unsigned char)p[n])) return true;
-    }
-    return false;
-}
 bool sf_station_unasked(const char *answer, size_t n, const char *query)
 {
-    static const char *const SAID[] = { "station", "stations", "radio", "fm" };
-    for (int i = 0; i < 4; i++) if (a_word(query, SAID[i])) return false;
+    if (says_station(query)) return false;
     js_t all = output_of(answer, n), it = { NULL, NULL };
     while (js_next(all, &it)) if (js_is(js_get(it, "type"), "mcp_approval_request")) return has(js_get(it, "name"), "station") || has(js_get(it, "name"), "radio");
     return false;

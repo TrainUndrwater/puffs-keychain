@@ -20,6 +20,7 @@ bool draw_start_anim(const char *subject, bool animated);
 bool draw_start_change(const char *subject, bool animated, const char *change);
 bool draw_practice(bool on);            // the practice's sample drawings made and the real ones put aside; off: as it was
 bool draw_test_change(void);            // the silent practice (gallery_talk.c): the same path, no request, nothing kept
+bool draw_load_mine(uint32_t gid);      // the main loop: gallery_talk_mine_load(gid) in the draw task; false: it's at work
 void draw_open_gallery(uint32_t gid);   // any task: a Gallery drawing full screen, as a tap on any picture in Messages
 // the screen test: an animated drawing whose GIF comes from the Mac (a sample left there), never from OpenAI
 bool draw_test_gif(const char *subject);
@@ -28,6 +29,7 @@ bool draw_busy(void);                   // a drawing is on its way: the screen a
 bool draw_saving(void);                 // its file is coming in and being saved now (the talk's gaps say so)
 void draw_tick(void);                   // the main loop: the cards, their pictures, the task
 void draw_card_tap(const char *id);     // nav.c (LVGL): a drawing's card was tapped
+bool draw_card_reloads(const char *id); // its picture can be read again (the SD card, or the one copy held without a card)
 void draw_card_reveal(const char *id);  // nav.c (LVGL): a new drawing's big reveal, full screen as a tap, closing by itself
 #else
 static inline bool draw_start(const char *subject) { (void)subject; return false; }
@@ -35,6 +37,7 @@ static inline bool draw_start_anim(const char *subject, bool animated) { (void)s
 static inline bool draw_start_change(const char *subject, bool animated, const char *change) { (void)subject; (void)animated; (void)change; return false; }
 static inline bool draw_practice(bool on) { (void)on; return false; }
 static inline bool draw_test_change(void) { return false; }
+static inline bool draw_load_mine(uint32_t gid) { (void)gid; return false; }
 static inline void draw_open_gallery(uint32_t gid) { (void)gid; }
 static inline bool draw_test_gif(const char *subject) { (void)subject; return false; }
 static inline bool draw_busy(void) { return false; }
@@ -42,5 +45,6 @@ static inline bool draw_saving(void) { return false; }
 static inline const char *draw_reply(void) { return ""; }
 static inline void draw_tick(void) {}
 static inline void draw_card_tap(const char *id) { (void)id; }
+static inline bool draw_card_reloads(const char *id) { (void)id; return true; }
 static inline void draw_card_reveal(const char *id) { (void)id; }
 #endif

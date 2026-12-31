@@ -9,6 +9,8 @@ CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 # goes back to the one before it. Lives in the bootloader, so it arrives with one USB flash.
 CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
 CONFIG_COMPILER_OPTIMIZATION_PERF=y
+# the USB log: warnings and errors. Its info lines (nobody reads them; the card's log is use_log's) were 27 KB of slow memory and their code
+CONFIG_LOG_DEFAULT_LEVEL_WARN=y
 
 CONFIG_SPIRAM=y
 CONFIG_SPIRAM_MODE_OCT=y
@@ -77,12 +79,13 @@ CONFIG_LV_PERF_MONITOR_ALIGN_TOP_MID=y
 # LVGL code runs from flash (cache): keeping it in IRAM cost 82 KB of internal RAM, which Wi-Fi needs
 CONFIG_LV_ATTRIBUTE_FAST_MEM_USE_IRAM=n
 CONFIG_LV_FONT_MONTSERRAT_14=y
-CONFIG_LV_FONT_MONTSERRAT_16=y
 CONFIG_LV_FONT_MONTSERRAT_20=y
-CONFIG_LV_FONT_MONTSERRAT_22=y
-CONFIG_LV_FONT_MONTSERRAT_28=y
 # 36 and 48 (lean program, 27 Dec): only a few glyphs are drawn with them, so main/montserrat_{48,36}_cut.c
 # (tools/cut_montserrat.py) hold just those; LVGL's full fonts (150 KB of constants) are off
+# (30 Dec) 16, 22 and 28 draw symbols only: cut the same way, 48 KB less
+# CONFIG_LV_FONT_MONTSERRAT_16 is not set
+# CONFIG_LV_FONT_MONTSERRAT_22 is not set
+# CONFIG_LV_FONT_MONTSERRAT_28 is not set
 # CONFIG_LV_FONT_MONTSERRAT_36 is not set
 # CONFIG_LV_FONT_MONTSERRAT_48 is not set
 CONFIG_LV_FONT_DEFAULT_MONTSERRAT_20=y

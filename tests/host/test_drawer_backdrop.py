@@ -22,7 +22,7 @@ class OneBackdrop(unittest.TestCase):
     def test_shown_in_dark_mode_when_made(self):
         i = NAV.index("static void apps_backdrop_sync(void)")
         sync = NAV[i:NAV.index("\n}\n", i)]
-        self.assertIn("bool on = !s_light && nav_chat_bands_take();", sync)   # taken if freed while shut (27 Dec)
+        self.assertIn("bool on = nav_chat_bands_take();", sync)   # taken if freed while shut (27 Dec)
         self.assertIn("apps_backdrop_sync();", NAV[NAV.index("static void apply_sheet(int which, float v)"):])
 
     def test_names_readable(self):

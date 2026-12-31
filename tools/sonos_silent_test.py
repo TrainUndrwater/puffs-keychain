@@ -26,12 +26,12 @@ CONFIG = Path.home() / ".config/puffs"
 RESULTS = CONFIG / "sonos-test.jsonl"
 RECORD = CONFIG / "sonos-test.txt"
 WAIT_S = 15 * 60
-KEYS = ("id", "rooms", "names", "first", "said", "query", "lead", "head", "late", "probe")
+KEYS = ("id", "rooms", "names", "first", "said", "query", "lead", "head", "late", "probe", "only")
 
 
 def message(a, now=None) -> str:
     d = {"id": time.strftime("%m%d-%H%M%S", time.localtime(now)), "rooms": a.rooms, "names": a.names, "first": a.first, "said": a.said or f"play {a.query} in {a.rooms}",
-         "query": a.query, "lead": a.lead, "head": a.head, "late": int(a.late), "probe": int(a.probe)}
+         "query": a.query, "lead": a.lead, "head": a.head, "late": int(a.late), "probe": int(a.probe), "only": 1 if a.only else None}
     for k, v in d.items():
         if v is not None and ("\n" in str(v) or "\r" in str(v)):
             raise ValueError(f"{k}: one line only")
@@ -88,6 +88,7 @@ def main(argv=None) -> int:
     ap.add_argument("--head", type=int, help="ms that the other rooms get before the search (default: as always)")
     ap.add_argument("--late", action="store_true", help="the other rooms join after the order")
     ap.add_argument("--probe", action="store_true", help="first find out if joining lifts a mute, with two other rooms and nothing loaded")
+    ap.add_argument("--only", action="store_true", help="others may listen elsewhere: only these rooms have to be quiet, and none of them may be grouped with another one")
     ap.add_argument("--go", action="store_true", help="really send it")
     ap.add_argument("--host", help="default: puffs.local, or where the bridge last saw it")
     ap.add_argument("--results", action="store_true", help="only show how the runs went")

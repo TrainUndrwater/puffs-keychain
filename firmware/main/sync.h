@@ -18,6 +18,7 @@
 esp_err_t sync_init(void);       // one-time Wi-Fi/mDNS setup (radio stays off)
 void sync_enable(bool on);       // turn Wi-Fi + server on/off
 bool sync_connected(void);
+bool sync_face_upload(void);      // a face's files are on their way in, or just were
 void sync_shot_wanted(long id, const char *screen);  // mac_status.c: the bridge asked for a screenshot of a screen (sent to it, once per id)
 const char *sync_home_key(void);   // 64 hex characters from the sync token, or NULL without a real one
 bool sync_enabled(void);   // Wi-Fi switched on (may still be joining)
@@ -56,6 +57,7 @@ void sync_http_done(sync_seal_t **seal);
 void sync_http_tls(esp_http_client_config_t *cfg);
 bool sync_authorized_signed_only(httpd_req_t *req);   // signed by the Mac, never the plain token (sends the 401 itself when not)
 int sync_rssi(void);
+char sync_ap(void);                                // the access point it is on, by its letter in the log; '-': none
 // The live task, before a call opens (27 Dec: a press at -82 dBm took 4.2 s and was never heard): on a weak signal,
 // move to an access point ROAM_BETTER_DB better first when that's quick (wifi_roam_logic.h roam_call_plan). False:
 // it moved and Wi-Fi didn't come back within ROAM_CALL_WAIT_MS (the call shouldn't open).

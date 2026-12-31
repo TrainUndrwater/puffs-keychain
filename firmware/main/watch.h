@@ -21,7 +21,14 @@ void watch_answer(const char *id, bool yes);  // Cancel / Watch it, straight to 
 void watch_propose(const char *id, const char *heard, const char *plan);   // Cancel / Watch it, after a reply
 void watch_close_now(const char *why);   // Alerts or Watching gone at once, if open
 bool watch_active(void);
+// Now, Alerts and Watching as one sheet of nav.c's (sheet_rest.h). Display lock held
+float watch_sheet_at(void);
+bool watch_sheet_loose(void), watch_sheet_moving(void);
+void watch_sheet_finish(bool open);
+void watch_give_way(const char *why);   // another screen comes: it goes at once, unless it is leaving already
 void watch_idle_close(const char *why);   // the lift up and away; why: one word for the log
+bool watch_sheet_busy(void);    // nav.c apps_free: not to be freed yet
+void watch_freed(void);         // closed and its list deleted: the rest of it goes, what pointed into it is forgotten
 bool watch_alerts_open(void);   // the Alerts page is up (not the Watching app)
 void watch_rest_close(void);    // the screen resting: Alerts closes at once (takes the lock)
 void watch_backdrop_lift(void);   // LVGL task: Alerts' gradient back to the top layer (something of the screen's own comes in)
@@ -34,7 +41,6 @@ void watch_boot(void);
 bool watch_speaking(void);         // the pal is saying a line
 bool watch_listening(void);        // the mic is open for an answer or a change
 bool watch_working(void);          // waiting on the Mac (a draft is being written)
-bool watch_badge_hit(int x, int y);
 // Voice chat (beta): a Watch-style alert card for its answer (see watch.c)
 #define WATCH_ALERT_CARD_OVERHANG 20   // the tile reaches this far above the card (and 8 px left)
 lv_obj_t *watch_alert_card_make(lv_obj_t *parent, int w, const char *title, const char *body, const char *age,
@@ -75,6 +81,7 @@ void watch_camera_seen(const char *id);   // mac_status: the check-in named a ca
 // the camera alert's still (CAM_STILL_PX squared RGB565 in PSRAM, caller frees), or NULL
 uint16_t *watch_camera_still(const char *id);
 // for the player: at full size in one clip buffer when PSRAM has room (*side CAM_ALERT_PX), else as above
+bool watch_cam_fetching(void);   // any task: a camera alert's picture or clip is being fetched
 const char *watch_worker_doing(int *ms);   // any task: what the watch worker is on, and since when (the log)
 void watch_cache_clip(const char *id);   // any task: its clip onto the SD card, by the task that plays it
 uint16_t *watch_camera_still_full(const char *id, int *side);
@@ -82,10 +89,3 @@ uint16_t *watch_camera_still_full(const char *id, int *side);
 // status: the HTTP status, 0 when nothing came back (place_card.c: a place card's map)
 int watch_bridge_get(const char *path, uint8_t *out, int cap, int timeout_ms, int *status);
 
-// The Watch home screen's Smart Stack (home_watch.c, 18 Dec): the alerts waiting on you,
-// copied out under the lock. t1/t2 are the card's two lines (the title and the question, or the
-// question and where it came from). Returns how many (at most max).
-typedef struct { char id[24], t1[48], t2[96], type[10], source[12]; int64_t at; int age; } watch_alert_t;
-int watch_alerts_copy(watch_alert_t *out, int max);
-const char *watch_alert_kind(const char *type, const char *source);   // "invite", "reply", "todo", "watch" or "question"
-lv_obj_t *watch_alert_tile_icon(lv_obj_t *parent, const char *type, const char *source);   // the kind's glyph, white, 22 px

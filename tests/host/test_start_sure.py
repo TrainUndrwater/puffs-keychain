@@ -116,6 +116,28 @@ class Start(unittest.TestCase):
                     self.assertGreaterEqual(w.frozen[1][1], w.frozen[0][2])           # never while it said nothing
                     self.assertNotEqual(w.frozen[0][0], w.frozen[1][0])               # another room leads then
 
+    def test_the_same_with_one_answer_in_five_lost(self):       # 30 Dec: started in 1 of 100, now about 9 of 10; never a third order, none past the limit
+        plays, n = 0, 60
+        for seed in range(n):
+            def change(w):
+                w.loads, w.nothing = [19000, 2000], 1
+                for q in w.q.values(): q["state"] = "STOPPED"
+                cloud, w.sent = w.cloud, []
+                def second(kind, group):
+                    if kind == 1:
+                        w.calls.append((w.now(), "", "ORDER"))
+                        if w.frozen: w.nothing = 0
+                    return cloud(kind, group)
+                w.cloud = second
+            w = self.run_("lost answers", seed, change)
+            sent = [t for t, _, a in w.calls if a == "ORDER"]
+            self.assertLessEqual(len(sent), 2, w.log)
+            if len(sent) == 2:
+                self.assertGreaterEqual(sent[1], w.frozen[0][2], w.log)   # never while it said nothing
+                self.assertLess(sent[1] - sent[0], 85000, w.log)
+            plays += w.plays_at is not None
+        self.assertGreaterEqual(plays, n * .8)
+
     def test_a_clear_error_isnt_waited_for(self):
         took = {}
         for error in ("OK", "ERROR_OCCURRED"):

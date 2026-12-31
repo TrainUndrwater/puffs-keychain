@@ -153,15 +153,36 @@ static bool number(const char **p, double *v)
     while (**p == ' ' || **p == '\n' || **p == '\r' || **p == '\t') (*p)++;
     return true;
 }
-bool maps_find_read(const char *json, maps_at_t *at)
+static bool find_read(const char *json, maps_at_t *at, bool fair)
 {
     *at = (maps_at_t){ 0 };
     const char *f = json ? after(json, "features") : NULL, *g = f && *f == '[' ? after(f, "geometry") : NULL, *c = g ? after(g, "coordinates") : NULL;
     const char *t = f ? after(f, "feature_type") : NULL, *m = f ? after(f, "match_code") : NULL, *s = m ? after(m, "confidence") : NULL;
-    if (!c || *c != '[' || !t || strncmp(t, "\"address\"", 9) || !s || (strncmp(s, "\"exact\"", 7) && strncmp(s, "\"high\"", 6))) return false;
+    if (!c || *c != '[' || !t || strncmp(t, "\"address\"", 9) || !s) return false;
+    if (fair) {
+        const char *no = after(m, "address_number"), *st = after(m, "street");
+        if (strncmp(s, "\"medium\"", 8) || !no || strncmp(no, "\"matched\"", 9) || !st || strncmp(st, "\"matched\"", 9)) return false;
+    } else if (strncmp(s, "\"exact\"", 7) && strncmp(s, "\"high\"", 6)) return false;
     c++;
     if (!number(&c, &at->lon) || *c++ != ',' || !number(&c, &at->lat)) return false;
     return at->ok = fabs(at->lat) <= 85 && fabs(at->lon) <= 180 && (at->lat != 0 || at->lon != 0);
+}
+bool maps_find_read(const char *json, maps_at_t *at) { return find_read(json, at, false); }
+bool maps_find_fair(const char *json, maps_at_t *at) { return find_read(json, at, true); }
+void maps_find_why(const char *json, char *out, size_t n)
+{
+    const char *f = json ? after(json, "features") : NULL, *t = f ? after(f, "feature_type") : NULL, *m = f ? after(f, "match_code") : NULL, *s = m ? after(m, "confidence") : NULL;
+    if (!t || *t != '"') { snprintf(out, n, "nothing"); return; }
+    if (s && *s != '"') s = NULL;
+    snprintf(out, n, "%.*s, %.*s", (int)strspn(t + 1, "abcdefghijklmnopqrstuvwxyz_"), t + 1, s ? (int)strspn(s + 1, "abcdefghijklmnopqrstuvwxyz") : 1, s ? s + 1 : "-");
+    static const char *const PART[] = { "address_number", "street", "postcode", "place", "locality", "region", "country" };
+    const char *end = m ? strchr(m, '}') : NULL;               // which parts it could not match: their kinds only
+    for (int i = 0; end && i < (int)(sizeof(PART) / sizeof(PART[0])); i++) {
+        const char *v = after(m, PART[i]);
+        const size_t k = strlen(out);
+        if (v && v < end && (!strncmp(v, "\"unmatched\"", 11) || !strncmp(v, "\"not_applicable\"", 16) || !strncmp(v, "\"inferred\"", 10) || !strncmp(v, "\"plausible\"", 11)))
+            snprintf(out + k, n - k, "; %s %.*s", PART[i], (int)strspn(v + 1, "abcdefghijklmnopqrstuvwxyz_"), v + 1);
+    }
 }
 // ---- the search by name. Its answer's order of things isn't promised, so this one is read by its brackets
 static const char *skip(const char *p)                        // past one value; NULL: cut short
@@ -247,13 +268,21 @@ bool maps_name_read(const char *json, const char *ask, const maps_at_t *home, ma
     if (*f != ']') *at = (maps_at_t){ 0 };
     return at->ok;
 }
+bool maps_place(const char *name, const char *addr, char *ask, size_t n)
+{
+    const int nm = (int)strcspn(name, ","), city = (int)strcspn(addr, ",");
+    if (!nm || maps_ask(addr) == MAPS_STREET) snprintf(ask, n, "%s", addr);
+    else snprintf(ask, n, "%.*s%s%.*s", nm, name, city ? ", " : "", city, addr);   // no street: by its name, in its city
+    if (maps_ask(ask) == MAPS_NONE) ask[0] = 0;
+    return ask[0] != 0;
+}
 bool maps_near(const maps_at_t *a, const maps_at_t *b, int km)
 {
     if (!a->ok || !b->ok) return false;
     const double y = (a->lat - b->lat) * 111.2, x = (a->lon - b->lon) * 111.2 * cos(a->lat * 0.017453292519943295);
     return x * x + y * y <= (double)km * km;
 }
-bool maps_url_map(char *out, size_t n, const maps_at_t *at, const char *token)   // Mapbox's name and the map's makers stay in the picture
+bool maps_url_map(char *out, size_t n, const maps_at_t *at, const char *token)   // without the logo and the makers' names, which the picture has in its corners, out of the round glass: place_card.c and cam_alert.c put them where they are seen
 {
     put_t p = { out, out + n, true };
     if (!at->ok) return false;
@@ -261,8 +290,8 @@ bool maps_url_map(char *out, size_t n, const maps_at_t *at, const char *token)  
     point(&p, at);
     raw(&p, ")/");
     point(&p, at);
-    char b[32];
-    snprintf(b, sizeof(b), ",14/%dx%d?access_token=", PLACE_MAP_W, PLACE_MAP_H);
+    char b[64];
+    snprintf(b, sizeof(b), ",14/%dx%d?attribution=false&logo=false&access_token=", MAPS_PIC, MAPS_PIC);
     raw(&p, b);
     raw(&p, token);
     return p.ok;
@@ -306,6 +335,25 @@ void maps_id(char out[12], int64_t start, const char *ask)
     out[0] = 'm';
     for (int i = 1; i < 11; i++, h >>= 4) out[i] = HEX[h & 15];
     out[11] = 0;
+}
+int maps_kept_at(const maps_kept_t *k, const char *id)
+{
+    for (int i = 0; *id && i < MAPS_KEEP; i++) if (!strcmp(k[i].id, id)) return i;
+    return -1;
+}
+int maps_kept_for(const maps_kept_t *k, const char *id, const char *stay)
+{
+    int to = maps_kept_at(k, id);
+    for (int i = 0; to < 0 && i < MAPS_KEEP; i++) if (!k[i].id[0]) to = i;
+    if (to >= 0) return to;
+    for (int i = 0; i < MAPS_KEEP; i++) if (strcmp(k[i].id, stay) && (to < 0 || k[i].age < k[to].age)) to = i;
+    return to;
+}
+uint32_t maps_kept_age(const maps_kept_t *k)
+{
+    uint32_t top = 0;
+    for (int i = 0; i < MAPS_KEEP; i++) if (k[i].id[0] && k[i].age > top) top = k[i].age;
+    return top + 1;
 }
 bool maps_count(maps_count_t *c, int32_t day)
 {

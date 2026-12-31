@@ -6,7 +6,7 @@ every command is one the keychain also takes at POST /api/show, sent as a "P> <c
 and every result comes back as a "PERF>{...}" line (firmware/main/perf.c). Nothing is played,
 no speaker is touched, and no real alert, watch or setting is changed:
 
-- Music: pages and the Volume panel are shown by command, never by a tap; only swipes that the
+- Music: pages and the Speakers sheet are shown by command, never by a tap; only swipes that the
   Music code treats as a page change or a list scroll are sent.
 - Alerts: the tap and the swipe-away run on made-up alerts ("alertseed"), and only after the
   keychain confirms the card under the finger is a made-up one.
@@ -273,7 +273,7 @@ def suite(k: Keychain, quick: bool = False) -> dict:
         m(f"pals/swipe-{d}", f"fpsswipe {d}")
 
     awake()
-    # ---- Music: pages and the Volume panel by command, swipes only where they page or scroll
+    # ---- Music: pages and the Speakers sheet by command, swipes only where they page or scroll
     show("home")
     m("music/open", "music", 3000, settle=3.0)
     heap("music")
@@ -295,9 +295,9 @@ def suite(k: Keychain, quick: bool = False) -> dict:
         show("musicsheet 0", 1.0)
         show("music", 2.0)                          # (a swipe at a list's end may have slid Music away)
         show("musicpage 1", 1.5)
-        m("music/vol-open", "musicvol 1", 1500, settle=1.0)
+        m("music/vol-open", "musicsheet 1", 1500, settle=1.0)
         m("music/vol-scroll", "stroke 233 380 233 160 220")   # straight up: a scroll, never a volume
-        m("music/vol-close", "musicvol 0", 1500, settle=1.0)
+        m("music/vol-close", "musicsheet 0", 1500, settle=1.0)
         show("musicpage 0", 1.0)
     else:
         res["skipped"].append("music pages: Music did not open")

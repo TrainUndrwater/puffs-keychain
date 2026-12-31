@@ -50,7 +50,7 @@ def logic(folder: str):
     subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-o", str(so), str(FW / "sonos_find_logic.c"), str(FW / "music_logic.c"), "-lm"], check=True)
     c = ctypes.CDLL(str(so))
     c.sf_ask_body.restype = ctypes.c_bool
-    c.sf_ask_body.argtypes = [ctypes.c_char_p, ctypes.c_size_t] + [ctypes.c_char_p] * 3 + [ctypes.c_bool]
+    c.sf_ask_body.argtypes = [ctypes.c_char_p, ctypes.c_size_t] + [ctypes.c_char_p] * 3
     c.sf_vet.argtypes = [ctypes.c_char_p, ctypes.c_size_t, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_size_t, ctypes.c_void_p]
     return c
 
@@ -88,7 +88,7 @@ def run(key: str, access: str, post=send, asks=ASKS, say=print) -> list[dict]:
                 say(f"Stopped at ${spent:.3f}: the limit is ${MOST_USD}.")
                 break
             b = ctypes.create_string_buffer(8192)
-            if not c.sf_ask_body(b, 8192, words.encode(), GROUP.encode(), access.encode(), False):
+            if not c.sf_ask_body(b, 8192, words.encode(), GROUP.encode(), access.encode()):
                 raise Stop("the request couldn't be made")
             only_asks(b.value)
             t0 = time.monotonic()

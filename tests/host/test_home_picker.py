@@ -300,15 +300,15 @@ class HomePicker(unittest.TestCase):
 
     def test_leaving_keeps_the_face_and_gives_the_memory_back(self):
         p = read("home_picker.c")
-        self.assertEqual(p.count("sprites_set_pal("), 3)   # a face, a drawing, and that drawing once its moving frames are there
+        self.assertEqual((p.count("sprites_set_pal_known("), p.count("sprites_set_pal(")), (2, 1))   # a face, a drawing; that drawing once its moving frames are there
         choose = p[p.index("static void choose(void)"):p.index("// ------------------------------------------------------------------ touch")]
-        self.assertIn("sprites_set_pal(face)", choose)
+        self.assertIn("sprites_set_pal_known(face, l->w, l->h)", choose)
         closed = p[p.index("void home_picker_closed(void)"):p.index("void home_picker_tick(void)")]
         self.assertIn("live_end();", closed)
         self.assertIn("cards_free();", closed)
         n = read("nav.c")
-        self.assertIn("&s_gallery, &s_pick,", n)    # an app panel: a talk, the button and going idle close it
-        self.assertIn("if (s_pick && a->var == s_pick) home_picker_closed();", n)
+        self.assertIn('{ &s_pick, "Picker"', n)    # an app panel: a talk, the button and going idle close it
+        self.assertIn(".landed = home_picker_settled, .leaving = home_picker_pull, .closed = home_picker_closed, ", n)
 
     def test_home_and_the_card_place_a_face_by_the_same_numbers(self):
         v = read("voicechat_face.c")
@@ -326,8 +326,8 @@ class HomePicker(unittest.TestCase):
     def test_a_drawing_as_homes_file(self):
         run(FILE_PROG, "home_drawing_logic.c")
         s = read("sprites.c")
-        head = s[s.index("static bool set_pal("):]
-        self.assertIn('nvs_set_str(n, sprites_is_drawing(s_pal) ? "draw" : "pal", s_pal);', head)   # the face stays known
+        head = s[s.index("static void pal_save(void)"):]
+        self.assertIn('nvs_set_str(n, sprites_is_drawing(s_saved_pal) ? "draw" : "pal", s_saved_pal);', head)   # the face stays known
         self.assertIn('nvs_erase_key(n, "draw")', head)                                              # a face chosen: no drawing left
         # a missing one, at the start or later: the last face again
         self.assertIn("if (home_drawing_there(saved) && read_hdr(saved, &hd))", s)
@@ -380,7 +380,7 @@ class HomePicker(unittest.TestCase):
         for line in p.splitlines():
             if "use_log(" in line:
                 self.assertNotIn("nm", line)
-        self.assertIn('snprintf(face, sizeof(face), "drawing %u"', p)
+        self.assertIn('snprintf(j->face, sizeof(j->face), "drawing %u"', p)
 
 
 class CarriedInTheHand(unittest.TestCase):   # 29 Dec
@@ -404,17 +404,194 @@ class CarriedInTheHand(unittest.TestCase):   # 29 Dec
         self.assertIn("else if (c && !px && c->px) c->clock = vcface_clock_gen();", h)
 
 
+NEAR_PROG = r"""
+#include <assert.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include "home_picker_logic.h"
+#include "voicechat_logic.h"
+#include "face_pal8.h"
+#define EXT_RAM_BSS_ATTR
+#define ESP_LOGI(...) ((void)0)
+#define MALLOC_CAP_SPIRAM 0
+#define heap_caps_malloc(n, c) malloc(n)
+#define heap_caps_free free
+#define storage_ready() true
+#define snprintf(p, n, ...) strcpy(p, FILE_AT)
+#define FILE_AT "face.bin"
+typedef struct __attribute__((packed)) { char magic[4]; uint8_t version, format; uint16_t w, h, frames, loop_ms; } sprite_hdr_t;
+static bool hdr_kind_ok(const sprite_hdr_t *h) { return h->version <= 3; }
+static size_t read_all_b(int fd, uint8_t *d, size_t n, bool b) { (void)b; ssize_t r = read(fd, d, n); return r < 0 ? 0 : (size_t)r; }
+static struct { char pal[24]; int w, h, box[4]; } s_meas_kept;
+static uint16_t s_meas_p8[P8_BANDS_MAX * 256 + 234];
+typedef struct sprites_rows sprites_rows_t;
+MEASURE
+ROWS
+static uint16_t pic[380 * 456], got[380 * 456], whole[HP_BOX * HP_BOX], card[HP_BOX * HP_BOX], back[HP_BOX * HP_BOX], buf[380 * 456];
+static uint8_t file[sizeof card];
+static int16_t cut[HP_BOX];
+static const hp_rect_t ALL = { 0, 0, HP_BOX - 1, HP_BOX - 1 };
+static uint8_t ink[120 * 300];
+static void put16(FILE *o, int v) { fputc(v & 255, o); fputc(v >> 8, o); }
+static void save(int ver, int w, int h) {   /* three frames, the middle one the still */
+    FILE *o = fopen(FILE_AT, "wb");
+    sprite_hdr_t hd = { { 'P', 'S', 'P', 'R' }, (uint8_t)ver, ver == 3, (uint16_t)w, (uint16_t)h, 3, 1000 };
+    fwrite(&hd, sizeof hd, 1, o);
+    if (ver == 3) {
+        put16(o, 64); int bands = (h + 63) / 64; fputc(bands, o);
+        for (int b = 0; b < bands; b++) { put16(o, 256); for (int i = 0; i < 256; i++) put16(o, 0x4000 + b * 256 + i); }
+    }
+    for (int f = 0; f < 3; f++) {
+        uint32_t len = 0;
+        for (int go = 0; go < 2; go++) {
+            if (go) fwrite(&len, 4, 1, o);
+            for (int y = 0; y < h; y++) {
+                int x0 = y < 40 || f != 1 ? 0 : 51 + y % 5, n = y < 40 || f != 1 ? 0 : w - 90 - y % 7;
+                if (!go) { len += 4 + n * (ver == 3 ? 1 : 2); continue; }
+                put16(o, x0); put16(o, n);
+                for (int x = x0; x < x0 + n; x++) {
+                    int i = (x * 7 ^ y * 3) & 255, c = 0x4000 + (ver == 3 ? y / 64 : 1) * 256 + i;
+                    if (ver == 3) fputc(i, o); else put16(o, c);
+                    pic[y * w + x] = (uint16_t)c;
+                }
+            }
+        }
+    }
+    fclose(o);
+}
+static bool next(void *r, uint16_t *into, int n) { return sprites_rows_next(r, into, n); }
+int main(void) {
+    static const int size[2][2] = { { 456, 380 }, { 380, 380 } };
+    memset(ink, 255, sizeof ink);
+    for (int ver = 2; ver <= 3; ver++) for (int s = 0; s < 2; s++) {
+        int w = size[s][0], h = size[s][1], gw, gh, box[4];
+        uint32_t tint, r = 0, g = 0, b = 0, k = 0;
+        memset(pic, 0, sizeof pic);
+        save(ver, w, h);
+        /* the rows are the still's, in any pieces; its colour the mean still_look gives */
+        sprites_rows_t *f = sprites_rows_open("x", &gw, &gh);
+        assert(f && gw == w && gh == h);
+        for (int y = 0; y < h; y += 7) assert(sprites_rows_next(f, got + y * w, h - y < 7 ? h - y : 7));
+        assert(!sprites_rows_next(f, buf, 1));
+        sprites_rows_close(f);
+        assert(!memcmp(got, pic, (size_t)w * h * 2));
+        for (int y = 0; y < h; y += 2) for (int x = 0; x < w; x += 2) {
+            uint16_t c = pic[y * w + x];
+            if ((c >> 11) > 3 || ((c >> 5) & 63) > 7 || (c & 31) > 3) { r += (c >> 11) << 3; g += ((c >> 5) & 63) << 2; b += (c & 31) << 3; k++; }
+        }
+        assert(measure("x", &gw, &gh, box, &tint) && tint == ((r / k) << 16 | (g / k) << 8 | b / k));
+        /* the card drawn from pieces is the one drawn from the whole frame, wherever the face stands; a small piece held */
+        for (int scale = 90; scale <= 330; scale += 40) for (int top = 90; top <= 200; top += 22) for (int clock = 0; clock < 2; clock++) {
+            hp_face_t p = { .px = pic, .w = w, .h = h, .cx = w / 2 + 9, .y0 = 40, .scale = scale, .top = top, .dx = -6 };
+            hp_clock_t c = { clock ? ink : NULL, 300, 120, 83, 60, 10, 110, 0xD6D6DC, 0x9E9EA8, NULL };
+            memset(whole, 0, sizeof whole); memset(card, 0, sizeof card);
+            hp_draw(whole, HP_BOX, 0, 0, ALL, &p, &c, HP_BOX / 2, HP_BOX / 2, HP_K, 256, true);
+            int rows = hp_bake_need(&p);
+            assert(rows <= h && rows < 70);
+            uint16_t *held = malloc((size_t)rows * w * 2);
+            f = sprites_rows_open("x", &gw, &gh);
+            assert(hp_bake_rows(card, cut, &p, held, rows, next, f));
+            sprites_rows_close(f);
+            free(held);
+            /* to the file and back, read into the end of the card it becomes; then this minute's clock */
+            size_t n = hp_pack(card, NULL);
+            assert(n <= sizeof card - sizeof(hp_kept_t) && hp_pack(card, file) == n);
+            memset(back, 0xAA, sizeof back);
+            memcpy((uint8_t *)back + sizeof back - n, file, n);
+            assert(hp_unpack(back, (uint8_t *)back + sizeof back - n, n) && !memcmp(back, card, sizeof card));
+            assert(!hp_unpack(back, file, n - 2));
+            hp_finish(card, cut, false, &c);
+            assert(!memcmp(card, whole, sizeof card));
+        }
+        if (s) {   /* a drawing fills the disc: the largest file there is, and the clock on top with its shadow */
+            static uint16_t art[464 * 464]; static uint8_t shade[HP_SHADE_W * HP_SHADE_H], tmp[sizeof shade];
+            for (int i = 0; i < 464 * 464; i++) art[i] = (uint16_t)(0x8410 + i % 97);
+            hp_face_t p = { .px = art, .w = 464, .h = 464, .cx = 232, .scale = 256, .top = 1, .over = true };
+            hp_clock_t c = { ink, 300, 120, 83, 60, 10, 110, 0xD6D6DC, 0x9E9EA8, shade };
+            hp_shade_make(&c, shade, tmp);
+            memset(whole, 0, sizeof whole); memset(card, 0, sizeof card);
+            hp_draw(whole, HP_BOX, 0, 0, ALL, &p, &c, HP_BOX / 2, HP_BOX / 2, HP_K, 256, true);
+            hp_draw(card, HP_BOX, 0, 0, ALL, &p, NULL, HP_BOX / 2, HP_BOX / 2, HP_K, 0, true);
+            for (int i = 0; i < HP_BOX; i++) cut[i] = HP_NO_CUT;
+            size_t n = hp_pack(card, file);
+            assert(n > 150000 && n <= sizeof card - sizeof(hp_kept_t));
+            memcpy((uint8_t *)back + sizeof back - n, file, n);
+            assert(hp_unpack(back, (uint8_t *)back + sizeof back - n, n));
+            hp_finish(back, cut, true, &c);
+            assert(!memcmp(back, whole, sizeof back));
+        }
+        truncate(FILE_AT, 60000);   /* cut short: said, not drawn */
+        f = sprites_rows_open("x", &gw, &gh);
+        assert(!f || !sprites_rows_next(f, got, h));
+        sprites_rows_close(f);
+    }
+    return 0;
+}
+"""
+
+
+def part2(s, a, b): return s[s.index(a):s.index(b, s.index(a))]
+
+
 class RoomForTheNeighbours(unittest.TestCase):
-    """29 Dec, right after Music: a face's 280 KB refused while home's own picture held the last big piece, and
-    both neighbours stayed empty. No ask without the room; shrunk() gives that piece back and asks then."""
+    """31 Dec: a neighbour's face was read whole beside its card and the middle one's, there was no room, and its circle
+    stayed empty through the first swipe, then again after it. Its rows are drawn small as they come; the middle's clip waits."""
+    def test_a_card_from_a_few_rows_at_a_time(self):
+        s = read("sprites.c")
+        m = s[s.index("static bool measure(const char *pal, int *w, int *h, int box[4], uint32_t *tint)\n{"):]
+        m = m[:m.index("\n}\n") + 3]
+        r = s[s.index("struct sprites_rows {"):]
+        r = r[:r.index("// n bytes of a file of the switcher's")]
+        d = tempfile.mkdtemp()
+        prog = NEAR_PROG.replace("MEASURE", m).replace("ROWS", r).replace('FILE_AT "face.bin"', f'FILE_AT "{d}/f"')
+        run(prog, "home_picker_logic.c", "voicechat_logic.c")
+
     def test_wired(self):
         h = read("home_picker.c")
-        m = h[h.index("static bool make_one(void)"):]
-        self.assertLess(m.index("< FACE_MOST) return false;"), m.index("sprites_load_still("))
-        self.assertLess(m.index("bigbuf_trim_all();"), m.index("sprites_load_still("))
+        self.assertNotIn("sprites_load_still(", h)               # never a whole face
+        m = h[h.index("static int job_take("):h.index("static uint32_t s_move_id;")]
+        self.assertIn("s_st == ST_SHRINK", m)                    # not while home shrinks
+        self.assertIn("k == 1 ? s_way : -s_way", m)
         s = h[h.index("static void shrunk(void *o)"):]
         s = s[:s.index("\n}\n")]
         self.assertLess(s.index("full_free();"), s.index("worker_poke();"))
+        go = h[h.index("static void live_go(lv_timer_t *t)\n{"):h.index("static void live_arm(int ms)\n{")]
+        self.assertLess(go.index("!near_there()"), go.index("hold_still();"))   # the stills, then the middle's own, then its clip
+        self.assertLess(go.index("hold_still();"), go.index("sprites_guest_drawn("))
+        c = h[h.index("static void cards_make(void)"):h.index("static void worker(void *arg)")]
+        self.assertLess(c.index("while (make_one(false))"), c.index("live_arm(1);"))
+        self.assertLess(c.index("live_arm(1);"), c.index("while (make_one(true))"))   # what only the next swipe needs comes last
+
+
+class ReadyWithTheFirstFrame(unittest.TestCase):
+    """31 Dec: the neighbours were read only once home had shrunk, 0.4 s for both. Each card's still is kept on the SD card, the
+    neighbours' are read while the finger rests, the next ones' while the row does; nothing of it is held once it's over."""
+    def test_wired(self):
+        h = read("home_picker.c")
+        part = lambda a, b: h[h.index(a):h.index(b, h.index(a))]  # noqa: E731
+        ready = part("void home_picker_ready(bool on)\n{", "bool home_picker_open(void)\n{")
+        self.assertLess(ready.index("full_make();"), ready.index("aim(true);"))     # home's own picture has the room first
+        off = ready[:ready.index("full_make();")]
+        self.assertIn("s_epoch++;", off)                                            # let go: the read ends, the cards go
+        self.assertIn("cards_free();", off)
+        op = part("bool home_picker_open(void)\n{", "void home_picker_settled(void)")
+        self.assertIn("aim(!s_near);", op)                                          # what the finger's rest read stays
+        take = part("static int job_take(", "static bool make_one(bool ahead)")
+        self.assertIn("(j->ahead && !still)", take)                                 # ahead: only at rest, no finger
+        self.assertIn("was->none && *kept_only", take)                              # never a whole face under a finger
+        self.assertIn("j->epoch != s_epoch || s_st == ST_WAIT", h)
+        end = part("static void live_end(void)", "static void name_show(int i)")
+        self.assertLess(end.index("ahead_free();"), end.index("return;"))           # chosen, pulled, closed
+        self.assertIn("ahead_free();", part("static void cards_free(void)", "\n"))
+        fits = part("static int kept_open(", "typedef struct { sprites_rows_t *r;")
+        for w in ("HP_KEPT_VER", "h->of == frames_bytes(j)", "h->scale == l->scale", "h->top == l->top", "h->dx == l->dx"):
+            self.assertIn(w, fits)                                                  # another set, profile or firmware: made again
+        self.assertIn("home_drawing_due();", part("void home_picker_forget(void)", "\n"))
+        self.assertIn("home_picker_keep(touched);", read("home_drawing.c"))
+        self.assertIn('".crd"', part2(read("gallery.c"), "static void leftovers_gone(", "static bool files_gone("))
 
 
 class StopsNameWhoRan(unittest.TestCase):

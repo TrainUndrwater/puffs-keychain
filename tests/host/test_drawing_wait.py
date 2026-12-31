@@ -1,7 +1,8 @@
 """The waiting bubble: a
 drawing's card is in Messages from the moment it's asked for, the newest row at the bottom while it draws. Since 29 Dec
-(29 Dec) tiles fill it (an estimate from past drawings), a pencil
-scribbles in its badge the whole time, and under it "Drawing <subject>" and the step it's on; the picture fills it in
+(smooth at a high fps) tiles fill it (an estimate from past drawings), a pencil
+scribbles in its badge the whole time, and under it "Drawing <subject>" and, since 31 Dec, a bar
+(tests/host/test_drawing_bar.py); the picture fills it in
 place, a failure says why in place, a replaced ask's bubble goes, and nothing waits across a restart."""
 import ctypes, re, subprocess, tempfile, unittest
 from pathlib import Path
@@ -28,19 +29,7 @@ class Logic(unittest.TestCase):
         so = d / "x.so"
         subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-o", str(so), str(FW / "draw_logic.c")], check=True)
         cls.L = ctypes.CDLL(str(so))
-        cls.L.draw_est_ms.argtypes = [ctypes.POINTER(ctypes.c_int), ctypes.c_int, ctypes.c_bool]
         cls.L.draw_ring_line.argtypes = [ctypes.c_char_p, ctypes.c_size_t, ctypes.c_char_p, ctypes.c_char_p]
-
-    def est(self, xs, anim):
-        a = (ctypes.c_int * max(1, len(xs)))(*xs)
-        return self.L.draw_est_ms(a, len(xs), anim)
-
-    def test_estimate(self):
-        self.assertEqual(self.est([], True), 75000)          # none timed yet: the defaults
-        self.assertEqual(self.est([], False), 25000)
-        self.assertEqual(self.est([61000, 84000, 60000], True), 61000)   # the median
-        self.assertEqual(self.est([60000, 80000], True), 70000)
-        self.assertEqual(self.est([0, 0, 50000], True), 50000)            # empty slots skipped
 
     def test_ring_never_full(self):
         R = self.L.draw_ring_permille
@@ -73,7 +62,6 @@ class Look(unittest.TestCase):
         so = Path(tempfile.mkdtemp()) / "w.so"
         subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-Wall", "-Wextra", "-Werror", "-o", str(so), str(FW / "draw_wait_logic.c"), "-lm"], check=True)
         cls.L = ctypes.CDLL(str(so))
-        cls.L.dw_step_text.restype = ctypes.c_char_p
         cls.L.dw_tile_rgb.restype = ctypes.c_uint32
 
     def test_tiles(self):
@@ -103,8 +91,9 @@ class Look(unittest.TestCase):
             self.L.dw_trail_pt(k, ctypes.byref(fx), ctypes.byref(fy))
             self.assertLess(fx.value ** 2 + fy.value ** 2, 32 ** 2)
 
-    def test_steps(self):
-        self.assertEqual([self.L.dw_step_text(i).decode() for i in range(3)], ["Sending your idea", "OpenAI is drawing it", "Bringing it over"])
+    def test_bar(self):
+        self.assertEqual([self.L.dw_bar_px(p) for p in (-5, 0, 1, 500, 970, 1000, 1200)], [0, 0, 12, 136, 252, 260, 260])
+        self.assertEqual([self.L.dw_bar_at(200, 300, ms) for ms in (-1, 0, 500, 1000, 9000)], [200, 200, 250, 300, 300])
 
 
 class Wired(unittest.TestCase):
@@ -115,7 +104,7 @@ class Wired(unittest.TestCase):
     def test_card_from_the_start(self):
         t = body(self.D, "void draw_tick(void)")
         self.assertIn("if (d.st == DC_NONE || d.drop) continue;", t)
-        self.assertIn("if (d.st == DC_LOADING) nav_chat_drawing_wait(id, 0, d.line, wait_step(d.seq));", t)
+        self.assertIn("if (d.st == DC_LOADING) nav_chat_drawing_wait(id, 0, d.line);", t)
         self.assertIn("s_camcards[k].shown = true;", body(self.N, "static bool card_make("))
 
     def test_stays_at_the_bottom(self):
@@ -124,8 +113,8 @@ class Wired(unittest.TestCase):
         self.assertIn("s_wait_clip = NULL;", body(self.N, "static void camcard_free_cb(lv_event_t *e)"))   # never a stale row
 
     def test_moves_only_where_it_can_be_seen(self):
-        g = body(self.N, "void nav_chat_drawing_wait(const char *id, int permille, const char *line, int step)")
-        self.assertEqual(g.count("strcmp("), 2)   # its words set only when they change
+        g = body(self.N, "void nav_chat_drawing_wait(const char *id, int permille, const char *line)")
+        self.assertEqual(g.count("strcmp("), 1)   # its words set only when they change
         self.assertIn("return sheet_open(SHEET_CHAT) && !s_panel && !cam_alert_showing() && !ui_frost_moving();", self.N)
         t = body(self.W, "static void tick(lv_timer_t *t)")
         self.assertIn("w->on && lv_obj_is_visible(o) && (!w->seen || w->seen())", t)
@@ -151,9 +140,6 @@ class Wired(unittest.TestCase):
         self.assertIn("if (d.drop) nav_chat_drawing_forget(id);", body(self.D, "void draw_tick(void)"))
         self.assertIn("lv_obj_delete(row);", body(self.N, "void nav_chat_drawing_forget(const char *id)"))
 
-    def test_estimate_learns(self):
-        self.assertIn("s_took[anim][s_took_n[anim]++ % DRAW_TOOK_KEEP] = s_first_at ? (int)(s_first_at - t0) : wait_ms;", self.D)
-
     def test_restart_leaves_no_bubble(self):
         # drawings live in RAM (s_d) and Messages' history keeps only words (chat_save): a restart mid-draw leaves nothing
         self.assertIn("static EXT_RAM_BSS_ATTR drawing_t s_d[DRAWS];", self.D)
@@ -162,8 +148,11 @@ class Wired(unittest.TestCase):
 
     def test_look(self):
         w = body(self.N, "static void camcard_wait_make(")
-        for want in ("draw_wait_make(clip, CAMCARD_W, CAMCARD_H, s_bubble_r, camcard_wait_seen)", "inter_semibold_22", "dw_step_text(DW_SENDING)"):
+        for want in ("draw_wait_make(clip, CAMCARD_W, CAMCARD_H, s_bubble_r, camcard_wait_seen)", "inter_semibold_22"):
             self.assertIn(want, w)
+        for f in ("draw.c", "nav.c", "draw_wait.c", "draw_wait_logic.c", "draw_wait_logic.h"):   # no words under the bar (31 Dec)
+            for gone in ("dw_step", "rstep", "Bringing it over", "Almost there"):
+                self.assertNotIn(gone, (FW / f).read_text(), f)
         self.assertIn("LV_SYMBOL_EDIT", self.W)   # LVGL's own pencil
         self.assertIn("#define CAMCARD_WAIT_BG DW_BG", self.N)   # dark purple while it waits (the mockup)
         self.assertIn("lv_obj_set_style_bg_color(s_camcards[k].clip, lv_color_hex(CAMCARD_WAIT_BG), 0);", self.N)

@@ -34,7 +34,7 @@ class PalsFit(unittest.TestCase):
 
     def test_name_below_the_status_bar(self):
         self.assertIn("at(s_pal_title, 233, PAL_TITLE_Y);", self.nav)
-        self.assertIn('s_pal_title = label(s_pals, &inter_bold_28, A_INK, "");', self.nav)
+        self.assertIn('s_pal_title = label(panel, &inter_bold_28, A_INK, "");', self.nav)
         top = define(self.pl, "PAL_TITLE_Y") - line_height("inter_bold_28") / 2
         self.assertGreaterEqual(top, self.status_bottom + 4)
 

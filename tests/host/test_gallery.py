@@ -76,9 +76,9 @@ class Logic(unittest.TestCase):
 class Presence(unittest.TestCase):
     def test_in_the_drawer(self):
         self.assertIn('icon_tile(TILE_GALLERY, APPS_COL(1), APPS_ROW(2) + APPS_GRID_Y, &icon_gallery, "Gallery");', NAV)
-        self.assertIn("case TILE_GALLERY: gallery_open_panel(); break;", NAV)
-        self.assertIn("&s_gallery, &s_pick,", NAV)   # a shared sheet: up from the bottom, a pull down goes home
-        self.assertIn("if (s_gallery && a->var == s_gallery) gallery_hidden();", NAV)
+        self.assertIn("case TILE_GALLERY: app_open(&s_gallery); break;", NAV)
+        self.assertIn('{ &s_gallery, "Gallery"', NAV)   # a shared sheet: up from the bottom, a pull down goes home
+        self.assertIn("gallery_build, gallery_up, gallery_hidden, gallery_tick, ", NAV)
         cm = (FW / "CMakeLists.txt").read_text()
         for f in ("gallery.c", "gallery_logic.c", "icons_z.c"):   # its icon deflated in icons_z.c (27 Dec)
             self.assertIn(f'"{f}"', cm)
@@ -144,7 +144,7 @@ class Memory(unittest.TestCase):
         hid = body(G, "void gallery_hidden(void)")
         self.assertIn("for (int i = 0; i < s_tiles; i++) drop_thumb(i);", hid)
         self.assertIn("view_close();", hid)
-        self.assertIn("camcards_release(true);", body(NAV, "static void gallery_open_panel(void)   //"))
+        self.assertIn("camcards_release(true);", body(NAV, "static void gallery_up(void)   //"))
 
 
 if __name__ == "__main__":

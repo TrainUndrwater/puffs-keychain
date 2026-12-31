@@ -8,7 +8,6 @@ from pathlib import Path
 FW = Path(__file__).resolve().parents[2] / "firmware" / "main"
 NAV = (FW / "nav.c").read_text()
 VC = (FW / "voicechat.c").read_text()
-HW = (FW / "home_watch.c").read_text()
 
 
 def func(src, head):
@@ -36,12 +35,12 @@ class NoPanelIsNotALazyPanel(unittest.TestCase):
         self.assertIn("if (!s_pals || !s_pal_row) return false;", NAV)
         self.assertEqual(NAV.count("if (s_pals && lv_obj_is_visible(s_pals)) pal_slots_refresh();"), 3)
         self.assertIn("if (!s_pal_live_on) return;", func(NAV, "static void pal_live_stop(void)"))
-        self.assertIn("if (!s_pals) {", func(NAV, "static void open_pals(void)"))
+        self.assertIn("if (!*a->panel) {", func(NAV, "static void app_make(lv_obj_t *const *panel)"))
 
 
 class SettingsNotBuilt(unittest.TestCase):
     def test_tick(self):
-        self.assertIn("if (s_settings && s_panel == s_settings) settings_tick();", NAV)
+        self.assertIn("app_of(s_panel);", NAV)   # nothing open is no app: test_app_panels runs it
 
 
 class VoiceStripNotBuilt(unittest.TestCase):
@@ -61,16 +60,6 @@ class VoiceStripNotBuilt(unittest.TestCase):
         # overlay_off touches s_ov unguarded: only reached with a phase begun, i.e. after the strip was built
         for line in lines_with(VC, r"overlay_off\(\);"):
             self.assertRegex(line, r"s_phase|^\s*overlay_off\(\);$", line.strip())
-
-
-class WatchFaceNotBuilt(unittest.TestCase):
-    def test_tick_and_release(self):
-        tick = func(HW, "void home_watch_tick(bool pal_busy)")
-        self.assertIn("if (!s_face && !s_on) return;", tick)
-        self.assertLess(tick.index("face_build();"), tick.index("if (!s_face) { bsp_display_unlock(); return; }"))
-        self.assertIn("if (s_on && s_face) { layout(0, 0); premake_soon(); }", func(HW, "void home_watch_release(bool on)"))
-        self.assertIn("if (on == s_shown) return;", func(HW, "static void face_show(bool on)"))   # set(false) unbuilt
-        self.assertIn("bool ok = s_shown &&", func(HW, "bool home_watch_show(const char *what)"))
 
 
 if __name__ == "__main__":

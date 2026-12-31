@@ -1,6 +1,26 @@
 # Puffs release notes
 
-Each GitHub release in plain words, newest first. The test build on the keychain is always ahead of this list; see the branch diagram for what's coming next.
+Each GitHub release in plain words, newest first. The test build is always ahead of this list.
+
+## 31 Dec 2026 (v2026.12.31): volume on every speaker tile, quicker everywhere, a new guide
+
+- **Speakers:** each room's tile now fills with that room's volume and shows the percent. Slide on a tile to change it, or use the one bar on top to move every room together. The separate volume screen is gone. A room that joins music already playing comes in at the group's volume.
+- **Music by voice:** starts sooner, asks Sonos fewer times, and keeps trying when a speaker is slow to answer. "Play it upstairs" while it plays in one of those rooms brings the others in.
+- **Music:** the volume ring can be turned at the top too. A new song's colours fade in over two seconds.
+- **Now:** an event's card has a map and the drive time. This needs your own Mapbox token and your home address in your private settings.
+- **Switching faces:** the faces on each side are there at once, and the one you tap opens at once.
+- **Drawings:** a bar shows how far along a drawing is. A drawing you send shows as the picture itself in Messages. A still picture stays still unless you ask for movement, and a moving one that's been made is no longer lost.
+- **Gallery:** opens with its first page already there.
+- **The sleep clock:** the screen fades into it over one second, and a tap wakes home.
+- **Brightness:** learns from the changes you make by hand.
+- **Memory:** an app gives its memory back once it's closed.
+- **Camera alerts:** come before an update, so an update no longer gets in the way of one.
+- **Gone:** light mode and the Watch home.
+- **Fixed:** home could lose its face when memory was very low. A drawing's bubble no longer turns black for a few seconds after you change it, or takes the place of the picture it was made from. The Now sheet could stop half open.
+- **The guide:** now a short tour, with a page each for faces, chat, Sonos and Nest cameras. The README is up to date too.
+- **Known problems, being worked on:** a slow, firm push is sometimes missed. Music can slide in unevenly when memory is short. On battery, the chip no longer naps while the time shows, so that uses more power for now.
+
+Speed wasn't compared with v2026.12.30.2 this time: this version has only been in everyday use for a short while.
 
 ## 30 Dec 2026, evening (v2026.12.30.2): a freeze fixed, a calmer Gallery, and the bug-finding harness
 

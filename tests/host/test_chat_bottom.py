@@ -13,7 +13,12 @@ def body(src, start, end="\n}\n"):
     return s[:s.index(end)]
 
 
-H, TOP, BOT = 466, 66, 12 + 466 - 400   # CHAT_LIST_H, CHAT_PAD_TOP_MIN, CHAT_PAD_BOTTOM_MIN
+def num(name):
+    return int(next(m.group(1) for f in sorted((ROOT / "firmware/main").glob("*.h")) if (m := re.search(rf"#define {name}\s+(\d+)", f.read_text()))))
+
+
+CAP_TOP = num("HOME_MIC_CY") - num("HOME_BTN_D") // 2   # VC_CAP_TOP
+H, TOP, BOT = 466, 66, 466 - CAP_TOP + 14   # CHAT_LIST_H, CHAT_PAD_TOP_MIN, VC_CHAT_PAD_BOTTOM
 
 
 def show_row(y1, y2, below):
@@ -25,7 +30,8 @@ def show_row(y1, y2, below):
 class ChatBottom(unittest.TestCase):
     def test_constants(self):
         self.assertIn("#define CHAT_PAD_TOP_MIN 66", NAV)
-        self.assertIn("#define CHAT_PAD_BOTTOM_MIN (12 + CHAT_LIST_H - CHAT_GRAB_Y)", NAV)
+        self.assertIn("return VC_CHAT_PAD_BOTTOM;", body(NAV, "static inline int chat_pad_bottom_min(void)"))
+        self.assertIn("#define VC_CHAT_PAD_BOTTOM (466 - VC_CAP_TOP + 14)", (ROOT / "firmware/main/voicechat.h").read_text())
 
     def test_newest_rests_above_the_grabber(self):
         sn = body(NAV, "static void scroll_newest_ms(int ms)\n{")
@@ -46,7 +52,7 @@ class ChatBottom(unittest.TestCase):
         self.assertIn("int room = H - CHAT_PAD_BOTTOM_MIN - chat_span();", f)
         self.assertIn("int top = room > CHAT_PAD_TOP_MIN ? room : CHAT_PAD_TOP_MIN;", f)   # (set only when it changes, 19 Dec)
         self.assertIn("lv_obj_set_style_pad_top(s_chat_list, top, 0);", f)
-        # a 120 px chat: pad top 268, so it ends at 268 + 120 = 388 = H - BOT
+        # a 120 px chat ends at H - BOT
         room = H - BOT - 120
         self.assertEqual(room + 120, H - BOT)
 

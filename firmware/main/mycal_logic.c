@@ -330,13 +330,14 @@ static bool is_unit(const char *s)
     return k && !word(s[k]);
 }
 #define PARTS 12
-bool mcl_where(const char *raw, char *place, size_t pn, char *street, size_t sn, char *city, size_t cn)
-{
+static bool where(const char *raw, char *place, size_t pn, char *street, size_t sn, char *city, size_t cn, char *rest, size_t rn)
+{   // rest: a street's state, zip and country, as they stand there
     char buf[300], part[PARTS][80];
     int n = 0, lines = 0;
     size_t all = 0;
     bool link;
-    place[0] = street[0] = city[0] = 0;
+    bool usa = false;
+    place[0] = street[0] = city[0] = rest[0] = 0;
     snprintf(buf, sizeof(buf), "%s", raw);
     link = links_out(buf);
     for (char *l = buf, *next; l; l = next) {
@@ -345,6 +346,7 @@ bool mcl_where(const char *raw, char *place, size_t pn, char *street, size_t sn,
         if (next) *next++ = 0;
         mcl_plain(w, 161, l);
         trim(w, " ,-");
+        if (is_country(w)) usa = true;
         if (!*w || is_country(w)) continue;
         if (!lines++ && nowhere(w)) return false;
         all += strlen(w) + 1;
@@ -352,7 +354,8 @@ bool mcl_where(const char *raw, char *place, size_t pn, char *street, size_t sn,
             c = strchr(p, ',');
             if (c) *c++ = 0;
             trim(p, " ");
-            if (*p && !is_country(p)) snprintf(part[n++], sizeof(part[0]), "%s", p);
+            if (is_country(p)) usa = true;
+            else if (*p) snprintf(part[n++], sizeof(part[0]), "%s", p);
         }
     }
     if (!n || (link && all < 13)) return false;
@@ -367,18 +370,31 @@ bool mcl_where(const char *raw, char *place, size_t pn, char *street, size_t sn,
     snprintf(street, sn, "%s", part[at]);
     for (int i = at + 1; i < n && !city[0]; i++) if (!is_state(part[i]) && !is_unit(part[i])) snprintf(city, cn, "%s", part[i]);
     for (char *p = city + strlen(city); p > city; p--)        // "Sampton IL 62101": the state off
-        if (isspace((unsigned char)p[-1]) && is_state(p) && !is_zip(p)) { p[-1] = 0; trim(city, " "); break; }
+        if (isspace((unsigned char)p[-1]) && is_state(p) && !is_zip(p)) { snprintf(rest, rn, "%s", p); p[-1] = 0; trim(city, " "); break; }
+    for (int i = at + 1; i < n; i++) if (is_state(part[i])) {
+        const size_t k = strlen(rest);
+        snprintf(rest + k, rn - k, "%s%s", k ? " " : "", part[i]);
+    }
+    if (usa) {
+        const size_t k = strlen(rest);
+        snprintf(rest + k, rn - k, "%sUnited States", k ? ", " : "");
+    }
     return true;
+}
+bool mcl_where(const char *raw, char *place, size_t pn, char *street, size_t sn, char *city, size_t cn)
+{
+    char rest[48];
+    return where(raw, place, pn, street, sn, city, cn, rest, sizeof(rest));
 }
 void mcl_event(mcl_event_t *out, mcl_raw_t *raw, const char *home_city)
 {
-    char name[80], street[80], city[80], line[170] = "";
+    char name[80], street[80], city[80], rest[48], line[170] = "";
     memset(out, 0, sizeof(*out));
     out->start = raw->start;
     out->end = raw->end;
     mcl_plain(out->title, 61, raw->title);
     if (!out->title[0]) snprintf(out->title, sizeof(out->title), "Event");
-    const bool map = mcl_where(raw->where, name, sizeof(name), street, sizeof(street), city, sizeof(city));
+    const bool map = where(raw->where, name, sizeof(name), street, sizeof(street), city, sizeof(city), rest, sizeof(rest));
     snprintf(out->place, 61, "%.60s", name[0] ? name : street);
     if (name[0]) snprintf(line, sizeof(line), "%s", street);
     if (city[0] && strcasecmp(city, home_city ? home_city : "")) {
@@ -390,7 +406,7 @@ void mcl_event(mcl_event_t *out, mcl_raw_t *raw, const char *home_city)
     int words = 0;
     for (const char *p = name; *p; p++) words += word(*p) && at_word(name, p);
     if (map && (street[0] || (city[0] && words >= 2) || words >= 3))
-        snprintf(out->ask, sizeof(out->ask), "%.79s%s%.76s", street[0] ? street : name, city[0] ? ", " : "", city);
+        snprintf(out->ask, sizeof(out->ask), "%.79s%s%.76s%s%s", street[0] ? street : name, city[0] ? ", " : "", city, street[0] && city[0] && rest[0] ? ", " : "", street[0] && city[0] ? rest : "");
     mcl_notes(out->notes, sizeof(out->notes), raw->notes);
 }
 

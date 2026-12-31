@@ -6,6 +6,7 @@
 #pragma once
 #include "sonos_parse.h"
 #include <stdbool.h>
+#include <stdint.h>
 #include <stddef.h>
 #include "sonos_find_logic.h"
 
@@ -14,7 +15,7 @@ bool sd_known(void);            // speakers were found before, whether they answ
 bool sd_ready(void);            // speakers known: the app runs direct
 bool sd_refresh(bool fresh);    // rooms and groups (cached ~30 s); finds speakers if none known
 // GET /music's answer, built here: {"now":{...},"rooms":[...],"any_playing":...}.
-// members = also each grouped speaker's own volume (the Volume panel is open).
+// members = also each grouped speaker's own volume (the Speakers sheet is up).
 int sd_summary(char *out, size_t n, bool members);
 bool sd_any_playing(void);      // the wake check: is any room playing?
 bool sd_act(const char *a, const char *v);          // play, pause, next, prev, vol, shuffle, repeat
@@ -35,13 +36,14 @@ int sd_names(const char **out, int max);   // every room's name, as last heard (
 // The wanted rooms ("Den|Loft") become one group (puffs_sonos.py form_group). The best leader is made ready and asked alone:
 // FORMED as soon as it says that it leads and that no room is with it that wasn't asked for. The order may go out then; the others
 // join by sd_join_step, before or while the music plays. Exactly them already = nothing is sent. A leader that is silent: the next
-// best. A room whose TV is on is left out (its name in tv, if it was to lead). No volume is ever touched.
+// best. A room whose TV is on is left out (its name in tv, if it was to lead). No volume is touched, but with goes_on:
+// what plays there already goes on (no new music), and whoever joins it comes in at the group's volume, or gets its own back.
 // apart: rooms to ask about first, never to come along; unsure: they couldn't be confirmed out, so the leader is one outside their group
 typedef enum { SD_FORMED, SD_FORM_TV, SD_FORM_SILENT, SD_FORM_NOT } sd_form_t;
 void sd_take_new(void);            // another request: what the last one took off a TV is forgotten
 // take: rooms they named themselves for other music: those play it even when their TV is on ("": none).
 // Such a room leads only when no other can. In the group once, it isn't taken again: a TV that comes on after that stays on
-sd_form_t sd_form(const char *names, const char *apart, const char *take, bool unsure, char *tv, size_t n);
+sd_form_t sd_form(const char *names, const char *apart, const char *take, bool unsure, bool goes_on, char *tv, size_t n);
 void sd_join_hold(int ms);      // no step for that long (a search knows the group by its number, which a join may change); 0: on again. Any task
 int sd_join_step(void);           // the worker, whenever it has a moment: ms till the next one, -1: nothing to do
 void sd_join_stop(void);          // something else was asked for
@@ -61,6 +63,7 @@ void sd_lead_failed(const char *leader);   // it took an order and loaded nothin
 // What the group Music controls was last told to play (a playlist, an album, a station), from its leader's own event: its
 // link and metadata, whole. false: nothing named, no answer, or a call is on. Takes up to ~5 s. Worker only
 bool sd_enqueued(char *uri, size_t un, char *meta, size_t mn);
+bool sd_enqueued_at(const char *lead, char *uri, size_t un, char *meta, size_t mn);   // ... that leader (its id), not the room shown
 bool sd_enqueued_of(const char *ip, char *tx, size_t tn, char *rx, size_t rn, int wait_ms, char *uri, size_t un, char *meta, size_t mn);   // the same of this speaker, with the caller's buffers. Any task
 const char *sd_enqueued_why(void);   // why not, for the log; no names
 int sd_group_names(char *out, size_t n, char *lead, size_t ln, char *ip, size_t in);   // "Den|Loft", its leader first and its address
@@ -68,16 +71,26 @@ int sd_group_names(char *out, size_t n, char *lead, size_t ln, char *ip, size_t 
 // with a wanted room leaves it, handing the lead on first if it leads, and stands still after. One that is apart is left alone,
 // whatever it plays. No volume, no mute. false: not sure of one of them, so nothing may start
 bool sd_leave_out(const char *names, const char *want);
-// ...and one of them joins after all (they said yes): with, a room of that music, still plays; this one is no louder than its
-// quietest room before it joins (turned down, read back; never up, never unmuted)
+// ...and one of them joins after all (they said yes): with, a room of that music, still plays; this one is at the group's volume
+// before it joins (set and read back; never unmuted)
 typedef enum { SD_BROUGHT, SD_BRING_OVER, SD_BRING_TV, SD_BRING_LEVEL, SD_BRING_NOT } sd_bring_t;   // OVER: that music has stopped. LEVEL: not sure how loud
 sd_bring_t sd_bring(const char *name, const char *with);
 int sd_group_of(const char *room, char *out, size_t n, bool *plays);   // "Den|Loft": room's group ("": Music's), asked now, and whether it plays. 0: not known
 bool sd_pause_rooms(const char *names);          // once for each group they are in
 bool sd_vol_rooms(const char *names, int by);   // several rooms ("Den|Loft") louder or quieter by so much, in proportion. false: one or more didn't change
 bool sd_svol_by(const char *room, int by);       // one speaker louder or quieter, within its own limit
+bool sd_group_exact(const char *names, char *out, size_t n);   // these rooms ("Den|Loft"; "": the chosen one's group) are one group already, with nobody else in it: its id, as last read. Asks nothing
 bool sd_group_id(char *out, size_t n);   // the chosen room's group, asked now: the id Sonos' cloud knows it by (sonos_find.c)
 bool sd_tv_on(void);              // the chosen room's group plays a TV that is on: its source, and a signal comes in
+// Questions to a leader that stay open till it is free to answer (it loads music): each on its own connection. wait: 1 it speaks again
+// (all are closed), 0 not yet, -1 none is open
+#define SD_HOLDS 2
+bool sd_hold_ask(int i, const char *lead);
+int sd_hold_wait(int wait_ms);
+void sd_hold_drop(int i);
+int sd_mute_ask(const char *ip);      // the silent test's own: one question about its mute, left open. A socket, or -1
+int sd_mute_said(int s);              // 1 muted, 0 not, -1 no answer will come, -2 not yet. All but -2 close it
+void sd_mute_drop(int s);
 bool sd_awake(const char *lead);   // does that leader answer at all? One question, and none to another room
 bool sd_mark(sf_mark_t *m, const char *lead);   // this leader (its id; NULL: the chosen group's), read now: its state, what it is set to, its queue. false: not all of it answered
 bool sd_silent(const char *names);   // every one of these rooms ("Den|Loft"; NULL: the chosen group) is at volume 0 or muted. Only reads

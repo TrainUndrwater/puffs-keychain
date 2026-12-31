@@ -32,7 +32,6 @@ typedef enum {
 
 typedef enum {
     EV_BTN_NOTE,         // BOOT button short press
-    EV_BTN_NOTE_LONG,    // unused (was: BOOT held 1.5 s)
     EV_BTN_PWR,          // PWR button short press
     EV_TOUCH,            // screen tapped
     EV_REC_STARTED,      // arg: rec_kind_t
@@ -69,6 +68,7 @@ int64_t app_idle_ms(void);   // since the last press, tap, raise or ask
 bool app_screen_awake(void); // full brightness, not dozing or dark
 bool app_on_battery(void);   // not on USB power
 bool app_alert_only(void);  // awake for a camera alert alone, untouched: nothing else opens or is made
+bool app_screen_fading(void); // on its way to the time
 bool app_screen_dark(void);  // the screen's off: nothing to draw
 // Wait for the next event. Returns false on timeout.
 bool app_get_event(app_event_t *ev, TickType_t wait);

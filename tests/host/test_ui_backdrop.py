@@ -27,10 +27,10 @@ class UiBackdrop(unittest.TestCase):
 
     def test_music_uses_it(self):
         music = (MAIN / "music.c").read_text()
-        self.assertIn("ui_backdrop_create(&s_bd, par, PAGE_W)", music)
+        self.assertIn("ui_backdrop_create(&s_bd, panel, PAGE_W)", music)
         self.assertIn("ui_backdrop_set(&s_bd, tl, tr, bot, 0)", music)
         self.assertNotIn("music_band_tile(", music)          # one copy of the band drawing, in the library
-        self.assertIn("else b->more = box;", LIB)           # Music's second view (the Volume panel)
+        self.assertIn("else b->more = box;", LIB)           # a second view (the drawer, the voice messages)
         for k, v in (("UI_BD_ROWS", 8), ("UI_BD_ROWS_B", 4), ("UI_BD_BAND_H", 8), ("UI_BD_GLOW_Y", 184)):   # Music's numbers of 11 Dec
             self.assertEqual(int(re.search(rf"#define {k}\s+(\d+)", HDR).group(1)), v, k)
 
@@ -48,7 +48,7 @@ class UiBackdrop(unittest.TestCase):
         self.assertIn("ok = nav_chat_bands_take();", b)   # the shared purple bands (27 Dec: held while shown)
         self.assertNotIn("avatar_pal_colours", b)                             # the same purple for every pal (22 Dec)
         self.assertEqual(NAV.count("ui_backdrop_free(&s_chat_bd)"), 1)   # only nav's tick, once no view shows
-        self.assertIn("opening && !s_light", b)                               # light mode: plain, as before
+        self.assertIn("if (opening) {", b)
         self.assertNotIn("avatar_pal_blur(", NAV)                             # no blur at chat open any more
         self.assertNotIn("466 * 466 * 2", b)
         self.assertIn("s_chat_bg = ui_backdrop_create(&s_chat_bd, chat, 466);", NAV)
@@ -96,7 +96,7 @@ class OverTheGradient(unittest.TestCase):
 
     def test_chat_stamps_and_hints(self):
         # the chat's loose text (time stamps, status lines, the empty hint), not the bubbles' own
-        self.assertEqual(NAV.count("if (!s_light) ui_backdrop_text_shadow("), 5)   # +1: the "Mac is off" line in calls (21 Dec)
+        self.assertEqual(len(re.findall(r"^\s+ui_backdrop_text_shadow\(", NAV, re.M)), 6)   # +1: the "Mac is off" line in calls (21 Dec)
 
 
 class ChatNeverBlack(unittest.TestCase):
@@ -124,7 +124,4 @@ class ChatNeverBlack(unittest.TestCase):
 
     def test_every_open_says_which_path_it_took(self):
         self.assertIn('"chat backdrop: %s", ok ? "purple gradient" : "flat colour', self.BODY)
-
-    def test_light_theme_untouched(self):
-        self.assertIn("if (opening && !s_light) {", self.BODY)
 

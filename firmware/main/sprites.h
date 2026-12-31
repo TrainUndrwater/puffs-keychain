@@ -42,9 +42,6 @@ void sprites_clear_mirror(lv_obj_t *img);   // before img is deleted
 // While the screen is in its 8-color Idle mode, the sleep state plays
 // sleep8.bin (a dithered 8-color sleep loop) when the card has it.
 void sprites_set_low_color(bool on);
-// Light theme: pal video plays <state>-light.h264 (the pal on white) when the
-// pal has it. Sleep and doze stay dark.
-void sprites_set_light(bool on);
 // While on (a reply is being shown), idle is replaced by the pal's gesture
 // one-shots in turn (never the same twice running); off: back to idle.
 // Stamp an edge ring (ring_px wide) and a black bottom band (band_px tall)
@@ -54,6 +51,11 @@ bool sprites_pal_present(const char *pal);   // its idle row is on the card, sam
 const char *sprites_pal(void);
 bool sprites_pal_fits(const char *pal);      // room to switch to it now (another size needs new frames)
 bool sprites_set_pal(const char *pal);       // switch now and remember
+// The same with nothing read from the card and nothing written to flash (31 Dec, home_picker.c: a zoom starts with it): w, h:
+// its frames' size, already read. sprites_save_pal remembers it, once nothing moves
+bool sprites_set_pal_known(const char *pal, int w, int h);
+bool sprites_size_fits(int w, int h);        // room to switch to frames of this size now
+void sprites_save_pal(void);                 // LVGL's task (a flash write: no PSRAM stack); nothing owed: nothing done
 void sprites_log_loops_for(int ms);   // a "face" command: loops, late frames, restart read logged this long
 bool sprites_preview_pal(const char *pal);      // switch now, not remembered (no NVS write): nav.c "face <name>"
 const char *sprites_saved_pal(void);         // the owner's saved face (the one shown when none was shown unsaved)
@@ -64,6 +66,13 @@ const char *sprites_face(void);              // the last real face chosen, also 
 bool sprites_fallback_pal(char *out, size_t n);   // Ollie, else the first face on the card by name; false: none
 uint8_t *sprites_load_still(const char *pal, int *w, int *h);   // first idle frame, PSRAM; heap_caps_free it
 bool sprites_measure(const char *pal, int *w, int *h, int box[4]);   // the art's box (x0, y0, x1, y1) in its frame, no big buffer
+bool sprites_measure_look(const char *pal, int *w, int *h, int box[4], uint32_t *tint);   // and its lit pixels' mean colour (as voicechat_face.c still_look)
+// the same still a few rows at a time, for a card with no room for all of it (PSRAM, under 5 KB): full rows, black where nothing is
+typedef struct sprites_rows sprites_rows_t;
+sprites_rows_t *sprites_rows_open(const char *pal, int *w, int *h);
+bool sprites_rows_next(sprites_rows_t *r, uint16_t *into, int n);
+void sprites_rows_close(sprites_rows_t *r);
+size_t sprites_card_read(int fd, uint8_t *dst, size_t n, bool (*stop)(void *), void *ctx);   // a whole file, from its start; not LVGL's task. stop: asked before each 8 KB
 bool sprites_face_settling(void);   // a picked face is on its way or just shown: card-heavy work (a still's bake) waits
 uint16_t *sprites_load_preview(const char *pal, int *side);   // <pal>/preview.bin, a square RGB565 still
 bool sprites_load_preview_into(const char *pal, uint16_t *into, size_t cap, int *side);   // the same into a buffer of cap bytes
@@ -75,22 +84,8 @@ void sprites_set_overlay(bool on, uint32_t rgb, int ring_px, int band_px);
 enum { HOLD_SYNC = 32 };
 
 // ---- push-to-talk voice overlay (milestone 5)
-// A purple arc along the top-right edge with radial white level bars inside
-// its band, and a small mic badge. Stamped into each frame like the rings
-// (an LVGL arc over the full-screen pal costs 80-120 ms a frame).
-#define SPRITES_VOICE_RGB 0xBF5AF2   // system purple (iOS redesign 02; was 0xC98BE6)
-void sprites_set_voice(bool on);
-void sprites_voice_level(float level01);   // push one level sample (~10 per second)
-// Draws the same overlay into an RGB565A8 region of the 466x466 screen (for
-// the open chat, where the pal is hidden). ox, oy: the region's top-left on
-// the screen. Clears the region first (alpha 0).
+void sprites_set_voice(bool on);   // listening starts: its buzz, once
 void sprites_mic_glyph_render(uint16_t *rgb, uint8_t *alpha, int size, float scale);   // white mic, clear around
-void sprites_voice_render(uint16_t *rgb, uint8_t *alpha, int w, int h, int ox, int oy);
-// The screen box the overlay occupies, for sizing that region.
-#define SPRITES_VOICE_X 254
-#define SPRITES_VOICE_Y 8
-#define SPRITES_VOICE_W 206
-#define SPRITES_VOICE_H 204
 
 // Hold bit for a quick ask on home: while Wi-Fi uploads the question and
 // waits for the answer, the card is left alone. The listening and thinking
@@ -131,6 +126,7 @@ void sprites_release_frames(bool on);   // the camera player's own hold: sprites
 #define SPR_LEND_OTA     32u   // an install fetching while Puffs rests (ota.c pull_task, 26 Dec)
 #define SPR_LEND_ICONS   64u   // the drawer's icons, only when PSRAM had no room for them (icons_inflate.c, 27 Dec)
 void sprites_release_frames_for(unsigned who, bool on);
+void sprites_in_sight(void);   // an app over home is being pulled or slid away: its cover hold no longer means covered (31 Dec)
 unsigned sprites_lent_to(void);   // the holders now (0: the pal has its frames, or is getting them back)
 bool sprites_frames_released(void);
 // A camera alert's still (27 Dec, cam_alert_make_room_still): the face stops on the frame it shows and lends only its

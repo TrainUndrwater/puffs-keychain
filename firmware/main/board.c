@@ -93,9 +93,6 @@ static esp_lcd_panel_handle_t s_rot_panel;
 // windows (the controller ignores odd-sized ones) from two small buffers that stay allocated.
 #include "margin.h"
 #include "lvgl.h"
-static volatile bool s_margin_light, s_margin_dirty;
-void board_margin_light(bool light) { if (light != s_margin_light) { s_margin_light = light; s_margin_dirty = true; } }
-bool board_margin_dirty(void) { return s_margin_dirty; }
 
 static uint16_t *s_edge;        // LVGL's rows 0 and 465 as last flushed (PSRAM), 2 x 466
 static uint16_t *s_mbuf[2];     // panel-ready 2-row windows: [0] from row 0, [1] from row 465
@@ -110,7 +107,6 @@ static bool s_probe;
 static void margins_write(void)   // display lock held, or from the LVGL task's flush
 {
     if (!s_rot_panel) return;
-    s_margin_dirty = false;
 #if !CONFIG_PUFFS_MARGIN_COPY
     if (!s_probe) return;   // bottom-band test (16 Dec): black from boot only, never rewritten
 #endif
@@ -254,8 +250,6 @@ static void rotate_panel(esp_lcd_panel_handle_t panel)
 }
 #else
 // upright (as Waveshare and Meta's gadget SDK run it): no unwritten margin rows to manage
-void board_margin_light(bool light) { (void)light; }
-bool board_margin_dirty(void) { return false; }
 void board_margin_probe(bool on) { (void)on; }
 void board_margin_probe_show(void) {}
 #endif
@@ -671,12 +665,30 @@ esp_err_t __wrap_esp_vfs_fat_sdmmc_mount(const char *base, const sdmmc_host_t *h
     return e2;
 }
 
+// In a talk under Messages, 4 KB (30 Dec: a moving drawing made in a talk took internal RAM to 18 KB, its largest block 8;
+// 12 of it was the draw task's: a frame's own write buffer, 4 KB, and this one). The size is the host's, looked up at every
+// read and write (sdmmc_cmd.c get_chunk_size)
+#define CARD_PIECE 16   // sectors: SDMMC_HOST_DEFAULT's
+void board_card_small(bool small)
+{
+    sdmmc_card_t *c = bsp_sdcard;
+    if (c) c->host.unaligned_multi_block_rw_max_chunk_size = small ? CARD_PIECE / 2 : CARD_PIECE;
+}
+
 esp_err_t board_display_idle(bool on)
 {
     if (!s_lcd_io) return ESP_ERR_INVALID_STATE;
     // QSPI command framing, as the BSP sends 0x51 (brightness)
     uint32_t cmd = (0x02u << 24) | ((on ? 0x39u : 0x38u) << 8);   // IDMON / IDMOFF
     return esp_lcd_panel_io_tx_param(s_lcd_io, cmd, NULL, 0);
+}
+
+// The panel's level itself, 0..255 (the BSP takes whole percents: at the bottom of a fade each is a step to see). LVGL's task or
+// the display lock held, as every panel command: it waits for the strips still on the wire (at most two of 1.2 ms), never for a frame
+void board_display_level(int level)
+{
+    const uint8_t v = (uint8_t)level;
+    if (s_lcd_io) esp_lcd_panel_io_tx_param(s_lcd_io, (0x02u << 24) | (0x51u << 8), &v, 1);
 }
 
 void board_display_sleep(void)

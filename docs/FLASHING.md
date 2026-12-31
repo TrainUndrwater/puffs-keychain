@@ -1,4 +1,4 @@
-# Flashing the puck from a Mac
+# Flashing The Puck from a Mac
 
 For the **Waveshare ESP32-S3-Touch-AMOLED-1.75-B** (the "with case"
 version). Plan on about 45 minutes the first time, most of it waiting for

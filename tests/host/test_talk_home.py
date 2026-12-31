@@ -180,7 +180,7 @@ class Presence(unittest.TestCase):
         self.assertIn("you_pace(text)", p)
         self.assertNotIn("if (voicechat_on()) return;", p)   # v2 no longer drops your live words
         m = src("main.c")
-        self.assertRegex(m, r"if \(ask_tap && voicechat_on\(\) && !nav_chat_open\(\) && nav_talk_base\(\) && !watch_active\(\)\) nav_talk_home_begin\(\);\s*"
+        self.assertRegex(m, r"if \(ask_tap && !nav_chat_open\(\) && nav_talk_base\(\) && !watch_active\(\)\) nav_talk_home_begin\(\);\s*"
                             r"else nav_talk_home_cancel\(\);\s*nav_chat_listen\(\);")
         self.assertIn("nav_talk_home_log();", m)
 

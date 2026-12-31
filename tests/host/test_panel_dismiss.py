@@ -122,8 +122,7 @@ class Source(unittest.TestCase):
         return made - {"s_apps"}   # the drawer is a sheet till it lands, then a panel (apps_became_panel)
 
     def test_every_panel_is_in_the_books(self):
-        lst = re.search(r"s_all_panels\[\] = \{([^}]*)\}", NAV).group(1)
-        listed = set(re.findall(r"&(s_\w+)", lst))
+        listed = set(re.findall(r"\{ &(s_\w+), \"", NAV[NAV.index("APPS[] = {"):NAV.index("#define APPS_N")]))
         self.assertTrue(self.panels())
         self.assertEqual(self.panels() - listed, set())
 
@@ -184,7 +183,7 @@ class HomeButtons(unittest.TestCase):
         self.assertIn("hm_place(home, drawing != 0,", tick)
         self.assertNotIn("nav_on_home()", tick)
         s = fn(NAV, "bool nav_home_settled(void)")
-        for k in ("s_all_panels", "panel_showing(s_apps)", "SHEET_TRAY", "SHEET_CHAT", "lv_screen_active()", "cam_alert_showing()"):
+        for k in ("*APPS[i].panel", "panel_showing(s_apps)", "SHEET_TRAY", "SHEET_CHAT", "lv_screen_active()", "cam_alert_showing()"):
             self.assertIn(k, s)
 
     def test_gone_the_frame_an_app_or_sheet_comes_up(self):

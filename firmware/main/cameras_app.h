@@ -11,5 +11,6 @@
 #include "lvgl.h"
 
 void camapp_build(lv_obj_t *panel);   // once, on first open (display lock held)
+void camapp_freed(void);   // closed and its panel deleted: what pointed into it is forgotten (nav.c apps_free)
 void camapp_shown(void);              // every open: page 1, fresh from the Mac
 void camapp_hidden(void);             // closed: the pictures go back to PSRAM (display lock held)

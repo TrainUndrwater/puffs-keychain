@@ -2,13 +2,15 @@
 // Frames from begin to end, the slowest and the first, to battery.log
 // (use_log, no serial), in the "<name>: N fps" form tools/fps_report.py ranks. One at a time (LVGL task).
 #pragma once
+#include <stdbool.h>
 void ui_meas_begin(const char *name);   // a new begin drops one still running
+typedef struct { int frames, draw_ms; } ui_meas_took_t;   // pictures, their drawing altogether
+bool ui_meas_take(const char *name, ui_meas_took_t *o);   // the end without its line, for one that says its own; false: another is running
 void ui_meas_end(const char *name);     // logs if this is the one running and it ran 60 ms or more
 
 // The tear meter (27 Dec, a counters-only build, CONFIG_PUFFS_TEAR_METER): board.c judges every frame against the
 // panel's scan and hands the verdict here; the running measurement adds it up and ui_meas_end logs one more line,
 // "tear: <name> N frames, F fps, T% at risk, W% waited, us/row R". Nothing here waits or changes a frame.
-#include <stdbool.h>
 #include "lvgl.h"
 void ui_meas_tear_frame(int rows, int d_us, int risk, bool waited);   // board.c, per frame (risk: tear_frame_risk)
 bool ui_meas_busy(void);                         // a measurement other than an idle one is running

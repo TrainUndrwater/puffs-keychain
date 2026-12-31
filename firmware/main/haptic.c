@@ -737,7 +737,7 @@ static void play_seq(const hl_seq_t *q, const char *name)
     // One line per buzz in events.log (17 Dec: the same row felt short, long, then
     // high-pitched): what was asked, what the chip was set to, how long it really took, what cut it
     // A slider's 1 % clicks and the tap Click: serial only. Dozens a second into events.log on the SD
-    // card overflowed this task's stack at 1:03 PM (Volume feel drag) and left the motor not answering
+    // card overflowed this task's stack (Volume feel drag) and left the motor not answering
     bool dropped = buzz_guard_end(name);   // a timeout while putting things back: stopped again, said once
     s_guard = false;
     tally(name, done, q->n, want, (int)((esp_timer_get_time() - t0) / 1000), ev, dropped);
@@ -879,7 +879,7 @@ static int s_lab_next;
 static portMUX_TYPE s_lab_mux = portMUX_INITIALIZER_UNLOCKED;
 static hl_tune_t s_tune[32];
 
-// Saved tunes are one per preset, in preset order. "hl_tune3" since the 7:25 PM cleanup; the older
+// Saved tunes are one per preset, in preset order. "hl_tune3" since the cleanup; the older
 // blobs used this order, so a tune is carried to its preset by name, and those of deleted presets
 // (and Click's and Start's, which are new patterns now) are dropped.
 static const char *const OLD_ORDER[] = { "Silent on", NULL /* Click */, NULL /* Tap */, NULL /* Double tap */,

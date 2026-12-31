@@ -6,6 +6,12 @@
 #include "gesture_physics.h"
 #include <math.h>
 
+bool ui_finger_down(void)
+{
+    for (lv_indev_t *in = lv_indev_get_next(NULL); in; in = lv_indev_get_next(in))
+        if (lv_indev_get_type(in) == LV_INDEV_TYPE_POINTER && lv_indev_get_state(in) == LV_INDEV_STATE_PRESSED) return true;
+    return false;
+}
 void ui_drag_begin(ui_drag_t *g, int32_t pos)
 {
     gp_track_reset(&g->tr);

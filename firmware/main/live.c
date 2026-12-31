@@ -184,7 +184,7 @@ static size_t s_ps_low;                // the call's lowest free PSRAM
 static size_t s_int_low, s_blk_low;    // the call's lowest free internal RAM and smallest largest block (gallery_talk.c's line)
 static size_t s_blk;                   // the smallest "largest block" seen in this stage
 
-#define CALL_PSRAM_MAP_KB 200   // under this free in a call: one map of who holds PSRAM (26 Dec: 38 KB at 7:04 PM)
+#define CALL_PSRAM_MAP_KB 200   // under this free in a call: one map of who holds PSRAM (26 Dec: 38 KB)
 static bool s_ps_mapped;
 static bool s_volt_said;
 static void mem_look(void)
@@ -1142,6 +1142,7 @@ static bool call_room(size_t need)
             continue;
         }
         use_log("live mem: short for the call, free %u largest %u KB: Alerts' picture goes", fk, lk);   // LIVE_GATE_FREE_WARM
+        gallery_talk_give();   // a sent drawing's bubble (163 KB each): read again once there's room
         watch_warm_free();   // (and the pool's spare blocks)
         warm = said = true;
         freed_at = now_ms();

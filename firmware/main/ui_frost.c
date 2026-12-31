@@ -129,18 +129,6 @@ void ui_frost_drop_copies(void)   // (taken again, from the last blur, at the ba
     for (int i = 0; i < UI_FROST_SLOTS; i++) bar_pic_drop(&s_slot[i]);
 }
 
-void ui_frost_release(void)
-{
-    for (int i = 0; i < UI_FROST_SLOTS; i++) bar_pic_drop(&s_slot[i]);
-    heap_caps_free(s_area);
-    s_area = NULL;
-    s_pics = NULL;
-    s_spans = NULL;
-    s_used = 0;
-    s_pics_used = 0;
-    for (int i = 0; i < UI_FROST_SLOTS; i++) s_slot[i].have = false;
-}
-
 static void render_start_cb(lv_event_t *e) { (void)e; s_frame++; }
 
 // Messages moving (27 Dec evening, Messages quiet): the glass keeps its last blur and takes no capture while the sheet
@@ -244,6 +232,7 @@ static slot_t *bar_slot(void)
 static bool hole_ok(const slot_t *s)
 {
     if (UI_FROST_FACE_TINT_ONLY || UI_FROST_FACE_BAR_TINT_ONLY) return false;   // (a tint shows the face through)
+    if (lv_obj_get_style_opa(lv_layer_top(), 0) < LV_OPA_MAX) return false;   // the top layer isn't drawn (the way to the sleep clock)
     const uf_glass_t *g = &s->g;
     return s->have && s->opaque && s->shown_gen == s->gen && g->pic && g->span && g->baked && !g->fresh &&
            (!s->show_w || s->show_w >= g->w) &&
@@ -437,6 +426,17 @@ static void frost_cb(lv_event_t *e)
         s->drawn_ms = now;
         if (s->g.stale && !s->kicked && s_kick) lv_timer_resume(s_kick);
     }
+    const int op = layer->opa;
+    if (op < LV_OPA_MAX && x1 - x0 < 466) {   // going (the way to sleep): the whole glass, blur too, toward what's under it
+        uint16_t was[466];
+        for (int y = y0; y <= y1; y++, p += stride) {
+            memcpy(was, p, (size_t)(x1 - x0 + 1) * 2);
+            uf_composite(g, p, (int)stride, x0, y, x1, y, w, h, s->show_w ? s->show_w : w, &k);
+            for (int x = 0; x <= x1 - x0; x++) p[x] = lv_color_16_16_mix(p[x], was[x], op);
+        }
+        s->opaque = false;
+        return;
+    }
     uf_composite(g, p, (int)stride, x0, y0, x1, y1, w, h, s->show_w ? s->show_w : w, &k);
     s->opaque = g && g->baked;   // (uf_composite bakes the whole shape; a widening one isn't)
 }
@@ -445,7 +445,7 @@ static void del_cb(lv_event_t *e)
 {
     slot_t *s = lv_event_get_user_data(e);
     bar_pic_drop(s);
-    s->obj = NULL;   // its part of the area stays taken until ui_frost_release
+    s->obj = NULL;   // its part of the area stays taken
 }
 
 static lv_obj_t *glass(lv_obj_t *parent, int x, int y, int w, int h, const ui_frost_look_t *look)

@@ -82,9 +82,10 @@ class Runtime(unittest.TestCase):
         self.assertIn("lv_image_cache_drop(s_dsc[i]);", end)
         self.assertLess(end.index("bigbuf_put(s_buf)"), end.index("arena_lend(SPR_LEND_ICONS, false);"))
         # every way the drawer goes hidden lets them go
-        self.assertIn("if (a->var == s_apps) drawer_icons_off();", func(NAV, "static void panel_closed(lv_anim_t *a)"))
-        self.assertIn("if (under == s_apps) drawer_icons_off();", func(NAV, "static void panel_opened(lv_anim_t *a)"))
-        self.assertIn("drawer_icons_off();", func(NAV, "static void apply_sheet(int which, float v)"))
+        self.assertIn("drawer_icons_off();", func(NAV, "static void drawer_hidden(void)"))
+        self.assertIn("app_hidden(a->var);", func(NAV, "static void panel_closed(lv_anim_t *a)"))
+        self.assertIn("app_hidden(under);", func(NAV, "static void panel_opened(lv_anim_t *a)"))
+        self.assertIn("app_hidden(s_apps);", func(NAV, "static void apply_sheet(int which, float v)"))
         self.assertIn("if (drawer_icons_held() && !panel_showing(s_apps)) drawer_icons_off();", func(NAV, "static void panels_tidy(void)"))
 
     def test_inflated_as_the_pull_begins(self):

@@ -76,6 +76,11 @@ class Poor(unittest.TestCase):
         self.assertEqual(pick((-66, -73), (-66, -73), -73, 10000), -1)
         self.assertEqual(pick((-66, -73), (-66, -73), -73, 30000), 0)
 
+    def test_no_lock_on_a_dying_one(self):   # 31 Dec: joined 7 s ago, -87 against -76: it stayed, and lost it 10 s later
+        i8 = lambda v: (ctypes.c_int8 * 2)(*v)
+        at = lambda other, live: self.L.roam_pick_moving(i8((other, 0)), i8((other, 0)), 2, 1, live, I64(893000), I64(900000))
+        self.assertEqual([at(-76, -87), at(-84, -87), at(-72, -79)], [0, -1, -1])
+
     def test_never_under_a_finger_but_a_dying_signal_waits_15_s_at_most(self):
         L = self.L
         L.roam_hold.argtypes = [ctypes.POINTER(I64), ctypes.c_bool, ctypes.c_int, I64]

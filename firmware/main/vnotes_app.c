@@ -1,4 +1,5 @@
 // vnotes_app.c: see vnotes_app.h. LVGL side only: files, the Mac and the speaker are vnotes.c's, the recorder audio.c's.
+#include "ui_gone.h"
 #include "vnotes_app.h"
 #include "vnotes.h"
 #include "audio.h"
@@ -730,7 +731,9 @@ static void pill_set(bool on)
 {
     ui_status_hold(UI_STATUS_HOLD_NOTE, on);   // Puffs' own pill steps aside
     if (!on) { show(s_pill, false); return; }
-    if (!s_pill) {   // never clickable: a pull down that starts on it is the screen's. A tap is seen in pill_tap
+    static int held;   // what its colour says; made again it is red
+    if (!s_pill) {
+        held = -1;   // never clickable: a pull down that starts on it is the screen's. A tap is seen in pill_tap
         s_pill = plain(lv_layer_top(), LV_SIZE_CONTENT, 34);
         fill(s_pill, 0xD62F26, LV_RADIUS_CIRCLE);
         lv_obj_align(s_pill, LV_ALIGN_TOP_MID, 0, 12);
@@ -744,7 +747,6 @@ static void pill_set(bool on)
     char b[16];
     vn_dur(b, sizeof(b), audio_session_ms() / 1000);
     set_text(s_pill_t, b);
-    static int held = -1;
     if (held != audio_note_paused()) {
         held = audio_note_paused();
         lv_obj_set_style_bg_color(s_pill, lv_color_hex(held ? 0x4A4A4F : 0xD62F26), 0);
@@ -857,6 +859,22 @@ void vnapp_hidden(void)
     note_drop();
     fast_run(false);
     if (!recording()) { s_chat = false; view_now(V_LIST); }
+}
+bool vnapp_busy(void)   // a recording's screen stays, whatever is open over it, till its end was shown
+{
+    return recording() || (s_view == V_REC && now_ms() - s_start_at < 5000);
+}
+void vnapp_freed(void)
+{
+    if (s_fast) lv_timer_delete(s_fast);
+    if (s_pill) lv_obj_delete(s_pill);   // these two on the top layer
+    if (s_dim) lv_obj_delete(s_dim);
+    GONE(s_fast); GONE(s_pill); GONE(s_pill_t); GONE(s_dim); GONE(s_dim_row); GONE(s_dim_t);
+    GONE(s_panel); GONE(s_list_pg); GONE(s_list_bg); GONE(s_list); GONE(s_note_pg); GONE(s_rec_pg); GONE(s_empty);
+    GONE(s_scrub); GONE(s_pos); GONE(s_play_icon); GONE(s_live_box); GONE(s_say); GONE(s_dot); GONE(s_wave); GONE(s_clock);
+    GONE(s_pause_icon); GONE(s_saved); GONE(s_saved_disc); GONE(s_saved_t); GONE(s_saved_sub);
+    s_on_n = s_on_day = -1;   // no card shows anything
+    s_view = V_LIST;
 }
 void vnapp_tick(void)
 {

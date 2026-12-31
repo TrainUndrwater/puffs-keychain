@@ -10,6 +10,7 @@
 #define MAPS_HOME_MAX   161        // puffs_mapbox_kit.py HOME_MOST
 #define MAPS_KIT_MAX    1100       // GET /map/kit, JSON: one NVS string
 #define MAPS_URL_MAX    1400
+#define MAPS_PIC        464        // the one picture, square: the full screen; the card's strip is its middle
 #define MAPS_DAY_MOST   60         // requests a day, all of them
 #define MAPS_DRIVE_S    (15 * 60)  // the drive again this often...
 #define MAPS_DRIVE_FROM (2 * 3600) // ...in the time before the start
@@ -25,15 +26,24 @@ maps_ask_t maps_ask(const char *ask);                            // an address w
 bool maps_has_city(const char *ask);
 bool maps_url_find(char *out, size_t n, const char *ask, const maps_at_t *near, const char *token);
 bool maps_find_read(const char *json, maps_at_t *at);            // only an address it is sure of
+bool maps_find_fair(const char *json, maps_at_t *at);            // or one of medium confidence whose house number and street are the ones asked for: only near home
+void maps_find_why(const char *json, char *out, size_t n);         // for the log, never where: "street, medium" (its kind, how sure), "nothing"
 bool maps_url_name(char *out, size_t n, const char *ask, const maps_at_t *near, const char *token);   // by name, always near home
 bool maps_name_same(const char *asked, const char *got);         // really that name: every word of it, and nothing new but "Center" and the like
 bool maps_name_read(const char *json, const char *ask, const maps_at_t *home, maps_at_t *at);   // one such place near home; two of them: not sure, none
+bool maps_place(const char *name, const char *addr, char *ask, size_t n);   // a place card's: its street, or its name and city. false: nothing to ask
 bool maps_near(const maps_at_t *a, const maps_at_t *b, int km);
 bool maps_url_map(char *out, size_t n, const maps_at_t *at, const char *token);
 bool maps_url_drive(char *out, size_t n, const maps_at_t *from, const maps_at_t *to, int64_t arrive, const char *token);
 int  maps_drive_read(const char *json);                          // minutes; 0: no way there, or not an answer
 bool maps_drive_due(int64_t now, int64_t start, int64_t drove);  // drove: when it was last asked, 0 never
 void maps_id(char out[12], int64_t start, const char *ask);      // "m" and ten hex digits: the picture's name on the card
+// the pictures kept on the card, for the event and the places of the last talks: a fixed number, the oldest out
+#define MAPS_KEEP       8
+typedef struct { char id[12]; uint32_t age; } maps_kept_t;       // id "": free. age: a higher one is newer
+int maps_kept_at(const maps_kept_t *k, const char *id);          // -1: not kept
+int maps_kept_for(const maps_kept_t *k, const char *id, const char *stay);   // where to put it: its own place, a free one, the oldest's; never stay's
+uint32_t maps_kept_age(const maps_kept_t *k);                    // the next one's
 typedef struct { int32_t day, n; } maps_count_t;
 bool maps_count(maps_count_t *c, int32_t day);                   // one more today? false: the limit
 typedef enum { MAPS_OK, MAPS_WAIT, MAPS_STOP } maps_say_t;       // MAPS_STOP: refused or its limit, no more today

@@ -26,7 +26,7 @@ void scaled(int x0, int y0, int x1, int y1, int ox, int oy, int k, int pad, int 
     face_box_t b = { x0, y0, x1, y1 };
     face_box_scaled(&b, ox, oy, k, pad, &o[0], &o[1], &o[2], &o[3]);
 }
-int claim(int have, int owner, int busy, int dist, int light) { return pals_res_claim(have, owner, busy, dist, light); }
+int claim(int have, int owner, int busy, int dist) { return pals_res_claim(have, owner, busy, dist); }
 '''
 
 
@@ -87,12 +87,11 @@ class Logic(unittest.TestCase):
 
     def test_kept_block_claim(self):
         c = self.L.claim
-        self.assertTrue(c(1, -1, 0, 0, 0))    # the middle face, dark, block free
-        self.assertFalse(c(0, -1, 0, 0, 0))   # no block taken
-        self.assertFalse(c(1, 2, 0, 0, 0))    # another face has it
-        self.assertFalse(c(1, -1, 1, 0, 0))   # being filled
-        self.assertFalse(c(1, -1, 0, 1, 0))   # a neighbour
-        self.assertFalse(c(1, -1, 0, 0, 1))   # light theme: made from a copy
+        self.assertTrue(c(1, -1, 0, 0))    # the middle face, block free
+        self.assertFalse(c(0, -1, 0, 0))   # no block taken
+        self.assertFalse(c(1, 2, 0, 0))    # another face has it
+        self.assertFalse(c(1, -1, 1, 0))   # being filled
+        self.assertFalse(c(1, -1, 0, 1))   # a neighbour
 
 
 class PreviewFramesTakeTheWait(unittest.TestCase):
@@ -152,7 +151,7 @@ class PreviewFramesTakeTheWait(unittest.TestCase):
 
 class PreviewBlockFirst(unittest.TestCase):
     def test_taken_first_on_open(self):
-        o = body(NAV, "static void open_pals(void)\n{")
+        o = body(NAV, "static void pals_up(void)\n{")
         self.assertLess(o.index("if (live_keep_free())"), o.index("pal_res_take();"))
         self.assertLess(o.index("pal_res_take();"), o.index("pals_show();"))
         self.assertLess(o.index("pal_res_take();"), o.index("pal_thumbs_request();"))

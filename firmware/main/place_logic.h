@@ -20,6 +20,7 @@
 
 #define PLACE_MAP_W   366     // MEDIA_BUBBLE_W: the card is a Puffs text bubble at its widest
 #define PLACE_MAP_H   150
+#define MAPS_CREDIT   "\xC2\xA9 Mapbox \xC2\xA9 OpenStreetMap"
 #define PLACE_SRC_PX  736     // the Mac's card JPEG: the strip at 2x in the middle of a 736 square (puffs_place.py SIZES)
 #define PLACE_JPG_MAX (192 * 1024)   // a map JPEG read from the bridge at most this big (they are 50-70 KB)
 #define PLACE_ID_MAX  11      // "p" + 10 hex

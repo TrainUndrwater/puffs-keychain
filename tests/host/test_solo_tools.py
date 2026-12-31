@@ -276,7 +276,7 @@ class Hooks(unittest.TestCase):
     def test_music_waits_off_the_ui(self):
         m = read("music.c")
         self.assertIn("case J_VOICE:\n                voice_job(buf);", m)
-        self.assertIn('xSemaphoreTake(s_voice_done, pdMS_TO_TICKS(!strcmp(action, "heard") || !strcmp(action, "order") || !strcmp(action, "find") ? HEARD_WAIT_MS : VOICE_WAIT_MS))', m)   # never for good
+        self.assertIn('xSemaphoreTake(s_voice_done, pdMS_TO_TICKS(!strcmp(action, "heard") || !strcmp(action, "order") || !strcmp(action, "wish") || !strcmp(action, "find") ? HEARD_WAIT_MS : VOICE_WAIT_MS))', m)   # never for good
         self.assertIn("sp_vol_clamp(want, s_vol_cap)", body(m, "static void voice_job(char *buf)"))   # the 25% cap (15 Dec)
         self.assertIn("live_busy() ? HEAP_FLOOR_CALL : HEAP_FLOOR", read("sonos_direct.c"))
 

@@ -22,7 +22,7 @@ typedef struct {
 } sr_pick_t;
 sr_t sr_pick(const char *said, const char *const *names, int n, const char *groups, sr_pick_t *out);
 bool sr_groups_ok(const char *line);   // what the Mac sent is such a list ("" too: none)
-// Rooms to ask about first (29 Dec: a group asks before it includes one): "Den|Loft", the owner's own private list from the
+// Rooms to ask about first (29 Dec: a group asks before it includes one): "Den|Loft", a private list from the
 // Mac. A group or "everywhere" never plays there by itself. gone: how many of them aren't among the rooms
 uint32_t sr_ask_first(const char *list, const char *const *names, int n, int *gone);
 bool sr_heard(const char *said, const char *name);        // their own words hold this room's name, or a word of it

@@ -17,6 +17,8 @@ ROOMS = ["Attic", "Bunk Room", "Cinema", "Den", "Loft", "Pantry"]   # the Den is
 GROUPS = "upstairs!Cinema"
 ASK = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_char_p, ctypes.POINTER(ctypes.c_char), ctypes.c_int)
 CLOUD = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_int, ctypes.c_char_p)
+HELD = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_int)
+TOLD = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_char_p, ctypes.POINTER(ctypes.c_char), ctypes.POINTER(ctypes.c_char))
 
 
 GO_ON = r"""
@@ -56,6 +58,7 @@ void first(const char *l) { s_first_read = true; s_first_known = true; snprintf(
 void knows(const char *ip) { sd_learn(&ip, 1); }
 bool look(void) { return sd_refresh(false); }
 void words(const char *said) { offer_new(said); }
+void says(const char *said) { offer_new(said); take_new(); }   // as music_voice does for other music
 int start(const char *room, const char *query)          // the call is over: how the request ended (music_ask_t)
 {
     music_ask_t st;
@@ -66,8 +69,28 @@ int start(const char *room, const char *query)          // the call is over: how
     music_ask_status(&st);
     return st;
 }
+static void wish_turn(void)
+{
+    int64_t due = atomic_load(&s_wish_due);
+    if (due && now_ms() >= due && !live_busy()) { atomic_store(&s_wish_due, 0); wish_look(); }
+}
+void tells(told_t f) { s_told = f; s_wish_turn = wish_turn; }
+void recents(const char *l)                              // "title=uri|title=uri", the newest first
+{
+    s_d->nrec = 0;
+    memset(s_rec_uri, 0, sizeof(s_rec_uri));
+    for (; *l && s_d->nrec < MAX_REC; l += *l == '|') {
+        int i = s_d->nrec++, t = (int)strcspn(l, "="), u = (int)strcspn(l + t + 1, "|");
+        snprintf(s_d->rec[i].id, sizeof(s_d->rec[i].id), "r%d", i + 1);
+        snprintf(s_d->rec[i].title, sizeof(s_d->rec[i].title), "%.*s", t, l);
+        snprintf(s_rec_uri[i], sizeof(s_rec_uri[i]), "%.*s", u, l + t + 1);
+        l += t + 1 + u;
+    }
+}
+int known(const char *q) { wi_one_t e[WI_EACH]; return wi_known(&s_wi, sf_name(q, strlen(q)), e); }
 int asks_for(const char *room, const char *q) { return start(room, q); }
 int in_talk(const char *room, const char *q, char *text, int n) { snprintf(text, n, "%s", ""); voice_any(room, q, text, n); return s_waits; }
+int plain_play(const char *room, char *text, int n) { return voice_ask("play", room, "", 0, text, n); }   // no music named: what is loaded there goes on
 int press(const char *room) { char t[200]; return voice_ask("louder", room, "", 0, t, sizeof(t)); }
 void on(int ms) { pass(ms); }                             // life goes on, the worker too
 int orders(void) { return s_orders; }
@@ -86,7 +109,7 @@ const char *card(void) { return atomic_load(&s_ask_why); }
     subprocess.run(["cc", "-shared", "-fPIC", "-g", "-O1", "-fsanitize=undefined", "-fno-sanitize-recover=all", "-Wall", "-Werror", "-Wno-unused",
                     "-Wno-format-truncation", "-Wno-unknown-warning-option", "-I", str(d), "-I", str(SIM), "-I", str(fw), "-o", str(so), *([str(d / "silent.c")] if silent else []),
                     str(d / "sonos_direct.c"), str(d / "voice.c"), str(SIM / "sim.c"), *(str(fw / f"{f}.c") for f in
-                    "sonos_parse sonos_rooms_logic sonos_find_logic recents_logic music_logic music_ask_logic music_log".split()), "-lm"], check=True)
+                    "sonos_parse sonos_rooms_logic sonos_find_logic wishes_logic recents_logic music_logic music_ask_logic music_log".split()), "-lm"], check=True)
     return so
 
 
@@ -104,6 +127,8 @@ class World:
         self.late = lambda room, action: rng.randint(30, 150)
         self.lose = lambda room, action: False
         self.lag = {r: rng.choice([0, 100, 200, 400]) for r in ROOMS}   # till a speaker tells of a new grouping
+        self.finds = []                             # what Sonos' search finds, one after the other: (name, link)
+        self.adds = []                              # list by list, sent straight to a speaker: "", "no" (refused), "mute" (no answer, never in), "late" (no answer, in after 12 s)
         self.off, self.down = set(), []             # never answers; [from, to) without Wi-Fi
         self.join_ms, self.join_no = {}, {}         # joins that long after the yes; says no that many times first
         self.stuck, self.own = set(), set()         # never leaves its group; goes on with its own old queue once out
@@ -174,7 +199,8 @@ class World:
         r = next((x for x in ROOMS if self.ip(x) == ip), None)
         a, args = action.decode(), dict(re.findall(r"<(\w+)>([^<]*)</\1>", body.decode()))
         self.calls.append((t, r, a))
-        assert a not in ("SetVolume", "SetMute", "SetGroupVolume", "SetRelativeGroupVolume", "SetGroupMute"), "a volume was touched"
+        assert self.vol or a != "SetVolume", "a volume was touched"
+        assert a not in ("SetMute", "SetGroupVolume", "SetRelativeGroupVolume", "SetGroupMute"), "a volume was touched"
         late = ctypes.c_int.in_dll(self.c, "sim_late")
         late.value = self.late(r, a)
         if any(x == r and a <= t < b for x, a, b in self.frozen):
@@ -187,6 +213,8 @@ class World:
         x = self.does(r, a, args)
         if x is None:
             return -2
+        if x == "lost":
+            return -1
         self.note(t)
         if lost:
             return -1
@@ -215,7 +243,12 @@ class World:
         if a == "GetMediaInfo":
             return {"CurrentURI": q["uri"] if self.lead[r] == r else "x-rincon:" + self.id(self.lead[r])}
         if a in ("GetVolume", "GetGroupVolume"):
-            return {"CurrentVolume": "20"}
+            of = [r] if a == "GetVolume" else [x for x in ROOMS if self.lead[x] == r]
+            return {"CurrentVolume": str(round(sum(self.vol.get(x, 20) for x in of) / len(of)))}
+        if a == "SetVolume":
+            self.vol[r] = int(args["DesiredVolume"])
+            self.turned.append((self.now(), r, self.vol[r], self.lead[r]))
+            return {}
         if a == "GetMute":
             return {"CurrentMute": "0"}
         if a == "Browse":
@@ -262,8 +295,54 @@ class World:
                 return None
             q["state"] = "PLAYING"
             return {}
+        if a == "AddURIToQueue":                    # a list from Recent, straight to its leader
+            how = self.adds.pop(0) if self.adds else ""
+            if self.lead[r] != r or how == "no":
+                return None
+            self.calls.append((self.now(), r, "SENT"))
+            songs, told = q["songs"], next(((n, u) for n, u in self.recent if u == html.unescape(args["EnqueuedURI"])), None)
+
+            def goes_in():
+                q.update(songs=q["songs"] + 21, upd=q["upd"] + 1, list=told)
+            if how == "":
+                goes_in()
+                return {"FirstTrackNumberEnqueued": str(songs + 1)}
+            if how == "late":
+                self.todo.append((self.now() + 12000, goes_in))
+            return "lost"
+        if a == "RemoveTrackRangeFromQueue":
+            q.update(songs=q["songs"] - int(args["NumberOfTracks"]), upd=q["upd"] + 1)
+            return {}
+        if a == "SetAVTransportURI" and args["CurrentURI"].startswith("x-rincon-queue:"):
+            q.update(uri=args["CurrentURI"], state="STOPPED", new=True, told=q.get("list"))
+            return {}
+        if a == "Seek":
+            return {}
         raise AssertionError(a)
 
+    recent = ()                                     # (name, link), the newest first
+
+    def held(self, lead, i, since):                 # a question that stays open: 1 answered by now, 0 not yet, -1 no connection
+        self.catch_up()
+        r, t, since = self.of(lead.decode()), self.now(), since + 100000 - self.t0
+        q = self.__dict__.setdefault("opened", {})
+        ms, gone = q.setdefault((i, since), (self.late(r, "open"), self.lose(r, "open")))
+        if r in self.off or not self.up(since):
+            return -1 if t - since > 2000 else 0
+        busy = [b for x, a, b in self.frozen if x == r and a <= since + ms and since < b]
+        if gone or any(a < t and b > since for a, b in self.down):
+            return 0
+        return int(t >= max([since + ms, *busy]))
+
+    def told(self, lead, uri, title):
+        r = self.of(lead.decode())
+        n, u = self.q[self.lead[r]].get("told") or ("", "")
+        ctypes.memmove(uri, u.encode() + b"\0", len(u) + 1)
+        ctypes.memmove(title, n.encode() + b"\0", len(n) + 1)
+        return int(bool(u))
+
+    vol, turned, limits = {}, (), ""                # each room's, when a test looks at them: only then may one be set
+    plain = False                                   # "play", no music named
     members_play = True                             # as the real ones (30 Dec): a group's members say PLAYING also while their leader is paused
     loads = ()                                      # order by order: ms in which the leader, told to play, says nothing
     station = None                                  # Sonos starts this station, no playlist
@@ -288,14 +367,16 @@ class World:
         if head is None:
             return 900 * 4 + 2
         self.sent_at = self.sent_at or t
+        self.calls.append((t, head, "SENT"))
         p = self.r.random()
+        found = self.finds.pop(0) if self.finds else None
 
         def goes_in():
             c = self.lead[head]
             if self.station:                        # its address is loaded, the queue stays as it was
                 self.q[c].update(uri=self.station, new=True, state="PLAYING" if p >= self.nothing + self.stopped else "STOPPED")
                 return
-            self.q[c].update(songs=50, upd=self.q[c]["upd"] + 3, new=True, state="STOPPED" if p < self.nothing + self.stopped else "PLAYING")
+            self.q[c].update(told=found, songs=50, upd=self.q[c]["upd"] + 3, new=True, state="STOPPED" if p < self.nothing + self.stopped else "PLAYING")
         quiet = self.loads.pop(0) if self.loads else 0
         if quiet:                                   # as the real ones: it answers nothing till that is over (17 s and more)
             self.frozen.append((head, t + ms, t + ms + quiet))
@@ -317,7 +398,7 @@ class World:
                     self.went = after(self, lib) if after else None
                     if after:
                         self.log, self.orders = lib.sim_log().decode(), lib.orders()
-                    out = {k: getattr(self, k) for k in "plays_at all_at den_at sent_at end ended log orders searches calls hist lead off den_joined went frozen".split()}
+                    out = {k: getattr(self, k) for k in "plays_at all_at den_at sent_at end ended log orders searches calls hist lead off den_joined went frozen vol turned q".split()}
                 except BaseException:              # noqa: BLE001
                     out = {"error": traceback.format_exc()}
                 with os.fdopen(wr, "wb") as f:
@@ -340,10 +421,15 @@ class World:
         c.sim_log.restype = c.card.restype = ctypes.c_char_p
         self.cb, self.cl = ASK(self.guard(self.ask)), CLOUD(self.guard(self.cloud))
         self.error = None
+        self.tl = TOLD(self.guard(self.told))
+        c.tells(self.tl)
+        self.hl = HELD(self.guard(self.held))
+        c.hears(self.hl)
         self.t0 = c.sim_now()
         self.hist = [(-10 ** 9, dict(self.lead), dict(self.num))]
         c.sim_on(self.cb)
         c.setup(self.cl)
+        c.recents("|".join(f"{n}={u}" for n, u in self.recent).encode())
         c.groups(GROUPS.encode())
         c.first(b"Den")
         for r in ROOMS:
@@ -358,7 +444,13 @@ class World:
         if hasattr(self, "before"):
             c.had(self.before)                      # what Music last heard: it plays, or not
         self.meanwhile = sorted(meanwhile or [], key=lambda x: x[0])   # [(ms, what)]: what(c) then, from whoever looks next
-        self.end = c.start(room.encode(), b"quiet piano")
+        c.sp_caps_set(self.limits.encode())
+        if self.plain:
+            said = ctypes.create_string_buffer(600)
+            c.plain_play(room.encode(), said, 600)
+            self.end = said.value.decode()
+        else:
+            self.end = c.start(room.encode(), b"quiet piano")
         self.ended = self.now()
         c.on(rest)                                  # rooms that join later, and anything that comes late
         self.catch_up()

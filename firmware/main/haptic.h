@@ -24,7 +24,7 @@ bool haptic_ensure(void);   // present, or found now on a second look (once, if 
 int haptic_resonance_hz(void);
 bool haptic_resonance_measured(void);   // false: still the datasheet's 170 Hz
 // Chip features (16 Dec: switchable in the Haptics app, saved, next buzz on)
-// 7:09 PM: kick start (acceleration) on for every pattern, smooth sine drive to compare, a tick
+// Kick start (acceleration) on for every pattern, smooth sine drive to compare, a tick
 // from the speaker with Click
 enum { HAPTIC_CHIP_PID = 1, HAPTIC_CHIP_MEMORY = 2, HAPTIC_CHIP_TRACKING = 4, HAPTIC_CHIP_KICK = 8,
        HAPTIC_CHIP_SMOOTH = 16, HAPTIC_CHIP_CLICK = 32,

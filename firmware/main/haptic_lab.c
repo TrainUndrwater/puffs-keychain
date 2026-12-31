@@ -6,6 +6,7 @@
 // The "<" chevron and title go back one level (Haptics' home goes back to Settings); a swipe
 // right does too. A panel like Music: nav.c opens it, and the idle minute closes it like any app.
 // The maths is haptic_lab_logic.c (host-tested); the buzzing is haptic.c.
+#include "ui_gone.h"
 #include "haptic_lab.h"
 #include "ui_status.h"   // UI_CONTENT_TOP
 #include "ui_drag.h"
@@ -1467,6 +1468,17 @@ void hlab_build(lv_obj_t *panel)
 }
 
 void hlab_shown(void) { audio_click_warm(); show(PG_HOME); }
+void hlab_freed(void)   // (every open starts at its first page: nothing to remember)
+{
+    lv_async_call_cancel(show_async, NULL);
+    s_pend_page = -1;
+    if (s_play_timer) lv_timer_delete(s_play_timer);
+    GONE(s_play_timer); GONE(s_panel); GONE(s_scroll); GONE(s_page); GONE(s_preview); GONE(s_caption); GONE(s_playing);
+    GONE(s_res_card); GONE(s_sl_active); GONE(s_sl); GONE(s_xbar); GONE(s_pad); GONE(s_knob); GONE(s_pad_read);
+    GONE(s_shape_btn); GONE(s_leaving); GONE(s_coming); GONE(s_hb_pg);
+    s_sl_n = 0;
+    s_cur = PG_HOME;
+}
 
 bool hlab_show(const char *what)
 {

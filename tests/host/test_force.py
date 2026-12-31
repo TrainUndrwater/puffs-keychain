@@ -108,7 +108,7 @@ int main(int n, char **v)
 {
     const char *dir = n > 1 ? v[1] : "";
     lv_init(); lv_display_t *d = lv_display_create(466, 466); static uint8_t buf[466 * 100 * 2] __attribute__((aligned(64))); lv_display_set_buffers(d, buf, NULL, sizeof buf, LV_DISPLAY_RENDER_MODE_PARTIAL);
-    lv_obj_t *p = lv_screen_active(); lv_obj_remove_flag(p, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_t *p = lv_obj_create(lv_screen_active()); lv_obj_remove_style_all(p); lv_obj_set_size(p, 466, 466); lv_obj_remove_flag(p, LV_OBJ_FLAG_SCROLLABLE);
     /* never taught: straight on Teach; the chip busy at first */
     CAN = false; forceapp_build(p); forceapp_shown(); ticks(3); CHECK(s_now_mode == FM_TEACH && !buttons() && !strcmp(txt(s_ask), "One moment")); CAN = true; ticks(2); CHECK(RUN == 1);
     TRY.state = TSIG_WAIT; tm_new(&TRY.asks); ticks(1); static const char KEYS[] = " PFNHTS";
@@ -149,6 +149,9 @@ int main(int n, char **v)
     lv_obj_send_event(s_mode[FM_PRACTICE], LV_EVENT_CLICKED, NULL); ticks(2);
     STOPS = 0; forceapp_hidden(); CHECK(STOPS == 1 && !s_tick);
     KEPT = 9; forceapp_shown(); CHECK(s_now_mode == FM_TEACH);                               /* nonsense kept: as if never taught */
+    /* closed: deleted and forgotten (nav.c apps_free), then built again as the first time */
+    forceapp_hidden(); lv_obj_delete(s_panel); forceapp_freed(); CHECK(!s_ask && !s_part[0] && !s_mode[0]);
+    KEPT = 1; { lv_obj_t *p = lv_obj_create(lv_screen_active()); lv_obj_remove_style_all(p); lv_obj_set_size(p, 466, 466); forceapp_build(p); } forceapp_shown(); ticks(1); CHECK(s_now_mode == FM_PRACTICE && D == RING_D);
     printf("ok");
     return 0;
 }
@@ -159,7 +162,7 @@ class App(unittest.TestCase):
     def test_the_whole_app(self):   # real LVGL, made-up signal. FORCE_PPM=folder writes the pictures
         if not H.available():
             self.skipTest("no LVGL here")
-        src = "\n".join(x for x in (FW / "force_app.c").read_text().split("\n") if not x.startswith("#include"))
+        src = "\n".join(x for x in (FW / "force_app.c").read_text().split("\n") if not x.startswith("#include") or "ui_gone.h" in x)
         out = H.run(APP.replace("@APP@", src), FW / "touch_sig_logic.c", FW / "inter_bold_28.c", *(FW / f"inter_semibold_{n}.c" for n in (22, 26)),
                     args=[os.environ["FORCE_PPM"]] if os.environ.get("FORCE_PPM") else [])
         self.assertEqual(out, "ok")
@@ -172,8 +175,8 @@ class Presence(unittest.TestCase):
             self.assertIn(f'"{f}"', cm)
         self.assertIn("--wrap=esp_lcd_panel_io_rx_param", cm)
         self.assertIn('&icon_force, "Force")', nav)
-        self.assertIn("case TILE_FORCE: force_open_panel(); break;", nav)
-        self.assertEqual(nav.count("forceapp_hidden();"), 2)   # both ways a screen closes
+        self.assertIn("case TILE_FORCE: app_open(&s_force); break;", nav)
+        self.assertIn("forceapp_build, forceapp_shown, forceapp_hidden, ", nav)   # both ways a screen closes: test_app_panels
         self.assertIn("touch_note_read(down,", read("ui_fps.c"))
         self.assertIn("touch_note_woke();", read("main.c"))
         for w in ("TN_TAP", "TN_DRAG", "TN_ALMOST", "TN_HOLD"):

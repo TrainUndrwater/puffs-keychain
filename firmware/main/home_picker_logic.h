@@ -5,6 +5,7 @@
 // home's own places) at any size, so at 256 it is home's picture and at HP_K the card.
 #pragma once
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #define HP_HOLD_MS   230   // a finger still on plain home this long: from here a push is looked for (press_force.h), or it goes on resting
@@ -27,6 +28,7 @@ hp_why_t hp_refuse(int x0, int y0, int mg);   // where it landed; mg -1: not kno
 #define HP_R         158   // the card's radius (233 * HP_K / 256)
 #define HP_BOX       (2 * HP_R + 2)   // a card's still: its square
 #define HP_RING      2     // the ring's width
+#define HP_BAKE_ROWS 64               // hp_bake_rows' piece, at least
 #define HP_RING_COL  0x7BEF           // RGB565, a light grey
 
 // the face as home places it (voicechat_logic.h vc_place), over its frame's pixels
@@ -37,6 +39,7 @@ typedef struct {
     int scale;                // of 256
     int top, dx;              // the art's top on home; px right of the middle
     bool over;                // a drawing: it fills home and the clock stands whole on top of it
+    int first;                // the frame's row px begins with (hp_bake_rows; else 0)
 } hp_face_t;
 typedef struct { int x1, y1, x2, y2; } hp_rect_t;   // both ends in it
 // home's clock: its ink (one byte a pixel, rows of w), at x, y on home, its grey from row y0 to y1
@@ -59,9 +62,35 @@ void hp_over(uint16_t *dst, int stride, int bx, int by, hp_rect_t clip, const hp
 // smooth: four pixels averaged (at rest); else the nearest one (while it moves)
 void hp_draw(uint16_t *dst, int stride, int bx, int by, hp_rect_t clip, const hp_face_t *f, const hp_clock_t *c, int cx, int cy,
              int k, int ring, bool smooth);
+// A card's still, made once and kept on the SD card beside its face (31 Dec: a neighbour's circle was empty until its whole frame was
+// read, up to 0.25 s): the face at the card's size with no clock and no edge yet, and where it cuts the clock. hp_finish puts today's
+// minute and the edge on: the same pixels as hp_draw's card.
+// Made from the frame a few rows at a time (a whole one, up to 424 KB, had no room beside three cards). buf: hp_bake_need rows of f->w.
+// next: the frame's next n rows, in order. card: HP_BOX square, black; cut: HP_BOX. false: the rows ended early
+#define HP_NO_CUT    466
+typedef bool (*hp_rows_t)(void *ctx, uint16_t *into, int n);
+int hp_bake_need(const hp_face_t *f);
+bool hp_bake_rows(uint16_t *card, int16_t *cut, const hp_face_t *f, uint16_t *buf, int rows, hp_rows_t next, void *ctx);
+void hp_finish(uint16_t *card, const int16_t *cut, bool over, const hp_clock_t *c);
+// The file: this, then its rows, each only what's lit. The numbers its look is made of come first, so a face is placed without its
+// frames; those it was drawn with say whether it still fits (a new profile, a new set, another firmware's card)
+#define HP_KEPT_VER  (1000 + HP_K)    // +1000: hp_bake_rows, hp_finish or the file changed
+typedef struct {
+    char magic[4];                    // "PCRD"
+    uint16_t ver, w, h;               // the frame's size
+    int16_t box[4], cx, y0, scale, top, dx;
+    uint32_t tint, of, bytes;         // its mean colour; the face's file's bytes; the rows' bytes after this
+    int16_t cut[HP_BOX];
+} hp_kept_t;
+size_t hp_pack(const uint16_t *card, uint8_t *out);   // the rows' bytes; out NULL: only how many
+bool hp_unpack(uint16_t *card, const uint8_t *in, size_t n);   // in: anywhere, or the last n bytes of card itself
 // the same from home's picture made ready (hp_draw at 256: 466 square, black outside the disc): one copy, no face to cut and
 // no clock to mix, so the zoom keeps up. The nearest pixel
 void hp_zoom(uint16_t *dst, int stride, int bx, int by, hp_rect_t clip, const uint16_t *home, int cx, int cy, int k, int ring);
+// the same from the card's own still (HP_BOX square, k from HP_K up; 31 Dec): the zoom begins with the tap, on what the card shows.
+// The still's own ring is left out, the pixels inside it reach to the edge. smooth: once it stands
+void hp_zoom_card(uint16_t *dst, int stride, int bx, int by, hp_rect_t clip, const uint16_t *card, int cx, int cy, int k, int ring, bool smooth);
+#define HP_GONE_K 206   // from this size on no neighbour is on the glass (hp_pitch)
 // a card with nothing in it yet
 void hp_draw_empty(uint16_t *dst, int stride, int bx, int by, hp_rect_t clip, int cx, int cy, int k);
 // a ready card (HP_BOX square, its middle in the middle) at (cx, cy)

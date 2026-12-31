@@ -11,8 +11,6 @@ class BigStaticsInPsram(unittest.TestCase):
         want = {
             "haptic.c": ["EXT_RAM_BSS_ATTR static hl_seq_t seqs[WM_MAX];", "EXT_RAM_BSS_ATTR static hx_seg_t seg[HX_SEG_MAX];",
                          "EXT_RAM_BSS_ATTR static hl_seq_t s_lab[LAB_SLOTS];", "EXT_RAM_BSS_ATTR static hx_event_t s_hx_ev[HX_SLOTS][HX_EV_MAX];"],
-            "home_watch.c": ["EXT_RAM_BSS_ATTR static watch_alert_t al[12];", "EXT_RAM_BSS_ATTR static hw_card_t deck[HW_MAX_CARDS];",
-                             "EXT_RAM_BSS_ATTR static hw_card_t s_deck[HW_MAX_CARDS];"],
             "sync.c": ["EXT_RAM_BSS_ATTR static uint64_t s_seen[SEEN_N];"],
         }
         for f, lines in want.items():

@@ -37,7 +37,7 @@ class AlertsInChat(unittest.TestCase):
 
     def test_alert_is_a_puffs_message_with_no_and_yes(self):
         a = body(NAV, "bool nav_chat_alert3(")
-        self.assertIn("bubble(text, false);", a)                 # Puffs' side, the chat's font
+        self.assertIn("bubble(text, false)", a)                 # Puffs' side, the chat's font
         self.assertIn('chat_pill(row, id, no, 0xFF453A)', a)      # every no is red
         self.assertIn('chat_pill(row, id, yes, 0x30D158)', a)     # every yes green
         # never into the middle of a turn: it waits

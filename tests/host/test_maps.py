@@ -124,6 +124,15 @@ class Maps(unittest.TestCase):
             self.assertFalse(self.l.maps_find_read(no, C.byref(at)), no)
             self.assertFalse(at.ok)
 
+    def test_a_fair_one(self):   # 31 Dec: medium counts when number and street are the asked ones (and, in mapbox.c, it is near home)
+        at = At()
+        self.l.maps_find_fair.restype = C.c_bool
+        both = found("medium").replace(b'"address_number": "matched"', b'"address_number": "matched", "street": "matched"')
+        self.assertTrue(self.l.maps_find_fair(both, C.byref(at)))
+        for no in (found("medium"), both.replace(b"medium", b"low"), both.replace(b'"street": "matched"', b'"street": "unmatched"'), both.replace(b'"address_number": "matched"', b'"address_number": "plausible"')):
+            self.assertFalse(self.l.maps_find_fair(no, C.byref(at)), no)
+        self.assertRegex(read("mapbox.c"), r"!maps_find_fair\(text, &at\) \|\| !maps_near\(")
+
     def test_the_same_name(self):
         for a, g, yes in (("Lakeview Community Center", "Lakeview Community Center", 1), ("The Example's Café, Rivertown", "Examples Cafe", 1), ("Lakeview Community Ctr", "LAKEVIEW COMMUNITY CENTRE", 1),
                           ("Lincoln Elementary School", "Lincoln High School", 0), ("Lakeview Community Center", "Lakeview Dental", 0), ("Evergreen Park", "Evergreen Park Apartments", 0),
@@ -166,8 +175,8 @@ class Maps(unittest.TestCase):
 
     def test_the_map(self):
         u = self.url("maps_url_map", C.byref(At(39.85, -89.64, True)))
-        self.assertEqual(u, "https://api.mapbox.com/styles/v1/mapbox/streets-v12/static/pin-s+C23127(-89.64000,39.85000)/-89.64000,39.85000,14/366x150?access_token=" + TOKEN)
-        self.assertNotRegex(u, "logo=|attribution=")                                   # Mapbox's name and the map's makers stay in it
+        self.assertEqual(u, "https://api.mapbox.com/styles/v1/mapbox/streets-v12/static/pin-s+C23127(-89.64000,39.85000)/-89.64000,39.85000,14/464x464?attribution=false&logo=false&access_token=" + TOKEN)
+        self.assertEqual(read("place_logic.h").count(r'"\xC2\xA9 Mapbox \xC2\xA9 OpenStreetMap"'), 1)   # the makers are named by Puffs: the round glass cuts the picture's own corners
         self.assertIsNone(self.url("maps_url_map", C.byref(At())))
 
     def test_the_drive(self):
@@ -244,8 +253,8 @@ class Maps(unittest.TestCase):
     def test_the_made_up_one(self):
         t = read("map_demo.h")
         b = bytes(int(x) for x in re.findall(r"\d+", t[t.index("= {"):]))
-        self.assertLess(len(b), 4096)
-        self.assertEqual(len(set(self.decode(b, 366, 150))) > 5, True)
+        self.assertLess(len(b), 8192)
+        self.assertEqual(len(set(self.decode(b, 464, 464))) > 5, True)
 
     def test_quiet_private_and_in_the_build(self):
         t, m = read("mapbox.c"), read("main.c")
@@ -262,9 +271,33 @@ class Maps(unittest.TestCase):
             if "use_log(" in line or "ESP_LOG" in line:
                 self.assertNotRegex(line.split("use_log(")[-1].split('"', 2)[-1], r"\burl|token|ask\b|home|\bat\b|lat|lon|title|text", line)
         p = read("place_card.c")
-        self.assertIn("png_rows(jpg, own_n, PLACE_MAP_W, PLACE_MAP_H, put_row, &c)", p)
+        self.assertIn("png_rows(jpg, own_n, MAPS_PIC, MAPS_PIC, ahead ? ahead_row : strip_row, &c)", p)
         self.assertIn("MALLOC_CAP_SPIRAM", read("png_rows.c"))
         self.assertNotIn("MALLOC_CAP_INTERNAL", read("png_rows.c"))
+
+    def test_its_place_is_kept_and_it_opens_whole(self):   # 31 Dec: one picture for both; the card never moves
+        p, m, c = read("place_card.c"), read("mapbox.c"), read("cam_alert.c")
+        self.assertIn("if (here(j->id) || coming(j)) strlcpy(out->map", m)
+        for w in ("!j->no", "atomic_load(&s_have)", "j->tries < MAPS_TRIES"):
+            self.assertIn(w, m[m.index("static bool coming("):][:260])
+        self.assertIn("!mapbox_has(p->map) && !mapbox_coming(p->map)) p->map[0] = 0;", p)
+        self.assertIn("png_rows(jpg, own_n, MAPS_PIC, MAPS_PIC, full_row, &q)", p)
+        self.assertEqual(p.count("MAPS_CREDIT"), 1)                    # the makers' names: on the card and on the full screen
+        self.assertIn("lv_label_set_text(s_where, MAPS_CREDIT);\n        lv_obj_set_style_text_font(s_where, &inter_regular_15, 0);", c)   # clear of the directions button
+        f = m[m.index("static void flash_tick(void)"):]
+        self.assertLess(f.index("if (!atomic_load(&s_erase) && !nav_still()) return;"), f.index("nvs_open("))
+
+    def test_why_never_where(self):
+        src = (FW / "maps_logic.c").read_text()
+        body = src[src.index("void maps_find_why("):]
+        body = body[:body.index("\n}\n")]
+        self.assertEqual(re.findall(r'after\(\w+, "(\w+)"\)', body), ["features", "feature_type", "match_code", "confidence"])   # the kind and how sure, no more
+        ans = json.loads(found("low"))
+        ans["features"][0]["properties"]["match_code"] = {"address_number": "unmatched", "street": "matched", "region": "inferred", "confidence": "low"}
+        b = C.create_string_buffer(160)
+        self.l.maps_find_why.argtypes = [C.c_char_p, C.c_char_p, C.c_size_t]
+        self.l.maps_find_why(json.dumps(ans).encode(), b, 160)
+        self.assertEqual(b.value.decode(), "address, low; address_number unmatched; region inferred")
 
 
 if __name__ == "__main__":

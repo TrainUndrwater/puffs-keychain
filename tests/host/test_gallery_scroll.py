@@ -49,12 +49,13 @@ static SemaphoreHandle_t xSemaphoreCreateMutex(void) { return (void *)1; }
 static void ui_meas_scroll(lv_obj_t *o, const char *n) {}
 static bool item_anim(uint32_t id) { return false; } static void camplay_anim_badge(lv_obj_t *t, int a, int b) {}
 static void tile_cb(lv_event_t *e) {}
-static void gallery_menu_drop(void) {} static void out_final(const char *w) {} static void slide_stop(void) {} static void give_end(void) {}
+static void early_drop(void) {} static void gallery_menu_drop(void) {} static void out_final(const char *w) {} static void slide_stop(void) {} static void give_end(void) {}
 #include "press_force.h"
 void press_force_arm(lv_obj_t *o, const press_kind_t *k) {} static const press_kind_t TILE_PUSH;
 static void view_call_room(void) {}   // (the open drawing's: tests/host/test_gallery_talk.py)
 static bool s_sample; static uint32_t gallery_call_drawing(void) { return 0; } static bool gallery_drawing_up(void) { return false; }
-static void gallery_talk_mine(uint32_t id, const uint16_t *t) {} static void gallery_talk_begin(uint32_t id, bool o, bool m) {}
+static uint16_t *s_full; static uint32_t s_full_id; static lv_image_dsc_t s_fdsc;
+static void gallery_talk_mine(uint32_t id, const uint16_t *t, int s) {} static void gallery_talk_begin(uint32_t id, bool o, bool m) {}
 static void lock(void) {} static void unlock(void) {}
 static SemaphoreHandle_t s_mu; static TaskHandle_t s_task = (void *)1; static volatile bool s_on = true;
 static gitem_t s_items[GALLERY_MAX]; static int s_n;

@@ -19,7 +19,10 @@ typedef struct {
     lv_obj_t obj;
     lv_timer_t *timer;
     bool (*seen)(void);
-    int r, by;                  // the bubble's corners; the badge's top
+    int r, by, ry;              // the bubble's corners; the badge's top; the bar's
+    int bar0, bar1, px;         // the bar, per mille: from, to (since bar_t); its white px drawn
+    uint32_t bar_t, bar_at;     // (its last step)
+    int most, back;             // the furthest it was drawn, px; how often it went back
     int tiles;                  // turns come so far
     uint32_t born[DW_N];        // by turn: when it came
     uint32_t now, moved;        // the time drawn; how long the pencil has moved (it waits while out of view)
@@ -46,6 +49,28 @@ static void badge_area(const wait_t *w, lv_area_t *a)
     a->y2 = a->y1 + DW_BADGE - 1;
 }
 
+static void bar_area(const wait_t *w, lv_area_t *a)
+{
+    a->x1 = w->obj.coords.x1 + DW_BAR_X;
+    a->x2 = a->x1 + DW_BAR_W - 1;
+    a->y1 = w->obj.coords.y1 + w->ry;
+    a->y2 = a->y1 + DW_BAR_H - 1;
+}
+static void bar_step(wait_t *w, uint32_t now)   // redraws only what it grew by, and the round end it had
+{
+    int px = dw_bar_px(dw_bar_at(w->bar0, w->bar1, (int)(now - w->bar_t)));
+    if (px == w->px) return;
+    if (px < w->px) w->back++;
+    if (px > w->most) w->most = px;
+    lv_area_t a;
+    bar_area(w, &a);
+    int lo = px < w->px ? px : w->px, hi = px < w->px ? w->px : px;
+    a.x2 = a.x1 + hi - 1;
+    a.x1 += lo > DW_BAR_H ? lo - DW_BAR_H : 0;
+    w->px = px;
+    lv_obj_invalidate_area(&w->obj, &a);
+}
+
 static void tick(lv_timer_t *t)
 {
     wait_t *w = lv_timer_get_user_data(t);
@@ -66,6 +91,7 @@ static void tick(lv_timer_t *t)
         cell_area(w, i, &a);
         lv_obj_invalidate_area(o, &a);
     }
+    if (now - w->bar_at >= 100) { w->bar_at = now; bar_step(w, now); }
     w->now = now;
     w->moved += dt;
     w->view_ms += dt;
@@ -94,6 +120,16 @@ static void draw(wait_t *w, lv_layer_t *layer)
             layer->_clip_area = clip;
             d.radius = 0;
         } else lv_draw_rect(layer, &d, &a);
+    }
+    bar_area(w, &a);
+    if (lv_area_intersect(&c, &a, &clip)) {
+        d.radius = LV_RADIUS_CIRCLE;
+        d.bg_color = lv_color_white();
+        d.bg_opa = 56;          // 22%
+        lv_draw_rect(layer, &d, &a);
+        d.bg_opa = LV_OPA_COVER;
+        a.x2 = a.x1 + w->px - 1;
+        if (w->px > 0) lv_draw_rect(layer, &d, &a);
     }
     badge_area(w, &a);
     if (!lv_area_intersect(&c, &a, &clip)) return;
@@ -154,9 +190,10 @@ static void ctor(const lv_obj_class_t *c, lv_obj_t *o)
 static void fps_line(wait_t *w)
 {
     if (w->view_ms >= 1000)
-        use_log("drawing wait: %.1f fps (%u frames in %u ms in view, the longest gap %u ms)", w->frames * 1000.0f / w->view_ms,
-                (unsigned)w->frames, (unsigned)w->view_ms, (unsigned)w->worst);
+        use_log("drawing wait: %.1f fps (%u frames in %u ms in view, the longest gap %u ms); bar to %d of %d px, back %d times", w->frames * 1000.0f / w->view_ms,
+                (unsigned)w->frames, (unsigned)w->view_ms, (unsigned)w->worst, w->most, DW_BAR_W, w->back);
     w->frames = w->view_ms = w->worst = w->last = 0;
+    w->most = w->back = 0;
 }
 static void dtor(const lv_obj_class_t *c, lv_obj_t *o)
 {
@@ -179,11 +216,12 @@ lv_obj_t *draw_wait_make(lv_obj_t *parent, int w, int h, int r, bool (*seen)(voi
     ((wait_t *)o)->seen = seen;
     return o;
 }
-void draw_wait_badge_y(lv_obj_t *o, int y)
+void draw_wait_place(lv_obj_t *o, int badge_y, int bar_y)
 {
     wait_t *w = (wait_t *)o;
-    if (w->by == y) return;
-    w->by = y;
+    if (w->by == badge_y && w->ry == bar_y) return;
+    w->by = badge_y;
+    w->ry = bar_y;
     lv_obj_invalidate(o);
 }
 void draw_wait_progress(lv_obj_t *o, int permille)
@@ -193,11 +231,15 @@ void draw_wait_progress(lv_obj_t *o, int permille)
     if (permille <= 0) {   // from the start
         w->on = true;
         w->moved = 0;
-        if (w->tiles) lv_obj_invalidate(o);
-        w->tiles = 0;
+        if (w->tiles || w->px) lv_obj_invalidate(o);
+        w->tiles = w->bar0 = w->bar1 = w->px = 0;
         lv_timer_set_period(w->timer, TICK_MS);
         return;
     }
+    uint32_t t = lv_tick_get();
+    w->bar0 = dw_bar_at(w->bar0, w->bar1, (int)(t - w->bar_t));   // on from where it stands
+    w->bar1 = permille > w->bar0 ? permille : w->bar0;
+    w->bar_t = t;
     // several at once (Messages opened late, a short wait): one after another, not all together
     uint32_t at = lv_tick_get();
     if (w->tiles && (int32_t)(w->born[w->tiles - 1] + 60 - at) > 0) at = w->born[w->tiles - 1] + 60;

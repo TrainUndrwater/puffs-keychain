@@ -1,9 +1,7 @@
-// Voice chat (beta): a second way to talk to Puffs, Settings > Appearance > Voice chat: Classic
-// (today's, the default, unchanged) or Voice strip (beta). Spec: voice-strip-kit/build-spec.md
+// Voice chat: how you talk to Puffs. Spec: voice-strip-kit/build-spec.md
 // (19 Dec);
 // the look and motion are the playground "Puffs voice message playground".
 //
-// In Voice strip mode:
 //   Record   one clear glass bar over home's face or Messages (27 Dec), a scrolling strip of pills drawing
 //            your voice in it, newest on the right, and an orange Stop in its right end.
 //   Send     the talk button, the arrow, or the usual pause: the pal shrinks to the bottom and the
@@ -13,17 +11,14 @@
 //            records again. Every answer comes here, in Messages (19 Dec: no long
 //            jobs, no chip, no answer card over home).
 //
-// Everything lives here; Classic never makes any of it (nothing is built until the mode is on).
-// Hooks elsewhere are one line each, guarded by voicechat_on().
+// Everything lives here; hooks elsewhere are one line each. (Classic, the other choice, went on 21 Dec.)
 #pragma once
 #include <stdbool.h>
 #include "lvgl.h"
 
-void voicechat_init(void);            // nav_init, display lock held: reads the saved choice
-bool voicechat_on(void);              // Voice strip (beta) is the chosen style
-bool voicechat_face_profile(const char *pal, char *line, size_t n);   // its profile's line on the card (any task; 2 KB of stack)
+void voicechat_init(void);            // nav_init, display lock held
+bool voicechat_face_profile(const char *pal, char *line, size_t n);   // its profile's line on the card (any task)
 int voicechat_face_start(const char *pal, int frames);   // a picked face's first frame: its profile's start=N (27 Dec)
-void voicechat_set(bool on);          // Settings: saved in NVS ("chat_style"), applied at once (lock held)
 
 // hooks (display lock held unless said)
 void voicechat_take(bool on, bool sent);   // recording while an earlier question is worked on (main.c); off: was it kept?

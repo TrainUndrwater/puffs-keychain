@@ -25,6 +25,6 @@ hm_place_t hm_place(bool on_home, bool drawing, bool listening, int rest_stage, 
 // The talking bar from home (27 Dec: a call from home keeps home, the face playing, the bar over it): the buttons go
 // while the bar is on screen (bar_moving: voicechat's phase), and while a call from home or the "talkbar"/"talkdemo"
 // bar waits for it (strip_on: the Voice strip look). Counted as listening in hm_shown.
-bool hm_bar_up(bool bar_moving, bool strip_on, bool call_home, bool demo);
+bool hm_bar_up(bool bar_moving, bool call_home, bool demo);
 // A tap on the Sonos button acts only with no bar up (a press that began before the bar keeps no Sonos for later).
 bool hm_music_tap_acts(bool bar_up);

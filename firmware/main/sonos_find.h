@@ -34,10 +34,13 @@ const char *sonos_find_line(void); // for its row in Settings
 find_t sonos_find(const char *query, const char *group, int wait_ms);
 // The same, and still_ok is asked at the last moment, with the music found and nothing started yet
 find_t sonos_find_if(const char *query, const char *group, int wait_ms, bool (*still_ok)(void));
-// Never during a call: a call leaves 10 to 13 KB of internal RAM as it connects (24 Dec), so a search opens no connection
-// beside one. Asked for in a call, it waits here for the call's end. The latest one counts; kept in memory only
+// Asked for in a call, it waits here for the call's end. The latest one counts; kept in memory only
 void sonos_find_later(const char *room, const char *query);
 bool sonos_find_later_on(void);    // one waits
+// Looked for already while the call goes on, for that group (its number as it is now), and nothing is started: sonos_find takes it from there
+// if words and group are still the same. Only with memory to spare (a call by way of the Mac; one that Puffs carries itself leaves 7 to 11 KB)
+void sonos_find_early(const char *group);
+void sonos_find_early_set(bool on);   // kept; the Mac's "searchtalk 1" or "searchtalk 0" (nav.c)
 bool sonos_find_later_drop(void);  // true: one was waiting
 bool sonos_find_later_due(char *room, char *query);   // the main task, each pass: true once, when it is time (FIND_ROOM_MAX, FIND_QUERY_MAX)
 #else

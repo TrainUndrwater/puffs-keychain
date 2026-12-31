@@ -60,8 +60,8 @@ class Compiled(unittest.TestCase):
             getattr(c, f).restype = ctypes.c_bool
         z, s, v = ctypes.c_size_t, ctypes.c_char_p, ctypes.c_void_p
         c.js_pack.restype, c.js_pack.argtypes = z, [v, v, z]
-        c.sf_ask_body.argtypes = [s, z, s, s, s, ctypes.c_bool]
-        c.sf_go_body.argtypes = [s, z, s, z, s, s, s, ctypes.c_bool, s]
+        c.sf_ask_body.argtypes = [s, z, s, s, s]
+        c.sf_go_body.argtypes = [s, z, s, z, s, s, s, s]
         c.sf_vet.argtypes = [v, z, s, s, z, v]
         c.sf_ran.argtypes = [v, z, s]
         c.sf_said.argtypes = [v, z, s, v, z, v]
@@ -194,7 +194,7 @@ class Compiled(unittest.TestCase):
     # ---- what is sent
     def test_only_the_music_and_the_room_are_sent(self):
         b = ctypes.create_string_buffer(8192)
-        self.assertTrue(self.c.sf_ask_body(b, 8192, 'Jul "live" é'.encode(), GROUP.encode(), b"PASS", False))
+        self.assertTrue(self.c.sf_ask_body(b, 8192, 'Jul "live" é'.encode(), GROUP.encode(), b"PASS"))
         d = json.loads(b.value)
         self.assertEqual(d["input"], [{"role": "user", "content": 'Jul "live" é'}])
         for said in ("Never look anything up first", "with no call, if it isn't music", "Any other title is the name of a playlist",
@@ -205,8 +205,8 @@ class Compiled(unittest.TestCase):
         self.assertEqual((t["require_approval"], t["authorization"]), ("always", "PASS"))
         self.assertEqual(set(d), {"model", "store", "reasoning", "max_output_tokens", "parallel_tool_calls", "include", "instructions",
                                   "tools", "input", "tool_choice"})
-        self.assertFalse(self.c.sf_ask_body(b, 300, b"x", GROUP.encode(), b"PASS", False))   # never half a request
-        self.assertFalse(self.c.sf_ask_body(b, 8192, b"", GROUP.encode(), b"PASS", False))
+        self.assertFalse(self.c.sf_ask_body(b, 300, b"x", GROUP.encode(), b"PASS"))   # never half a request
+        self.assertFalse(self.c.sf_ask_body(b, 8192, b"", GROUP.encode(), b"PASS"))
 
     def test_a_station_only_for_words_that_name_one(self):
         def unasked(words, name):
@@ -222,13 +222,13 @@ class Compiled(unittest.TestCase):
     def test_the_approval_goes_with_the_first_answer(self):
         self.vet(answer())
         h, t = ctypes.create_string_buffer(8192), ctypes.create_string_buffer(300)
-        self.assertTrue(self.c.sf_go_body(h, 8192, t, 300, b"Jul", GROUP.encode(), b"PASS", False, b"mcpr_0"))
+        self.assertTrue(self.c.sf_go_body(h, 8192, t, 300, b"Jul", GROUP.encode(), b"PASS", b"mcpr_0"))
         d = json.loads(h.value + self.output[1:-1] + t.value)               # as sonos_find.c sends it, in three parts
         self.assertEqual(d["input"][1:-1], answer()["output"])
         self.assertEqual(d["input"][-1], {"type": "mcp_approval_response", "approve": True, "approval_request_id": "mcpr_0"})
         self.assertEqual((d["tools"][0]["require_approval"], d["store"]), ("always", False))
         self.assertIn("(int)(out.e - out.p - 2)", read("sonos_find.c"))
-        self.assertIn("body, out.p + 1, tail", read("sonos_find.c"))
+        self.assertIn("body, early ? early : out.p + 1, tail", read("sonos_find.c"))
 
     # ---- the sign-in
     def keep(self, id_=b"a1", client=b"c", refresh=b"old"):
@@ -306,7 +306,7 @@ class Present(unittest.TestCase):
 
     def test_on_unless_switched_off(self):
         src, music, live = read("sonos_find.c"), read("music.c"), read("live.c")
-        self.assertIn("uint8_t on = 1, told = 0;", src)
+        self.assertIn("uint8_t on = 1, told = 0, early_off = 0;", src)
         self.assertIn("if (!atomic_load(&s_on) || atomic_load(&s_task_on)", src)   # nothing asked of anyone
         self.assertIn('if (sonos_find_on() && !strcmp(action, "play") && *query) {\n        voice_try(room, query, ask_new(), text, n);', music)
         self.assertIn("#endif\n    voice_ask(action, room, query, value, text, n);", music)
@@ -321,7 +321,7 @@ class Present(unittest.TestCase):
 
     def test_it_plays_only_if_the_speaker_says_so(self):
         m = read("music.c")
-        heard = m[m.index("static void voice_heard("):m.index("static void voice_job(char *buf)")]
+        heard = m[m.index("static void voice_heard("):m.index("// ---- the same words again (wishes_logic.h)")]
         self.assertIn("if (fresh) { if (direct_state(buf)) voice_now(out, n);", heard)
         self.assertIn("#define HEARD_MS  15000", m)
         self.assertIn("#define HEARD_QUIET_MS 30000", m)
@@ -330,7 +330,7 @@ class Present(unittest.TestCase):
     def test_it_listens_on_when_the_speaker_misses_a_question(self):
         """27 Dec, 5 PM: one missed answer ended the listening at once. The real voice_heard, a pretend speaker."""
         m = read("music.c")
-        heard = m[m.index("static void voice_heard("):m.index("static void voice_job(char *buf)")]
+        heard = m[m.index("static void voice_heard("):m.index("// ---- the same words again (wishes_logic.h)")]
         pre = r"""
 #include <stdbool.h>
 #include <stdint.h>
@@ -358,12 +358,14 @@ static bool sd_group_id(char *o, size_t n) { snprintf(o, n, "G:2"); return true;
 #include <stdatomic.h>
 static atomic_llong s_order_ms; static sf_mark_t s_mark_is, s_mark_was;
 bool sf_failed(const sf_mark_t *was, const sf_mark_t *is) { (void)was; (void)is; return false; }
-static bool lead_awake(void) { if (s_ms >= s_from) return true; s_ms += 2500; memset(&s_mark_is, 0, sizeof(s_mark_is)); return false; }
+static bool for_test(void) { return false; } static bool by_list(void) { return false; } static bool q_open(void) { return false; } static int s_tap_sent; enum { SD_PLAY_ADDING = 2 };
+static bool lead_awake(int w) { (void)w; if (s_ms >= s_from) return true; s_ms += 2500; memset(&s_mark_is, 0, sizeof(s_mark_is)); return false; }
 static bool new_or_press(void) { s_mark_is.ok = direct_state(NULL); snprintf(s_mark_is.state, sizeof(s_mark_is.state), "%s", s_kind ? "PLAYING" : "STOPPED"); return s_mark_is.ok && s_kind == 2; }
 static int sd_join_step(void) { return -1; }
 static void sd_with_lead(int *in, int *all) { *in = 1; *all = 2; }
 static bool try_other(void) { return false; }
 static int s_misses;
+static void wish_plays(void) {}
 static void sd_miss_clear(void) {}
 static const char *sd_miss(void) { return "GetTransportInfo no answer, 2500 ms"; }
 #define HEARD_LOGS 6

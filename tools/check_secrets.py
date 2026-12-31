@@ -136,8 +136,8 @@ def private_word_problems(text: str, where: str) -> list[str]:
 
 
 def is_private_avatar(path: str) -> bool:
-    name = path.split("/", 1)[1] if path.startswith("avatar/") else ""
-    return "family" in name.lower()
+    """Face art stays on the Mac: the folder's own .gitignore is the only file of it in git."""
+    return path.startswith("avatar/") and path != "avatar/.gitignore"
 
 
 def main(argv: list[str]) -> int:
@@ -158,10 +158,10 @@ def main(argv: list[str]) -> int:
         problems += scan_diff(git("diff", "--cached", "--unified=0"), "")
         problems += private_word_problems(git("diff", "--cached", "--unified=0"), "")
 
-    # family pictures never go into git (21 Dec): any avatar/family-* path, tracked or staged
+    # face art never goes into git: anything in avatar/, tracked or staged
     for path in git("ls-files", "--cached", "--", "avatar").splitlines():
         if is_private_avatar(path):
-            problems.append(f"family picture would be in git: {path}")
+            problems.append(f"face art would be in git: {path}")
 
     if shutil.which("gitleaks"):
         mode = ["protect", "--staged"] if not ({"--all", "--push"} & set(argv)) else ["detect"]

@@ -53,6 +53,7 @@ int esp_http_client_open(esp_http_client_handle_t c, int len);
 int esp_http_client_write(esp_http_client_handle_t c, const char *b, int n);
 int64_t esp_http_client_fetch_headers(esp_http_client_handle_t c);
 int esp_http_client_get_status_code(esp_http_client_handle_t c);
+int esp_http_client_get_errno(esp_http_client_handle_t c);
 int esp_http_client_read(esp_http_client_handle_t c, char *b, int n);
 bool esp_http_client_is_complete_data_received(esp_http_client_handle_t c);
 int esp_http_client_close(esp_http_client_handle_t c);

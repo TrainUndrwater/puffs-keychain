@@ -124,13 +124,51 @@ class Reader(unittest.TestCase):
 
     def test_a_good_practice_passes_and_a_bad_one_says_why(self):
         good = "\n".join(self.GOOD.format(k=k) for k in ("still", "moving") * 3) + "\n" + "\n".join(f"gtalk round {i + 1} {k}: ps block 720 to 712" for i, k in enumerate(("still", "moving") * 3))
+        good = self.look() + good
         self.assertEqual(self.run_(good)[0], 0)
         self.assertIn("practice: passed, PSRAM piece 720 KB before, 712 KB after; 6 of 6", self.run_(good)[1])
         for a, b, why in (("int 31/20", "int 31/11", "11 KB in one piece"), ("c5/5", "c5/4", "4 of 5"), ("e1/1", "e1/0", "0 of 1 email"), ("bar 57", "bar 12", "12 fps"), ("to 712", "to 432", "720>432 KB")):
             rc, o = self.run_(good[::-1].replace(a[::-1], b[::-1], 1)[::-1])
             self.assertEqual(rc, 1)
             self.assertIn(why, o)
-        self.assertIn("5 of 6", self.run_("\n".join(good.splitlines()[:5]))[1])
+        self.assertIn("5 of 6", self.run_("\n".join(x for i, x in enumerate(good.splitlines()) if i < len(self.look().splitlines()) + 5))[1])
+
+    WAIT = "drawing wait: 57.1 fps (257 frames in 4500 ms in view, the longest gap 40 ms); bar to 252 of 260 px, back 0 times\n"
+
+    def look(self):
+        o = "gtalk practice starts\n"
+        for k in ("still", "moving") * 3:
+            o += "gallery: your drawing's bubble made ahead in 21 ms, from 464 px; PSRAM free 900 largest 700 KB\n"
+            o += (self.WAIT + f"drawing kind: a practice change of a {k} one, asked for {k}, came {k}\n"
+                  f"drawing estimate: changed {k}, said 5.0 s, took 4.6 s, 100 KB in; its bar at 970 of 1000 (practice, not counted)\n") * 5
+        return o
+
+    def test_the_look_passes_and_a_bad_one_says_why(self):
+        self.assertEqual(gt.practice_look(self.look())[0], True)
+        self.assertIn("slowest wait 57.1 fps", gt.practice_look(self.look())[1])
+        for a, b, why in (("57.1 fps", "31.0 fps", "ran at 31.0 fps"), ("back 0", "back 2", "backwards 2"), ("bar to 252", "bar to 260", "full before the picture"),
+                          ("came moving", "came still", "asked for moving and came still"), ("at 970 of", "at 1000 of", "full before the picture"),
+                          ("made ahead in", "not made ahead,", "5 of 6 sent pictures"), (self.WAIT, "", "29 of 30 waits")):
+            self.assertIn(why, gt.practice_look(self.look().replace(a, b, 1))[1])
+        self.assertFalse(gt.practice_look("")[0])
+
+    def test_real_ones_estimate_against_the_time_it_took(self):
+        e = "drawing estimate: changed still, said {} s, took {} s, 136 KB in; its bar at 970 of 1000{}\n"
+        rc, o = self.run_(e.format("20.0", "16.0", "") + e.format("16.0", "18.0", "") + e.format("5.0", "90.0", " (from its words, not counted)"))
+        self.assertEqual(rc, 0)
+        self.assertIn("changed still: 2 drawn, said 16.0 s and took 18.0 s last, off by 3.0 s on average", o)
+        self.assertEqual(self.run_("drawing kind: a change of a still one, asked for still, came moving\n")[0], 1)
+
+    def test_puffs_writes_what_it_reads(self):
+        """The firmware's own words, filled in, are the ones the harness knows."""
+        def said(f, start, fill):
+            m = re.search(r'"(' + re.escape(start) + r'[^"]*)"', (FW / f).read_text())
+            return re.sub(r"%[.\d]*[a-z]", lambda _: str(next(fill)), m[1].replace("%.1f", "%f"))
+        self.assertTrue(gt.WAIT.search(said("draw_wait.c", "drawing wait: ", iter(["57.1", 9, 9, 9, 252, 260, 0]))))
+        self.assertTrue(gt.KIND.search(said("draw.c", "drawing kind: ", iter(["a practice", "still", "still", "still"]))))
+        self.assertEqual(gt.EST.search(said("draw.c", "drawing estimate: ", iter(["new", "moving", 5, 0, 4, 6, 100, 970, " (practice, not counted)"])))[7], " (practice, not counted)")
+        self.assertTrue(gt.MINE.search(said("gallery_talk.c", "gallery: your drawing's bubble %s", iter(["made ahead in ", 21, 464, 9, 9]))))
+        self.assertIn(f'"{gt.PRACTICE_START}"', GT)
 
     def test_real_talks(self):
         rc, o = self.run_("gtalk 9 still: dropped t2 c3/1/1/0+0 e0/0/0/0 int 30/20 ps 400 bar 55 msgs 2.2\n", "gtalk mac: c3 e1/0/1/0\n")

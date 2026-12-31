@@ -1,4 +1,5 @@
 // See home_picker.h.
+#include "ui_gone.h"
 #include "home_picker.h"
 #include "home_picker_logic.h"
 #include "voicechat_face.h"
@@ -24,6 +25,7 @@
 #include "ui_micro.h"
 #include "use_log.h"
 #include "storage.h"
+#include "psram_top.h"
 #include "esp_attr.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -37,6 +39,9 @@
 #include "src/draw/lv_draw_private.h"
 #include "src/misc/lv_area_private.h"
 #include <dirent.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <math.h>
 #include <string.h>
 #include <stdlib.h>
@@ -52,6 +57,9 @@ static const char *TAG = "picker";
 #define ROW_S    0.30f
 #define ROW_D    0.84f
 #define IN_PLACE_PX 6      // this near the middle a card is in place: its Click
+#define CARD_BYTES ((size_t)HP_BOX * HP_BOX * 2)
+#define AHEAD_SPARE (256 * 1024)   // PSRAM left over by what is only read ahead
+#define ROW_OUT (HP_CX - HP_PITCH + HP_R + 1)   // the row this far on, the card on the side it leaves is off the glass
 #define LIVE_MS 150        // after a card lands, before it moves
 #define HOME_WAIT_MS 1500  // home's frame, or the chosen face's first one, no longer than this
 #define NAME_Y 398
@@ -67,6 +75,7 @@ static state_t s_st;
 static mid_t s_mid;
 static int s_k, s_dx, s_go;   // home's size (of 256), the row's slide (px), where a glide is heading
 static bool s_cmd;            // a test's glide: no Click
+static int s_way = 1;         // where the row last went: that side's card is read first (31 Dec: 12 of 15 openings go the same way as the one before)
 static ui_drag_t s_g;
 static lv_point_t s_p0;
 static bool s_down, s_caught;     // a finger is on it; it caught the row moving
@@ -91,10 +100,16 @@ static EXT_RAM_BSS_ATTR int s_look_gen[LIST_MAX];
 static vcf_look_t *s_home_look;   // home's own as it opened (PSRAM)
 
 // three cards at most, each HP_BOX square
-typedef struct { uint16_t *px; int face, clock; bool sad; } card_t;   // face -1: free; clock: vcface_clock_gen; sad: couldn't be read
+typedef struct { uint16_t *px; int face, clock; bool sad, none; } card_t;   // face -1: free; clock: vcface_clock_gen; sad: couldn't be read; none: no still kept yet, made once the row rests
 static card_t s_card[3] = { { .face = -1 }, { .face = -1 }, { .face = -1 } };
-static TaskHandle_t s_worker;
-static int s_epoch;           // each open its own: a card made for a closed picker is let go
+// The two after the neighbours, their files as they are on the card (40-160 KB each), read while the row rests: a swipe's next card
+// is unpacked from here as the row moves. Only while a picker rests or slides. p NULL: tried, couldn't
+typedef struct { int face; uint8_t *p; } ahead_t;
+static ahead_t s_ahead[2] = { { .face = -1 }, { .face = -1 } };
+static volatile bool s_near;    // a finger rests on home: the neighbours' stills are read, nothing shows yet
+static TaskHandle_t s_worker;   // (display lock)
+static bool s_worker_end;       // the picker was freed: it goes, unless it opens again first
+static volatile int s_epoch;           // each open its own: a card made for a closed picker is let go
 static volatile uint32_t s_make, s_make_id;   // a drawing to make for home (the worker), the last asked for, and how that went
 static volatile int s_made;           // 0: not yet, 1, -1
 static EXT_RAM_BSS_ATTR char s_make_name[12], s_moved_name[12];
@@ -105,6 +120,7 @@ static bool s_wait_make;
 static int64_t s_wait_at, s_opened_at, s_chosen_at;
 static bool s_chosen;
 static int s_live_face = -1;
+static bool s_live_held;      // the middle card waits to move until the neighbours' stills are there
 // a drawing that moves (29 Dec: in the switcher too, as the faces): the player plays its file for home in the
 // middle card. What the worker knows of each; MV_MAKE: it moves, its file still to be made (home_drawing.c)
 enum { MV_ASK, MV_STILL, MV_MAKE, MV_READY };
@@ -119,6 +135,7 @@ static int s_clicks, s_clicks_not;
 static int64_t us(void) { return esp_timer_get_time(); }
 static int ms_since(int64_t t) { return (int)((us() - t) / 1000); }
 static bool open_now(void) { return s_st != ST_OFF; }
+static bool awake(void) { return s_near || open_now(); }
 static void click(bool did) { s_clicks++; if (!did) s_clicks_not++; }
 
 // ------------------------------------------------------------------ cards
@@ -127,14 +144,25 @@ static card_t *card_of(int face)
     for (int i = 0; i < 3; i++) if (s_card[i].face == face && face >= 0) return &s_card[i];
     return NULL;
 }
-static bool wanted(int face) { return s_n > 0 && (face == s_i || face == hp_next(s_i, 1, s_n) || face == hp_next(s_i, -1, s_n)); }
+static bool near_there(void)   // both neighbours' stills are there, or can't be
+{
+    for (int by = -1; by <= 1; by += 2) {
+        int i = hp_next(s_i, by, s_n);
+        card_t *c = card_of(i);
+        if (i != s_i && (!c || (!c->px && !c->sad))) return false;
+    }
+    return true;
+}
+// the card the three are round: the one the row glides to, once the one it leaves behind is off the glass
+static int row_mid(void) { return s_go && LV_ABS(s_dx) > ROW_OUT ? hp_next(s_i, s_go, s_n) : s_i; }
+static bool wanted(int face) { int m = row_mid(); return s_n > 0 && (face == m || face == hp_next(m, 1, s_n) || face == hp_next(m, -1, s_n)); }
 static void card_free(card_t *c) { heap_caps_free(c->px); *c = (card_t){ .face = -1 }; }
 static card_t *card_slot(int face)   // the face's own, a free one, or one no longer wanted
 {
     card_t *c = card_of(face);
     for (int i = 0; !c && i < 3; i++) if (s_card[i].face < 0) c = &s_card[i];
     for (int i = 0; !c && i < 3; i++) if (!wanted(s_card[i].face)) c = &s_card[i];
-    if (c && c->face != face) { c->face = face; c->sad = false; c->clock = -1; }
+    if (c && c->face != face) { card_free(c); c->face = face; c->clock = -1; }
     return c;
 }
 static bool look_ok(int i) { return s_side == DRAWINGS ? i >= 0 && i < s_n : i >= 0 && i < s_n && s_look_gen[i] == s_gen + 1 && !strcmp(s_look[i].face, s_face[i]); }
@@ -178,12 +206,12 @@ static void live_said(void)   // one line for the time a card moved
 }
 // A card's own picture. The frame blocks waiting for a taker go first when nothing else holds it (29 Dec: refused
 // with 848 KB of them waiting, and the neighbour stayed empty)
-static uint16_t *card_px(void)
+static uint16_t *room_px(size_t n)
 {
-    const size_t n = (size_t)HP_BOX * HP_BOX * 2;
     if (heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) < n) bigbuf_trim_all();
     return heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) < n ? NULL : heap_caps_malloc(n, MALLOC_CAP_SPIRAM);
 }
+static uint16_t *card_px(void) { return room_px(CARD_BYTES); }
 
 // the middle card's still made from the frame on it now: what slides is what was showing, no jump
 static void hold_still(void)
@@ -208,16 +236,16 @@ static void changed(void) { lv_obj_invalidate(s_stage); }
 
 static void live_arm(int ms);
 static void name_show(int i);
-static void cards_free(void) { for (int i = 0; i < 3; i++) if (s_card[i].face >= 0) card_free(&s_card[i]); }
+static void ahead_free(void) { for (int i = 0; i < 2; i++) { heap_caps_free(s_ahead[i].p); s_ahead[i] = (ahead_t){ .face = -1 }; } }
+static void cards_free(void) { ahead_free(); for (int i = 0; i < 3; i++) if (s_card[i].face >= 0) card_free(&s_card[i]); }
 static void listed(void)   // the side that's up has its list: its middle card named, asked for, moving
 {
     if (!open_now()) return;
     changed();
     if (s_st == ST_REST) { name_show(s_i); if (!s_down) live_arm(LIVE_MS); }
 }
-static void scan_faces(void)   // the worker: the faces on the card, in its order, as Faces lists them
+static int faces_read(char f[LIST_MAX][24])   // the faces on the card, in its order, as Faces lists them
 {
-    static EXT_RAM_BSS_ATTR char f[LIST_MAX][24];
     int n = 0;
     DIR *d = opendir("/sdcard/puffs/sprites");
     struct dirent *e;
@@ -226,6 +254,12 @@ static void scan_faces(void)   // the worker: the faces on the card, in its orde
         strlcpy(f[n++], e->d_name, sizeof(f[0]));
     }
     if (d) closedir(d);
+    return n;
+}
+static void scan_faces(void)   // the worker
+{
+    static EXT_RAM_BSS_ATTR char f[LIST_MAX][24];
+    int n = faces_read(f);
     bsp_display_lock(-1);
     bool up = s_side == FACES;
     s_at[FACES].read = true;
@@ -266,86 +300,272 @@ static void scan_drawings(void)
     bsp_display_unlock();
 }
 
-#define FACE_MOST (466 * 466 * 2 + 16)
-// one card: the nearest one missing (or with another minute's clock) read, drawn small, let go. false: none missing
-static bool make_one(void)
-{
-    char face[24] = "";
-    int i = -1, epoch, side;
-    uint32_t id = 0;
+// ---- a card's still, made once and kept beside its face or drawing on the SD card (home_picker_logic.h hp_kept_t; 31 Dec)
+typedef struct {
+    int i, side, epoch, gen;
+    uint32_t id;
+    char face[24];
+    bool have, ahead;        // l is known; it's only read ahead
+    bool (*stop)(void);      // Puffs left alone (home_picker_keep); NULL: a picker's
     vcf_look_t l;
-    bool have;
+} job_t;
+static bool job_over(void *ctx)
+{
+    const job_t *j = ctx;
+    return j->stop ? j->stop() : j->epoch != s_epoch || s_st == ST_WAIT || s_st == ST_GROW || (j->ahead && s_st != ST_REST);
+}
+static void kept_path(const job_t *j, char *p, size_t n)
+{
+    if (j->side == DRAWINGS) gallery_card_path(j->id, p, n);
+    else snprintf(p, n, "/sdcard/puffs/sprites/%s/card.bin", j->face);   // (a new set, a hidden face: its folder goes, and this with it)
+}
+static uint32_t frames_bytes(const job_t *j)
+{
+    char p[96];
+    struct stat st;
+    snprintf(p, sizeof(p), "/sdcard/puffs/sprites/%s/idle.bin", j->face);
+    return j->side == FACES && stat(p, &st) == 0 ? (uint32_t)st.st_size : 0;
+}
+static bool face_look(job_t *j, int w, int h, const int box[4], uint32_t tint)
+{
+    char line[160];
+    j->have = vcface_look(&j->l, j->face, w, h, box, voicechat_face_profile(j->face, line, sizeof(line)) ? line : NULL, tint);
+    return j->have;
+}
+// Its file, open, with the look in *j; -1: none, or made for another frame, place or card
+static int kept_open(job_t *j, hp_kept_t *h)
+{
+    char p[96];
+    kept_path(j, p, sizeof(p));
+    int fd = open(p, O_RDONLY);
+    if (fd < 0) return -1;
+    bool ok = read(fd, h, sizeof(*h)) == sizeof(*h) && !memcmp(h->magic, "PCRD", 4) && h->ver == HP_KEPT_VER &&
+              h->bytes <= CARD_BYTES - sizeof(*h) && h->of == frames_bytes(j);
+    if (ok && !j->have) {
+        const int box[4] = { h->box[0], h->box[1], h->box[2], h->box[3] };
+        ok = face_look(j, h->w, h->h, box, h->tint);
+    }
+    const vcf_look_t *l = &j->l;
+    ok = ok && h->w == l->w && h->h == l->h && h->cx == l->cx && h->y0 == l->y0 && h->scale == l->scale && h->top == l->top && h->dx == l->dx;
+    if (ok && lseek(fd, 0, SEEK_SET) == 0) return fd;
+    close(fd);
+    return -1;
+}
+typedef struct { sprites_rows_t *r; job_t *j; } rows_t;
+static bool rows_next(void *ctx, uint16_t *into, int n)
+{
+    rows_t *k = ctx;
+    return !job_over(k->j) && sprites_rows_next(k->r, into, n);
+}
+// Made from the face's frame or the drawing, into px (raw: hp_finish still to come) and *h. false: *room, or it couldn't be read
+static bool kept_make(job_t *j, uint16_t *px, hp_kept_t *h, bool *room)
+{
+    *h = (hp_kept_t){ .magic = { 'P', 'C', 'R', 'D' }, .ver = HP_KEPT_VER, .of = frames_bytes(j) };
+    memset(px, 0, CARD_BYTES);
+    bool ok = false;
+    *room = true;
+    if (j->side == DRAWINGS) {
+        uint8_t *still = (uint8_t *)gallery_picture(j->id);   // the only full-size picture held
+        if (!still && !j->ahead) {   // no room (29 Dec, an empty card): the blocks waiting for a taker go, once more
+            bigbuf_trim_all();
+            still = (uint8_t *)gallery_picture(j->id);
+        }
+        hp_face_t f = face_from(&j->l, still);
+        if (still) hp_draw(px, HP_BOX, 0, 0, (hp_rect_t){ 0, 0, HP_BOX - 1, HP_BOX - 1 }, &f, NULL, HP_BOX / 2, HP_BOX / 2, HP_K, 0, true);
+        for (int i = 0; i < HP_BOX; i++) h->cut[i] = HP_NO_CUT;
+        ok = still != NULL;
+        bigbuf_put(still);
+    } else {
+        int w = 0, t = 0, box[4];
+        rows_t k = { .j = j };
+        ok = sprites_measure_look(j->face, &w, &t, box, &h->tint) && face_look(j, w, t, box, h->tint) && j->l.scale > 0 && !job_over(j) &&
+             (k.r = sprites_rows_open(j->face, &w, &t)) && w == j->l.w && t == j->l.h;
+        if (ok) {
+            hp_face_t f = face_from(&j->l, NULL);
+            int rows = hp_bake_need(&f);
+            uint16_t *buf = room_px((size_t)rows * w * 2);
+            *room = buf != NULL;
+            ok = buf && hp_bake_rows(px, h->cut, &f, buf, rows, rows_next, &k);
+            heap_caps_free(buf);
+            for (int i = 0; i < 4; i++) h->box[i] = (int16_t)box[i];
+        }
+        sprites_rows_close(k.r);
+    }
+    const vcf_look_t *l = &j->l;
+    h->w = (uint16_t)l->w; h->h = (uint16_t)l->h; h->cx = (int16_t)l->cx; h->y0 = (int16_t)l->y0;
+    h->scale = (int16_t)l->scale; h->top = (int16_t)l->top; h->dx = (int16_t)l->dx;
+    h->bytes = ok ? (uint32_t)hp_pack(px, NULL) : 0;
+    return ok;
+}
+static uint8_t *kept_pack(const uint16_t *px, const hp_kept_t *h)   // the file's bytes; NULL: no room (kept another time)
+{
+    uint8_t *p = psram_malloc_if_room(sizeof(*h) + h->bytes, PSRAM_ROOM_SPARE);
+    if (p) { memcpy(p, h, sizeof(*h)); hp_pack(px, p + sizeof(*h)); }
+    return p;
+}
+static bool kept_save(job_t *j, const uint8_t *file)
+{
+    char p[96], tmp[104];
+    size_t n = sizeof(hp_kept_t) + ((const hp_kept_t *)file)->bytes, at = 0;
+    kept_path(j, p, sizeof(p));
+    snprintf(tmp, sizeof(tmp), "%s.part", p);
+    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0664);
+    if (fd < 0) return false;
+    while (at < n && !job_over(j)) {
+        size_t k = LV_MIN(n - at, 8192u);
+        if (write(fd, file + at, k) != (ssize_t)k) break;
+        at += k;
+    }
+    bool ok = close(fd) == 0 && at == n;
+    if (ok) { unlink(p); ok = rename(tmp, p) == 0; }
+    if (!ok) unlink(tmp);
+    return ok;
+}
+static int card_finish(uint16_t *px, const hp_kept_t *h, const vcf_look_t *l)   // which minute's clock it has
+{
+    hp_clock_t c;
     bsp_display_lock(-1);
-    epoch = s_epoch;
-    side = s_side;
-    if (open_now() && s_st != ST_WAIT && s_st != ST_GROW && s_n > 0)
+    vcface_clock(&c, l);
+    int gen = vcface_clock_gen();
+    bsp_display_unlock();
+    hp_finish(px, h->cut, l->over, &c);
+    return gen;
+}
+static bool is_ahead(int i) { return s_n > 0 && !wanted(i) && (i == hp_next(s_i, 2, s_n) || i == hp_next(s_i, -2, s_n)); }
+// what to read next (the lock is held); -1: nothing. *old: a block an unwanted card left, *file: its bytes, read ahead already
+static int job_take(job_t *j, uint16_t **old, uint8_t **file, bool *kept_only)
+{
+    int i = -1;
+    const bool still = s_st == ST_REST && !s_down;
+    *kept_only = !still;   // (a finger rests on home, or the row moves: a small read at most, never a whole face)
+    if (!awake() || s_st == ST_SHRINK || s_st == ST_WAIT || s_st == ST_GROW || s_n < 1 || (j->ahead && !still)) return -1;
+    if (j->ahead) {
+        for (int by = 2 * s_way; i < 0; by = -by) {
+            int c = hp_next(s_i, by, s_n);
+            if (is_ahead(c) && s_ahead[0].face != c && s_ahead[1].face != c) i = c;
+            if (by == -2 * s_way) break;
+        }
+    } else
         for (int k = 0; k < 3 && i < 0; k++) {
-            int c = hp_next(s_i, k == 0 ? 0 : k == 1 ? 1 : -1, s_n);
-            if (k == 0 && (s_mid != MID_CARD || s_n < 1)) continue;   // the middle one is home's, or moves: its still comes from that
+            int c = hp_next(row_mid(), k == 0 ? 0 : k == 1 ? s_way : -s_way, s_n);
+            if (c == s_i && (s_mid != MID_CARD || s_near)) continue;   // the middle one is home's, or moves: its still comes from that
             card_t *was = card_of(c);
-            if (was && (was->sad || (was->px && was->clock == vcface_clock_gen()))) continue;
+            if (was && (was->sad || (was->none && *kept_only) || (was->px && was->clock == vcface_clock_gen()))) continue;
             i = c;
         }
-    if (i >= 0 && side == DRAWINGS) { id = s_gid[i]; snprintf(face, sizeof(face), "drawing %u", (unsigned)id); }   // (never its name)
-    else if (i >= 0) strlcpy(face, s_face[i], sizeof(face));
-    have = i >= 0 && look_ok(i);
-    int gen = s_gen;
-    if (have) l = *look_of(i);
+    if (i < 0) return -1;
+    j->i = i;
+    j->side = s_side;
+    j->epoch = s_epoch;
+    j->gen = s_gen;
+    if (s_side == DRAWINGS) { j->id = s_gid[i]; snprintf(j->face, sizeof(j->face), "drawing %u", (unsigned)j->id); }   // (never its name)
+    else strlcpy(j->face, s_face[i], sizeof(j->face));
+    j->have = look_ok(i);
+    if (j->have) j->l = *look_of(i);
+    if (j->ahead) return i;
+    for (int k = 0; k < 2; k++) if (s_ahead[k].face == i) { *file = s_ahead[k].p; s_ahead[k] = (ahead_t){ .face = -1 }; }
+    for (int k = 0; k < 3 && !*old; k++) if (s_card[k].face >= 0 && s_card[k].px && !wanted(s_card[k].face)) { *old = s_card[k].px; s_card[k].px = NULL; card_free(&s_card[k]); }
+    return i;
+}
+// One card (or, ahead: one file) that's missing or has another minute's clock: its kept still read and unpacked; none kept: made, and
+// kept. false: none missing
+static bool make_one(bool ahead)
+{
+    job_t j = { .ahead = ahead };
+    uint16_t *px = NULL;
+    uint8_t *file = NULL;
+    bool kept_only, room = true, made = false, ok = false, none = false;
+    bsp_display_lock(-1);
+    int i = job_take(&j, &px, &file, &kept_only);
     bsp_display_unlock();
     if (i < 0) return false;
-    // A face is read whole, up to 424 KB in one piece. Right after Music (29 Dec) home's own picture still held
-    // the last such piece: asked for all the same, refused, and the neighbours stayed empty. Then it's shrunk() that asks
-    if (side == FACES && heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) < FACE_MOST) {
-        bigbuf_trim_all();
-        if (s_full && heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) < FACE_MOST) return false;
-    }
-
+    const bool was_ahead = file != NULL;
     int64_t t0 = us();
-    int w = 0, h = 0, box[4];
-    uint8_t *still = side == DRAWINGS ? (uint8_t *)gallery_picture(id) : sprites_load_still(face, &w, &h);   // the only full-size picture held, gone below
-    if (!still && side == DRAWINGS) {   // no room (29 Dec, an empty card): the blocks waiting for a taker go, once more
-        bigbuf_trim_all();
-        still = (uint8_t *)gallery_picture(id);
+    hp_kept_t h;
+    h.bytes = 0;
+    int clock = -1, fd = -1;
+    if (file) memcpy(&h, file, sizeof(h));
+    else fd = kept_open(&j, &h);
+    none = !file && fd < 0;
+    const size_t n = none ? 0 : sizeof(h) + h.bytes, room_now = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+    if (ahead) room = room_now >= AHEAD_SPARE + (none ? CARD_BYTES + CARD_BYTES / 2 : n);
+    if (none ? !kept_only && room : !ahead) {
+        if (!px) px = card_px();
+        room = px != NULL;
     }
-    if (still && !have) {
-        char line[160];
-        have = sprites_measure(face, &w, &h, box) &&
-               vcface_look(&l, face, w, h, box, voicechat_face_profile(face, line, sizeof(line)) ? line : NULL, (const uint16_t *)still);
+    if (file && px) ok = hp_unpack(px, file + sizeof(h), h.bytes);
+    else if (fd >= 0 && room) {
+        uint8_t *at = ahead ? file = psram_malloc_if_room(n, PSRAM_ROOM_SPARE) : (uint8_t *)px + CARD_BYTES - n;   // into the card's own end: no second block
+        if (ahead && at && heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) < CARD_BYTES) { heap_caps_free(at); file = at = NULL; }   // the middle card's own still comes first (hold_still)
+        room = at != NULL;
+        ok = at && sprites_card_read(fd, at, n, job_over, &j) == n && (ahead || hp_unpack(px, at + sizeof(h), h.bytes));
+    } else if (none && px) {
+        made = ok = kept_make(&j, px, &h, &room);
+        if (made) file = kept_pack(px, &h);
     }
+    if (fd >= 0) close(fd);
     int read_ms = ms_since(t0);
-    uint16_t *px = still && have ? card_px() : NULL;
-    int64_t t1 = us();
-    int clock = -1;
-    if (px) {
-        hp_clock_t c;
-        bsp_display_lock(-1);
-        vcface_clock(&c, &l);
-        clock = vcface_clock_gen();
-        bsp_display_unlock();
-        hp_face_t f = face_from(&l, still);
-        bake(px, &f, &c);
-    }
-    int made_ms = ms_since(t1);
-    if (side == DRAWINGS) bigbuf_put(still);
-    else heap_caps_free(still);
+    if (ok && px && !ahead) clock = card_finish(px, &h, &j.l);
+    if (!ok || ahead) { heap_caps_free(px); px = NULL; }
 
     bsp_display_lock(-1);
-    bool mine = epoch == s_epoch && open_now() && side == s_side && i < s_n && (side == DRAWINGS ? s_gid[i] == id : !strcmp(s_face[i], face));
-    if (mine && have && side == FACES && gen == s_gen) { s_look[i] = l; s_look_gen[i] = gen + 1; }
-    card_t *c = mine && wanted(i) ? card_slot(i) : NULL;
+    const bool over = job_over(&j);
+    bool mine = j.epoch == s_epoch && awake() && j.side == s_side && i < s_n && (j.side == DRAWINGS ? s_gid[i] == j.id : !strcmp(s_face[i], j.face));
+    if (mine && j.have && j.side == FACES && j.gen == s_gen) { s_look[i] = j.l; s_look_gen[i] = j.gen + 1; }
+    card_t *c = mine && !over && !ahead && wanted(i) ? card_slot(i) : NULL;   // (tapped meanwhile: the neighbours are on their way out)
     if (c && px && !(i == s_i && s_mid != MID_CARD)) {
         heap_caps_free(c->px);
-        c->px = px;
-        c->clock = clock;
+        *c = (card_t){ .px = px, .face = i, .clock = clock };
         px = NULL;
-        changed();
+        if (open_now()) changed();
         if (i == s_i && s_st == ST_REST) live_arm(LIVE_MS);   // it landed before its picture: it moves now
     } else if (c && !px && c->px) c->clock = vcface_clock_gen();   // it keeps the last minute's (29 Dec: no room, and it was read again 9 times a second, 100 times)
+    else if (c && !px && none && kept_only) c->none = true;
     else if (c && !px) c->sad = true;   // asked for again when the row next comes to rest
     bsp_display_unlock();
     heap_caps_free(px);
-    use_log("picker: card %s in %d ms (read %d, made %d)%s", face, ms_since(t0), read_ms, made_ms, still && have ? "" : ": couldn't be read");
+    if (none && kept_only) return true;
+    use_log("picker: card %s%s in %d ms (%s %d)%s; PSRAM free %u largest %u KB", j.face, ahead ? " ahead" : "", ms_since(t0), was_ahead ? "unpacked" : none ? "made" : "read", read_ms,
+            ok ? "" : over ? ": let go" : room ? ": couldn't be read" : ": no room", (unsigned)(room_now / 1024), (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
+    if (made && file) {
+        int64_t t = us();
+        bool kept = kept_save(&j, file);
+        use_log("picker: card %s %s, %u KB in %d ms", j.face, kept ? "kept" : "NOT kept", (unsigned)((sizeof(h) + h.bytes) / 1024), ms_since(t));
+    }
+    if (ahead && !over) {
+        bsp_display_lock(-1);
+        ahead_t *a = !job_over(&j) && is_ahead(i) ? is_ahead(s_ahead[0].face) ? &s_ahead[1] : &s_ahead[0] : NULL;
+        if (a) { heap_caps_free(a->p); *a = (ahead_t){ .face = i, .p = ok ? file : NULL }; file = ok ? NULL : file; }
+        bsp_display_unlock();
+    }
+    heap_caps_free(file);
     return true;
+}
+// Every face's still that isn't kept yet, while Puffs is left alone (home_drawing.c's task: after a start, a new face or profile).
+// The drawings' are made as the row first comes by them
+void home_picker_keep(bool (*stop)(void))
+{
+    char (*f)[24] = heap_caps_malloc(LIST_MAX * sizeof(*f), MALLOC_CAP_SPIRAM);
+    int n = f ? faces_read(f) : 0, now = 0, not = 0;
+    int64_t t0 = us();
+    for (int i = 0; i < n && !stop(); i++) {
+        job_t j = { .side = FACES, .stop = stop };
+        hp_kept_t h;
+        strlcpy(j.face, f[i], sizeof(j.face));
+        int fd = kept_open(&j, &h);
+        if (fd >= 0) { close(fd); continue; }
+        bool room = false, ok = false;
+        uint16_t *px = heap_caps_get_free_size(MALLOC_CAP_SPIRAM) > CARD_BYTES + AHEAD_SPARE ? psram_malloc_if_room(CARD_BYTES, PSRAM_ROOM_SPARE) : NULL;
+        uint8_t *file = px && kept_make(&j, px, &h, &room) ? kept_pack(px, &h) : NULL;
+        heap_caps_free(px);
+        ok = file && kept_save(&j, file);
+        heap_caps_free(file);
+        now += ok;
+        not += !ok;
+        vTaskDelay(pdMS_TO_TICKS(100));
+    }
+    heap_caps_free(f);
+    if (now || not) use_log("picker: %d of %d faces' cards made and kept in %d ms, %d not", now, n, ms_since(t0), not);
 }
 // the middle drawing: does it move, is its file there? Not yet: made now, as long as it stays in the middle
 static uint32_t s_move_id;
@@ -378,6 +598,17 @@ static void move_look(void)
     }
     bsp_display_unlock();
 }
+static void cards_make(void)   // every still that's missing; then the middle card may move (31 Dec: its clip took the card, and its own still the room, from a neighbour's)
+{
+    while (make_one(false)) vTaskDelay(1);
+    bsp_display_lock(-1);
+    if (s_live_held && near_there()) {
+        s_live_held = false;
+        if (s_st == ST_REST && !s_down) live_arm(1);
+    }
+    bsp_display_unlock();
+    while (make_one(true)) vTaskDelay(1);   // the next swipe's
+}
 // its stack in PSRAM: it only touches the card and PSRAM (as Faces' own, nav.c)
 static void worker(void *arg)
 {
@@ -385,21 +616,27 @@ static void worker(void *arg)
     for (;;) {
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
         bsp_display_lock(-1);
-        bool go = open_now(), look = !s_at[s_side].read;
+        bool open = awake(), go = open && s_st != ST_SHRINK, look = !s_at[s_side].read;   // (shrunk() asks again: no card read while home shrinks)
         int side = s_side;
+        const bool known = side == FACES && s_n > 0;
         uint32_t make = s_make;
         s_make = 0;
+        const bool end = s_worker_end && !open && !make;
+        if (end) { s_worker = NULL; s_worker_end = false; }
         bsp_display_unlock();
+        if (end) vTaskDeleteWithCaps(NULL);
         if (make) {   // chosen: its file for home, once
             char nm[12];
             bool ok = home_drawing_make(make, NULL, nm, sizeof(nm));
             bsp_display_lock(-1);
             if (make == s_make_id) { strlcpy(s_make_name, nm, sizeof(s_make_name)); s_made = ok ? 1 : -1; }   // (else a later one is asked for)
+            if (s_worker_end) worker_poke();   // (freed meanwhile: that poke was this round's, it goes on the next)
             bsp_display_unlock();
             continue;
         }
+        if (go && look && known) cards_make();   // by the last opening's list, before it's read again
         if (go && look) { if (side == DRAWINGS) scan_drawings(); else scan_faces(); }
-        while (go && make_one()) vTaskDelay(1);
+        if (go) cards_make();
         if (go) move_look();
     }
 }
@@ -443,6 +680,7 @@ static void draw_cb(lv_event_t *e)
         hp_zoom(px, stride, bx, by, clip, s_full, cx, cy, s_k, ring_at(s_k));
     else if (s_mid != MID_CARD && mid_scene(&f, &k))
         hp_draw(px, stride, bx, by, clip, &f, &k, cx, cy, s_k, (far - gone) * 256 / far, s_k == HP_K && s_dx == 0);
+    else if (card && card->px && s_k > HP_K) hp_zoom_card(px, stride, bx, by, clip, card->px, cx, cy, s_k, ring_at(s_k), s_st == ST_WAIT);
     else if (card && card->px) hp_blit(px, stride, bx, by, clip, card->px, cx, cy);
     else hp_draw_empty(px, stride, bx, by, clip, cx, cy, s_k);
     s_draw_us += us() - t0;
@@ -452,7 +690,15 @@ static void cover_cb(lv_event_t *e)
     lv_event_set_cover_res(e, LV_COVER_RES_COVER);   // black all over: nothing under it is drawn
     lv_event_stop_processing(e);
 }
-static void ready_cb(lv_event_t *e) { (void)e; if (open_now()) { s_frames++; s_frame_at = us(); } }
+static int s_zoom1_ms;
+static void ready_cb(lv_event_t *e)
+{
+    (void)e;
+    if (!open_now()) return;
+    s_frames++;
+    s_frame_at = us();
+    if (s_st == ST_GROW && s_zoom1_ms < 0 && s_k > HP_K) s_zoom1_ms = ms_since(s_chosen_at);
+}
 
 static void band(void)   // the row of cards
 {
@@ -485,6 +731,7 @@ static void live_go(lv_timer_t *t)
     lv_timer_pause(t);
     if (s_st != ST_REST || s_down || s_n < 1 || !look_ok(s_i)) return;   // (no look yet: its card's arrival asks again)
     if (s_live_face == s_i && lv_image_get_src(s_stage)) { sprites_guest_freeze(false); return; }
+    if (s_worker && !near_there()) { s_live_held = true; worker_poke(); return; }   // (cards_make asks again)
     char nm[24];
     if (s_side == FACES) strlcpy(nm, s_face[s_i], sizeof(nm));
     else if (s_mv[s_i] == MV_READY) hd_name(s_gid[s_i], true, nm, sizeof(nm));
@@ -502,7 +749,9 @@ static void live_arm(int ms)
 }
 static void live_end(void)   // home's own frame comes back
 {
+    ahead_free();   // the row is left: no next swipe
     lv_timer_pause(s_live_t);
+    s_live_held = false;
     if (s_mid == MID_LIVE) hold_still();
     if (s_mid == MID_LIVE) s_mid = MID_CARD;   // (no room for its still)
     if (s_live_face < 0) return;
@@ -552,6 +801,7 @@ static void half_cb(lv_event_t *e)
     click(!quiet);
     side_to((int)(intptr_t)lv_event_get_user_data(e));
 }
+static void neighbours_free(void);
 static void move_begin(void) { s_frames = 0; s_draw_us = 0; s_move_at = s_frame_at = us(); }
 static void move_said(const char *what)
 {
@@ -565,6 +815,7 @@ static void size_exec(void *o, int32_t v)   // the rows the larger of the two co
     if (v == s_k) return;
     int k = LV_MAX(v, s_k), r = 233 * k / 256 + 2, y = HP_CY - (HP_CY - 233) * (k - HP_K) / (256 - HP_K);
     s_k = v;
+    if (s_st == ST_GROW && v >= HP_GONE_K) neighbours_free();   // off the glass
     lv_area_t a = { s_stage->coords.x1, s_stage->coords.y1 + LV_MAX(0, y - r - 2), s_stage->coords.x2, s_stage->coords.y1 + LV_MIN(465, y + r + 2) };
     lv_obj_invalidate_area(s_stage, &a);
 }
@@ -594,6 +845,7 @@ static void shrunk(void *o)
     move_said("open");
     s_st = ST_REST;
     full_free();
+    for (int i = 0; i < 3; i++) s_card[i].sad = false;
     worker_poke();   // the neighbours' pictures, if there was no room for one while that was held
     changed();   // once more, smooth
     switch_show(true);
@@ -617,7 +869,9 @@ static void slide_exec(void *o, int32_t v)
 {
     (void)o;
     if (s_go && (LV_ABS(v - s_to) <= IN_PLACE_PX || (v < s_to) == (s_to < 0))) { in_place(); s_shift = s_to; }
+    const int was = LV_ABS(s_dx);
     slide_to(v - s_shift);
+    if (s_go && was <= ROW_OUT && LV_ABS(s_dx) > ROW_OUT) worker_poke();   // room for the card that comes next
 }
 static void landed(void *o)
 {
@@ -631,35 +885,55 @@ static void landed(void *o)
     name_show(s_i);
     s_land_at = us();
     live_arm(LIVE_MS);
-    bool again = false;
-    for (int i = 0; i < 3; i++) if (s_card[i].sad) { s_card[i].sad = false; again = true; }
-    if (again) worker_poke();   // what couldn't be read then may fit now
+    for (int i = 0; i < 3; i++) s_card[i].sad = false;   // what couldn't be read then may fit now
+    worker_poke();   // and what the next swipe needs
 }
 static void glide(int go, float v)   // v: the finger's, px/ms
 {
     s_go = s_n > 1 ? go : 0;
+    if (s_go) s_way = s_go;
     s_to = -s_go * HP_PITCH;
     s_shift = 0;
     s_st = ST_GLIDE;
+    worker_poke();
     move_begin();
     gp_spring(&s_dx, slide_exec, landed, (float)s_dx, (float)s_to, v, ROW_S, ROW_D);
 }
 
 // ------------------------------------------------------------------ choosing
+// The tap: the card's still grows at once, home's own frame is made ready meanwhile and takes over as it lands (31 Dec: the zoom
+// waited for that frame, 65 to 172 ms, or 1.1 s for a face of another size). It comes late: the still, large, stays
+static int s_zoomed_ms, s_in_ms;   // from the tap, as s_zoom1_ms (its first frame): the zoom's end, home's frame (-1: not yet)
+static bool s_tapped;
+static void home_look_set(const char *name) { vcface_drawing_look(s_home_look, name); vcface_set_look_later(s_home_look); }
+static void neighbours_free(void) { for (int i = 0; i < 3; i++) if (s_card[i].face >= 0 && s_card[i].face != s_i) card_free(&s_card[i]); }
+static void wait_cb(lv_timer_t *t);
 static void grown(void *o)
 {
     (void)o;
     if (s_st != ST_GROW) return;
     move_said("grow");
-    nav_picker_home(s_chosen);
+    s_zoomed_ms = ms_since(s_chosen_at);
+    s_st = ST_WAIT;
+    vcface_clock_now();   // home's clock in this face's grey: nothing moves now
+    wait_cb(s_wait_t);
+    if (s_st != ST_WAIT) return;   // home
+    lv_timer_resume(s_wait_t);
+    changed();   // not there yet: once more, smooth
 }
-static void home_look_set(const char *name) { vcface_drawing_look(s_home_look, name); vcface_set_look(s_home_look); }
+static void grow(void)
+{
+    s_st = ST_GROW;
+    move_begin();
+    gp_spring(&s_k, size_exec, grown, HP_K, 256, 0, GROW_S, ZOOM_D);
+}
 static void wait_cb(lv_timer_t *t)
 {
-    if (s_st == ST_WAIT && s_wait_make) {   // its file for home is being made
+    if (s_st != ST_WAIT && s_st != ST_GROW) { lv_timer_pause(t); return; }
+    if (s_wait_make) {   // its file for home is being made
         if (!s_made && ms_since(s_wait_at) < MAKE_WAIT_MS) return;
         s_wait_make = false;
-        s_chosen = s_made > 0 && sprites_set_pal(s_make_name);
+        s_chosen = s_made > 0 && sprites_set_pal_known(s_make_name, HD_SIDE, HD_SIDE);
         use_log("picker: %s in %d ms", s_chosen ? "chose a drawing" : "drawing NOT chosen, home stays", ms_since(s_wait_at));
         if (!s_chosen) { lv_timer_pause(t); nav_picker_home(false); return; }
         home_look_set(s_make_name);
@@ -668,36 +942,48 @@ static void wait_cb(lv_timer_t *t)
     }
     const lv_image_dsc_t *d = vcface_frame();
     bool ready = sprites_guest_over() && d && s_home_look && d->header.w == s_home_look->w && d->header.h == s_home_look->h;
-    if (!ready && ms_since(s_wait_at) < HOME_WAIT_MS) return;
+    if (ready && s_in_ms < 0) s_in_ms = ms_since(s_chosen_at);
+    if (s_st == ST_GROW || (!ready && ms_since(s_wait_at) < HOME_WAIT_MS)) return;
     lv_timer_pause(t);
-    if (s_st != ST_WAIT) return;
-    use_log("picker: %s after %d ms", ready ? "home's frame there" : "home's frame didn't come", ms_since(s_wait_at));
-    if (!ready) { nav_picker_home(s_chosen); return; }
-    s_mid = MID_HOME;
-    s_st = ST_GROW;
+    if (!ready) use_log("picker: home's frame didn't come after %d ms", ms_since(s_wait_at));
+    if (!ready || s_k == 256) { vcface_clock_now(); nav_picker_home(s_chosen); return; }
+    s_mid = MID_HOME;   // there was no still to grow: home's own picture does, now that it's there
     full_make();
-    move_begin();
-    gp_spring(&s_k, size_exec, grown, HP_K, 256, 0, GROW_S, ZOOM_D);
+    grow();
+}
+static void tap_begin(void)
+{
+    s_chosen_at = us();
+    s_tapped = true;
+    s_chosen = s_wait_make = false;
+    s_zoom1_ms = s_zoomed_ms = s_in_ms = -1;
+    hold_still();   // (made as the finger landed: nothing to do)
+    live_end();
+}
+static void tap_go(void)
+{
+    lv_label_set_text(s_name, "");
+    switch_show(false);
+    s_wait_at = us();
+    lv_timer_resume(s_wait_t);
+    const card_t *c = card_of(s_i);
+    if (c && c->px) { grow(); return; }
+    neighbours_free();   // room for home's picture
+    s_st = ST_WAIT;
 }
 static void choose_drawing(void)
 {
     uint32_t id = s_gid[s_i];
     bool same = hd_id(sprites_pal(), NULL) == (long)id;
-    live_end();
-    s_st = ST_WAIT;
-    s_chosen = s_wait_make = false;
-    s_chosen_at = s_wait_at = us();
-    for (int i = 0; i < 3; i++) if (s_card[i].face >= 0 && s_card[i].face != s_i) card_free(&s_card[i]);
-    lv_label_set_text(s_name, "");
-    switch_show(false);
-    use_log("picker: %s; clicks %d asked, %d skipped", same ? "kept the drawing" : "a drawing tapped", s_clicks, s_clicks_not);
+    tap_begin();
     if (!same) {
         s_wait_make = true;
         s_made = 0;
         s_make = s_make_id = id;
         worker_poke();
     }
-    lv_timer_resume(s_wait_t);
+    tap_go();
+    use_log("picker: %s; clicks %d asked, %d skipped", same ? "kept the drawing" : "a drawing tapped", s_clicks, s_clicks_not);
 }
 static void choose(void)
 {
@@ -706,23 +992,17 @@ static void choose(void)
     const char *face = s_face[s_i];
     bool same = !strcmp(face, sprites_pal());
     if (!same && !look_ok(s_i)) return;   // not read yet: the card is still empty
-    live_end();
-    s_st = ST_WAIT;
-    s_chosen = false;
-    s_chosen_at = us();
-    for (int i = 0; i < 3; i++) if (s_card[i].face >= 0 && s_card[i].face != s_i) card_free(&s_card[i]);   // room for home
-    lv_label_set_text(s_name, "");
-    switch_show(false);
+    tap_begin();
     if (!same) {
-        if (!sprites_pal_fits(face)) music_drop_pictures();
-        s_chosen = sprites_set_pal(face);
-        if (s_chosen) { *s_home_look = s_look[s_i]; vcface_set_look(s_home_look); }
+        const vcf_look_t *l = &s_look[s_i];
+        if (!sprites_size_fits(l->w, l->h)) music_drop_pictures();
+        s_chosen = sprites_set_pal_known(face, l->w, l->h);
+        if (s_chosen) { *s_home_look = *l; vcface_set_look_later(s_home_look); }
     }
     use_log("picker: %s (%s); clicks %d asked, %d skipped", same ? "kept the face" : s_chosen ? "chose a face" : "NOT chosen, the old face stays",
             face, s_clicks, s_clicks_not);
     if (!same && !s_chosen) { nav_picker_home(false); return; }
-    s_wait_at = us();
-    lv_timer_resume(s_wait_t);
+    tap_go();
 }
 
 // ------------------------------------------------------------------ touch
@@ -747,6 +1027,7 @@ static void touch_cb(lv_event_t *e)
         if (!s_down) return;
         lv_timer_pause(s_live_t);
         sprites_guest_freeze(true);   // held on the frame it shows
+        if (s_st == ST_REST) hold_still();   // its still now, not at the lift or the drag's first step (31 Dec: ~15 ms)
         ui_drag_begin(&s_g, p.x);
         s_p0 = p;
         return;
@@ -817,7 +1098,7 @@ static void moved_cb(lv_timer_t *t)   // made: home takes it once it's home that
     if (open_now() || !nav_home_settled() || live_busy() || talk_busy() || !s_home_look) return;
     s_moved = false;
     lv_timer_pause(t);
-    if (sprites_set_pal(s_moved_name)) home_look_set(s_moved_name);
+    if (sprites_set_pal(s_moved_name)) { home_look_set(s_moved_name); vcface_clock_now(); }
 }
 static void move_start(void)   // home is a drawing that moves, and shows its still
 {
@@ -898,11 +1179,14 @@ void home_picker_build(lv_obj_t *panel)
     s_wait_t = lv_timer_create(wait_cb, 15, NULL);
     lv_timer_pause(s_live_t);
     lv_timer_pause(s_wait_t);
-    s_moved_t = lv_timer_create(moved_cb, 500, NULL);
-    lv_timer_pause(s_moved_t);
+    if (!s_moved_t) {   // made again: what is home's stays (its look, a moving drawing's hand-over), never a second one
+        s_moved_t = lv_timer_create(moved_cb, 500, NULL);
+        lv_timer_pause(s_moved_t);
+        lv_display_add_event_cb(lv_display_get_default(), ready_cb, LV_EVENT_RENDER_READY, NULL);
+    }
+    if (s_home_look) return;
     s_home_look = heap_caps_calloc(2, sizeof(*s_home_look), MALLOC_CAP_SPIRAM);
     if (s_home_look) { s_draw_look = s_home_look + 1; vcface_drawing_look(s_draw_look, "drawing"); }
-    lv_display_add_event_cb(lv_display_get_default(), ready_cb, LV_EVENT_RENDER_READY, NULL);
 }
 
 // Home gives under the finger: its ready picture (full_make), smaller, over the face and under the rest. Nothing is made for it, and
@@ -971,45 +1255,65 @@ void home_picker_press(float size)
     lv_obj_remove_flag(s_press, LV_OBJ_FLAG_HIDDEN);
     lv_obj_invalidate_area(s_press, &s_press_box);
 }
-void home_picker_ready(bool on)
+static void aim(bool fresh)   // the lists stand at what home shows, the worker is there. fresh: a new opening, not one the resting finger began
 {
-    if (open_now() || !s_home_look) return;
-    if (!on) { press_off(); full_free(); }
-    else if (vcface_look_now(s_home_look) && !strcmp(s_home_look->face, sprites_pal())) full_make();
-}
-bool home_picker_open(void)
-{
-    const lv_image_dsc_t *d = vcface_frame();
-    if (!s_home_look || !d || !vcface_look_now(s_home_look) || d->header.w != s_home_look->w || d->header.h != s_home_look->h ||
-        strcmp(s_home_look->face, sprites_pal()) || (s_blank_t && !lv_timer_get_paused(s_blank_t))) return false;
+    s_worker_end = false;
     if (!s_worker) xTaskCreatePinnedToCoreWithCaps(worker, "homepick", 8192, NULL, 2, &s_worker, 1, MALLOC_CAP_SPIRAM);
-    s_epoch++;
-    s_at[FACES].read = s_at[DRAWINGS].read = false;
-    s_wait_make = false;
-    s_opened_at = us();
-    s_clicks = s_clicks_not = 0;
-    click(true);             // (the push's own buzz: press_force.c)
-    ui_status_hold(UI_STATUS_HOLD_PICK, true);   // the switch stands where the pill does
-    full_make();   // (made ready during the hold: nothing to do)
+    if (fresh) { s_epoch++; s_at[FACES].read = s_at[DRAWINGS].read = false; }
     long id = hd_id(sprites_pal(), NULL);
+    const int was = s_side;
     s_side = id > 0 ? DRAWINGS : FACES;
+    if (s_side != was) cards_free();
     int at = -1;
     for (int i = 0; i < s_at[FACES].n; i++) if (!strcmp(s_face[i], sprites_face())) at = i;
-    if (at < 0) s_at[FACES].n = 0;   // the list is read again below: until then the one card
+    if (at < 0) s_at[FACES].n = 0;   // the list is read again: until then the one card
     s_at[FACES].i = at < 0 ? 0 : at;
     if (at >= 0 && s_side == FACES) { s_look[at] = *s_home_look; s_look_gen[at] = s_gen + 1; }
     at = -1;
     for (int i = 0; id > 0 && i < s_at[DRAWINGS].n; i++) if (s_gid[i] == (uint32_t)id) at = i;
     if (at < 0) s_at[DRAWINGS].n = 0;   // (a face on home: the newest, once the list is read)
     s_at[DRAWINGS].i = at < 0 ? 0 : at;
-    s_mid = MID_HOME;
     s_dx = s_go = 0;
+}
+void home_picker_ready(bool on)
+{
+    if (open_now() || !s_home_look) return;
+    if (!on) {
+        press_off();
+        full_free();
+        if (!s_near) return;
+        s_near = false;
+        s_epoch++;               // (a read under way ends with its piece)
+        cards_free();
+        if (s_worker_end) worker_poke();
+    } else if (vcface_look_now(s_home_look) && !strcmp(s_home_look->face, sprites_pal())) {
+        full_make();
+        if (s_near) return;
+        aim(true);               // the neighbours' stills now: home's face is held, and a push takes 0.5 s and more (31 Dec)
+        s_near = true;
+        worker_poke();
+    }
+}
+bool home_picker_open(void)
+{
+    const lv_image_dsc_t *d = vcface_frame();
+    if (!s_home_look || !d || !vcface_look_now(s_home_look) || d->header.w != s_home_look->w || d->header.h != s_home_look->h ||
+        strcmp(s_home_look->face, sprites_pal()) || (s_blank_t && !lv_timer_get_paused(s_blank_t))) return false;
+    aim(!s_near);
+    s_near = false;
+    s_wait_make = false;
+    s_opened_at = us();
+    s_clicks = s_clicks_not = 0;
+    click(true);             // (the push's own buzz: press_force.c)
+    ui_status_hold(UI_STATUS_HOLD_PICK, true);   // the switch stands where the pill does
+    full_make();   // (made ready during the hold: nothing to do)
+    s_mid = MID_HOME;
     s_k = s_press_k;                      // from where the finger pressed it to
     press_off();
-    s_down = s_chosen = false;
+    s_down = s_chosen = s_tapped = false;
     s_st = ST_SHRINK;
     lv_label_set_text(s_name, "");
-    use_log("picker: opens on %s, its picture %s in %d ms; PSRAM free %u largest %u KB, internal %u largest %u KB", sprites_pal(), s_full ? "ready" : "NOT made", s_full ? s_full_ms : 0,
+    use_log("picker: opens on %s, its picture %s in %d ms, neighbours %s; PSRAM free %u largest %u KB, internal %u largest %u KB", sprites_pal(), s_full ? "ready" : "NOT made", s_full ? s_full_ms : 0, s_n > 0 && near_there() ? "there" : "NOT there yet",
             (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024), (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024),
             (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024), (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024));
     move_begin();
@@ -1048,6 +1352,7 @@ void home_picker_pull(void)
 {
     if (s_st == ST_GLIDE) { gp_spring_stop(&s_dx); landed(NULL); }
     if (s_st == ST_DRAG) { s_st = ST_REST; s_dx = 0; band(); }
+    if (s_st == ST_WAIT || s_st == ST_GROW) { vcface_clock_now(); blank(); }   // tapped, and pulled: no other face's frame in home's new place
     if (s_st != ST_REST) return;
     s_down = false;
     live_end();
@@ -1071,14 +1376,24 @@ void home_picker_closed(void)
     switch_show(false);
     lv_obj_add_flag(s_empty, LV_OBJ_FLAG_HIDDEN);
     ui_status_hold(UI_STATUS_HOLD_PICK, false);
+    vcface_clock_now();   // (closed as it grew: nothing left to wait for)
+    sprites_save_pal();
     blank();
     move_start();
     use_log("picker: closed after %d ms%s; PSRAM free %u largest %u KB, internal %u largest %u KB", ms_since(s_opened_at),
             s_chosen ? s_side == DRAWINGS ? ", with a drawing" : ", with another face" : ", home as it was",
             (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024), (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024),
             (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024), (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024));
-    if (s_chosen) use_log("picker: tap to home %d ms", ms_since(s_chosen_at));
+    if (s_tapped) use_log("picker: tap to home %d ms: zoom's first frame %d, full size %d, home's frame there %d", ms_since(s_chosen_at), s_zoom1_ms, s_zoomed_ms, s_in_ms);   // (-1: not by then)
     ESP_LOGI(TAG, "closed");
+}
+void home_picker_freed(void)
+{
+    if (s_live_t) lv_timer_delete(s_live_t);
+    if (s_wait_t) lv_timer_delete(s_wait_t);
+    GONE(s_live_t); GONE(s_wait_t); GONE(s_stage); GONE(s_name); GONE(s_sw); GONE(s_knob); GONE(s_half); GONE(s_empty);
+    s_worker_end = s_worker != NULL;
+    worker_poke();
 }
 void home_picker_tick(void)
 {
@@ -1090,7 +1405,7 @@ void home_picker_tick(void)
 }
 bool home_picker_is_open(void) { return open_now(); }
 bool home_picker_moving(void) { return s_st == ST_SHRINK || s_st == ST_GLIDE || s_st == ST_GROW; }
-void home_picker_forget(void) { s_gen++; }
+void home_picker_forget(void) { s_gen++; home_drawing_due(); }
 bool home_picker_cmd(const char *what)
 {
     if (s_st != ST_REST) return false;

@@ -5,6 +5,7 @@ import ctypes
 import itertools
 import json
 import pathlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -103,37 +104,33 @@ class Whole(unittest.TestCase):
             self.assertEqual(self.c.sonos_find_if(b"jazz", GROUP.encode(), 20000, gate), want)
             self.assertEqual((seen, self.c.sim_nseen(), self.c.sim_blocks()), ([2], asked, 0))
 
-    def test_a_mood_gets_a_playlist_not_a_station(self):   # 30 Dec: "relaxing piano" came as a station
+    def test_a_mood_is_said_to_be_no_station_and_searched_once(self):   # 30 Dec: "relaxing piano" came as a station, and a second search took 5 to 7 s
         T = [tool("play_station", "Plays a station."), tool("play_playlist", "Plays a playlist.")]
         station, playlist = answer("play_station", tools=T), answer("play_playlist", tools=T)
-        for words, picks, asked in (("relaxing piano", (station, playlist), 2), ("KEXP", (station, station), 2), ("a piano station", (station,), 1), ("relaxing piano", (playlist,), 1)):
-            with self.subTest((words, asked)):
+        for words, pick, said in (("relaxing piano", playlist, True), ("KEXP", station, True), ("Sunset Fuzz", station, True), ("Radiohead", playlist, True),
+                                  ("a piano station", station, False), ("KEXP 90.3 FM", station, False), ("Quiet Radio", station, False)):
+            with self.subTest(words):
                 self.setUp()
                 self.boot()
                 self.step(TOKEN, PASS)
-                for x in picks:
-                    self.step(OPENAI, x, wait=4000)
+                self.step(OPENAI, pick, wait=4000)
                 self.step(OPENAI, RAN)
-                self.assertEqual(self.find(words), STARTED)
+                self.assertEqual(self.find(words), STARTED)     # what it picks goes: a station's own name may be one
                 sent = [json.loads(b) for _, b in self.seen()[1:]]
-                self.assertEqual(len(sent), asked + 1)
-                self.assertEqual(["doesn't say station" in d["instructions"] for d in sent], [False] + [asked == 2] * asked)
-                self.assertEqual(sent[-1]["input"][1:-1], picks[-1]["output"])   # what goes is the last pick
+                self.assertEqual(["doesn't say station" in d["instructions"] for d in sent], [said] * 2)   # one search, one go; both with the same words
+                self.assertEqual(sent[-1]["input"][1:-1], pick["output"])
 
-    def test_no_time_to_ask_again_takes_the_station(self):
-        self.boot()
-        self.step(TOKEN, PASS)
-        self.step(OPENAI, answer("play_station", tools=[tool("play_station", "Plays a station.")]), wait=9000)
-        self.step(OPENAI, RAN)
-        self.assertEqual(self.find("relaxing piano"), STARTED)
-        self.assertEqual(self.c.sim_nseen(), 3)
-
-    def test_asked_again_and_no_answer_starts_nothing(self):
-        self.boot()
-        self.step(TOKEN, PASS)
-        self.step(OPENAI, answer("play_station", tools=[tool("play_station", "Plays a station.")]))
-        self.step(OPENAI, {}, status=500)
-        self.assertEqual(self.find("relaxing piano"), FAILED)     # (tried again by whoever asked, for a minute)
+    def test_the_silent_test_can_stop_the_order_with_its_connection_open(self):
+        for go, want in ((0, DROPPED), (1, STARTED)):
+            self.setUp()
+            self.boot()
+            self.step(TOKEN, PASS)
+            self.step(OPENAI, answer())
+            self.step(OPENAI, RAN)
+            self.c.sim_may_go(go)
+            self.assertEqual(self.find(), want)
+            self.assertEqual(self.c.sim_asked_to_go(), 1)   # only the order is asked about, not the pass or the search
+            self.assertEqual(any("mcpr_0" in b for _, b in self.seen()), bool(go))
 
     def test_the_pass_is_used_again_until_it_runs_out(self):
         self.boot()
@@ -466,6 +463,188 @@ class Whole(unittest.TestCase):
         self.step(OPENAI, answer())
         self.step(OPENAI, RAN, drop=4)
         self.assertEqual(self.find(), STARTED)
+
+    # ---- searched for while they still talk (30 Dec: 48 s from the request to the music, 11 of them the search after the talk)
+    def in_talk(self, words="jazz", group=GROUP, free=600):
+        self.boot()
+        self.step(TOKEN, PASS)
+        self.c.sonos_find_tick()                     # the pass, got before the talk
+        self.c.sim_set(free, 0, 0, 0)
+        self.later(words)
+
+    def after(self, words="jazz", group=GROUP, wait=20000):
+        self.c.sim_busy(0)
+        t = self.c.sim_now()
+        r = self.c.sonos_find(words.encode(), group.encode(), wait)
+        self.took = self.c.sim_now() - t
+        self.c.sonos_find_later_drop()
+        self.assertEqual(self.c.sim_blocks(), 0, "memory or a connection wasn't given back")
+        log = self.c.sim_log().decode()
+        for private in (words, GROUP, "PASS1", "turned", "KEY", "client"):
+            self.assertNotIn(private, log)
+        return r
+
+    def words(self):
+        return [json.loads(b)["input"][0]["content"] for u, b in self.seen() if OPENAI in u]
+
+    def test_searched_in_the_talk_and_only_the_start_waits(self):
+        self.in_talk()
+        self.step(OPENAI, answer(), wait=6000)
+        self.c.sonos_find_early(GROUP.encode())
+        self.assertEqual(self.c.sim_nseen(), 2)
+        self.assertNotIn("mcp_approval_response", self.seen()[-1][1])    # nothing is started in the talk
+        self.c.sonos_find_later(b"Office", b"jazz")                      # asked for again: not looked for again
+        self.c.sonos_find_early(GROUP.encode())
+        self.c.sim_pass(60000)
+        self.assertEqual(self.c.sim_nseen(), 2)
+        self.step(OPENAI, RAN, wait=3000)
+        self.assertEqual(self.after(), STARTED)
+        self.assertLess(self.took, 4000)                                 # and not 6 s more
+        go = json.loads(self.seen()[-1][1])
+        self.assertEqual(go["input"][1:-1], answer()["output"])          # just as without a talk
+        self.assertEqual(go["input"][-1], {"type": "mcp_approval_response", "approve": True, "approval_request_id": "mcpr_0"})
+        self.assertEqual(self.words(), ["jazz", "jazz"])
+
+    def test_what_was_said_last_counts(self):
+        self.in_talk("piano")
+        self.step(OPENAI, answer())
+        self.c.sonos_find_early(GROUP.encode())
+        self.c.sonos_find_later(b"Office", b"jazz")                      # found already, and then they want something else
+        self.step(OPENAI, answer())
+        self.step(OPENAI, RAN)
+        self.assertEqual(self.after(), STARTED)
+        self.assertEqual(self.words(), ["piano", "jazz", "jazz"])
+
+    def test_another_wish_while_it_is_looked_for(self):
+        self.in_talk("piano")
+
+        def other():
+            self.c.sonos_find_later(b"Office", b"jazz")
+            self.c.sonos_find_early(GROUP.encode())
+        hook = ctypes.CFUNCTYPE(None)(other)
+        self.c.sim_reading(hook)
+        self.step(OPENAI, answer())
+        self.step(OPENAI, answer())
+        self.c.sonos_find_early(GROUP.encode())
+        self.step(OPENAI, RAN)
+        self.assertEqual(self.after(), STARTED)
+        self.assertEqual(self.words(), ["piano", "jazz", "jazz"])        # the older one is never told to start
+
+    def test_a_stop_leaves_nothing_of_it(self):
+        for when in ("found", "looked for"):
+            with self.subTest(when):
+                self.setUp()
+                self.in_talk()
+                self.step(OPENAI, answer())
+                hook = ctypes.CFUNCTYPE(None)(lambda: self.c.sonos_find_later_drop())
+                if when != "found":
+                    self.c.sim_reading(hook)
+                self.c.sonos_find_early(GROUP.encode())
+                self.c.sonos_find_later_drop()
+                self.assertEqual(self.c.sim_blocks(), 0)
+                self.c.sim_busy(0)
+                self.c.sim_pass(5000)
+                self.assertIsNone(self.due())
+                self.assertEqual((self.c.sim_nseen(), self.c.sim_left()), (2, 0))
+
+    def test_another_group_or_too_old_is_searched_for_anew(self):
+        for group, old in (("RINCON_7:9", 0), (GROUP, 200000)):
+            with self.subTest((group, old)):
+                self.setUp()
+                self.in_talk()
+                self.step(OPENAI, answer(), wait=100)
+                self.c.sonos_find_early(GROUP.encode())
+                self.c.sim_pass(old)
+                self.step(OPENAI, answer(args={"group_id": group, "what": "Christmas jazz"}))
+                self.step(OPENAI, RAN)
+                self.assertEqual(self.after(group=group), STARTED)
+                self.assertEqual(len(self.words()), 3)
+                self.assertIn(group, self.seen()[-1][1])
+
+    def test_refused_afterwards_it_is_searched_for_at_once(self):
+        self.in_talk()
+        self.step(OPENAI, answer())
+        self.c.sonos_find_early(GROUP.encode())
+        self.step(OPENAI, {"error": 1}, status=400)
+        self.step(OPENAI, answer())
+        self.step(OPENAI, RAN)
+        self.assertEqual(self.after(), STARTED)
+        self.setUp()                                                     # no whole answer: it may have started. Never a second one
+        self.in_talk()
+        self.step(OPENAI, answer())
+        self.c.sonos_find_early(GROUP.encode())
+        self.step(OPENAI, RAN, drop=3)
+        self.assertEqual(self.after(), UNSURE)
+        self.assertEqual(self.c.sim_left(), 0)
+
+    def test_never_at_the_talks_cost(self):
+        self.in_talk(free=27)                                            # Puffs carries the talk itself: 7 to 11 KB are left then
+        self.c.sonos_find_early(GROUP.encode())
+        self.c.sonos_find_early(b"")                                     # not grouped that way yet
+        self.assertEqual(self.c.sim_nseen(), 1)
+        self.assertIn(b"not searched in the talk", self.c.sim_log())
+        self.c.sim_set(600, 0, 0, 0)
+        self.step(OPENAI, answer())
+        hook = ctypes.CFUNCTYPE(None)(lambda: self.c.sim_set(19, 0, 0, 0))   # under the talk's 20 KB meanwhile: given up
+        self.c.sim_reading(hook)
+        self.c.sonos_find_early(GROUP.encode())
+        self.assertEqual(self.c.sim_blocks(), 0)
+        self.c.sim_set(600, 0, 0, 0)
+        self.step(OPENAI, answer())
+        self.step(OPENAI, RAN)
+        self.assertEqual(self.after(), STARTED)
+
+    def test_it_can_be_switched_off_and_goes_off_by_itself(self):
+        self.in_talk()
+        self.c.sonos_find_early_set(0)                                   # from the Mac, without an install
+        self.c.sonos_find_early(GROUP.encode())
+        self.assertEqual(self.c.sim_nseen(), 1)
+        self.c.sonos_find_early_set(1)
+        self.step(OPENAI, answer())
+        hook = ctypes.CFUNCTYPE(None)(lambda: self.c.sim_set(19, 0, 0, 0))
+        self.c.sim_reading(hook)
+        self.c.sonos_find_early(GROUP.encode())                          # it took a talk under 20 KB: never again till a restart
+        log = self.c.sim_log().decode()
+        self.assertRegex(log, r"internal free \d+ B before, 19456 B at the lowest, \d+ B after")
+        self.assertIn("no more searching in one until the next restart", log)
+        self.c.sim_set(600, 0, 0, 0)
+        n = self.c.sim_nseen()
+        self.c.sonos_find_later(b"Office", b"piano")
+        self.c.sonos_find_early(GROUP.encode())
+        self.assertEqual(self.c.sim_nseen(), n)
+        nav = (FW / "nav.c").read_text()
+        self.assertIn('!strcmp(what, "searchtalk 0")', nav)
+
+    def test_it_is_in_the_build(self):
+        m = (FW / "music.c").read_text()
+        w = m[m.index("static void voice_wait("):]
+        w = w[:w.index("\n}\n")]
+        self.assertLess(w.index("sonos_find_later(said, query);"), w.index("sonos_find_early(group);"))
+        self.assertLess(w.index("if (for_test())"), w.index("sonos_find_early("))   # the silent test never searches beside a talk
+
+    def test_the_talks_that_were_measured_have_room(self):
+        """By way of the Mac (29 Dec): 38 and 48 KB of internal RAM free at the lowest, 23 and 31 in one piece; a search holds 5 at most."""
+        src = (FW / "sonos_find.c").read_text()
+        kb = {k: int(re.search(rf"#define {k} +\((\d+) \* 1024\)", src)[1]) for k in ("EARLY_INT", "EARLY_BLOCK", "EARLY_LEAST")}
+        self.assertEqual(kb, {"EARLY_INT": 28, "EARLY_BLOCK": 12, "EARLY_LEAST": 20})
+        for free, piece in ((38, 23), (48, 31)):
+            self.assertGreaterEqual(free, kb["EARLY_INT"])
+            self.assertGreaterEqual(piece, kb["EARLY_BLOCK"])
+            self.assertGreater(free - 5, kb["EARLY_LEAST"])
+        for free in (20, 19):                        # right at the floor it goes on, under it not
+            self.setUp()
+            self.in_talk()
+            self.step(OPENAI, answer())
+            hook = ctypes.CFUNCTYPE(None)(lambda: self.c.sim_set(free, 0, 0, 0))
+            self.c.sim_reading(hook)
+            self.c.sonos_find_early(GROUP.encode())
+            self.assertEqual(self.c.sim_blocks(), int(free == 20))
+
+    def test_no_pass_no_search_in_the_talk(self):
+        self.boot()
+        self.later()
+        self.c.sonos_find_early(GROUP.encode())
+        self.assertEqual(self.c.sim_nseen(), 0)
 
     def test_switched_off_asks_nobody(self):
         self.boot(keep=None, on=0, told=0)

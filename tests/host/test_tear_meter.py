@@ -133,12 +133,10 @@ class TearLine(unittest.TestCase):
                   "pals glide", "pals change", "messages chatscroll"],
         "haptic_lab.c": ["haptics scroll"],
         "vnotes_app.c": ["notes list scroll", "notes player scroll", "notes slide"],
-        "speaker_tiles.c": ["speakers scroll", "speakers sheet"],
-        "music.c": ["music recent scroll", "music volume scroll", "music page", "music volume page",
-                    "music art"],
+        "speaker_tiles.c": ["speakers scroll", "speakers sheet", "speakers tile", "speakers bar"],
+        "music.c": ["music recent scroll", "music page", "music art"],
         "gallery.c": ["gallery scroll", "gallery grow", "gallery page", "gallery drag", "gallery shrink", "gallery close"],
         "watch.c": ["now pull", "alerts card drag", "alerts scroll"],
-        "home_watch.c": ["watch stack"],
         "voicechat.c": ["talk bar", "talk bar fold"],
         "camplay.c": ["camera clip"],
         "cam_alert.c": ["camera player"],
@@ -163,7 +161,6 @@ class TearLine(unittest.TestCase):
 
     def test_face_loop_asks_for_the_bar_not_the_style(self):
         # 28 Dec: gated by !voicechat_on(), always true since Classic went: 0 "face loop" lines in the log, ever
-        self.assertIn("s_on = true;", read("voicechat.c")[read("voicechat.c").index("void voicechat_init(void)"):])
         s = read("sprites.c")
         i = s.index('ui_meas_begin_idle("face loop")')
         gate = s[s.rindex("if (cur == SPR_IDLE", 0, i):i]

@@ -1,5 +1,5 @@
-"""19 Dec: no buzz on the BOOT press; Thinking plays once, the moment the listening
-equalizer starts: in sprites_set_voice, before the arc's start, only on the off -> on edge, never repeating."""
+"""19 Dec: no buzz on the BOOT press; Thinking plays once, the moment listening
+starts: in sprites_set_voice, only on the off -> on edge, never repeating."""
 import unittest
 from pathlib import Path
 
@@ -12,8 +12,8 @@ class ListenStop(unittest.TestCase):
         f = S[S.index("void sprites_set_voice(bool on)"):]
         f = f[:f.index("\n}\n")]
         self.assertIn('if (on && haptic_strength() > 0 && !ui_micro_tap_quiet()) haptic_play_named("thinking");', f)
-        self.assertLess(f.index("if (s_voice_on == on) return;"), f.index('"thinking"'))   # once per start
-        self.assertLess(f.index('"thinking"'), f.index("s_voice_on = on;"))                # buzz first
+        self.assertLess(f.index("if (was == on) return;"), f.index('"thinking"'))   # once per start
+        self.assertLess(f.index("was = on;"), f.index('"thinking"'))                       # and remembered
         self.assertEqual(S.count('haptic_play_named('), 1)
         u = (FW / "ui_micro.c").read_text()
         self.assertNotIn("THINK_MS", u)   # no repeating Thinking timer anywhere

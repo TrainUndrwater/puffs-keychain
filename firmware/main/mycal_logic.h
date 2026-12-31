@@ -19,7 +19,7 @@ typedef struct {   // one as it came: its place and notes still raw, their lines
 typedef struct {   // ...and as Puffs keeps it
     int64_t start, end;
     char title[64], place[64], street[64], notes[256];
-    char ask[160];                 // for the map: "street, city" or the name with its city; empty: no map, never a guess
+    char ask[212];                 // for the map: "street, city, state zip, country" as it stands there (31 Dec: without its state Mapbox wasn't sure), or the name with its city; empty: no map, never a guess
 } mcl_event_t;
 
 bool mcl_wanted(int64_t start, int64_t end, bool allday, const char *title, int64_t from, int64_t to, int64_t now);

@@ -41,7 +41,7 @@ void watch_warm_free(void) { FREED++; }
 static void use_log(const char *f, ...) {}
 bool ui_layer_drain(lv_layer_t *l, const char *w) { while (l->draw_task_head) { lv_draw_dispatch_wait_for_request(); lv_draw_dispatch(); } return true; }
 static void chat_backdrop(bool o) { BACK++; }
-static void camcards_release(bool a) { CARDS++; }
+static void camcards_release(bool a) { CARDS++; } static void camcards_closed(void) { CARDS++; }
 static void music_slid(void) { SLID++; }
 #define SB_PANEL_PIC 16
 enum { SHEET_TRAY = 0, SHEET_CHAT = 1 };
@@ -49,7 +49,7 @@ static float s_v[2];
 static atomic_int s_sheet_busy;
 static lv_obj_t *s_music, *s_chat_sheet;
 static bool s_ms_chat; static atomic_bool s_ms_on;
-static lv_obj_t *s_apps, *s_pick, *s_force; static lv_obj_t *const *const s_live_panels[] = { &s_apps, &s_pick, &s_force };
+static lv_obj_t *s_apps, *s_pick, *s_force; static bool panel_live(const lv_obj_t *o) { return o == s_apps || o == s_pick || o == s_force; }
 static ui_slide_t s_pp; static lv_obj_t *s_pp_of; static void panel_pic_end(void);
 static const char *panel_name(lv_obj_t *o) { return "x"; }
 '''
@@ -163,10 +163,11 @@ class Order(unittest.TestCase):
             self.assertIn("panel_pic_end();", self.f(NAV, h), h)                           # never left as a picture
         self.assertIn("if (closing) gp_spring_leaves(o);", self.f(NAV, "static void panel_slide("))
         # the ones that stay live, each with its reason; a new one is a decision, not an accident
-        live = NAV[NAV.index("s_live_panels[] = {"):]
-        live = live[:live.index("};")]
-        self.assertEqual(re.findall(r"&(s_\w+),\s+// \S", live), ["s_apps", "s_pick", "s_force"])
-        self.assertEqual(live.count("&s_"), 3)
+        table = NAV[NAV.index("static const app_panel_t APPS[] = {"):]
+        self.assertEqual(re.findall(r"^    \{ &(s_\w+), .*\.live = true \},   // \(\S", table[:table.index("};")], re.M), ["s_pick", "s_force"])
+        self.assertEqual(NAV.count(".live = "), 2)
+        self.assertIn("return a ? a->live : o == s_apps;", self.f(NAV, "static bool panel_live(const lv_obj_t *o)"))
+        self.assertIn("if (panel_live(o)) return;", self.f(NAV, "static void panel_pic_begin(lv_obj_t *o)\n{"))
 
     def test_nothing_slides_a_panel_around_it(self):   # who moves a whole panel up or down: all of them here
         moves = [m for m in re.findall(r"(?:lv_obj_set_style_translate_y|gp_spring)\((\w+|s_pd\.panel), ", NAV)]
@@ -180,6 +181,8 @@ class Order(unittest.TestCase):
     def test_messages_both_ways(self):
         t = self.f(NAV, "static void open_shot_take(void)     //")
         self.assertIn("const bool closing = s_v[SHEET_CHAT] >= 1.0f;", t)
+        self.assertIn("open_shot_make(bands, closing);", t)
+        t = self.f(NAV, "static void open_shot_make(int bands, bool closing)\n{")
         self.assertIn("if (closing) lv_obj_set_style_translate_y(s_chat_sheet, 466, 0);", t)
         self.assertIn("(open ? s_v[which] <= 0 : s_v[which] >= 1.0f)", self.f(NAV, "static void settle_v("))
         p = self.f(NAV, "static void pull_down_tick(lv_timer_t *t)\n")

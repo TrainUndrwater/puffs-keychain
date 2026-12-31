@@ -1,6 +1,7 @@
 // gallery.c: the Gallery app (gallery.h). Files on the SD card, a worker task for every read and decode, LVGL
 // only binds what's ready. Pixels are held for the tiles in view and one row more each way (gallery_window), and
 // for the one drawing open full screen; all of it goes when the app closes.
+#include "ui_gone.h"
 #include "mem_note.h"
 #include "gallery.h"
 #include "gallery_logic.h"
@@ -37,6 +38,7 @@
 #include "watch.h"   // watch_warm_free: Alerts' made-ahead picture gives way to a drawing
 #include "psram_top.h"   // psram_malloc_if_room: no failed asks when PSRAM is short (27 Dec)
 #include "iram_logic.h"   // iram_room: the card buffer only with the floor left over
+#include "ui_slide.h"   // UI_SLIDE_ONE_KB: the opening's picture keeps its room
 #include "bigbuf.h"   // the two frame blocks (26 Dec): the grow, the open picture, the player's pair
 #include <stdio.h>
 #include <string.h>
@@ -321,6 +323,8 @@ static void leftovers_gone(uint32_t id)   // all but its JPEG
     struct stat st;
     path(p, sizeof(p), id, ".thm");
     unlink(p);
+    path(p, sizeof(p), id, ".crd");
+    unlink(p);
     path(p, sizeof(p), id, ".json");
     unlink(p);
     snprintf(p, sizeof(p), ROOT_OF "/a%08u", gallery_folder(id), (unsigned)id);
@@ -429,6 +433,7 @@ void gallery_seen(uint32_t id, bool open)   // from outside: another drawing cam
     seen_set(id, open);
 }
 void gallery_thumb_path(uint32_t id, char *p, size_t n) { path(p, n, id, ".thm"); }
+void gallery_card_path(uint32_t id, char *p, size_t n) { path(p, n, id, ".crd"); }
 uint32_t gallery_call_drawing(void)
 {
     lock();
@@ -703,15 +708,18 @@ static bool grid_moving(void)
     return s_grid && lv_obj_is_scrolling(s_grid);
 }
 static void view_call_room(void);
+static void early_drop(void);
 void gallery_call_room(void)   // any task: a call is starting (live_busy already true)
 {
     bsp_display_lock(-1);
     gallery_menu_drop();   // nothing deleted
+    early_drop();
     if (s_on) window_update();
     view_call_room();
     uint32_t id = gallery_call_drawing();
     bool over = id && gallery_drawing_up();
-    if (over) gallery_talk_mine(id, s_cur >= 0 && s_tile_id[s_cur] == id ? s_thumb[s_cur] : NULL);   // its bubble made now, before the call's own memory
+    bool full = s_full && s_full_id == id;   // (at the glass's size, decoded already; let go for the call: its thumbnail)
+    if (over) gallery_talk_mine(id, full ? s_full : s_cur >= 0 && s_tile_id[s_cur] == id ? s_thumb[s_cur] : NULL, full ? (int)s_fdsc.header.w : GALLERY_TILE);   // its bubble made now, before the call's own memory
     bsp_display_unlock();
     gallery_talk_begin(id, over, id && item_anim(id));
 }
@@ -955,7 +963,7 @@ static void thumb_quick_cb(lv_event_t *e)   // LV_EVENT_DRAW_MAIN, before the im
     if (!src || lv_image_src_get_type(src) != LV_IMAGE_SRC_VARIABLE) return;
     const lv_image_dsc_t *d = src;
     int scale = (int)lv_image_get_scale(im);
-    if (!pal_fast_wanted(s_paging || s_dragging, d->header.cf == LV_COLOR_FORMAT_RGB565 && d->data,
+    if (!pal_fast_wanted(s_paging || s_dragging || s_shrinking, d->header.cf == LV_COLOR_FORMAT_RGB565 && d->data,
                          lv_obj_get_style_opa_recursive(im, 0), scale, (int)lv_image_get_rotation(im)))
         return;   // a full picture (1:1), or at rest: LVGL's
     lv_layer_t *layer = lv_event_get_layer(e);
@@ -1165,7 +1173,8 @@ static void view_show(int i)   // the drawing i full screen: its thumbnail scale
         if (s_pal_lent) arena_lend(SPR_LEND_GVIEW, true);
         s_pill = lv_obj_create(s_view);
         lv_obj_remove_style_all(s_pill);
-        // The caption sizes to its words (22 Dec: the caption was cut off):
+        lv_obj_remove_flag(s_pill, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);   // the finger is the drawing's there too: it lies over the glass's middle, faded out as well, and took every push, tap and pull that began on it (31 Dec)
+        // The caption sizes to its words (22 Dec: a fixed height cut it off):
         // the prompt in up to 2 lines (then "..."), the time on its own line under it, the box clear of the round edge
         lv_obj_set_size(s_pill, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
         lv_obj_set_style_pad_hor(s_pill, CAP_PAD_X, 0);
@@ -1933,16 +1942,92 @@ static bool nb_next(void)
     heap_caps_free(px);
     return still;
 }
+// The first page before the app is up (31 Dec: the slide's picture had the title and empty tiles, the first thumbnail was read
+// only after it). A finger landing on the drawer's Gallery tile has the worker read them, ~15 ms each, some 200 ms before the
+// tap is one; gallery_shown puts them in the tiles, so they are in that picture. All of it is dropped once the finger moves, is
+// up without a tap, or holds (the wiggle): the worker looks before each read. Only the room the slide's picture doesn't need
+#define EARLY_MS   400      // LVGL's long press
+#define EARLY_MOVE 10       // ... and its scroll limit, px
+static EXT_RAM_BSS_ATTR struct { uint32_t id; uint16_t *px; } s_early[GALLERY_FIRST];   // display lock, as all of these
+static int s_early_n;       // looked at so far
+static bool s_early_on;
+static lv_indev_t *s_early_in;
+static lv_point_t s_early_p;
+static uint32_t s_early_at;
+static void early_drop(void)
+{
+    s_early_on = false;
+    for (int i = 0; i < GALLERY_FIRST; i++) { heap_caps_free(s_early[i].px); s_early[i].px = NULL; }
+    s_early_n = 0;
+}
+static bool early_bind(uint32_t id, uint16_t *px)   // to its tile, if that waits for it
+{
+    for (int i = 0; i < s_tiles && i <= s_w1; i++)
+        if (s_tile_id[i] == id && s_tile[i] && !s_thumb[i]) { bind_thumb(i, px); return true; }
+    return false;
+}
+static void early_take(void)   // the app is up, its tiles made
+{
+    if (!s_early_on) return;
+    int n = 0;
+    for (int i = 0; i < s_early_n; i++)
+        if (s_early[i].px && early_bind(s_early[i].id, s_early[i].px)) { s_early[i].px = NULL; n++; }
+    use_log("gallery: %d tiles there as it opens, read in the %d ms since the finger landed", n, (int)(ms_now() - s_early_at));
+    early_drop();   // (one that found no tile)
+}
+static bool early_wanted(void)
+{
+    if (!s_early_on) return false;
+    lv_point_t p;
+    lv_indev_get_point(s_early_in, &p);
+    if (lv_indev_get_state(s_early_in) == LV_INDEV_STATE_PRESSED && !lv_indev_get_scroll_obj(s_early_in) && !live_busy() &&
+        LV_ABS(p.x - s_early_p.x) < EARLY_MOVE && LV_ABS(p.y - s_early_p.y) < EARLY_MOVE && ms_now() - s_early_at < EARLY_MS) return true;
+    early_drop();
+    return false;
+}
+static bool early_next(void)   // the worker: one more; false: no finger waits for any
+{
+    uint32_t id = 0;
+    bsp_display_lock(-1);
+    bool on = early_wanted();
+    int at = s_early_n;
+    if (on && at < GALLERY_FIRST) {
+        lock();
+        for (int i = 0, k = 0; i < s_n && !id; i++) if (gallery_sample_id(s_items[i].id) == s_sample && k++ == at) id = s_items[i].id;
+        unlock();
+    }
+    bsp_display_unlock();
+    if (!on) return false;
+    if (!id) { card_buf_free(); ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(20)); return true; }
+    card_buf_get();
+    char p[64];
+    path(p, sizeof(p), id, ".thm");
+    uint16_t *px = thumb_read(p);   // (none yet: made once the app is up, a decode is too long for this)
+    bool room = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) >= UI_SLIDE_ONE_KB * 1024;
+    if (!room) { heap_caps_free(px); px = NULL; }
+    bsp_display_lock(-1);
+    if (s_early_on) {
+        s_early[at].id = id;
+        s_early[at].px = px;
+        s_early_n = room ? at + 1 : GALLERY_FIRST;
+        px = NULL;
+    } else if (px && s_on && early_bind(id, px)) px = NULL;   // it opened meanwhile
+    bsp_display_unlock();
+    heap_caps_free(px);
+    return true;
+}
 static void worker(void *arg)
 {
     (void)arg;
+again:;
     lock();
     bool indexed = s_indexed;
     unlock();
     if (!indexed) build_index();
     bsp_display_lock(-1);
-    if (s_on && s_grid) make_tiles();
+    if (s_on && s_grid && (!indexed || !s_tiles)) make_tiles();   // (else gallery_shown made them, some with their thumbnails)
     bsp_display_unlock();
+    while (early_next()) { }
     while (s_on) {
         kills();
         lock();
@@ -2072,8 +2157,30 @@ static void worker(void *arg)
     }
     card_buf_free();
     kills();   // (closed with one just deleted)
-    s_task = NULL;
+    bsp_display_lock(-1);
+    bool more = s_on || s_early_on;   // opened, or a finger on its tile, since
+    if (!more) s_task = NULL;
+    bsp_display_unlock();
+    if (more) goto again;
     vTaskDeleteWithCaps(NULL);
+}
+
+static void worker_start(void)   // display lock held
+{
+    if (s_task) { xTaskNotifyGive(s_task); return; }
+    if (xTaskCreatePinnedToCoreWithCaps(worker, "gallery", 8192, NULL, 3, &s_task, 1, MALLOC_CAP_SPIRAM) != pdPASS) {
+        s_task = NULL;
+        ESP_LOGW(TAG, "no task");
+    }
+}
+void gallery_early(void)
+{
+    if (s_on || s_early_on || in_call() || draw_busy() || !storage_ready() || !(s_early_in = lv_indev_active())) return;
+    if (!s_mu) s_mu = xSemaphoreCreateMutex();
+    lv_indev_get_point(s_early_in, &s_early_p);
+    s_early_at = ms_now();
+    s_early_on = true;
+    worker_start();
 }
 
 void gallery_build(lv_obj_t *panel)
@@ -2128,10 +2235,8 @@ void gallery_shown(void)
     bool indexed = s_indexed;
     unlock();
     if (indexed) make_tiles();   // (else the worker makes them once the SD card is read)
-    if (!s_task && xTaskCreatePinnedToCoreWithCaps(worker, "gallery", 8192, NULL, 3, &s_task, 1, MALLOC_CAP_SPIRAM) != pdPASS) {
-        s_task = NULL;
-        ESP_LOGW(TAG, "no task");
-    }
+    early_take();
+    worker_start();
     mem_note("gallery open");   // What Gallery takes, and whether it gives it all back
 }
 
@@ -2151,6 +2256,14 @@ void gallery_hidden(void)
     unlock();
     if (s_task) xTaskNotifyGive(s_task);
     mem_note("gallery closed");   // once, with everything given back
+}
+
+void gallery_freed(void)   // after gallery_hidden: its pictures are back, its task is on its way out and finds no tiles
+{
+    GONE(s_panel); GONE(s_grid); GONE(s_title); GONE(s_foot); GONE(s_empty); GONE(s_view); GONE(s_vimg); GONE(s_dots);
+    GONE(s_pill); GONE(s_plabel); GONE(s_ptime); GONE(s_tile); GONE(s_side); GONE(s_slide); GONE(s_lifted); GONE(s_give_t);
+    GONE(s_shade);
+    s_tiles = 0;
 }
 
 // The screen pass (22 Dec): the newest drawing opened as a tap opens it (the grow), and closed; no touch, nothing changed

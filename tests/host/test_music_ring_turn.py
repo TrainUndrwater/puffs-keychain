@@ -2,7 +2,7 @@
 before the 300 ms hold became the pull home or a page). Now the direction relative to the ring decides: from the
 band's outer part (RING_TURN_IN px out or more), RING_TURN_PX px within RING_TURN_DEG of the tangent is the volume at
 once; toward / away from the centre or at a slant is the pull home or a page; a still hold is the volume anywhere in
-the band. Volume panel: a drag begun on a slider never closes it, its slider angle is +-50 deg. A grid of touch
+the band. A grid of touch
 points x directions, fake strokes only: nothing here reaches a speaker."""
 import ctypes
 import math
@@ -34,9 +34,6 @@ class Decide(unittest.TestCase):
         subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-o", str(so), str(FW / "music_logic.c"), "-lm"], check=True)
         L = cls.L = ctypes.CDLL(str(so))
         L.music_ring_hit.restype = ctypes.c_bool
-        L.music_vol_gesture.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_bool, ctypes.c_bool, ctypes.c_int]
-        L.music_vp_pull_closes.argtypes = [ctypes.c_int] * 4 + [ctypes.c_bool]
-        L.music_vp_pull_closes.restype = ctypes.c_bool
 
     @classmethod
     def tearDownClass(cls):
@@ -47,14 +44,14 @@ class Decide(unittest.TestCase):
         ux, uy = DIRS[d] if isinstance(d, str) else d
         n = math.hypot(ux, uy)
         for k in range(1, px + 1):
-            g = self.L.music_ring_gesture(x0, y0, round(ux / n * k), round(uy / n * k), ms * k // px)
+            g = self.L.music_ring_gesture(x0, y0, round(ux / n * k), round(uy / n * k), ms * k // px, False)
             if g != MG["MG_WAIT"]:
                 return {MG["MG_RING"]: "ring", MG["MG_TURN"]: "turn", MG["MG_IGNORE"]: "gesture"}[g]
         return "wait"
 
     def test_constants(self):
         for d in ("#define RING_TURN_IN  188", "#define RING_TURN_PX  14", "#define RING_TURN_DEG 30",
-                  "#define RING_HOLD_MS   300", "#define RING_HOLD_SLOP 10", "#define MG_ROW_DEG 50"):
+                  "#define RING_HOLD_MS   300", "#define RING_HOLD_SLOP 10"):
             self.assertIn(d, H)
 
     def test_turning_at_3_and_9_is_volume(self):
@@ -64,10 +61,10 @@ class Decide(unittest.TestCase):
                 self.assertTrue(self.L.music_ring_hit(x, y))
                 for d in ("up", "down"):
                     self.assertEqual(self.stroke(x, y, d), "turn", (clock, r, d))
-            for clock in (270,):            # 12 o'clock: the top edge is the pull down's, or a page's (29 Dec)
+            for clock in (250, 270, 290):   # and the top: along it turns, down is the pull (31 Dec)
                 x, y = at(clock, r)
                 for d in ("left", "right"):
-                    self.assertEqual(self.stroke(x, y, d), "gesture", (clock, r, d))
+                    self.assertEqual(self.stroke(x, y, d), "turn", (clock, r, d))
 
     def test_pull_down_from_the_top_still_goes_home(self):
         for r in (170, 190, 218, 230):
@@ -112,49 +109,27 @@ class Decide(unittest.TestCase):
         for clock in (0, 90 + 60, 180, 270, 330):
             for r in (170, 200, 228):
                 x, y = at(clock, r)
-                if y < 70:
-                    self.assertEqual(self.L.music_ring_gesture(x, y, 3, -2, 900), MG["MG_WAIT"])   # the top edge: never
-                    continue
-                self.assertEqual(self.L.music_ring_gesture(x, y, 3, -2, 299), MG["MG_WAIT"])
-                self.assertEqual(self.L.music_ring_gesture(x, y, 3, -2, 300), MG["MG_RING"])
+                self.assertEqual(self.L.music_ring_gesture(x, y, 3, -2, 299, False), MG["MG_WAIT"])
+                self.assertEqual(self.L.music_ring_gesture(x, y, 3, -2, 300, False), MG["MG_RING"])
 
     def test_no_turn_before_14_px_or_past_30_deg(self):
         x, y = at(0, 215)
-        self.assertEqual(self.L.music_ring_gesture(x, y, 0, -13, 50), MG["MG_WAIT"])    # 13 px: not yet a direction
-        self.assertEqual(self.L.music_ring_gesture(x, y, 0, -14, 50), MG["MG_TURN"])
+        self.assertEqual(self.L.music_ring_gesture(x, y, 0, -13, 50, False), MG["MG_WAIT"])    # 13 px: not yet a direction
+        self.assertEqual(self.L.music_ring_gesture(x, y, 0, -14, 50, False), MG["MG_TURN"])
         self.assertEqual(self.L.music_ring_off_tangent(x, y, 0, -20), 0)
         self.assertEqual(self.L.music_ring_off_tangent(x, y, -20, 0), 90)
         t29, t31 = math.tan(math.radians(29)), math.tan(math.radians(31))
-        self.assertEqual(self.L.music_ring_gesture(x, y, -round(100 * t29), -100, 50), MG["MG_TURN"])
-        self.assertEqual(self.L.music_ring_gesture(x, y, -round(100 * t31), -100, 50), MG["MG_IGNORE"])
+        self.assertEqual(self.L.music_ring_gesture(x, y, -round(100 * t29), -100, 50, False), MG["MG_TURN"])
+        self.assertEqual(self.L.music_ring_gesture(x, y, -round(100 * t31), -100, 50, False), MG["MG_IGNORE"])
 
-    def test_slider_drags_never_close_the_panel(self):
-        L = self.L
-        for ang in range(-180, 181, 5):   # every direction from a slider's row
-            dx, dy = round(40 * math.cos(math.radians(ang))), round(40 * math.sin(math.radians(ang)))
-            for x0 in (10, 30, 200):       # the left edge too
-                g = L.music_vol_gesture(dx, dy, True, True, x0)
-                self.assertNotEqual(g, MG["MG_CLOSE"], (ang, x0))
-                for y0, scroll in ((30, 0), (200, 0), (200, 90)):
-                    self.assertFalse(L.music_vp_pull_closes(g, dy, y0, scroll, True), (ang, x0, y0))
-                off = abs(math.degrees(math.atan2(abs(dy), abs(dx))))
-                if off < 49:
-                    self.assertEqual(g, MG["MG_VOLUME"], ang)
-                elif off > 51:
-                    self.assertEqual(g, MG["MG_VERTICAL"], ang)
-
-    def test_the_panel_still_closes_off_the_sliders(self):
-        L = self.L
-        self.assertEqual(L.music_vol_gesture(40, 5, True, False, 200), MG["MG_CLOSE"])   # a gap, swiping right
-        self.assertEqual(L.music_vol_gesture(40, 5, True, False, 20), MG["MG_CLOSE"])    # the edge
-        g = L.music_vol_gesture(0, 40, True, False, 200)
-        self.assertTrue(L.music_vp_pull_closes(g, 40, 30, 120, False))    # down from the title
-        self.assertTrue(L.music_vp_pull_closes(g, 40, 200, 0, False))     # a gap, list at its top
+    def test_off_the_ring_a_page_or_up_and_down(self):
+        for dx, dy, want in ((4, 5, "MG_WAIT"), (40, 5, "MG_PAGE"), (-40, 5, "MG_PAGE"), (20, 18, "MG_PAGE"), (20, 20, "MG_VERTICAL"), (3, -40, "MG_VERTICAL")):
+            self.assertEqual(self.L.music_swipe_way(dx, dy), MG[want], (dx, dy))
 
     def test_music_uses_it(self):
         d = M[M.index("static void drag_tick(lv_timer_t *t)"):]
         d = d[:d.index("\n}\n")]
-        self.assertIn("int g = music_ring_gesture(p0.x, p0.y, dx, dy, ms);", d)
+        self.assertIn("int g = music_ring_gesture(p0.x, p0.y, dx, dy, rg_own ? 0 : ms, rg_end);", d)
         take = d[d.index("if (g == MG_RING || g == MG_TURN) {"):]
         take = take[:take.index("return;")]
         self.assertIn("v_now = v_begin = v_sent = s_d->now.volume;", take)   # the current volume: no jump
@@ -162,7 +137,6 @@ class Decide(unittest.TestCase):
         self.assertIn("bool felt = ui_micro_hold_buzz();", take)              # the same firm buzz
         self.assertIn('use_log("ring turn: from %d, %d deg off the ring, r %d, %d ms"', take)
         self.assertIn("lv_indev_wait_release(in);", take)                     # locked till the finger lifts
-        self.assertIn("music_vp_pull_closes(g, dy, p0.y, (int)lv_obj_get_scroll_y(s_vp_list), sl >= 0)", d)
         self.assertIn("#include <math.h>", M)
 
 

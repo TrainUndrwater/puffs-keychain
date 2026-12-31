@@ -52,8 +52,7 @@ static const critter_t C = { "Mote", 0xB9A6F2, 0xE6DDFC, 0xF2B6D2, 0xF6A9C4 };
 // -------------------------------------------------------------------- state
 
 static lv_obj_t *s_scr, *s_critter, *s_body, *s_eye[2], *s_shine[2], *s_mouth, *s_omouth;
-static lv_obj_t *s_talk_bubble, *s_talk_tail[2], *s_heard, *s_heard_tail;
-static bool s_heard_you = true;   // whose words s_heard holds: yours (blue, tail right) or the pal's (white, tail left)   // quick ask on home
+static lv_obj_t *s_heard, *s_heard_tail;   // the answer on home: a white bubble and its tail
 static void build_talk(void);
 static lv_obj_t *s_cheek[2], *s_ring, *s_timer, *s_status, *s_status_icon, *s_status_title, *s_status_sub;
 #define CAPSULE_H 60
@@ -246,13 +245,10 @@ static lv_obj_t *s_batt, *s_batt_bolt, *s_batt_n, *s_batt_incog, *s_batt_low;
 // the status group (iOS redesign 01): one centred row at the top of home, mid line y 64
 #define STATUS_MID_Y     UI_HOME_ROW_MID   // 69 (was 64: the badge touched the status strip, 19 Dec)
 #define STATUS_GAP       6          // between the bell, the bolt and the %
-#define STATUS_BADGE_GAP 12         // between the % and the badge
 #define STATUS_GREY      0x8E8E93
 #define STATUS_LOW_PCT   12         // under this, on battery: red (the drawer's rule, iOS redesign 18)
 #define STATUS_RED       0xFF453A
 #define STATUS_GREEN     0x30D158
-static lv_obj_t *s_status_badge;    // the Watching badge (watch.c), placed with the battery
-static bool s_status_badge_on;
 static void status_place(void);
 extern const lv_image_dsc_t icon_bell_slash_20;   // Silent: the bell with a slash (16 Dec)
 static lv_obj_t *label(lv_obj_t *parent, const lv_font_t *font, uint32_t color)
@@ -271,38 +267,72 @@ static lv_obj_t *label(lv_obj_t *parent, const lv_font_t *font, uint32_t color)
 static bool s_covered;   // an app is over home
 static lv_obj_t *s_rest;
 static int s_rest_stage;
-static bool s_face;   // the Watch face is up (avatar_face)
 static bool s_vcface;   // Voice chat (beta)'s home face is over the pal: hidden, but still playing (its mirror)
-static lv_obj_t *s_face_obj;   // the Watch face (avatar_put_above_pal)
-// Under the Watch face nothing draws (perf, 19 Dec: the face sat idle at ~41 redraws a second): an
-// animation under an opaque face still asks for every frame to be drawn. While the face is up, every
-// home object beneath it is hidden; one that wanted to be seen is marked and comes back after.
-#define FACE_HID LV_OBJ_FLAG_USER_2
-static bool under_face(lv_obj_t *o)
-{
-    return s_face && s_face_obj && o && lv_obj_get_parent(o) == s_scr && lv_obj_get_index(o) < lv_obj_get_index(s_face_obj);
-}
-// one place decides whether the pal plays: hidden and held under a panel, the rest cover or the Watch face
+// one place decides whether the pal plays: hidden and held under a panel or the rest cover
 static void pal_cover_apply(void)
 {
-    bool off = s_covered || s_rest_stage || s_face;
+    bool off = s_covered || s_rest_stage;
     sprites_hold(128, off);
     if (!s_sprite || !sprites_active()) return;
     if (off || s_vcface) lv_obj_add_flag(s_sprite, LV_OBJ_FLAG_HIDDEN);
     else lv_obj_remove_flag(s_sprite, LV_OBJ_FLAG_HIDDEN);
 }
 int avatar_rest_stage(void) { return s_rest_stage; }
+// The way there from home (rest_fade.h, 31 Dec): no cover. The buttons and bars go in one step, and what's left on the glass is
+// home's face and clock, drawn as ever: the face comes to the front of home's screen, opaque and as big as the glass, so nothing
+// else of it is drawn, and the top layer's opacity is 0, which LVGL leaves out whole. Only the boxes of what goes are drawn again
+static bool s_alone;
+static void shown_boxes(lv_obj_t *o)   // drawn next: what shows in o, each its own box
+{
+    for (uint32_t i = 0; i < lv_obj_get_child_count(o); i++) {
+        lv_obj_t *c = lv_obj_get_child(o, i);
+        if (lv_obj_has_flag(c, LV_OBJ_FLAG_HIDDEN) || c == vcface_obj()) continue;
+        const bool whole = lv_obj_get_width(c) >= 466 && lv_obj_get_height(c) >= 466 && lv_obj_get_class(c) == &lv_obj_class &&
+                           lv_obj_get_style_bg_opa(c, 0) == LV_OPA_TRANSP;   // (home's touch area, a sheet's holder: nothing of its own)
+        if (!whole) lv_obj_invalidate(c);
+        if (whole || lv_obj_has_flag(c, LV_OBJ_FLAG_OVERFLOW_VISIBLE)) shown_boxes(c);
+    }
+}
+static void alone(bool on)
+{
+    if (on == s_alone || !vcface_obj()) return;
+    s_alone = on;
+    lv_display_enable_invalidation(NULL, false);   // (each of these asks for the whole screen)
+    if (on) {
+        lv_obj_set_style_opa(lv_layer_top(), LV_OPA_TRANSP, 0);
+        lv_obj_move_foreground(vcface_obj());
+    } else {
+        lv_obj_remove_local_style_prop(lv_layer_top(), LV_STYLE_OPA, 0);
+        lv_obj_move_to_index(vcface_obj(), lv_obj_get_index(s_sprite) + 1);   // its own place (voicechat_face.c)
+    }
+    lv_display_enable_invalidation(NULL, true);
+    shown_boxes(s_scr);
+    shown_boxes(lv_layer_top());
+}
+void avatar_rest_fade(rest_fade_t f)
+{
+    if (s_rest_stage) return;
+    alone(f.alone);
+    vcface_dim(f.face);
+}
+static void rest_make(void)
+{
+    if (s_rest) return;
+    s_rest = lv_obj_create(lv_layer_top());
+    lv_obj_remove_style_all(s_rest);
+    lv_obj_set_size(s_rest, LV_PCT(100), LV_PCT(100));
+    lv_obj_set_style_bg_color(s_rest, lv_color_black(), 0);
+    lv_obj_remove_flag(s_rest, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_remove_flag(s_rest, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(s_rest, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_style_bg_opa(s_rest, LV_OPA_COVER, 0);
+}
 void avatar_rest(int stage)   // display lock held
 {
     if (stage == s_rest_stage) return;
-    if (stage && !s_rest) {
-        s_rest = lv_obj_create(lv_layer_top());
-        lv_obj_remove_style_all(s_rest);
-        lv_obj_set_size(s_rest, LV_PCT(100), LV_PCT(100));
-        lv_obj_set_style_bg_color(s_rest, lv_color_black(), 0);
-        lv_obj_set_style_bg_opa(s_rest, LV_OPA_COVER, 0);
-        lv_obj_remove_flag(s_rest, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_remove_flag(s_rest, LV_OBJ_FLAG_SCROLLABLE);
+    if (stage) {
+        avatar_rest_fade((rest_fade_t){ 0 });
+        rest_make();
     }
     if (s_rest) {
         if (stage) { lv_obj_remove_flag(s_rest, LV_OBJ_FLAG_HIDDEN); lv_obj_move_foreground(s_rest); }
@@ -470,12 +500,6 @@ void avatar_init(void)
 
 static void hide(lv_obj_t *o, bool h)
 {
-    if (under_face(o)) {   // under the Watch face: stays hidden, shown again when the face goes
-        if (h) lv_obj_remove_flag(o, FACE_HID);
-        else lv_obj_add_flag(o, FACE_HID);
-        lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
-        return;
-    }
     if (h) lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
     else lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN);
 }
@@ -550,8 +574,7 @@ void avatar_set_mood(mood_t mood)
         hide(s_ring, false);
         lv_obj_set_style_arc_color(s_ring, lv_color_hex(COL_SYNC), LV_PART_INDICATOR);
         lv_obj_set_style_arc_opa(s_ring, LV_OPA_60, LV_PART_INDICATOR);
-        // a quick ask shows its typing bubble instead of the dots
-        for (int i = 0; i < 3 && lv_obj_has_flag(s_talk_bubble, LV_OBJ_FLAG_HIDDEN); i++) {
+        for (int i = 0; i < 3; i++) {
             hide(s_bubble[i], false);
             start_anim(s_bubble[i], anim_translate_y, 0, -14, 450, 450, LV_ANIM_REPEAT_INFINITE, i * 180);
         }
@@ -614,7 +637,7 @@ void avatar_set_mood(mood_t mood)
         hide(s_ring, true);
         sprites_set_ring2(false, 0, 14, 10);
     }
-    sprites_set_voice(mood == MOOD_ASKING);   // also drives the arc over the open chat (nav.c)
+    sprites_set_voice(mood == MOOD_ASKING);
     voicechat_set_asking(mood == MOOD_ASKING);   // Voice chat (beta): its record screen instead of the arc
     // the status strip steps aside while the voice arc or the edge ring is at the top edge
     ui_status_hold(UI_STATUS_HOLD_VOICE, mood == MOOD_ASKING || !lv_obj_has_flag(s_ring, LV_OBJ_FLAG_HIDDEN));
@@ -683,92 +706,22 @@ void avatar_tick(void)
         if (opa > 255) opa = 255;
         lv_obj_set_style_arc_opa(s_ring, opa, LV_PART_INDICATOR);
     }
-    if (s_mood == MOOD_ASKING) {
-        // voice bars: speech here peaks around -45..-30 dBFS; ordinary
-        // speech (-50..-38) should already swing the bars most of the way
-        float db = audio_level_dbfs();
-        sprites_voice_level((db + 60.0f) / 18.0f);
-    }
     bsp_display_unlock();
 }
 
-// ---------------------------------------------------------- quick ask
-//
-// After you let go of BOOT on home (iOS redesign 22, 12 Dec): the chat's own
-// look on the pal, in the chat's column (x 40..426): your words in the blue bubble on the
-// right, and under them, in Puffs' place on the left, the white typing bubble with its three
-// grey dots, so thinking turns into the answer in place. (Was a cream "One sec..." bubble by
-// the pal's head and your words centred at the bottom.) Small opaque boxes (no masks): cheap
-// to draw over the frames.
-LV_FONT_DECLARE(inter_regular_22);
-#define COL_YOU       0x0A84FF   // iMessage blue: your words
-#define COL_PUFFS     0xFDFDFD   // Puffs' white bubble (the chat's)
-#define COL_DOTS      0x8E8E93   // the typing dots (the chat's)
+// ---------------------------------------------------------- the answer on home
+// Puffs' words in the chat's own bubble, in the chat's column. Small opaque boxes (no masks): cheap to draw over the frames.
 #define TALK_COL_L    40         // the chat's column
-#define TALK_COL_R    426
 #define TALK_BOTTOM   374        // the lowest bubble's bottom edge (mockup 22: 92 px up)
-#define TALK_GAP      14         // between your bubble and Puffs'
-#define TALK_DOT      11
-#define TALK_DOT_GAP  7
-
-static void dot_bob(void *o, int32_t v) { lv_obj_set_style_translate_y(o, v, 0); }
-// Apple's typing indicator, as in the chat: the dots bounce one after another, only while shown
-static void talk_dots(bool on)
-{
-    for (int i = 0; i < 3; i++) {
-        lv_obj_t *d = lv_obj_get_child(s_talk_bubble, i);
-        lv_anim_delete(d, dot_bob);
-        lv_obj_set_style_translate_y(d, 0, 0);
-        if (!on) continue;
-        lv_anim_t a;
-        lv_anim_init(&a);
-        lv_anim_set_var(&a, d);
-        lv_anim_set_exec_cb(&a, dot_bob);
-        lv_anim_set_values(&a, 0, -5);
-        lv_anim_set_duration(&a, 300);
-        lv_anim_set_reverse_duration(&a, 300);
-        lv_anim_set_repeat_delay(&a, 600);
-        lv_anim_set_delay(&a, i * 150);
-        lv_anim_set_repeat_count(&a, LV_ANIM_REPEAT_INFINITE);
-        lv_anim_set_path_cb(&a, lv_anim_path_ease_in_out);
-        lv_anim_start(&a);
-    }
-}
 
 static void build_talk(void)
 {
-    s_talk_bubble = lv_obj_create(s_scr);   // the typing bubble
-    lv_obj_remove_style_all(s_talk_bubble);
-    lv_obj_remove_flag(s_talk_bubble, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_size(s_talk_bubble, 3 * TALK_DOT + 2 * TALK_DOT_GAP + 40, TALK_DOT + 38);   // 19 x 20 px around the dots
-    lv_obj_set_style_bg_color(s_talk_bubble, lv_color_hex(COL_PUFFS), 0);
-    lv_obj_set_style_bg_opa(s_talk_bubble, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(s_talk_bubble, 25, 0);
-    for (int i = 0; i < 3; i++) {
-        lv_obj_t *d = shape(s_talk_bubble, TALK_DOT, TALK_DOT, COL_DOTS);
-        lv_obj_align(d, LV_ALIGN_LEFT_MID, 20 + i * (TALK_DOT + TALK_DOT_GAP), 0);
-    }
-    lv_obj_align(s_talk_bubble, LV_ALIGN_TOP_LEFT, TALK_COL_L, TALK_BOTTOM - (TALK_DOT + 38));
-    lv_obj_add_flag(s_talk_bubble, LV_OBJ_FLAG_HIDDEN);
-    // its tail, bottom left, toward the pal (the shared one)
-    s_talk_tail[0] = lv_image_create(s_scr);
-    lv_obj_remove_flag(s_talk_tail[0], LV_OBJ_FLAG_CLICKABLE);
-    const lv_image_dsc_t *td = nav_tail(COL_PUFFS, 25, true);
-    if (td) lv_image_set_src(s_talk_tail[0], td);
-    // behind the bubble, never over it (9 Dec: drawn on top, the tail covered the first letter)
-    lv_obj_move_to_index(s_talk_tail[0], lv_obj_get_index(s_talk_bubble));
-    s_talk_tail[1] = lv_obj_create(s_scr);   // unused (was a second dot)
-    lv_obj_remove_style_all(s_talk_tail[1]);
-    lv_obj_set_size(s_talk_tail[1], 0, 0);
-    for (int i = 0; i < 2; i++) lv_obj_add_flag(s_talk_tail[i], LV_OBJ_FLAG_HIDDEN);
-
     s_heard = lv_label_create(s_scr);
     lv_obj_remove_flag(s_heard, LV_OBJ_FLAG_CLICKABLE);
-    // what you said, as your blue iMessage bubble (the chat's look)
     lv_obj_set_style_text_font(s_heard, &inter_regular_28, 0);   // home: Regular 28 (11 Dec)
-    lv_obj_set_style_text_color(s_heard, lv_color_white(), 0);
+    lv_obj_set_style_text_color(s_heard, lv_color_black(), 0);
     lv_obj_set_style_text_align(s_heard, LV_TEXT_ALIGN_LEFT, 0);
-    lv_obj_set_style_bg_color(s_heard, lv_color_hex(COL_YOU), 0);
+    lv_obj_set_style_bg_color(s_heard, lv_color_white(), 0);
     lv_obj_set_style_bg_opa(s_heard, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(s_heard, 22, 0);
     lv_obj_set_style_pad_hor(s_heard, 18, 0);
@@ -781,7 +734,7 @@ static void build_talk(void)
     lv_obj_add_flag(s_heard, LV_OBJ_FLAG_HIDDEN);
     s_heard_tail = lv_image_create(s_scr);
     lv_obj_remove_flag(s_heard_tail, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_move_to_index(s_heard_tail, lv_obj_get_index(s_heard));   // behind the bubble (see the talk tail)
+    lv_obj_move_to_index(s_heard_tail, lv_obj_get_index(s_heard));   // behind the bubble: drawn on top it covered the first letter (9 Dec)
     lv_obj_add_flag(s_heard_tail, LV_OBJ_FLAG_HIDDEN);
 }
 
@@ -790,39 +743,14 @@ static void heard_vis(bool show)
 {
     hide(s_heard, !show);
     if (show) {
-        const lv_image_dsc_t *td = nav_tail(s_heard_you ? COL_YOU : 0xFFFFFF, 22, !s_heard_you);
+        const lv_image_dsc_t *td = nav_tail(0xFFFFFF, 22, true);
         if (td) lv_image_set_src(s_heard_tail, td);
-        // in the chat's column: yours on the right, above the typing bubble while it shows;
-        // Puffs' answer on the left, where the typing bubble was
-        bool typing = !lv_obj_has_flag(s_talk_bubble, LV_OBJ_FLAG_HIDDEN);
-        int bottom = s_heard_you && typing ? TALK_BOTTOM - (TALK_DOT + 38) - TALK_GAP : TALK_BOTTOM;
-        if (s_heard_you) lv_obj_align(s_heard, LV_ALIGN_BOTTOM_RIGHT, -(466 - TALK_COL_R), -(466 - bottom));
-        else lv_obj_align(s_heard, LV_ALIGN_BOTTOM_LEFT, TALK_COL_L, -(466 - bottom));
+        lv_obj_align(s_heard, LV_ALIGN_BOTTOM_LEFT, TALK_COL_L, -(466 - TALK_BOTTOM));   // in the chat's column, Puffs' side
         lv_obj_update_layout(s_heard);
         lv_obj_scroll_to_y(s_heard, LV_COORD_MAX, LV_ANIM_OFF);   // the newest words in view
-        lv_obj_align_to(s_heard_tail, s_heard, s_heard_you ? LV_ALIGN_BOTTOM_RIGHT : LV_ALIGN_BOTTOM_LEFT,
-                        s_heard_you ? NAV_TAIL_OUT : -NAV_TAIL_OUT, 0);
+        lv_obj_align_to(s_heard_tail, s_heard, LV_ALIGN_BOTTOM_LEFT, -NAV_TAIL_OUT, 0);
     }
     hide(s_heard_tail, !show || !lv_image_get_src(s_heard_tail));
-}
-
-void avatar_talk_wait(const char *heard)
-{
-    bsp_display_lock(-1);
-    hide(s_talk_bubble, false);
-    talk_dots(true);
-    lv_obj_update_layout(s_talk_bubble);
-    lv_obj_invalidate(s_talk_bubble);
-    ESP_LOGI("avatar", "thinking: the typing bubble in Puffs' place, your words above it");
-    lv_obj_align_to(s_talk_tail[0], s_talk_bubble, LV_ALIGN_BOTTOM_LEFT, -NAV_TAIL_OUT, 0);
-    for (int i = 0; i < 2; i++) hide(s_talk_tail[i], false);
-    for (int i = 0; i < 3; i++) {
-        lv_anim_delete(s_bubble[i], anim_translate_y);
-        hide(s_bubble[i], true);
-    }
-    if (!lv_obj_has_flag(s_heard, LV_OBJ_FLAG_HIDDEN)) heard_vis(true);   // up above it
-    bsp_display_unlock();
-    avatar_talk_heard(heard);
 }
 
 // The pal's answer on home (Show replies in chat off), 9 Dec: a white
@@ -841,7 +769,6 @@ static int64_t s_say_due;
 static lv_timer_t *s_say_timer;
 static bool s_say_on;
 
-static void heard_stop(void);
 static void say_render(void)   // display lock held
 {
     size_t n = s_say_shown;   // all of it: the bubble grows, then scrolls (9 Dec)
@@ -862,14 +789,6 @@ static void say_tick(lv_timer_t *tm)
     if (s_say_i >= s_say_n) lv_timer_pause(tm);
 }
 
-static void say_style(void)   // display lock held
-{
-    heard_stop();
-    s_heard_you = false;
-    lv_obj_set_style_bg_color(s_heard, lv_color_white(), 0);
-    lv_obj_set_style_text_color(s_heard, lv_color_black(), 0);
-}
-
 void avatar_reply_reset(void)
 {
     bsp_display_lock(-1);
@@ -878,7 +797,6 @@ void avatar_reply_reset(void)
     s_say_n = s_say_i = 0;
     s_say_on = false;
     if (s_say_timer) lv_timer_pause(s_say_timer);
-    lv_obj_set_style_text_color(s_heard, lv_color_white(), 0);
     bsp_display_unlock();
 }
 
@@ -889,7 +807,7 @@ void avatar_talk_say(const char *sentence, int ms)
     // same words (18 Dec: both firing for one sentence felt like a double tap)
     ui_micro_text_tick(false);
     bsp_display_lock(-1);
-    if (!s_say_on) { say_style(); s_say_on = true; }
+    s_say_on = true;
     int64_t now = esp_timer_get_time() / 1000;
     // its words: count them, then spread the sentence's audio time over them
     size_t start = s_say_len;
@@ -949,7 +867,6 @@ void avatar_talk_reply(const char *text)
         bsp_display_unlock();
         return;
     }
-    say_style();
     s_say_on = true;
     ui_micro_text_tick(false);   // the whole reply at once: one click (the chat clicks its own)
     strlcpy(s_say, text, sizeof(s_say));
@@ -958,62 +875,9 @@ void avatar_talk_reply(const char *text)
     bsp_display_unlock();
 }
 
-// What you said appears a word at a time, as if being dictated (9 Dec),
-// catching up with the words heard so far
-static char s_heard_want[640];
-static size_t s_heard_shown;
-static lv_timer_t *s_heard_timer;
-
-static void heard_render(void)   // display lock held
-{
-    char *w = s_heard_want;
-    size_t n = s_heard_shown;
-    lv_label_set_text_fmt(s_heard, "%.*s", (int)n, w);   // all of it (9 Dec)
-    heard_vis(n != 0);
-}
-
-static void heard_tick(lv_timer_t *t)
-{
-    size_t len = strlen(s_heard_want), i = s_heard_shown;
-    if (i >= len) { lv_timer_pause(t); return; }
-    while (i < len && s_heard_want[i] == ' ') i++;   // the next word
-    while (i < len && s_heard_want[i] != ' ') i++;
-    s_heard_shown = i;
-    heard_render();
-    ui_micro_text_tick(false);   // your words, a word at a time (18 Dec)
-}
-
-static void heard_stop(void)   // display lock held
-{
-    if (s_heard_timer) lv_timer_pause(s_heard_timer);
-    s_heard_want[0] = 0;
-    s_heard_shown = 0;
-}
-
-void avatar_talk_heard(const char *heard)
-{
-    if (!heard || !*heard) return;
-    bsp_display_lock(-1);
-    s_heard_you = true;
-    lv_obj_set_style_bg_color(s_heard, lv_color_hex(COL_YOU), 0);
-    lv_obj_set_style_text_color(s_heard, lv_color_white(), 0);
-    // a later transcript usually extends the last one: keep what's already shown
-    if (s_heard_shown > strlen(heard) || strncmp(heard, s_heard_want, s_heard_shown)) s_heard_shown = 0;
-    strlcpy(s_heard_want, heard, sizeof(s_heard_want));
-    if (s_heard_shown > strlen(s_heard_want)) s_heard_shown = strlen(s_heard_want);
-    if (!s_heard_timer) s_heard_timer = lv_timer_create(heard_tick, 107, NULL);   // ~9 words a second (30% slower, 9 Dec)
-    lv_timer_resume(s_heard_timer);
-    if (!s_heard_shown) heard_tick(s_heard_timer);   // the first word at once
-    bsp_display_unlock();
-}
-
 void avatar_talk_clear(void)
 {
     bsp_display_lock(-1);
-    heard_stop();
-    hide(s_talk_bubble, true);
-    talk_dots(false);
-    for (int i = 0; i < 2; i++) hide(s_talk_tail[i], true);
     heard_vis(false);
     bsp_display_unlock();
 }
@@ -1026,26 +890,14 @@ static void fly_done(lv_anim_t *a)
     lv_obj_t *o = (lv_obj_t *)a->var;
     hide(o, true);
     lv_obj_set_style_translate_y(o, 0, 0);
-    if (o == s_talk_bubble) {   // once: the words are forgotten and nothing types back in
-        talk_dots(false);
-        s_say_len = s_say_shown = 0;
-        s_say[0] = 0;
-        s_say_n = s_say_i = 0;
-        s_say_on = false;
-        heard_vis(false);
-    }
 }
 void avatar_talk_fly_away(void)
 {
     bsp_display_lock(-1);
-    heard_stop();
-    s_say_n = s_say_i;   // the words stop typing where they are
-    lv_obj_t *objs[] = { s_talk_bubble, s_talk_tail[0], s_talk_tail[1], s_heard, s_heard_tail };
-    bool any = false;
+    lv_obj_t *objs[] = { s_heard, s_heard_tail };
     for (unsigned i = 0; i < sizeof(objs) / sizeof(objs[0]); i++) {
         lv_obj_t *o = objs[i];
         if (!o || lv_obj_has_flag(o, LV_OBJ_FLAG_HIDDEN)) continue;
-        any = true;
         lv_anim_t a;
         lv_anim_init(&a);
         lv_anim_set_var(&a, o);
@@ -1056,12 +908,10 @@ void avatar_talk_fly_away(void)
         lv_anim_set_completed_cb(&a, fly_done);
         lv_anim_start(&a);
     }
-    if (!any || lv_obj_has_flag(s_talk_bubble, LV_OBJ_FLAG_HIDDEN)) {   // nothing (or no answer bubble) to fly: forget the words now
-        s_say_len = s_say_shown = 0;
-        s_say[0] = 0;
-        s_say_n = s_say_i = 0;
-        s_say_on = false;
-    }
+    s_say_len = s_say_shown = 0;   // the words are forgotten, and nothing types back in
+    s_say[0] = 0;
+    s_say_n = s_say_i = 0;
+    s_say_on = false;
     bsp_display_unlock();
 }
 
@@ -1106,189 +956,6 @@ void avatar_cover(bool covered)
     pal_cover_apply();
 }
 
-// The Watch home screen is up (home_watch.c): the pal is behind it, so it is hidden and its frames held
-// like under a panel. Its last frame stays readable for the chat's colours (avatar_pal_colours).
-void avatar_face(bool on)
-{
-    if (on) {
-        s_face = true;
-        pal_cover_apply();   // the pal first: hidden and held (not marked: the cover rule brings it back)
-        // everything else under the face (the ring, the drawn critter and its moods): hidden, marked
-        for (int i = 0; s_face_obj && i < lv_obj_get_index(s_face_obj); i++) {
-            lv_obj_t *o = lv_obj_get_child(s_scr, i);
-            if (o == s_sprite || lv_obj_has_flag(o, LV_OBJ_FLAG_HIDDEN)) continue;
-            lv_obj_add_flag(o, FACE_HID);
-            lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
-        }
-    } else {
-        for (int i = 0; s_face_obj && i < lv_obj_get_index(s_face_obj); i++) {
-            lv_obj_t *o = lv_obj_get_child(s_scr, i);
-            if (!lv_obj_has_flag(o, FACE_HID)) continue;
-            lv_obj_remove_flag(o, FACE_HID);
-            if (o == s_critter && sprites_active()) continue;   // the pal came meanwhile: it stands in no more
-            lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN);
-        }
-        s_face = false;
-        pal_cover_apply();
-    }
-}
-void avatar_put_above_pal(lv_obj_t *o)
-{
-    s_face_obj = o;
-    if (s_sprite) lv_obj_move_to_index(o, lv_obj_get_index(s_sprite) + 1);
-}
-
-// ------------------------------------------------------- chat backdrop
-// One still of the pal behind the open chat (10 Dec): instead of a
-// live pal under a dark veil, the frame on screen when the chat opens is
-// averaged down to quarter size (4x4 blocks), box-blurred twice each way
-// (close to a Gaussian), halved in brightness and scaled back up. Drawn once;
-// the chat then shows it as a plain picture and the pal is paused.
-#define BLUR_Q 4
-#define BLUR_R 2
-static void blur_line(const uint8_t *in, uint8_t *out, int n, int step)   // one row or column, 3 channels
-{
-    // a running sum of the 2R+1 window (edges repeat the end pixel): the same sums as adding
-    // the window afresh for every pixel, in one pass (perf/30fps, 13 Dec)
-    for (int k = 0; k < 3; k++) {
-        int sum = 0;
-        for (int d = -BLUR_R; d <= BLUR_R; d++) {
-            int j = d < 0 ? 0 : d >= n ? n - 1 : d;
-            sum += in[j * step + k];
-        }
-        for (int i = 0; i < n; i++) {
-            out[i * step + k] = (uint8_t)(sum / (2 * BLUR_R + 1));
-            int add = i + 1 + BLUR_R, drop = i - BLUR_R;
-            add = add >= n ? n - 1 : add;
-            drop = drop < 0 ? 0 : drop;
-            sum += in[add * step + k] - in[drop * step + k];
-        }
-    }
-}
-
-bool avatar_pal_blur(uint16_t *dst, int S) { return avatar_pal_blur_keep(dst, S, 128); }   // the chat: 50%
-
-// For the gradient backdrops (ui_backdrop; chat, alerts): three averages of the pal's own
-// colours, every other pixel. The frame is mostly black around the pal, so near-black pixels
-// are left out: an average over them all came out almost black (13 Dec).
-// A region with no colour in it takes the whole frame's colour.
-#define PAL_DARK 24   // r + g + b (5/6/5 bits) under this is background, not pal
-static bool frame_avg(const uint16_t *px, int stride, int x0, int x1, int y0, int y1, int pct, uint32_t *out)
-{
-    uint32_t r = 0, g = 0, b = 0, k = 0;
-    for (int y = y0; y < y1; y += 2)
-        for (int x = x0; x < x1; x += 2) {
-            uint16_t p = px[y * stride + x];
-            uint32_t pr = p >> 11, pg = (p >> 5) & 0x3F, pb = p & 0x1F;
-            if (pr + pg + pb < PAL_DARK) continue;
-            r += pr; g += pg; b += pb; k++;
-        }
-    if (k < 16) return false;
-    r = r * 255 / (31 * k) * (uint32_t)pct / 100;
-    g = g * 255 / (63 * k) * (uint32_t)pct / 100;
-    b = b * 255 / (31 * k) * (uint32_t)pct / 100;
-    *out = (r << 16) | (g << 8) | b;
-    return true;
-}
-bool avatar_pal_colours(uint32_t *tl, uint32_t *tr, uint32_t *bot, int pct)
-{
-    if (!s_sprite || !sprites_active() || (lv_obj_has_flag(s_sprite, LV_OBJ_FLAG_HIDDEN) && !s_face && !s_vcface)) return false;   // under the Watch face: its last frame
-    const void *src = lv_image_get_src(s_sprite);
-    if (!src || lv_image_src_get_type(src) != LV_IMAGE_SRC_VARIABLE) return false;
-    const lv_image_dsc_t *d = (const lv_image_dsc_t *)src;
-    if (d->header.cf != LV_COLOR_FORMAT_RGB565 || !d->data) return false;
-    const int w = d->header.w, h = d->header.h, stride = d->header.stride ? d->header.stride / 2 : w;
-    const uint16_t *px = (const uint16_t *)d->data;
-    uint32_t all;
-    if (!frame_avg(px, stride, 0, w, 0, h, pct, &all)) return false;   // a black frame: no backdrop
-    if (!frame_avg(px, stride, 0, w / 2, 0, h / 2, pct, tl)) *tl = all;
-    if (!frame_avg(px, stride, w / 2, w, 0, h / 2, pct, tr)) *tr = all;
-    if (!frame_avg(px, stride, 0, w, h / 2, h, pct, bot)) *bot = all;
-    ESP_LOGI("avatar", "pal colours at %d%%: %06x %06x %06x", pct, (unsigned)*tl, (unsigned)*tr, (unsigned)*bot);
-    return true;
-}
-
-// keep: how much light is left, of 256 (128 = half, the chat; the Alerts pane keeps more)
-bool avatar_pal_blur_keep(uint16_t *dst, int S, int keep)
-{
-    if (!dst || !s_sprite || !sprites_active() || (lv_obj_has_flag(s_sprite, LV_OBJ_FLAG_HIDDEN) && !s_face && !s_vcface)) return false;
-    const void *src = lv_image_get_src(s_sprite);
-    if (!src || lv_image_src_get_type(src) != LV_IMAGE_SRC_VARIABLE) return false;
-    const lv_image_dsc_t *d = (const lv_image_dsc_t *)src;
-    if (d->header.cf != LV_COLOR_FORMAT_RGB565 || !d->data) return false;
-    int64_t t0 = esp_timer_get_time();
-    const int w = d->header.w, h = d->header.h, stride = d->header.stride ? d->header.stride / 2 : w;
-    const int ox = (S - w) / 2, oy = (S - h) / 2;
-    const uint16_t *px = (const uint16_t *)d->data;
-    const int N = (S + BLUR_Q - 1) / BLUR_Q;
-    uint8_t *a = heap_caps_malloc((size_t)N * N * 3 * 2, MALLOC_CAP_SPIRAM);
-    if (!a) return false;
-    uint8_t *b = a + N * N * 3;
-    // 1. quarter size: the average of each 4x4 block (outside the frame is black)
-    for (int cy = 0; cy < N; cy++)
-        for (int cx = 0; cx < N; cx++) {
-            int r = 0, g = 0, bl = 0;
-            for (int j = 0; j < BLUR_Q; j++) {
-                int fy = cy * BLUR_Q + j - oy;
-                if (fy < 0 || fy >= h) continue;
-                const uint16_t *row = px + fy * stride;
-                for (int i = 0; i < BLUR_Q; i++) {
-                    int fx = cx * BLUR_Q + i - ox;
-                    if (fx < 0 || fx >= w) continue;
-                    uint16_t p = row[fx];
-                    r += (p >> 11) << 3; g += ((p >> 5) & 0x3F) << 2; bl += (p & 0x1F) << 3;
-                }
-            }
-            uint8_t *o = a + (cy * N + cx) * 3;
-            o[0] = r / (BLUR_Q * BLUR_Q); o[1] = g / (BLUR_Q * BLUR_Q); o[2] = bl / (BLUR_Q * BLUR_Q);
-        }
-    // 2. box blur, twice across and twice down
-    for (int pass = 0; pass < 2; pass++) {
-        for (int y = 0; y < N; y++) blur_line(a + y * N * 3, b + y * N * 3, N, 3);
-        for (int x = 0; x < N; x++) blur_line(b + x * 3, a + x * 3, N, N * 3);
-    }
-    int64_t t1 = esp_timer_get_time();
-    // 3. back to full size (bilinear), at half brightness. Each output row:
-    // the two source rows mixed once (vrow), then across with fixed per-column
-    // weights; built in internal RAM and copied out (187 ms before, 10 Dec)
-    static int16_t xs0[466], xs1[466];
-    static uint16_t wxs[466];
-    int32_t *vrow = heap_caps_malloc(N * 3 * sizeof(int32_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-    uint16_t *line = heap_caps_malloc(S * 2, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-    if (!vrow || !line || S > 466) { free(vrow); free(line); heap_caps_free(a); return false; }
-    for (int x = 0; x < S; x++) {
-        int fx = (x * 256 + 128) / BLUR_Q - 128;
-        if (fx < 0) fx = 0;
-        xs0[x] = (int16_t)((fx >> 8) * 3);
-        xs1[x] = (int16_t)(((fx >> 8) + 1 < N ? (fx >> 8) + 1 : (fx >> 8)) * 3);
-        wxs[x] = (uint16_t)(fx & 255);
-    }
-    for (int y = 0; y < S; y++) {
-        int fy = (y * 256 + 128) / BLUR_Q - 128;
-        if (fy < 0) fy = 0;
-        int y0 = fy >> 8, wy = fy & 255, y1 = y0 + 1 < N ? y0 + 1 : y0;
-        const uint8_t *r0 = a + y0 * N * 3, *r1 = a + y1 * N * 3;
-        for (int i = 0; i < N * 3; i++) vrow[i] = r0[i] * (256 - wy) + r1[i] * wy;
-        for (int x = 0; x < S; x++) {
-            const int32_t *p0 = vrow + xs0[x], *p1 = vrow + xs1[x];
-            int wx = wxs[x], ix = 256 - wx;
-            // >> 16 back to 8 bits, x keep/256. 32 bits hold it: the mix is at most 255 * 256 * 256
-            // and keep at most 256, 4,278,190,080 < 2^32 (was 64-bit maths, the same values)
-            int r = (int)(((uint32_t)(p0[0] * ix + p1[0] * wx) * (uint32_t)keep) >> 24);
-            int g = (int)(((uint32_t)(p0[1] * ix + p1[1] * wx) * (uint32_t)keep) >> 24);
-            int bb = (int)(((uint32_t)(p0[2] * ix + p1[2] * wx) * (uint32_t)keep) >> 24);
-            line[x] = (uint16_t)(((r >> 3) << 11) | ((g >> 2) << 5) | (bb >> 3));
-        }
-        memcpy(dst + y * S, line, S * 2);
-    }
-    free(vrow);
-    free(line);
-    ESP_LOGI("avatar", "chat backdrop: shrink+blur %d ms, scale up %d ms", (int)((t1 - t0) / 1000), (int)((esp_timer_get_time() - t1) / 1000));
-    heap_caps_free(a);
-    ESP_LOGI("avatar", "chat backdrop: pal frame %dx%d blurred in %d ms", w, h, (int)((esp_timer_get_time() - t0) / 1000));
-    return true;
-}
-
 // ------------------------------------------------------------ tap on the pal
 // A squash-and-stretch bounce (9 Dec). The floating hearts are gone (10 Dec).
 
@@ -1323,24 +990,14 @@ void avatar_tap(int x, int y, bool on_pal)
     bsp_display_unlock();
 }
 
-// Lay out the status group: [hat][bolt|low][%] then the badge, the whole row centred on the
-// screen's middle line at y 64 (display lock held). Again whenever either changes width.
+// The status group, [hat][bolt|low][%], centred on the screen's middle line (display lock held); again when its width changes
 static void status_place(void)
 {
     if (!s_batt) return;
-    bool batt = !lv_obj_has_flag(s_batt, LV_OBJ_FLAG_HIDDEN);
-    bool badge = s_status_badge && s_status_badge_on;
     lv_obj_update_layout(s_batt);
-    int bw = batt ? lv_obj_get_width(s_batt) : 0, bh = lv_obj_get_height(s_batt);
-    int gw = badge ? lv_obj_get_width(s_status_badge) : 0, gh = badge ? lv_obj_get_height(s_status_badge) : 0;
-    int gap = bw && gw ? STATUS_BADGE_GAP : 0;
-    int left = 233 - (bw + gap + gw) / 2;
+    int bw = lv_obj_has_flag(s_batt, LV_OBJ_FLAG_HIDDEN) ? 0 : lv_obj_get_width(s_batt);
     lv_obj_set_align(s_batt, LV_ALIGN_TOP_LEFT);
-    lv_obj_set_pos(s_batt, left, STATUS_MID_Y - bh / 2);
-    if (badge) {
-        lv_obj_set_align(s_status_badge, LV_ALIGN_TOP_LEFT);
-        lv_obj_set_pos(s_status_badge, left + bw + gap, STATUS_MID_Y - gh / 2);
-    }
+    lv_obj_set_pos(s_batt, 233 - bw / 2, STATUS_MID_Y - lv_obj_get_height(s_batt) / 2);
 }
 
 // the battery number at the top of home (percent < 0: no battery, hidden)
@@ -1362,8 +1019,7 @@ void avatar_set_battery(int percent, bool charging)
         else lv_obj_add_flag(s_batt_low, LV_OBJ_FLAG_HIDDEN);
         if (charging) lv_obj_remove_flag(s_batt_bolt, LV_OBJ_FLAG_HIDDEN);
         else lv_obj_add_flag(s_batt_bolt, LV_OBJ_FLAG_HIDDEN);
-        // the status strip shows the battery and Silent now (17 Dec): this row stays hidden,
-        // and the alerts badge sits alone, centred just below the strip (status_place)
+        // the status strip shows the battery and Silent now (17 Dec): this row stays hidden
     }
     status_place();
     bsp_display_unlock();
@@ -1384,16 +1040,6 @@ void avatar_shake_status(void)
     if (!s_status) return;
     if (bsp_display_lock(2000) != ESP_OK) return;   // never an endless wait from the main loop
     if (!lv_obj_has_flag(s_status, LV_OBJ_FLAG_HIDDEN)) ui_micro_shake(s_status, false);
-    bsp_display_unlock();
-}
-
-void avatar_badge_beside(lv_obj_t *badge, bool shown)
-{
-    if (!s_batt || (badge == s_status_badge && shown == s_status_badge_on)) return;
-    bsp_display_lock(-1);
-    s_status_badge = badge;
-    s_status_badge_on = shown;
-    status_place();
     bsp_display_unlock();
 }
 

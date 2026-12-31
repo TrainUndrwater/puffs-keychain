@@ -201,8 +201,9 @@ class Wiring(unittest.TestCase):
         self.assertIn("s_de_done = box(s_apps,", pill)                      # not in the scrolling page
         self.assertIn("lv_obj_add_event_cb(s_de_done, de_done_cb, LV_EVENT_CLICKED, NULL);", pill)
         self.assertIn("if (nav_drawer_edit_button()) break;", MAIN[MAIN.index("case EV_BTN_NOTE:"):][:400])
-        self.assertIn("drawer_edit_end();", fn(NAV, "static void panel_closed(lv_anim_t *a)"))
-        self.assertIn("drawer_edit_end();", fn(NAV, "static void apply_sheet(int which, float v)"))
+        self.assertIn("app_hidden(a->var);", fn(NAV, "static void panel_closed(lv_anim_t *a)"))      # what it tells the drawer: test_app_panels
+        self.assertIn("app_hidden(s_apps);", fn(NAV, "static void apply_sheet(int which, float v)"))
+        self.assertIn("drawer_edit_end();", fn(NAV, "static void drawer_hidden(void)\n{"))
         self.assertIn("de_free_frames();", fn(NAV, "static void drawer_edit_end(void)"))   # the frames back to PSRAM
 
 

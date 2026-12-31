@@ -81,7 +81,7 @@ class Presence(unittest.TestCase):
     def test_box_kept_from_the_preview(self):
         s = self.s
         self.assertIn("if (ok && g_frame == vc_still_frame(g_h.frames)) meas_keep(g_pal, slot, s_fw, s_fh);", s)
-        m = fn(s, "static bool measure(const char *pal, int *w, int *h, int box[4])\n{")
+        m = fn(s, "static bool measure(const char *pal, int *w, int *h, int box[4], uint32_t *tint)\n{")
         self.assertLess(m.index("s_meas_kept.pal, pal"), m.index("open(path, O_RDONLY)"))
 
     def test_bake_waits_for_the_face(self):

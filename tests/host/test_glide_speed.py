@@ -214,6 +214,7 @@ class PictureInBands(unittest.TestCase):
         take = N[N.index("static void open_shot_take(void)     //"):]
         take = take[:take.index("\n}\n")]
         self.assertIn("int bands = ui_slide_bands(live_busy());", take)
+        take = N[N.index("static void open_shot_make(int bands, bool closing)\n{"):]
         self.assertIn("ui_slide_take(&s_open_pic, s_chat_sheet, lv_obj_get_parent(s_chat_sheet), bands)", take)
         S = (H.FW / "ui_slide.c").read_text()      # the one way every screen's picture is taken and shown (29 Dec)
         self.assertIn("return big >= UI_SLIDE_ONE_KB * 1024 && !call ? 1", S)   # one piece when it's there (in a call: bands, floor kept)

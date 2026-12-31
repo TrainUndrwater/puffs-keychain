@@ -637,10 +637,11 @@ DRAW_DESCRIPTION = ("Draw a quick, simple picture of something on Puffs' screen.
                     "whole new description, every earlier change kept, the newest change first, under 300 characters. "
                     # animated drawings (23 Dec): a moving picture is the same tool (firmware draw.c, draw_logic.h)
                     "It can also make a short moving picture, a looping animation like a GIF: set animated true when they ask for it to move, dance, wave or be animated. It can't make a picture already drawn move: offer to draw it again, moving.")
-DRAW_ANIMATED = {"type": "boolean", "description": "true when they want it to move: animated, a GIF, dancing, waving"}
+DRAW_ANIMATED = {"type": "boolean", "description": ("true when they want it to move: animated, a GIF, dancing, waving. "
+                 "On a change, only when they ask to animate the picture itself")}
 # 29 Dec: a talk that began over a drawing (firmware gallery_talk.c): the picture itself is changed. The keychain's own words
 DRAW_CHANGE = {"type": "string", "description": ("only when this talk began over a drawing and they ask to change it or the one it "
-               "became: just the change, such as give the dragon a red hat. Else empty")}
+               "became: just the change, such as give the dragon a red hat. If they plainly ask to animate it, begin with: animate it. Else empty")}
 DRAW_CHANGE_MAX = 160   # firmware draw_logic.h
 DRAW_CHANGE_SAID = ("Changing their drawing itself now; the new one shows in Messages in about a minute. Tell them in a few words. "
                     "The next change is made to that one.")
@@ -1248,7 +1249,7 @@ class Tools:
                 now = sonos.move_rooms(want, res["take"])
             elif want and action in ("play", "resume"):
                 action = "resume"
-                formed = sonos.form_group(want)
+                formed = sonos.form_group(want, goes_on=True)
                 now = sonos.resume(room=formed["lead"]["name"], formed=True)
                 now["formed"] = formed
             elif action == "everywhere":

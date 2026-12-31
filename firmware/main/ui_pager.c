@@ -77,7 +77,7 @@ static void tick(lv_timer_t *t)
     lv_indev_t *in = lv_indev_get_next(NULL);
     while (in && lv_indev_get_type(in) != LV_INDEV_TYPE_POINTER) in = lv_indev_get_next(in);
     if (!in) return;
-    if (lv_indev_get_state(in) != LV_INDEV_STATE_PRESSED) {
+    if (!pg->strip || lv_indev_get_state(in) != LV_INDEV_STATE_PRESSED) {
         if (pg->mode == 2) {
             float v = ui_drag_velocity(&pg->g);
             turn(pg, ui_carousel_target(pg->off, v, pg->start, pg->n, UI_PAGER_W), v);   // one page a swipe (ui_carousel)
@@ -120,7 +120,7 @@ static void tick(lv_timer_t *t)
 
 void ui_pager_create(ui_pager_t *pg, lv_obj_t *parent, int n, void (*changed)(int page))
 {
-    *pg = (ui_pager_t){ .n = LV_MIN(n, UI_PAGER_MAX), .changed = changed };
+    *pg = (ui_pager_t){ .n = LV_MIN(n, UI_PAGER_MAX), .changed = changed, .tick = pg->tick };
     pg->strip = lv_obj_create(parent);
     lv_obj_remove_style_all(pg->strip);
     lv_obj_set_size(pg->strip, UI_PAGER_W * pg->n, 466);
@@ -137,5 +137,11 @@ void ui_pager_create(ui_pager_t *pg, lv_obj_t *parent, int n, void (*changed)(in
         pg->page[i] = o;
     }
     pg->dots = ui_dots_create(parent, pg->n);
-    ui_touch_tick_create(tick, pg);   // 10 ms while a finger is down
+    if (!pg->tick) pg->tick = ui_touch_tick_create(tick, pg);   // 10 ms while a finger is down
+}
+void ui_pager_gone(ui_pager_t *pg)
+{
+    gp_spring_stop(pg);
+    if (s_held == pg) s_held = NULL;
+    *pg = (ui_pager_t){ .tick = pg->tick };
 }

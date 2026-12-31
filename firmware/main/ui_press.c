@@ -228,6 +228,10 @@ static void then_free(lv_event_t *e)
 {
     then_t *k = lv_event_get_user_data(e);
     lv_anim_delete(k->o, press_exec);
+    for (lv_timer_t *t = lv_timer_get_next(NULL), *n; t; t = n) {   // tapped just before it went: its action goes too (it would use k)
+        n = lv_timer_get_next(t);
+        if (lv_timer_get_user_data(t) == k) lv_timer_delete(t);
+    }
     heap_caps_free(k);
 }
 

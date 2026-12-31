@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Meet the puck</title>
+<title>Meet The Puck</title>
 <meta name="description" content="The remote that talks back. Music, cameras and drawings from one small round screen. Build it yourself; it’s open source.">
 <meta property="og:type" content="website">
-<meta property="og:title" content="Meet the puck.">
+<meta property="og:title" content="Meet The Puck.">
 <meta property="og:description" content="The remote that talks back. Music, cameras and drawings from one small round screen. Build it yourself; it’s open source.">
 <meta property="og:url" content="https://trainundrwater.github.io/puffs-keychain/guide.html">
 <meta property="og:image" content="https://trainundrwater.github.io/puffs-keychain/guide-images/og-card.png">
@@ -267,87 +267,78 @@ footer { background:var(--soft); color:var(--muted); font-size:12px; padding:24p
 .upg { margin:44px 0 16px; }
 .buylist li b i { font-style:normal; font-weight:500; color:#6e6e73; font-size:14px; margin-left:6px; }
 .setup-note { color:#6e6e73; font-size:13px; margin:28px 0 0; }
-</style>
+
+    .tile.tour { min-height:0; padding:40px 32px 32px; }
+    .tile.tour .screen { width:min(240px, 70%); }
+    .tile.tour .vis figure { width:88%; margin:0; } .tile.tour .vis figure img { width:100%; border-radius:18px; display:block; }
+    .tile.tour p { font-size:19px; max-width:420px; margin:0 auto; }
+    a.more { display:inline-block; margin-top:14px; font-size:17px; color:var(--blue); text-decoration:none; font-weight:500; }
+    .feel { display:grid; grid-template-columns:repeat(2,1fr); gap:20px; }
+    .feel .tile { min-height:0; padding:30px 22px 26px; } .feel .screen { width:min(190px, 80%); }
+    .ph { aspect-ratio:1; border-radius:50%; border:2px dashed #b9b9bf; display:flex; align-items:center; justify-content:center; text-align:center;
+          color:#86868b; font-size:14px; line-height:1.35; padding:18%; box-sizing:border-box; background:#ececf0; }
+    .ph b { display:block; color:#1d1d1f; font-size:16px; margin-bottom:4px; }
+    .nerd { background:#0b0b0c; color:#f5f5f7; } .nerd .eyebrow { color:#ff9f0a; } .nerd .lede { color:#a1a1a6; }
+    .nerd .grid.nums .tile { background:#1c1c1e; } .nerd .tile p { color:#a1a1a6; } .nerd .tile p b, .nerd .big b { color:#f5f5f7; } .nerd .big span { color:#a1a1a6; }
+    .nerd .links2 { display:flex; flex-wrap:wrap; gap:10px; margin-top:26px; }
+    .nerd .links2 a { color:#f5f5f7; background:#1c1c1e; border-radius:999px; padding:10px 18px; text-decoration:none; font-size:15px; }
+    .nerd .setup-note { color:#86868b; }
+    .crumb { font-size:15px; margin:0 0 18px; } .crumb a { color:var(--blue); text-decoration:none; }
+    .duo2 { display:grid; grid-template-columns:1fr 1fr; gap:20px; }
+    .facerow { display:grid; grid-template-columns:repeat(4,1fr); gap:20px; }
+    .facerow .tile { min-height:0; padding:28px 18px 24px; } .facerow .screen { width:min(180px, 90%); }
+    .next { display:flex; gap:10px; flex-wrap:wrap; } .next a { background:var(--soft); color:var(--ink); border-radius:999px; padding:10px 18px; text-decoration:none; font-size:15px; }
+    @media (max-width: 900px) { .feel { grid-template-columns:1fr; } .duo2 { grid-template-columns:1fr; } .facerow { grid-template-columns:1fr 1fr; }
+      .feel .tile { flex-direction:row; text-align:left; gap:18px; align-items:center; padding:20px; } .feel .tile .vis { flex:0 0 38%; margin:0; } .feel .screen, .feel .ph { width:100%; } }
+    </style>
 </head>
 <body>
-<nav><div class="w"><b>The puck</b><div class="links"><a href="#software">What it does</a><a href="#music">Music</a><a href="#cameras">Cameras</a><a href="#device">Inside</a><a href="#ai">How it thinks</a><a href="#start">Build</a></div><a class="gh" href="https://github.com/TrainUndrwater/puffs-keychain">GitHub</a></div></nav>
-
+<nav><div class="w"><b>The Puck</b><div class="links"><a href="faces.html">Faces and drawings</a><a href="chat.html">Chat</a><a href="sonos.html">Sonos</a><a href="nest-cameras.html">Nest cameras</a><a href="guide.html#nerd">Under the hood</a></div><a class="gh" href="https://github.com/TrainUndrwater/puffs-keychain">GitHub</a></div></nav>
 <header class="duo"><div class="w2 one">
   <div class="dtile light">
-    <div class="dhead"><div><h1>Meet the puck.</h1><p>The remote that talks back.</p></div>
+    <div class="dhead"><div><h1>Meet The Puck.</h1><p>The remote that talks back.</p></div>
       <div class="dbtn"><a class="o" href="#start">Build your own</a><a class="f" href="#software">Learn more</a></div></div>
-    <div class="dimg"><figure class="shot"><video class="mo" muted loop playsinline preload="none" poster="guide-images/renders/pocket.webp" aria-label="The puck peeking out of a jeans pocket, with Juniper the hare on its screen"><source src="guide-images/motion/pocket.mp4" type="video/mp4"></video></figure></div>
+    <div class="dimg"><figure class="shot"><video class="mo" muted loop playsinline preload="none" poster="guide-images/renders/pocket.webp" aria-label="The Puck peeking out of a jeans pocket, with Juniper the hare on its screen"><source src="guide-images/motion/pocket.mp4" type="video/mp4"></video></figure></div>
   </div>
 </div>
   <p class="sub">Ask for a drawing of a fox. Hand off an email. Play music in any room. See who just pulled in. Press the button and tell it what you want.</p>
 </header>
 
-<section id="software"><div class="w">
-  <p class="eyebrow">What it does</p>
-  <h2>It draws. It remembers.<br>Sometimes it’s a bunny.</h2>
-  <p class="lede">Ask about your day, keep a list, or ask for a picture. It answers out loud and remembers what you tell it.</p>
-  <div class="grid"><div class="tile apps"><div class="vis"><div class="screen "><img src="guide-images/shots/apps.webp" alt="The app drawer: Chat, Faces, Gallery, Sonos, Cameras and Notes, with the Silent switch on top" loading="lazy" decoding="async"></div></div><p><b>Everything, one swipe up.</b> Swipe up on home for Chat, Faces, Gallery, Sonos, Cameras, Notes, Settings and Guide. Hold an icon to move it. Silent is the switch at the top.</p></div><div class="tile "><div class="vis"><div class="screen "><img src="guide-images/shots/gallery-grid.webp" alt="The Gallery: a grid of drawings the puck made" loading="lazy" decoding="async"></div></div><p><b>Draws for you.</b> Ask for a picture. A card in Messages shows what you asked for until it’s ready, then it’s saved in Gallery, where moving drawings play.</p></div><div class="tile "><div class="vis"><div class="screen"><video class="mo" muted loop playsinline preload="none" poster="guide-images/shots/v2-listening.webp" aria-label="Pip the penguin listening"><source src="guide-images/motion/just-ask.mp4" type="video/mp4"></video></div></div><p><b>Just ask.</b> Press the top button or tap the mic, and it answers out loud. With OpenAI, keep talking back and forth like a call.</p></div><div class="tile "><div class="vis"><div class="screen"><video class="mo" muted loop playsinline preload="none" poster="guide-images/shots/memory.webp" aria-label="A chat where the puck is told to remember something"><source src="guide-images/motion/memory.mp4" type="video/mp4"></video></div></div><p><b>Learns as you use it.</b> Tell it once and it remembers.</p></div><div class="tile "><div class="vis"><div class="screen "><img src="guide-images/shots/v2-alerts.webp" alt="Notifications" loading="lazy" decoding="async"></div></div><p><b>Tells you what needs your attention.</b> To-dos and what you asked it to watch for, in Alerts. Pull down on home for the weather, your next event and your music.</p></div><div class="tile "><div class="vis"><div class="screen "><img src="guide-images/shots/notes.webp" alt="Voice notes: a list of saved notes" loading="lazy" decoding="async"></div></div><p><b>Takes notes.</b> Record a thought or a whole meeting. Your Mac writes up a title, a summary and the to-dos.</p></div><div class="tile "><div class="vis"><div class="screen "><img src="guide-images/shots/v2-messages.webp" alt="Messages" loading="lazy" decoding="async"></div></div><p><b>Answers right in Messages.</b> Research, summaries and plans come back in the same chat. Scroll up to read it all.</p></div><div class="tile "><div class="vis"><div class="screen "><img src="guide-images/shots/draft.webp" alt="An email draft" loading="lazy" decoding="async"></div></div><p><b>Writes your emails.</b> In your style, saved as a draft. Edit it by voice right on the puck, then send it yourself.</p></div><div class="tile faces"><div class="vis"><div class="screen"><video class="mo" muted loop playsinline preload="none" poster="guide-images/shots/face-pip.webp" aria-label="Pip the penguin"><source src="guide-images/motion/face-pip.mp4" type="video/mp4"></video></div><div class="screen"><video class="mo" muted loop playsinline preload="none" poster="guide-images/shots/face-juniper.webp" aria-label="Juniper the hare"><source src="guide-images/motion/face-juniper.mp4" type="video/mp4"></video></div><div class="screen"><video class="mo" muted loop playsinline preload="none" poster="guide-images/shots/face-finn.webp" aria-label="Finn the orca"><source src="guide-images/motion/face-finn.mp4" type="video/mp4"></video></div><div class="screen"><video class="mo" muted loop playsinline preload="none" poster="guide-images/shots/face-ollie.webp" aria-label="Ollie the otter"><source src="guide-images/motion/face-ollie.mp4" type="video/mp4"></video></div></div><p><b>Pick your face.</b> Pip, Juniper, Finn and Ollie. The one you choose lives in front of the clock.</p></div></div>
-  <p class="setup-note">Notes: the recording becomes text on your Mac, and only that text goes to Anthropic (Claude) to write it up, whichever provider you picked. Ask about a note while OpenAI is on, and that note’s text goes to OpenAI.</p>
-</div></section>
+    <section id="software"><div class="w">
+      <p class="eyebrow">What it does</p>
+      <h2>It draws. It remembers.<br>Sometimes it’s a bunny.</h2>
+      <p class="lede">Ask about your day, keep a list, or ask for a picture. It answers out loud and remembers what you tell it.</p>
+      <div class="grid four"><div class="tile tour"><div class="vis"><div class="screen"><video class="mo" muted loop playsinline preload="none" poster="guide-images/shots/face-pip.webp" aria-label="Pip the penguin in front of the clock"><source src="guide-images/motion/face-pip.mp4" type="video/mp4"></video></div></div><p><b>Faces and drawings.</b> A little character lives in front of the clock. Ask for a drawing and it can live there too.</p><a class="more" href="faces.html">See how it works ›</a></div><div class="tile tour"><div class="vis"><div class="screen"><img src="guide-images/shots/real-messages.webp" alt="Messages: a question and its answer" loading="lazy" decoding="async"></div></div><p><b>Chat.</b> Press the button and ask. Answers, notes, email drafts and lists land in Messages.</p><a class="more" href="chat.html">See how it works ›</a></div><div class="tile tour"><div class="vis"><figure><img src="guide-images/renders/sonos.webp" alt="The Puck playing music" loading="lazy"></figure></div><p><b>Sonos.</b> Every Sonos speaker in the house, from one little puck.</p><a class="more" href="sonos.html">See how it works ›</a></div><div class="tile tour"><div class="vis"><div class="screen"><img src="guide-images/shots/cam-wake.webp" alt="A Nest camera alert, full screen" loading="lazy" decoding="async"></div></div><p><b>Nest cameras.</b> When a camera sees something, The Puck wakes up and plays the clip.</p><a class="more" href="nest-cameras.html">See how it works ›</a></div></div>
+    </div></section>
 
-<section id="music"><div class="w">
-  <p class="eyebrow">Music</p>
-  <h2>Every Sonos speaker.<br>One little puck.</h2>
-  <p class="lede">The puck finds the Sonos speakers on your home Wi-Fi and controls them directly.</p>
-  <div class="panel"><div class="pv"><figure class="render"><img src="guide-images/renders/sonos.webp" alt="The puck playing music" loading="lazy" decoding="async"></figure></div><div class="pt"><p><b>Now playing.</b> When music is on, raise the puck to see the song and its cover.</p><p><b>Every room, any group.</b> Tap the speakers at the top of Now playing, then tap a room to join or leave. Grouped, each speaker shows its own volume.</p><p><b>Volume ring.</b> Drag around the edge to set the volume, or press the two buttons while Sonos is open.</p><p><b>Recently played.</b> Tap to start it again on the same speakers. Apple Music &amp; Spotify, side by side.</p><p><b>Or just ask.</b> “Play Debussy in the kitchen.”</p></div></div>
-</div></section>
+    <section id="feel"><div class="w">
+      <p class="eyebrow">How it feels</p>
+      <h2>Small things,<br>done nicely.</h2>
+      <div class="feel"><div class="tile "><div class="vis"><div class="screen"><img src="guide-images/shots/real-now.webp" alt="Now: weather and the music playing" loading="lazy" decoding="async"></div></div><p><b>Pull down for Now.</b> Your next event with a map and the drive time, the weather and your music. Tap any of them to open it.</p></div><div class="tile "><div class="vis"><div class="screen"><img src="guide-images/shots/real-sleep.webp" alt="The rest screen: only the time, in grey" loading="lazy" decoding="async"></div></div><p><b>Rests like a watch.</b> Put it down and only the time is left, in dim grey. Pick it up and it’s back.</p></div><div class="tile "><div class="vis"><div class="screen"><img src="guide-images/shots/real-drawing.webp" alt="A drawing of a fox, full screen" loading="lazy" decoding="async"></div></div><p><b>Ask it to draw.</b> “Draw a happy fox in a meadow.” A minute later it’s on the screen, and some drawings move.</p></div><div class="tile "><div class="vis"><div class="screen"><img src="guide-images/shots/real-gallery.webp" alt="The Gallery: drawings in a grid" loading="lazy" decoding="async"></div></div><p><b>Every drawing, kept.</b> They all wait in Gallery. Push firmly on home to make one your home screen.</p></div></div>
+    </div></section>
 
-<section id="cameras"><div class="w">
-  <p class="eyebrow">Cameras</p>
-  <h2>Someone’s here.<br>The puck shows you.</h2>
-  <p class="lede">When a Google Nest camera sees something, the puck wakes and plays a short clip with one line on what happened. You choose what counts: any motion, or only deliveries. Faces are checked on your Mac and never leave it.</p>
-  <div class="grid cams"><div class="tile "><div class="vis"><div class="screen "><img src="guide-images/shots/cam-wake.webp" alt="A Nest camera alert, full screen" loading="lazy" decoding="async"></div></div><p><b>Wakes up and shows you.</b> When something happens, a short clip plays full screen from any screen, with one line on what happened.</p></div><div class="tile "><div class="vis"><div class="screen "><img src="guide-images/shots/cam-card.webp" alt="Notifications with a camera alert" loading="lazy" decoding="async"></div></div><p><b>Missed it? It’s in Cameras.</b> Today’s events are in the Cameras app. Tap one to play the clip again.</p></div><div class="tile "><div class="vis"><div class="screen "><img src="guide-images/shots/cam-messages.webp" alt="A camera card in Messages" loading="lazy" decoding="async"></div></div><p><b>Says what happened.</b> You get one line on it: a car pulling in, a UPS driver at the door. It never guesses who a person is.</p></div><div class="tile "><div class="vis"><div class="screen"><video class="mo" muted loop playsinline preload="none" poster="guide-images/shots/cam-told.webp" aria-label="Telling the puck that was you"><source src="guide-images/motion/cam-told.mp4" type="video/mp4"></video></div></div><p><b>Just tell it.</b> Say “that’s us” and it learns, so it won’t alert you next time. No wake-ups at night.</p></div></div>
-  <p class="setup-note">Setup: Google’s Device Access for your Nest account, a one-time $5 fee paid to Google. Pictures come straight from the camera to your Mac.</p>
-</div></section>
+    <section id="nerd" class="nerd"><div class="w">
+      <p class="eyebrow">Under the hood</p>
+      <h2>For the curious.</h2>
+      <p class="lede">The Puck runs on Anthropic or OpenAI, your pick, with one switch on your Mac.</p>
+      <div class="grid two pics"><figure class="shot"><img src="guide-images/renders/size-top.webp" alt="The Puck next to a quarter and an AirPods case" loading="lazy"></figure><figure class="shot"><img src="guide-images/renders/back.webp" alt="The back of The Puck: battery, speaker, buzz motor and wires" loading="lazy"></figure></div>
+      <div class="grid nums" style="margin-top:20px"><div class="tile "><div class="vis"><div class="big"><b>$85</b><span>three parts</span></div></div><p><b>Off the shelf.</b> A Waveshare round AMOLED board, a battery and a microSD card. No custom boards, no 3D printer.</p></div><div class="tile "><div class="vis"><div class="big"><b>466²</b><span>1.75″ AMOLED</span></div></div><p><b>ESP32-S3.</b> Two 240 MHz cores, Wi-Fi and 8 MB of memory, drawing a live character over the clock.</p></div><div class="tile "><div class="vis"><div class="big"><b>MIT</b><span>open source</span></div></div><p><b>All of it.</b> Firmware, the Mac bridge, the tests and the bug-finding harness. Claude Code wrote most of it.</p></div></div>
+      <p class="setup-note">With Mac + Anthropic, your voice becomes text on your Mac. With OpenAI, call audio goes straight to OpenAI.</p>
+      <div class="links2"><a href="https://github.com/TrainUndrwater/puffs-keychain#the-device">Parts and specs ›</a><a href="https://github.com/TrainUndrwater/puffs-keychain#how-the-puck-thinks">How it thinks ›</a><a href="GUIDE.md">The full manual ›</a><a href="https://github.com/TrainUndrwater/puffs-keychain">Source on GitHub ›</a></div>
+    </div></section>
 
-<section id="device"><div class="w">
-  <p class="eyebrow">Inside</p>
-  <h2>Small. Round.<br>The back is less cute.</h2>
-  <p class="lede">Three off-the-shelf parts, about $85.</p>
-  <div class="grid two pics"><figure class="shot"><img src="guide-images/renders/size-top.webp" alt="The puck next to a quarter and an AirPods case, with Finn the orca on its screen" loading="lazy" decoding="async"></figure><figure class="shot"><img src="guide-images/renders/back.webp" alt="The back of the puck: battery, speaker, buzz motor and wires" loading="lazy" decoding="async"></figure></div>
-  <div class="grid nums"><div class="tile "><div class="vis"><div class="big"><b>$85</b><span>three parts</span></div></div><p><b>You’re the key.</b> No custom boards. No 3D printer.</p></div><div class="tile "><div class="vis"><div class="big"><b>51 mm</b><span>across</span></div></div><p><b>About the size of a watch face.</b> A 1.75″ round touchscreen, 466 × 466.</p></div><div class="tile "><div class="vis"><div class="big"><b>240</b><span>MHz × 2 cores</span></div></div><p><b>ESP32-S3.</b> Two 240 MHz cores, Wi-Fi &amp; 8 MB of memory.</p></div><div class="tile "><div class="vis"><div class="big"><b>~10 hrs</b><span>resting on battery</span></div></div><p><b>850 mAh battery.</b> Fills the back of the case. Charges over USB-C.</p></div><div class="tile "><div class="vis"><div class="big"><b>2 + 1</b><span>mics &amp; speaker</span></div></div><p><b>Hears you, talks back.</b> Two mics to hear you clearly, and a speaker to answer. Swap in the PUI speaker for a fuller voice.</p></div><div class="tile "><div class="vis"><div class="big"><b>↑</b><span>raise to wake</span></div></div><p><b>Motion sensor.</b> Raise it and it wakes with a wave.</p></div></div>
-  <div class="parts"><div class="part"><div class="ph board"><img src="guide-images/device-angle.webp" alt="Waveshare ESP32-S3 1.75″ round AMOLED, with case" loading="lazy" decoding="async"></div><h3>Waveshare ESP32-S3 1.75″ round AMOLED</h3><p>Includes screen, chip, 2 microphones, speaker, and battery charger.</p><a class="buy" href="https://www.amazon.com/dp/B0F7XTJ7JW">Buy on Amazon<span>($53)</span></a></div><div class="part"><div class="ph"><img src="guide-images/battery.webp" alt="YTKavq 850 mAh LiPo battery (102535)" loading="lazy" decoding="async"></div><h3>YTKavq 850 mAh LiPo battery</h3><p>Fills the back of the case. Solder the board’s small MX1.25 plug onto it, red to +.</p><a class="buy" href="https://www.amazon.com/s?k=YTKavq+102535">Buy on Amazon<span>($9)</span></a></div></div>
-  <p class="setup-note">Optional upgrades: the <a href="https://www.sparkfun.com/products/17590">SparkFun Qwiic Haptic Driver</a> and <a href="https://www.digikey.com/en/products/detail/pui-audio-inc/ASE02008MS-LW100-R/14553831">PUI Audio ASE02008MS-LW100-R</a>.</p>
-</div></section>
-
-<section id="ai"><div class="w">
-  <p class="eyebrow">How it thinks</p>
-  <h2>You pick the AI.<br>The puck stays the same.</h2>
-  <p class="lede">The puck works with Anthropic or OpenAI, and you switch with one tap on your Mac. The model you pick powers everything: answers, reading mail when you ask, watching for what needs you and describing camera clips.</p>
-  <div class="grid two">
-    <div class="tile ai"><div class="vis"><div class="big"><b>Mac + Anthropic</b><span>on your Mac</span></div></div>
-      <p><b>Press to talk.</b> Your Mac turns your voice into text and speaks the answer, so conversation audio stays on your Mac.</p></div>
-    <div class="tile ai"><div class="vis"><div class="big"><b>OpenAI</b><span>live voice</span></div></div>
-      <p><b>Talk like a phone call.</b> Start a call and keep talking naturally. The puck sends live audio directly to OpenAI, so you can ask follow-ups or interrupt without pressing send. Your words show up as you say them. Choose Marin, Gleam or Meridian.</p></div>
-  </div>
-  <p class="setup-note">Your keys and notes stay on your Mac. In Mac + Anthropic mode, speech is turned into text and spoken replies are made on your Mac. In OpenAI mode, live call audio streams directly to OpenAI. When a feature needs information, relevant conversation, notes or camera pictures may be sent to the provider you picked. Set estimated spending limits on your Mac.</p>
-</div></section>
-
-<section id="mac"><div class="w">
-  <p class="eyebrow">The Mac</p>
-  <h2>The Mac does<br>the paperwork.</h2>
-  <p class="lede">A small menu bar app looks up mail and calendar, handles camera alerts and writes up your voice notes. It starts by itself and stays out of the way.</p>
-  <div class="dtile dark macbox"><div class="dimg mac-mini"><div class="menu" aria-label="The menu bar app"><div class="mh"><div class="paw">🐾</div><div><b>The bridge</b><span>Running since 6:42 AM · answering</span></div></div><div class="mk">The puck: seen 12 s ago · battery 78%</div><div class="mb"><i>Stop</i><i class="p">Restart</i></div><div class="mg">RUNS ON</div><div class="seg"><i class="on">Mac + Anthropic</i><i>OpenAI</i></div><div class="mg">FEATURES</div><div class="mbox"><div class="mrow"><span class="mi" style="background:#ff2d92"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="6" width="14" height="12" rx="2.5"/><path d="M16.5 10.5l5-3v9l-5-3z"/></svg></span><div class="mt"><b>Camera alerts</b><span>4 cameras · last alert 4:12 PM</span></div><span class="chip">Pause 1 h</span><i class="sw on"></i></div><div class="mrow"><span class="mi" style="background:#0a84ff"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="5" width="19" height="14" rx="2"/><path d="M3 6.5l9 6.5 9-6.5"/></svg></span><div class="mt"><b>Watching mail &amp; to-dos</b><span>Every 15 min · drafts only</span></div><i class="sw on"></i></div><div class="mrow"><span class="mi" style="background:#ff9f0a"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg></span><div class="mt"><b>Music (Sonos)</b><span>7 rooms</span></div><i class="sw on"></i></div><div class="mrow"><span class="mi" style="background:#30d158"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></svg></span><div class="mt"><b>Away access</b><span>Reach the puck off home Wi-Fi</span></div><i class="sw"></i></div></div><div class="mg">VOICE</div><div class="mbox"><div class="mrow"><span class="mi" style="background:#bf5af2"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0013 0M12 17.5V21"/></svg></span><div class="mt"><b>Kokoro</b><span>Chatterbox loaded · 3.1 GB</span></div><span class="chip">Free memory</span></div></div><div class="mf"><span>Open log</span><span>Open settings file</span><span>Quit</span></div></div><div class="kc"><div class="screen"><video class="mo" muted loop playsinline preload="none" poster="guide-images/shots/mac-home.webp" aria-label="Ollie the otter on the puck"><source src="guide-images/motion/mac-home.mp4" type="video/mp4"></video></div></div></div></div>
-</div></section>
-
-<section id="start" class="build"><div class="w">
+    <section id="start" class="build"><div class="w">
   <p class="eyebrow">Build your own</p>
   <h2>Up and running<br>in four steps.</h2>
-  <p class="lede">Flash the puck, copy the Faces to the card, start the Mac app, and join Wi-Fi. The README walks through each step, with the parts list and tech specs.</p>
+  <p class="lede">Flash The Puck, copy the Faces to the card, start the Mac app, and join Wi-Fi. The README walks through each step, with the parts list and tech specs.</p>
   <p class="setup-note" style="margin-bottom:22px">What it costs: about $85 in parts. AI use is billed separately by Anthropic or OpenAI. Nest cameras need Google’s one-time $5 fee.</p>
   <div class="cta"><a class="buy" href="https://github.com/TrainUndrwater/puffs-keychain#install">Read the setup guide</a><a href="GUIDE.md">Full manual ›</a><a href="BUILDING.md">Firmware and Faces ›</a></div>
 </div></section>
 
-<section id="about" class="about"><div class="w">
-  <p><b>About the project.</b> The puck is a personal project by Christian Bingham, an exploration of how AI can feel more personal away from the phone. It was designed and directed by Christian and built with AI-assisted development: Claude Code wrote most of the firmware, the Mac bridge and the tests, and every build runs on a real puck before it ships. It’s open source under the MIT license. <a href="https://github.com/TrainUndrwater/puffs-keychain">Source on GitHub ›</a></p>
+    <section id="about" class="about"><div class="w">
+  <p><b>About the project.</b> The Puck is a personal project by Christian Bingham, an exploration of how AI can feel more personal away from the phone. It was designed and directed by Christian and built with AI-assisted development: Claude Code wrote most of the firmware, the Mac bridge and the tests, and every build runs on a real puck before it ships. It’s open source under the MIT license. <a href="https://github.com/TrainUndrwater/puffs-keychain">Source on GitHub ›</a></p>
 </div></section>
-
-<footer><div class="w">Pictures of the puck are renders and retouched photos. The puck is a personal project, not a product, and isn’t affiliated with or endorsed by Sonos, Apple, Spotify or Google. Google, Nest and Google Home are trademarks of Google LLC. Claude is made by Anthropic. GPT is made by OpenAI. The ESP32-S3 board is made by Waveshare. Cover art in the Music pictures: public-domain paintings from The Met’s Open Access collection. The camera pictures are a real frame from the author’s own Nest camera.</div></footer>
+<footer><div class="w">Pictures of The Puck are renders and retouched photos. The Puck is a personal project, not a product, and isn’t affiliated with or endorsed by Sonos, Apple, Spotify or Google. Google, Nest and Google Home are trademarks of Google LLC. Claude is made by Anthropic. GPT is made by OpenAI. The ESP32-S3 board is made by Waveshare. Cover art in the Music pictures: public-domain paintings from The Met’s Open Access collection. The camera pictures are a real frame from the author’s own Nest camera.</div></footer>
 <script>
 (function () {
   var v = [].slice.call(document.querySelectorAll('video.mo'));

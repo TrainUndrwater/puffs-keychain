@@ -11,6 +11,8 @@
 #include "voicechat.h"
 #include "gesture_physics.h"
 #include "camplay.h"
+#include "calm_call_logic.h"
+#include "live.h"
 #include "cam_alert_logic.h"
 #include "ui_press.h"
 #include "ui_micro.h"
@@ -33,12 +35,12 @@
 #include "nav.h"
 #include "talk.h"
 #include "watch.h"
-#include "home_watch.h"
 #include "perf.h"
 #include "sprites.h"
 #include "arena.h"   // arena_lend: the face's frame blocks lent while an app covers home (logged)
 #include "use_log.h"
 #include "ui_meas.h"   // the tear meter's player line (27 Dec)
+#include "place_card.h"
 #include "place_logic.h"
 #include "place_qr.h"
 
@@ -46,6 +48,7 @@ LV_FONT_DECLARE(inter_semibold_20);
 LV_FONT_DECLARE(inter_semibold_22);
 LV_FONT_DECLARE(inter_semibold_26);
 LV_FONT_DECLARE(inter_regular_17);
+LV_FONT_DECLARE(inter_regular_15);
 
 static const char *TAG = "camalert";
 static int64_t now_ms(void) { return esp_timer_get_time() / 1000; }
@@ -174,12 +177,6 @@ bool cam_alert_waiting(void) { return s_offer.set || s_wait.set; }
 
 // a finger on the screen (a drawer pull, a slider drag, a scroll): a live takeover waits for it to
 // lift instead of landing mid-gesture; past CAM_ALERT_WAIT_MS it's the card (display lock held)
-static bool finger_down(void)
-{
-    for (lv_indev_t *in = lv_indev_get_next(NULL); in; in = lv_indev_get_next(in))
-        if (lv_indev_get_type(in) == LV_INDEV_TYPE_POINTER && lv_indev_get_state(in) == LV_INDEV_STATE_PRESSED) return true;
-    return false;
-}
 
 bool cam_quiet_now(void)
 {
@@ -189,11 +186,9 @@ bool cam_quiet_now(void)
     return cam_quiet_hours(t > 1700000000, lt.tm_hour, lt.tm_min);
 }
 
-// Player mode (19 Dec: everything else leaves memory while a video plays;
-// memory audit 19 Dec #5): while the full-screen player covers everything, what's behind it
-// goes back to PSRAM: the pal's frames, stage and quick-ask stills, the Watch face's backdrop and card
-// pictures, the Messages card's still copy. Closing builds them again in the same order (the pal from
-// the card, the backdrop in its task, the cards by their timer, Messages' still when it's opened).
+// Player mode (memory audit 19 Dec #5): while the full-screen player covers everything, what's behind it
+// goes back to PSRAM: the pal's frames, stage and quick-ask stills, the Messages card's still copy. Closing builds them again in the same order (the pal from
+// the card, Messages' still when it's opened).
 // Not the chat's backdrop bands (kept on purpose), not Wi-Fi, not the display buffers.
 static bool s_player_mode;   // the one owner: on once per player, off once
 EXT_RAM_BSS_ATTR static struct { int step; int64_t at, on_at; unsigned free0, blk0, free1, blk1; } s_pm;   // the perf note
@@ -210,12 +205,10 @@ static void player_mode(bool on)   // display lock held
         s_pm = (typeof(s_pm)){ .step = 1, .at = now_ms(), .on_at = now_ms(), .free0 = psram_free_kb(), .blk0 = psram_blk_kb() };
         arena_lend(SPR_LEND_CAMERA, true);   // the player task lets go (it may be waiting for this lock)
         room_one_end();   // (after: the whole release comes first, the one block with it)
-        home_watch_release(true);
         nav_chat_camera_drop_px();
         ESP_LOGI(TAG, "player mode on: PSRAM free %u KB (largest %u KB) before", s_pm.free0, s_pm.blk0);
     } else {
         arena_lend(SPR_LEND_CAMERA, false);
-        home_watch_release(false);
         camplay_cam_closed();   // the JPEG workspace too (28 Dec: internal at 11 KB mid-call)
         s_pm.step = 3;
         s_pm.at = now_ms();
@@ -320,7 +313,9 @@ static void free_all(void)   // display lock held
     s_reveal = false;
     if (s_px) {
         lv_image_cache_drop(&s_dsc);
-        bigbuf_put(s_px);
+        // in a talk Messages wants the room at once (30 Dec: 424 KB kept here, 122 free, largest 28, as it asked for the two
+        // drawings in view); else kept 3 s for the next picture opened
+        if (calm_call_live(live_mem_state())) bigbuf_drop(s_px); else bigbuf_put(s_px);
         s_px = NULL;
     }
     s_px_full = false;
@@ -749,6 +744,8 @@ void cam_alert_place_dest(const char *addr)
     snprintf(s_dest_next, sizeof(s_dest_next), "%s", addr ? addr : "");
     taskEXIT_CRITICAL(&s_lock);
 }
+static atomic_bool s_credit_next;
+void cam_alert_place_credit(bool on) { atomic_store(&s_credit_next, on); }
 static void *qr_alloc(size_t n) { return heap_caps_malloc(n, MALLOC_CAP_SPIRAM); }
 static void qr_page_deleted(lv_event_t *e)
 {
@@ -942,8 +939,17 @@ static void show(const char *id, const char *where, const char *line, uint16_t *
     s_dest_next[0] = 0;
     taskEXIT_CRITICAL(&s_lock);
     if (s_dest[0]) dir_button(s_words);
+    if (atomic_exchange(&s_credit_next, false) && s_still_words) {
+        lv_label_set_text(s_where, MAPS_CREDIT);
+        lv_obj_set_style_text_font(s_where, &inter_regular_15, 0);   // 210 px: clear of the directions button beside it (238 at 17)
+        lv_obj_remove_flag(s_where, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_t *l = lv_image_create(s_words);   // Mapbox's logo, over its makers' names
+        lv_image_set_src(l, &place_mapbox_logo);
+        lv_obj_remove_flag(l, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_move_to_index(l, lv_obj_get_index(s_where));
+    }
 
-    // the line round the rim (19 Dec, then 11:20 AM): it fills with the clip as it
+    // the line round the rim (19 Dec): it fills with the clip as it
     // plays, on every player; empty while only the still is up
     {
         s_ring = lv_arc_create(s_root);
@@ -1061,13 +1067,14 @@ void cam_alert_tick(void)
             // A live event takes over from ANY screen, the clip playing (19 Dec);
             // a missed one is the
             // card you tap. Only an ask in progress holds it, and past CAM_ALERT_WAIT_MS it's the card.
-            bool touching = finger_down();
-            if (s_wait.force || (!talking && !touching)) {
+            // nor under a finger or while a sheet moves: it would take the touch, and the sheet stood half way (31 Dec)
+            const bool still_here = nav_still();
+            if (s_wait.force ? !nav_sheets_moving() : !talking && still_here) {
                 show(s_wait.id, s_wait.where, s_wait.line, s_wait.px, s_wait.side, s_wait.force, s_wait.opened, s_wait.still);
                 s_wait.px = NULL;
                 s_wait.set = false;
             } else if (now_ms() - s_wait.try_at > CAM_ALERT_WAIT_MS) {
-                ESP_LOGI(TAG, "camera alert %s: card only (%s)", s_wait.id, talking ? "an ask was on" : "a finger stayed down");
+                ESP_LOGI(TAG, "camera alert %s: card only (%s)", s_wait.id, talking ? "an ask was on" : "a finger stayed down, or a screen moved");
                 px = s_wait.px; s_wait.px = NULL; s_wait.set = false; room_drop();
             }
         } else if (what == CAM_DROP) {

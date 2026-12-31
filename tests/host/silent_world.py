@@ -43,6 +43,7 @@ class Home(W.World):
         self.lists, self.next_list = {"SQ:3": ("Dinner", ["x-sonos-http:a.mp4"])}, 7
         self.alarms, self.tv, self.no_tv_answer = [], {}, False
         self.lift_on_join = self.no_mute = False
+        self.late_out = []
         self.lost = []                              # a person's music that the test stopped, and how long it had been on
         self.old_heard, self.old_on = [], []
         self.audible, self.last_note = [], None     # [(from, to, rooms)] while the test's music could be heard
@@ -65,8 +66,8 @@ class Home(W.World):
         self.todo2 = []
         self.c = None
 
-    PLAIN = ("old_heard old_on late_play freeze names rooms said t_off mute vol lead num q lists next_list alarms tv lift_on_join no_mute audible last_note bad muted_ever mac_on mac_keeps notices maclog "
-             "lag stuck own off down join_ms join_no calls renumber wired gone new_at hist plays_at all_at den_at den_was sent_at first_new keep_state puffs_gone logs todo2 person live orders began why lost first_mute silent_theirs theirs_ms last_unmute moved asked_at pressed played_then request_result request_text no_save no_delete tv alarms station names_known clock_known").split()
+    PLAIN = ("loads takes old_heard old_on late_play freeze names rooms said t_off mute vol lead num q lists next_list alarms tv lift_on_join no_mute audible last_note bad muted_ever mac_on mac_keeps notices maclog "
+             "late_out lag stuck own off down join_ms join_no calls renumber wired gone new_at hist plays_at all_at den_at den_was sent_at first_new keep_state puffs_gone logs todo2 person live orders began why lost first_mute silent_theirs theirs_ms last_unmute moved asked_at pressed played_then request_result request_text no_save no_delete tv alarms station names_known clock_known").split()
 
     def now(self): return self.c.sim_now() - self.t0 + self.t_off if self.c else self.t_off
 
@@ -101,7 +102,8 @@ class Home(W.World):
     odd = None                                      # odd(room, action, args): an answer that says something else, or too little
     late_play = 0                                   # Sonos loads its list, and tells the speaker to play so many ms later
     freeze = {}                                     # room: [(from, to)] in which it answers nothing
-    members_play = False                            # (sonos_test.c still takes a member's word: its next change)
+    loads = ()                                      # order by order: ms in which the leader, told to play, says nothing (17 s and more at the real ones)
+    takes = 0.                                      # how often a command that comes meanwhile is done afterwards all the same
     station = False                                 # Sonos starts a station, which has no queue
 
     def catch_up(self):
@@ -121,6 +123,8 @@ class Home(W.World):
                     self.q[c].update(songs=50, upd=self.q[c]["upd"] + 3, new=True, state="STOPPED" if self.late_play else a[1], mine=None)
                 if self.late_play and not a[2]:
                     self.todo2.append((at + self.late_play, "play", c))
+            elif what == "does":
+                self.does(*a)
             elif what == "play":                    # what is loaded there by then; nothing in an empty queue
                 c = self.lead[a[0]]
                 if self.q[c]["state"] != "PLAYING" and (self.q[c]["songs"] or self.q[c]["uri"] == STATION):
@@ -133,6 +137,17 @@ class Home(W.World):
             getattr(self, "do_" + what)(*a)
             self.note(t)
         self.mac_turn()
+
+    # ---- others listen elsewhere the whole time
+    outside = ()
+    def listen(self, lead, *others, tv=None):
+        self.outside = [r for r in ROOMS if r not in self.names.split("|")]
+        for r in others: self.lead[r] = lead
+        self.q[lead].update(state="PLAYING", mine=-1, at=None)
+        if tv: self.do_tv(tv)
+        return self
+    def sent_outside(self):                         # any command, from Puffs or the Mac, to a room that isn't the test's
+        return [(t, r, a) for t, r, a in self.calls if a not in READS | {"order"} and r.removeprefix("Mac/") in self.outside]
 
     # ---- a person
     def do_volume(self, r):                         # the button on the speaker: that unmutes it
@@ -186,6 +201,11 @@ class Home(W.World):
     def do_mac_off(self): self.mac_on = False
 
     # ---- speakers
+    def after_the_stop(self, r, a):                # what its request still sends once the test has decided to stop: never anything
+        if a not in READS and ctypes.c_int.in_dll(self.c, "sim_task").value == 3 and self.c.sonos_test_held():
+            self.late_out.append((self.now(), r, a))
+    opening = (0, 0)                               # ms its connections take to open, to a speaker and to Sonos: time for a stop in between
+
     def ask(self, url, action, body, out, cap):
         self.catch_up()
         ip = re.match(r"http://([\d.]+):1400/", url.decode())[1]
@@ -193,6 +213,7 @@ class Home(W.World):
         a = action.decode()
         args = {k: html.unescape(v) for k, v in re.findall(r"<(\w+)>([^<]*)</\1>", body.decode())}
         self.calls.append((self.now(), r, a))
+        self.after_the_stop(r, a)
         if self.step is not None and a not in READS:
             self.step += 1
             if self.step == self.die_at:
@@ -200,6 +221,9 @@ class Home(W.World):
         t = self.now()
         late = ctypes.c_int.in_dll(self.c, "sim_late")
         late.value = self.late(r, a)
+        if self.takes and a not in READS and self.up(t) and r not in self.off and (busy := next((b for x, b in self.freeze.get(r, ()) if x <= t < b), 0)) \
+                and random.Random(f"{r} {a} {t}").random() < self.takes:
+            self.todo2.append((busy, "does", r, a, args))
         if not self.there(r, t) or not self.up(t) or not self.up(t + min(late.value, 400)):
             return -1
         lost = self.lose(r, a)
@@ -222,6 +246,16 @@ class Home(W.World):
             raw = raw[:raw.index(b"@CUT@")]
         ctypes.memmove(out, raw, len(raw))
         return len(raw)
+
+    def held(self, lead, i, since):                 # somebody's own request: its question stays open (start_world.held): 1 answered by now, 0 not yet, -1 no connection
+        self.catch_up()
+        x = lead.decode()
+        r, t, since = next(r for r in ROOMS if self.ip(r) == x) if i > 1 else self.of(x), self.now(), since + 100000 - self.t0 + self.t_off
+        busy = next((b for a, b in self.freeze.get(r, ()) if a <= since < b), 0)   # it takes the question, and answers once it is done
+        if not (busy or self.there(r, since)) or not self.up(since):
+            return -1 if t - since > 2000 else 0
+        ms, lost = self.__dict__.setdefault("opened", {}).setdefault((i, since), (self.late(r, "open"), self.lose(r, "open")))
+        return int(not lost and self.up(t) and self.there(r, t) and t >= since + ms) and (1 if i < 2 else 1 + bool(self.mute[r]))
 
     def there(self, r, t): return r not in self.off and not any(a <= t < b for a, b in self.freeze.get(r, ())) and not (r in self.gone and self.gone[r][0] <= t < self.gone[r][1])
 
@@ -370,9 +404,13 @@ class Home(W.World):
             return 900 * 4 + 2
         self.sent_at = self.sent_at or t
         self.calls.append((t, head, "order"))
+        self.after_the_stop(head, "order")
         p = self.r.random()
+        quiet, self.loads = (self.loads[0], self.loads[1:]) if self.loads else (0, ())
+        if quiet:
+            self.freeze = {**self.freeze, head: [*self.freeze.get(head, ()), (t + ms, t + ms + quiet)]}
         if p >= self.nothing:
-            self.todo2.append((t + ms + self.slow_start, "in", head, "STOPPED" if p < self.nothing + self.stopped else "PLAYING", ctypes.c_int.in_dll(self.c, "sim_task").value == 1))
+            self.todo2.append((t + ms + max(self.slow_start, quiet), "in", head, "STOPPED" if p < self.nothing + self.stopped else "PLAYING", ctypes.c_int.in_dll(self.c, "sim_task").value == 1))
         return ms * 4 + (0 if self.up(t + ms) else 1)
     slow_start = 0
 
@@ -495,6 +533,8 @@ class Home(W.World):
 
     def go(self, c, msg):
         self.c = c
+        for k, v in zip(("sim_opening", "sim_order_opening"), self.opening): ctypes.c_int.in_dll(c, k).value = v
+        c.sonos_test_held.restype = ctypes.c_bool
         c.sim_now.restype = c.owner_last_ms.restype = ctypes.c_int64
         c.sim_log.restype = c.card.restype = c.request_text.restype = ctypes.c_char_p
         c.silent_set.argtypes = [POST, ctypes.c_long, ctypes.c_bool, ctypes.c_bool, ctypes.c_int64]
@@ -506,6 +546,8 @@ class Home(W.World):
         if not self.hist:
             self.hist = [(-10 ** 9, dict(self.lead), dict(self.num))]
         self.meanwhile = []
+        self.hl = W.HELD(self.hold(self.held))
+        c.hears(self.hl)
         c.sim_on(self.cb)
         c.setup(self.cl)
         c.groups(W.GROUPS.encode())

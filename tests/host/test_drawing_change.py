@@ -21,7 +21,7 @@ STUBS = {
     "esp_attr.h": "#define EXT_RAM_BSS_ATTR\n",
     "esp_heap_caps.h": "#include <stdlib.h>\n#define MALLOC_CAP_SPIRAM 0\n#define MALLOC_CAP_INTERNAL 1\n#define heap_caps_malloc(n, c) room(n)\n"
                        "#define heap_caps_calloc(a, b, c) calloc(a, b)\n#define heap_caps_realloc(p, n, c) realloc(p, n)\n#define heap_caps_free free\n"
-                       "#define heap_caps_get_free_size(c) 1000000\n#define heap_caps_get_largest_free_block(c) 900000\nvoid *room(size_t n);\n",
+                       "#define heap_caps_get_free_size(c) 1000000\nextern int t_big;\n#define heap_caps_get_largest_free_block(c) ((size_t)t_big)\nvoid *room(size_t n);\n",
     "esp_http_client.h": "typedef int *esp_http_client_handle_t;\n#define ESP_OK 0\n",
     "esp_log.h": "#define ESP_LOGI(...) ((void)TAG)\n#define ESP_LOGW(...) ((void)TAG)\n",
     "esp_timer.h": "", "esp_wifi.h": "#define WIFI_PS_NONE 0\n#define WIFI_PS_MIN_MODEM 1\n#define esp_wifi_set_ps(x) 0\n",
@@ -34,7 +34,7 @@ STUBS = {
     "talk.h": "", "ui_status.h": "", "storage.h": '#define STORAGE_ROOT "sd"\n', "sync.h": "", "watch.h": "",
     "gallery.h": "#include <stdint.h>\n#include <stdbool.h>\n#include <stddef.h>\n", "use_log.h": "",
     "gallery_logic.h": "#define GALLERY_SAMPLE_MOVING 99999998\n#define GALLERY_SAMPLE_STILL 99999999\n",
-    "gallery_talk.h": '#include "gallery_talk_logic.h"\nvoid gallery_talk_count(gt_count_t w); void gallery_talk_look(void);\n',
+    "gallery_talk.h": '#include "gallery_talk_logic.h"\nvoid gallery_talk_count(gt_count_t w); void gallery_talk_look(void); void gallery_talk_mine_load(uint32_t id);\n',
 }
 PROG = r'''
 #include <stdarg.h>
@@ -65,7 +65,7 @@ static bool call = true, wifi = true, card = true; static gt_talk_t talk = { .on
 static bool live_busy(void) { return call; } static bool talk_busy(void) { return false; } static bool sync_connected(void) { return wifi; }
 static void live_draw_landed(const char *s, bool ok, bool fw) { printf("told %s %d %d\n", s, ok, fw); }
 static bool live_kit_key(char *k, size_t n) { strlcpy(k, "test", n); return true; } static void live_kit_nudge(void) {}
-void gallery_talk_count(gt_count_t w) { gt_count(&talk, w); } void gallery_talk_look(void) {}
+void gallery_talk_count(gt_count_t w) { gt_count(&talk, w); } void gallery_talk_look(void) {} void gallery_talk_mine_load(uint32_t id) {}
 // ---- the Gallery: 1 a still dragon, 2 a moving fox, then what's made here
 static struct { char name[400]; bool anim, gone; } G[64] = { {{0}}, { "A dragon" }, { "A fox", true } }; static int GN = 3; static uint32_t about = 1;
 static bool gallery_name(uint32_t id, char *o, size_t n, bool *a) { if (!id || id >= (uint32_t)GN || G[id].gone) return false; strlcpy(o, G[id].name, n); if (a) *a = G[id].anim; return true; }
@@ -80,10 +80,10 @@ static bool storage_ready(void) { return card; }
 static bool nav_chat_open(void) { return true; } static void nav_chat_note(const char *t, bool l) { printf("note %s\n", t); }
 static bool nav_chat_drawing(const char *id, const char *s, const char *w) { return true; }
 static void nav_chat_drawing_state(const char *id, int st, const char *w) { printf("card %s %d%s%s\n", id, st, w ? " " : "", w ? w : ""); }
-static void nav_chat_drawing_wait(const char *id, int p, const char *l, int s) {} static void nav_chat_drawing_forget(const char *id) { printf("forget %s\n", id); }
-static void nav_chat_drawing_drop_all(void) {} static void nav_chat_drawing_drop_others(const char *id) {} static bool nav_chat_drawing_bind(const char *id, media_pic_t *m) { return true; }
+static void nav_chat_drawing_wait(const char *id, int p, const char *l) { printf("bar %s %d\n", id, p); } static void nav_chat_drawing_forget(const char *id) { printf("forget %s\n", id); }
+static int dropped, sent_gone, no_mem, badgif; extern int t_big; int access(const char *, int); static void nav_chat_drawing_drop_all(void) { dropped++; if (t_big < 900000) t_big += 100000; } void gallery_talk_give(void) { sent_gone++; } static void nav_chat_drawing_drop_others(const char *id) {} static bool nav_chat_drawing_bind(const char *id, media_pic_t *m) { return true; }
 static void nav_chat_drawing_anim(const char *id) {} static void nav_chat_drawing_noroom(const char *id) {} static void nav_chat_drawing_reveal_later(const char *id) {}
-static void nav_chat_drawing_placeholder(const char *id) {} static const char *nav_chat_scroll_why(void) { return ""; } static void nav_chat_media_drop_all(void) {}
+static void nav_chat_drawing_placeholder(const char *id) {} static void nav_chat_drawing_small(const char *id, const uint16_t *px, int side) {} static int nav_chat_drawing_shows(const char *id) { return 2; } static bool nav_chat_camera_has_px(const char *id) { return true; } static void nav_chat_drawing_order(char *o, size_t n) { snprintf(o, n, "none, 0 lost"); } static const char *nav_chat_scroll_why(void) { return ""; } static void nav_chat_media_drop_all(void) {} static bool nav_chat_drawing_lend(const char *id, media_pic_t *m) { return false; } static bool nav_chat_drawing_lent(const char *id, media_pic_t *m, bool ok) { return false; }
 static int nav_chat_bubble_r(void) { return 26; } static bool nav_chat_drawing_look(char *w, size_t n) { return false; }
 static void ui_status_drawing(bool on) {} static void watch_warm_free(void) {} static void watch_warm_free_keep(void) {}
 static bool sample = true; static int watch_request(const char *p, bool post, char *o, int cap, int t) { if (!sample) return -1; memcpy(o, "GIF89a sample", 13); return 13; }
@@ -95,8 +95,8 @@ static void *bigbuf_get_pic(size_t n, bool z) { return malloc(n); } static void 
 #include "draw_anim.h"
 static bool frames(const char *still, draw_anim_t *a, draw_anim_first_fn first, void *arg) { mkdir("sd/puffs/draw/anim", 0775); FILE *f = fopen(still, "wb"); fputs("\xff\xd8\xff frame", f); fclose(f); *a = (draw_anim_t){ .frames = 9, .gap_ms = 200, .why = "" }; if (first) first(arg); return true; }
 bool draw_anim_stream(size_t (*rd)(void *, uint8_t *, size_t), void *c, const char *d, const char *still, draw_anim_t *a, draw_anim_first_fn first, void *arg)
-{ uint8_t b[512]; size_t n, all = 0; bool on = false; a->canvas = false; while ((n = rd(c, b, 512)) > 0) { all += n; if (!on && all > 600) on = frames(still, a, first, arg); } return on; }
-bool draw_anim_convert(const char *g, const char *d, const char *still, draw_anim_t *a, draw_anim_first_fn first, void *arg) { mkdir(d, 0775); return frames(still, a, first, arg); }
+{ uint8_t b[512]; size_t n, all = 0; bool on = false; a->canvas = false; if (no_mem || badgif) { *a = (draw_anim_t){ .why = "no room to convert it" }; return false; } while ((n = rd(c, b, 512)) > 0) { all += n; if (!on && all > 600) on = frames(still, a, first, arg); } return on; }
+bool draw_anim_convert(const char *g, const char *d, const char *still, draw_anim_t *a, draw_anim_first_fn first, void *arg) { assert(access(g, 0) == 0); if (no_mem) { no_mem--; printf("noroom\n"); *a = (draw_anim_t){ .why = "no room for the encoder's block" }; return false; } if (badgif) { *a = (draw_anim_t){ .why = "not a GIF" }; return false; } mkdir(d, 0775); return frames(still, a, first, arg); }
 void draw_anim_remove(const char *d) {}
 // ---- OpenAI: what it was sent, and what it says (R: one answer for each try)
 typedef int *esp_http_client_handle_t;
@@ -129,6 +129,7 @@ static int esp_http_client_read(esp_http_client_handle_t c, char *b, int n)
 }
 static void esp_http_client_set_timeout_ms(esp_http_client_handle_t c, int ms) {} static long long esp_http_client_get_content_length(esp_http_client_handle_t c) { return -1; }
 static int esp_http_client_get_socket(esp_http_client_handle_t c) { return -1; } static void esp_http_client_cleanup(esp_http_client_handle_t c) { opened--; }
+int t_big = 900000;
 #include "draw_under_test.c"
 // ---- driving it
 static void run(void) { for (int i = 0; i < 12; i++) { T += 400000; draw_tick(); if (task) { void (*f)(void *) = task; task = NULL; f(NULL); } } }
@@ -145,7 +146,19 @@ int main(int c, char **v)
     const char *w = v[1]; ok(8);
     if (!strcmp(w, "still")) { ask_("give it a hat", false); run(); }
     if (!strcmp(w, "moving")) { about = 2; ask_("give it a hat", false); run(); }
-    if (!strcmp(w, "tomove")) { ask_("make it dance", true); run(); }
+    if (!strcmp(w, "tomove")) { ask_("animate it", true); run(); }
+    if (!strcmp(w, "dance")) { ask_("make it dance", true); run(); }
+    if (!strcmp(w, "pics")) { t_big = 240000; about = 2; ask_("give it a hat", false); run(); printf("dropped %d sent %d\n", dropped, sent_gone); }
+    if (!strcmp(w, "waits")) { no_mem = 3; about = 2; ask_("give it a hat", false); run(); }
+    if (!strcmp(w, "kept") || !strcmp(w, "keptcall") || !strcmp(w, "keptboot") || !strcmp(w, "kepttap")) {
+        T = 60000000; no_mem = 11; about = 2; ask_("give it a hat", false); run(); printf("then %d kept %d\n", GN, access("sd/puffs/draw/kept/00.gif", F_OK) == 0);
+        T += 120000000;
+        if (!strcmp(w, "keptboot")) { memset(s_d, 0, sizeof(s_d)); memset(s_kept_seq, 0, sizeof(s_kept_seq)); s_kept_not = 0; atomic_store(&s_kept_any, true); call = false; }
+        if (!strcmp(w, "kept")) call = false;
+        if (!strcmp(w, "kepttap")) { char id[16]; id_of(s_seq, id, 16); draw_card_tap(id); }
+        run(); printf("now %d kept %d moves %d\n", GN, access("sd/puffs/draw/kept/00.gif", F_OK) == 0, GN > 3 && G[GN - 1].anim);
+    }
+    if (!strcmp(w, "bad")) { badgif = 1; about = 2; ask_("give it a hat", false); run(); call = false; T += 120000000; run(); T += 120000000; run(); printf("bad kept %d\n", access("sd/puffs/draw/kept/00.gif", F_OK) == 0); }
     if (!strcmp(w, "five")) { const char *q[] = { "a hat", "a red cape", "rain", "make it smile", "two friends" }; for (int i = 0; i < 5; i++) { ask_(q[i], false); run(); } }
     if (!strcmp(w, "two")) { mid = two; mid_at = 2; ask_("give it a hat", false); run(); }
     if (!strcmp(w, "same")) { mid = again; mid_at = 2; ask_("give it a hat", false); run(); }
@@ -192,7 +205,7 @@ class Whole(unittest.TestCase):
         for f in ("draw_logic", "cam_alert_logic", "gallery_talk_logic"):   # beside the stubs, so theirs are found first
             for x in (".c", ".h"):
                 (t / (f + x)).write_text(read(f + x))
-        for h in ("draw.h", "draw_anim.h", "draw_wait_logic.h", "live_kit_logic.h", "live_logic.h"):
+        for h in ("draw.h", "draw_anim.h", "live_kit_logic.h", "live_logic.h"):
             (t / h).write_text(read(h))
         (t / "draw_under_test.c").write_text(read("draw.c"))
         (t / "t.c").write_text(PROG)
@@ -250,6 +263,49 @@ class Whole(unittest.TestCase):
             self.assertEqual(self.last()["output_format"], "gif", w)
             self.assertIn("drawing paid: moving change, text 100", o)
             self.assertEqual((self.this(), self.counts()), (3, (1, 1, 0, 0, 0)))
+
+    def test_a_still_one_stays_still_whatever_the_voice_said(self):   # 31 Dec: a changed still picture stays a still picture
+        o = self.go("dance")
+        self.assertEqual(self.last()["output_format"], "jpeg")
+        self.assertIn("a change to drawing 1 (still), the voice said animated, to be still", o)
+        self.assertIn("drawing kind: a change of a still one, asked for still, came still", o)
+        self.assertIn("drawing kind: a change of a moving one, asked for moving, came moving", self.go("moving"))
+        self.assertIn("drawing kind: a change of a still one, asked for moving, came moving", self.go("tomove"))
+
+    def test_a_paid_moving_one_is_never_lost(self):   # 30 Dec: the third in a call found no room for its frames, and its GIF was deleted
+        o = self.go("pics")                                                      # little room: the chat's pictures go first
+        self.assertRegex(o, r"dropped [1-9]\d* sent [01]\n")
+        self.assertIn("the chat's pictures let go for a moving one's frames (PSRAM largest 234 KB", o)
+        self.assertEqual((self.this(), self.counts()), (3, (1, 1, 0, 0, 0)))
+        o = self.go("waits")                                                     # none even so: it waits, its bubble at work
+        self.assertEqual((o.count("noroom"), o.count("post edits"), self.counts()), (3, 1, (1, 1, 0, 0, 0)))
+        for w in ("kept", "keptboot", "kepttap", "keptcall"):                    # none for 30 s: its GIF stays on the card
+            o = self.go(w)
+            self.assertIn("then 3 kept 1", o, w)
+            self.assertIn("its GIF kept on the SD card (0)", o)
+            self.assertIn("now 3 kept 1 moves 0" if w == "keptcall" else "now 4 kept 0 moves 1", o, w)   # in a call it waits
+            self.assertEqual(o.count("post "), 1, w)                             # and it's never paid for twice
+            if w != "keptcall":
+                self.assertEqual(len(list((self.t / "sd/puffs/gallery").glob("a*/*.gif"))), 1, w)
+        o = self.go("bad")                                                       # one that never converts: kept, tried once more, no more
+        self.assertIn("bad kept 1", o)
+        self.assertEqual(o.count("drawing kept (0): not yet"), 1)
+
+    def test_the_estimate_learns_and_is_kept(self):
+        o = self.go("still")
+        said, took, kb = re.search(r"drawing estimate: changed still, said ([\d.]+) s, took ([\d.]+) s, (\d+) KB in; its bar at \d+ of 1000$", o, re.M).groups()
+        self.assertEqual(said, "20.0")                                           # the first value for a changed still
+        self.assertTrue((self.t / "sd/puffs/draw/times").exists())
+        o = self.go("five")                                                      # each from the last ones': no longer 20
+        self.assertEqual(re.findall(r"said ([\d.]+) s", o)[1:], [re.findall(r"said ([\d.]+) s", o)[1]] * 4)
+        self.assertNotEqual(re.findall(r"said ([\d.]+) s", o)[1], "20.0")
+        self.assertIn("estimate: changed moving, said 23.0 s", self.go("moving"))
+        o = self.go("deleted")
+        self.assertIn("(from its words, not counted)", o)
+        self.assertFalse((self.t / "sd/puffs/draw/times").exists())
+        o = self.go("practice")
+        self.assertEqual(len(re.findall(r"said 5\.0 s, .* \(practice, not counted\)$", o, re.M)), 5)
+        self.assertFalse((self.t / "sd/puffs/draw/times").exists())              # its made-up seconds never reach a real one's bar
 
     def test_five_in_a_row_each_from_the_newest(self):
         o = self.go("five")
@@ -354,14 +410,26 @@ class Rules(unittest.TestCase):
         self.assertLessEqual(len(n), 320)
 
     def test_kind(self):
-        m = lambda was, a, c: self.L.draw_change_moves(ctypes.c_bool(was), ctypes.c_bool(a), c)
-        self.assertTrue(m(True, False, b"a red hat") and m(False, True, b"make it dance"))
-        self.assertFalse(m(False, False, b"a red hat") or m(True, False, b"make it stop moving"))
+        m = lambda was, c: self.L.draw_change_moves(ctypes.c_bool(was), c)
+        for c in (b"a red hat", b"waving hello", b"dancing in the rain", b"spinning a plate", b"make it dance", b"move the hat to the left",
+                  b"make it move left", b"a moving van behind it", b"in the movies", b"a hat. Then move the tree", b"a hat and move the tree", b"", None):
+            self.assertFalse(m(False, c), c)     # still stays still (31 Dec)
+            self.assertTrue(m(True, c), c)       # and moving stays moving
+        for c in (b"animate it", b"Animate it, waving", b"make it move", b"Make the dragon move", b"make it moving", b"moving", b"make it a GIF",
+                  b"make it a moving picture", b"a red hat. Then make it move", b"so it moves", b"make it move a little"):
+            self.assertTrue(m(False, c), c)
+        for c in (b"make it a still", b"make it stop moving", b"don't animate it"):
+            self.assertFalse(m(True, c) or m(False, c), c)
 
     def test_both_tools_are_the_same(self):
         import puffs_tools
         self.assertIn(puffs_tools.DRAW_CHANGE["description"], read("draw_logic.h").replace('" \\\n    "', ""))
         self.assertIn("just the change, such as", puffs_tools.DRAW_CHANGE["description"])
+        j = read("draw_logic.h").replace('" \\\n    "', "")
+        on = "dancing, waving. On a change, only when they ask to animate the picture itself"
+        self.assertIn(on, j)
+        self.assertIn(on, puffs_tools.DRAW_ANIMATED["description"])
+        self.assertIn("If they plainly ask to animate it, begin with: animate it.", puffs_tools.DRAW_CHANGE["description"])   # (words draw_change_moves takes)
 
 
 class Wired(unittest.TestCase):

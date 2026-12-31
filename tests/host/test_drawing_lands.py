@@ -138,7 +138,7 @@ class RevealsByItself(unittest.TestCase):
         self.assertLess(rv.index("event(seq, DE_PICTURE, DRAW_OK);"), rv.index("s_first_r = full_show(seq, true);"))
         self.assertIn("if (s_first_r == -2) { reveal_now(seq); shown(seq, s_first_r); }", one)
         sh = body(self.D, "static void shown(uint32_t seq, int r)   //")
-        self.assertLess(sh.index("if (r > 0) { atomic_store(&s_full, seq); return; }"), sh.index("show_card_picture(seq);"))   # the bubble's picture only if full screen couldn't open
+        self.assertLess(sh.index("if (r > 0) { atomic_store(&s_full, seq); bind_ahead(seq); return; }"), sh.index("show_card_picture(seq);"))   # the bubble's picture only if full screen couldn't open
         self.assertIn("if (r == 0) atomic_store(&s_nofull, seq);", sh)
         self.assertIn("cam_alert_reveal(id, subject, px, side);", self.FULL)
         self.assertIn('" in the call" : ""', self.FULL)
@@ -161,7 +161,7 @@ class RevealsByItself(unittest.TestCase):
         self.assertIn("cam_alert_make_room(false);", nr)
         self.assertIn('use_log("drawing %u: later (no room for 352 px: PSRAM largest %u KB)"', nr)
         o = body(self.D, "static void open_one(uint32_t seq)")
-        self.assertIn("if (full_show(seq, reveal) == 0 && reveal) {", o)   # a tap uses the same ladder
+        self.assertIn("if (r == 0 && reveal) {", o)   # a tap uses the same ladder
         later = body(self.N, "bool nav_chat_drawing_look(")
         self.assertIn("bool later_ok = reveal_ok() && (!s_reveal_later_noroom || (!live_busy() && !talk_busy()));", later)
         mr = body(self.C, "void cam_alert_make_room(bool on)")
@@ -183,7 +183,7 @@ class RevealsByItself(unittest.TestCase):
 
     def test_placeholder_is_dark(self):
         ph = body(self.N, "void nav_chat_drawing_placeholder(const char *id)")
-        self.assertIn("lv_obj_set_style_bg_opa(s_camcards[k].clip, LV_OPA_COVER, 0);", ph)   # CAMCARD_DARK, its size
+        self.assertIn("if (!camcard_px(k)) camcard_bare(k);", ph)   # its small picture; dark only without one (30 Dec: test_drawing_never_black)
         self.assertIn("lv_obj_add_flag(s_camcards[k].ptail, LV_OBJ_FLAG_HIDDEN);", ph)
         self.assertNotIn("camcard_fail_look", ph)
         self.assertIn("lv_obj_t *clip = box(c, CAMCARD_W, CAMCARD_H, s_bubble_r, CAMCARD_DARK);", self.N)
@@ -212,7 +212,7 @@ class RevealsByItself(unittest.TestCase):
         self.assertIn("pl_leave(&s_pl);", body(self.N, "static void panel_close_now(void)"))
         # its picture back: the look asks for it once it's on the glass and the player is gone, and binds it in place
         look = body(self.N, "bool nav_chat_drawing_look(")
-        self.assertIn("if (seen && !px && s_camcards[k].dstate == DC_PICTURE && want && !want[0]) strlcpy(want, s_camcards[k].id, n);", look)
+        self.assertIn("else if ((!px || s_camcards[k].soft) && still && want && !want[0]) strlcpy(want, s_camcards[k].id, n);", look)
         self.assertIn("if (w != nr) atomic_store(&s_job_show, w);", self.D)
         show = body(self.N, "static void camcard_show(int k, bool land)")
         self.assertIn("if (land && !was) {", show)   # a later bind: already shown, so it stays put

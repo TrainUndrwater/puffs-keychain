@@ -556,7 +556,7 @@ class HapticLabApp(unittest.TestCase):
     def test_in_settings_and_built(self):   # 21 Dec: out of the drawer, into Settings
         nav = (FW / "nav.c").read_text()
         self.assertNotIn("icon_tile(TILE_HAPTICS", nav)
-        self.assertIn('"Haptics"', nav[nav.index("lv_obj_t *pg = s_mpage[MP_HOME] = m_page();"):nav.index("pg = s_mpage[MP_GENERAL] = m_page();")])
+        self.assertIn('"Haptics"', nav[nav.index("static void m_home(void)"):nav.index("static void m_general(void)")])
         cm = (FW / "CMakeLists.txt").read_text()
         for f in ("haptic_lab.c", "haptic_lab_logic.c", "icon_haptics.c"):
             self.assertIn(f'"{f}"', cm)
@@ -607,7 +607,7 @@ class HapticLabApp(unittest.TestCase):
     def test_idle_minute_closes_it(self):
         # it is a panel (s_panel) like every app, so the one-minute idle return closes it
         nav = (FW / "nav.c").read_text()
-        self.assertIn("go(s_hlab, LV_SCR_LOAD_ANIM_NONE);", nav)
+        self.assertIn("app_open(&s_hlab);", nav)
         self.assertIn("else if (s_panel) go(s_home, LV_SCR_LOAD_ANIM_NONE);", nav)
 
 

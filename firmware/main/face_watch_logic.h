@@ -26,3 +26,11 @@ typedef struct { bool watching, stopped; int64_t since_ms; int n; int64_t fired_
 int face_wd_step(face_wd_t *w, bool eligible, bool app_closed, int64_t now_ms, int64_t last_frame_ms);
 // why the face isn't there, for the log line
 const char *face_wd_reason(bool frames_out, bool rebuild_failed, bool no_file, bool read_failing);
+
+// The face's task itself stuck (31 Dec: in its own lock for an hour, unseen: reloads only ask that task). Its loop comes
+// round at least once a second, held or not; FACE_STUCK_MS without a round while the screen is awake: 1, one line; then
+// again every FACE_STUCK_AGAIN_MS; 2 when it comes round after all. Only said, nothing restarted
+#define FACE_STUCK_MS       10000
+#define FACE_STUCK_AGAIN_MS 600000
+typedef struct { int64_t since_ms, said_ms; } face_stuck_t;
+int face_stuck_step(face_stuck_t *w, bool awake, int64_t now_ms, int64_t round_ms);

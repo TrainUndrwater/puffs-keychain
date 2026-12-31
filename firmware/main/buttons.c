@@ -179,7 +179,9 @@ esp_err_t buttons_start(void)
         .pull_up_en = GPIO_PULLUP_ENABLE,   // board has an external pull-up too
     };
     gpio_config(&io);
-    if (xTaskCreateWithCaps(buttons_task, "buttons", 3072, NULL, 5, NULL, MALLOC_CAP_SPIRAM) != pdPASS) {
+    // 4 KB, in PSRAM (30 Dec: 656 bytes left of 3 KB). No buffer here is big: the deepest path is a failed read of the
+    // expander (PWR, every 20 ms), whose ESP_LOGE runs vfprintf (800 bytes in one frame) on this stack
+    if (xTaskCreateWithCaps(buttons_task, "buttons", 4096, NULL, 5, NULL, MALLOC_CAP_SPIRAM) != pdPASS) {
         ESP_LOGE(TAG, "task create failed");
         return ESP_FAIL;
     }

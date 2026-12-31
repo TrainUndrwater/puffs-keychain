@@ -17,10 +17,9 @@ class ClipCorner(unittest.TestCase):
         for f in FW.glob("*.c"):
             for m in re.finditer(r"lv_obj_set_style_clip_corner\((.+?), true, 0\);", f.read_text()):
                 uses.setdefault(f.name, []).append(m.group(1))
-        # the slider pill clips its fill; the Pals progress track clips its bar
-        # (the Volume fold clipped s_vp for one dev commit, 461b91a; 2905978 dropped it again)
+        # the Pals progress track clips its bar
         # the Haptics lab's sliders clip their white fill and its black text (16 Dec)
-        self.assertEqual(uses, {"music.c": ["s->pill"], "nav.c": ["pl->track"], "haptic_lab.c": ["s->track"]})
+        self.assertEqual(uses, {"nav.c": ["pl->track"], "haptic_lab.c": ["s->track"]})
 
     def test_music_pictures_keep_their_radius(self):
         m = (FW / "music.c").read_text()

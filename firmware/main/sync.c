@@ -162,6 +162,7 @@ static volatile int s_upload_open;
 static volatile int64_t s_upload_ms;
 static volatile bool s_roam_pre_upload;
 static bool uploading(void) { return roam_upload_active(s_upload_open, s_upload_ms, esp_timer_get_time() / 1000); }
+bool sync_face_upload(void) { return uploading(); }
 
 static bool have_away(void) { return CONFIG_PUFFS_WIFI2_SSID[0] != 0; }
 
@@ -1933,6 +1934,11 @@ static void rssi_seen(int rssi) { if (rssi && (!s_rssi_min || rssi < s_rssi_min)
 void sync_rssi_min_begin(void) { s_rssi_min = 0; }
 int sync_rssi_min(void) { return s_rssi_min; }
 
+char sync_ap(void)
+{
+    wifi_ap_record_t ap;
+    return s_connected && esp_wifi_sta_get_ap_info(&ap) == ESP_OK ? ap_label(ap.bssid) : '-';
+}
 int sync_rssi(void)
 {
     wifi_ap_record_t ap;

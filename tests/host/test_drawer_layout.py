@@ -33,7 +33,7 @@ static lv_obj_t *s_home, *s_apps, *s_apps_grid, *s_incog_pill, *s_incog_icon, *s
 extern const lv_image_dsc_t icon_bell_40, icon_bell_slash_40;
 LV_FONT_DECLARE(inter_regular_28) LV_FONT_DECLARE(inter_regular_26) LV_FONT_DECLARE(inter_regular_23)
 static void tile_cb(lv_event_t *e) {} static void incog_cb(lv_event_t *e) {}
-static void apps_scroll_end_cb(lv_event_t *e) {} static void camcards_prefetch(void) {}
+static void apps_scroll_end_cb(lv_event_t *e) {} static void camcards_prefetch(void) {} static bool drawer_editing(void) { return false; } static void gallery_early(void) {}
 static void ui_press_add(lv_obj_t *o) {} static void ui_press_own_haptic(lv_obj_t *o) {}
 static void bell_stop(void) {} static bool audio_incognito(void) { return true; }
 static lv_obj_t *s_tile_img[TILES_N], *s_tile_lbl[TILES_N]; static const lv_image_dsc_t *s_tile_src[TILES_N];

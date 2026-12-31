@@ -11,6 +11,9 @@
 #include "lvgl.h"
 
 void gallery_build(lv_obj_t *panel);   // once, on first open (display lock held)
+void gallery_freed(void);   // closed and its panel deleted: what pointed into it is forgotten (nav.c apps_free)
+void gallery_early(void);              // a finger landed on its tile in the drawer: the first page's thumbnails are read, for the
+                                       // slide's picture; given back by itself if no tap comes of it (display lock held, in the touch's event)
 void gallery_shown(void);              // every open (display lock held)
 void gallery_call_room(void);          // a call is starting (any task): the thumbnails read ahead go, the ones on the glass stay;
                                        // over an open drawing: all of them, its neighbours and its second frame too
@@ -48,6 +51,7 @@ uint32_t gallery_call_drawing(void);
 void gallery_call_becomes(uint32_t id);   // a change landed: the newest is "this" (any task)
 // Choosing one for home (home_picker.c, 29 Dec). Any task but LVGL's
 void gallery_thumb_path(uint32_t id, char *p, size_t n);
+void gallery_card_path(uint32_t id, char *p, size_t n);        // its still for the switcher (home_picker.c makes it); goes with the drawing
 int gallery_ids(uint32_t *ids, int most);                      // newest first; how many
 bool gallery_name(uint32_t id, char *out, size_t n, bool *anim);   // false: not listed
 uint16_t *gallery_picture(uint32_t id);                        // decoded, GALLERY_GLASS square (PSRAM, bigbuf_put it); NULL: no room, no file

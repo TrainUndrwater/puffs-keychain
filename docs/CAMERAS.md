@@ -1,4 +1,4 @@
-# Google Home camera alerts on the puck
+# Google Home camera alerts on The Puck
 
 Camera alerts are part of the shipped build. The Mac app has a switch for them, and they need the one-time Google setup below. (First built 17 Dec 2026; what changed since is in [CHANGELOG.md](../CHANGELOG.md).)
 
@@ -11,7 +11,7 @@ Camera alerts are part of the shipped build. The Mac app has a switch for them, 
 - **Google does not share the smart parts with outside apps.**
   - You don't get the names behind Familiar faces, package detection, or the Gemini "AI descriptions".
   - Gemini camera features in the Home APIs are early access for a small group of partners, in the phone SDKs only.
-  - So the puck does those two jobs itself. Claude writes the one line ("UPS driver dropped off a package"). The Mac matches family faces locally.
+  - So The Puck does those two jobs itself. Claude writes the one line ("UPS driver dropped off a package"). The Mac matches family faces locally.
 - **Cost:** $5 once to Google for Device Access. Pub/Sub stays inside the free tier at this volume. Claude sees three small stills per event, which costs well under a cent each.
 
 ## How it works
@@ -23,7 +23,7 @@ Camera alerts are part of the shipped build. The Mac app has a switch for them, 
    - Three uncropped stills for Claude and the face check, and `preview.gif` for you to look at on the Mac.
 3. **Who is it.**
    - **Family check (local only):** put a few photos of each person in `~/.config/puffs/faces/<Name>/`. If the `face_recognition` package is installed, a match skips the alert. The photos and the matching never leave the Mac. A doorbell *ring* still shows even for family.
-   - **Claude's line:** three stills go to Claude (the same API brain the puck already uses). It returns a line under 10 words plus a kind: delivery, visitor, household, animal, vehicle or nothing. Carriers are named only from what's visible (uniform, logo, van). Claude is told never to guess who a person is.
+   - **Claude's line:** three stills go to Claude (the same API brain The Puck already uses). It returns a line under 10 words plus a kind: delivery, visitor, household, animal, vehicle or nothing. Carriers are named only from what's visible (uniform, logo, van). Claude is told never to guess who a person is.
    - **Skipped:** family, household and nothing. A package always shows.
 4. **On the keychain.** Whatever is left joins Notifications as a card with the camera's picture. "Got it" clears it, and "Stop watching" mutes camera alerts for an hour.
    - **Full screen:**
@@ -72,7 +72,7 @@ To try it without Google, run `python3 companion/puffs_cameras.py try any-clip.m
 ## Open questions
 
 - Your cameras have no clip, only a still. A moving clip (and "Look now") would need the Mac to open the camera's live WebRTC stream for a few seconds (`aiortc`, heavier).
-- Family faces: are you OK with a few photos of each of you, your partner and the kids kept on the Mac in `~/.config/puffs/faces/`? The `face_recognition` package needs dlib (built with cmake).
+- Family faces: a few photos of each person are kept on the Mac in `~/.config/puffs/faces/`. The `face_recognition` package needs dlib (built with cmake).
 
 ## Sources
 

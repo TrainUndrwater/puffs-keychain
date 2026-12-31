@@ -20,7 +20,7 @@ static const hl_preset_t PRESETS[] = {
         { 43, 20 }, { 44, 20 }, { 45, 20 }, { 47, 20 }, { 49, 20 }, { 51, 20 }, { 54, 20 }, { 57, 20 }, { 60, 20 }, { 64, 20 },
         { 68, 20 }, { 72, 20 }, { 76, 20 }, { 81, 20 }, { 85, 20 }, { 89, 20 }, { 94, 20 }, { 98, 20 }, { 102, 20 }, { 106, 20 },
         { 110, 20 }, { 113, 20 }, { 116, 20 }, { 119, 20 }, { 121, 20 }, { 123, 20 }, { 125, 20 }, { 126, 20 }, { 127, 20 }, { 127, 20 } } },
-    // Long and Silent, three gone (16 Dec; the 8:57 PM rollback had brought them back)
+    // Long and Silent, three gone (16 Dec; a rollback had brought them back)
     // Purr on's inverse (16 Dec): swell to fade, 127 -> 43; listed right below Purr on
     { "Purr off", "Full, fading to faint", false, 30, {
         { 127, 20 }, { 127, 20 }, { 126, 20 }, { 125, 20 }, { 123, 20 }, { 121, 20 }, { 119, 20 }, { 116, 20 }, { 113, 20 }, { 110, 20 },

@@ -1,6 +1,6 @@
 #pragma once
 // The shared purple gradient's bands (ui_backdrop, ~141 KB of PSRAM in 37 small tiles: nav_chat_bands) are held only
-// while one of their views shows: Messages, Alerts, the drawer (dark mode) or Voice notes (27 Dec: free them
+// while one of their views shows: Messages, Alerts, the drawer or Voice notes (27 Dec: free them
 // when Messages and Alerts are closed; until then made at boot and kept all day). The gradient is a design choice,
 // so at an open it gets memory first, before the rows: tried with a small floor; short -> PSRAM's rescue
 // (mem_rescue_give + bigbuf_trim_all, not in a call: the call's room is its own) and once more with the least floor;

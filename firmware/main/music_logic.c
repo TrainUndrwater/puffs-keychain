@@ -1,9 +1,11 @@
 // music_logic.c: see music_logic.h. No LVGL, no ESP-IDF: the host tests build it.
 #include "music_logic.h"
+#include "ui_blend.h"
 #include "ui_carousel_logic.h"
 #include <stdio.h>
 #include <string.h>
 #include <math.h>
+#include <stdlib.h>
 
 #define PAGE_W 466
 #define PAGES  3   // Now playing, Controls, Recent (20 Dec: the Home page went; 27 Dec: Speakers is a sheet)
@@ -137,7 +139,6 @@ int music_playing_index(const bool *playing, int n)
 }
 
 // ---- the backdrop: the cover's colours as gradients, dithered (11 Dec)
-static const uint8_t BAYER4[4][4] = { { 0, 8, 2, 10 }, { 12, 4, 14, 6 }, { 3, 11, 1, 9 }, { 15, 7, 13, 5 } };
 
 // a part of an RGB565 picture (n x n): its average colour in 8 bits, at pct % brightness; 0xRRGGBB
 uint32_t music_region_avg(const uint16_t *px, int n, int x0, int x1, int y0, int y1, int pct)
@@ -169,7 +170,7 @@ void music_grad_tile(uint32_t left, uint32_t right, uint16_t *dst, int w, int h)
         int g = ch(left, 8) + (ch(right, 8) - ch(left, 8)) * t / 256;
         int b = ch(left, 0) + (ch(right, 0) - ch(left, 0)) * t / 256;
         for (int y = 0; y < h; y++) {
-            int d = BAYER4[y & 3][x & 3];   // 0..15: 0 to just under one step of 5 bits (8) / 6 bits (4),
+            int d = UI_BAYER4[y & 3][x & 3];   // 0..15: 0 to just under one step of 5 bits (8) / 6 bits (4),
             int rr = clamp8(r + d / 2), gg = clamp8(g + d / 4), bb = clamp8(b + d / 2);   // as >> truncates
             dst[y * w + x] = (uint16_t)(((rr >> 3) << 11) | ((gg >> 2) << 5) | (bb >> 3));
         }
@@ -187,39 +188,11 @@ void music_band_tile(uint32_t left, uint32_t right, uint32_t bot, uint16_t *dst,
 {
     for (int r = 0; r < rows; r++) {
         int y = band_y + r + (band_h - rows) / 2;      // the row this tile row stands for
-        int f = 0;                                     // 0..1024: how much of the bottom colour
-        if (y > start_y) {
-            int t = (y - start_y) * 1024 / (h - 1 - start_y > 0 ? h - 1 - start_y : 1);
-            if (t > 1024) t = 1024;
-            f = (int)((int64_t)t * t * (3 * 1024 - 2 * t) / (1024LL * 1024));
-        }
-        // along a row each colour is a straight line in t (0..256 across): its start and slope are worked out once a
-        // row, not once a pixel (20 Dec: Alerts spent ~52 ms on nearly every open before anything moved)
-        int c0[3], c1[3];
-        for (int k = 0; k < 3; k++) {
-            int sh = 16 - 8 * k;
-            c0[k] = ch(left, sh) * 256 * (1024 - f) + ch(bot, sh) * 256 * f;
-            c1[k] = (ch(right, sh) - ch(left, sh)) * (1024 - f);
-        }
-        const uint8_t *by = BAYER4[(band_y + r) & 3];   // 0..15 sixteenths of a step, as >> truncates
-        uint16_t *o = dst + r * w;
-        int t = 0, e = 0;   // t = x * 256 / (w - 1), stepped: no division
-        for (int x = 0; x < w; x++) {
-            int d = by[x & 3];
-            int rr = ((c0[0] + c1[0] * t) >> 14) + d * 8;   // x 16 (never below 0: between two colours)
-            int gg = ((c0[1] + c1[1] * t) >> 14) + d * 4;
-            int bb = ((c0[2] + c1[2] * t) >> 14) + d * 8;
-            if (rr > 4095) rr = 4095;
-            if (gg > 4095) gg = 4095;
-            if (bb > 4095) bb = 4095;
-            o[x] = (uint16_t)(((rr >> 7) << 11) | ((gg >> 6) << 5) | (bb >> 7));
-            for (e += 256; w > 1 && e >= w - 1; e -= w - 1) t++;
-        }
+        ui_blend_row(left, right, bot, dst + r * w, w, 0, w, ui_blend_rise(y, h, start_y), band_y + r);
     }
 }
 
-// A colour f/1024 of the way from a to b, and whether three colours have moved enough from the ones drawn to redraw for:
-// FADE_SEE of 255 in any channel. The screen's own step is 8 (4 in green), dithered in sixteenths, so less hardly shows.
+// A colour f/1024 of the way from a to b
 uint32_t music_fade_mix(uint32_t a, uint32_t b, int f)
 {
     uint32_t o = 0;
@@ -228,15 +201,6 @@ uint32_t music_fade_mix(uint32_t a, uint32_t b, int f)
         o |= (uint32_t)(x + ((y - x) * f + (y >= x ? 512 : -512)) / 1024) << sh;
     }
     return o;
-}
-bool music_fade_due(const uint32_t *drawn, const uint32_t *now)
-{
-    for (int i = 0; i < 3; i++)
-        for (int sh = 0; sh <= 16; sh += 8) {
-            int d = ch(drawn[i], sh) - ch(now[i], sh);
-            if (d >= FADE_SEE || d <= -FADE_SEE) return true;
-        }
-    return false;
 }
 
 void music_zero_arm(music_zero_t *z, int64_t now) { z->armed = true; z->t0 = now; }
@@ -252,26 +216,10 @@ bool music_zero_due(music_zero_t *z, bool playing, int vol, int64_t now, bool ca
     return true;
 }
 
-// ---- the Volume panel's finger (11 Dec): what a gesture is, decided once it has
-// moved 10 px. Vertical = a scroll or a swipe for its whole length, never a volume. A volume
-// change only from a sideways drag that started on that slider's row. Closing: a swipe right from
-// outside a row, or from within 40 px of the left edge.
-int music_vol_gesture(int dx, int dy, bool vp_open, bool on_row, int x0)
+int music_swipe_way(int dx, int dy)
 {
     if (dx * dx + dy * dy < 100) return MG_WAIT;
-    // a slider: ±MG_ROW_DEG, tan 50° = 1.192 (27 Dec; ±35° from 17 Dec, drag_slide_decide's rule)
-    if (on_row ? (dy < 0 ? -dy : dy) * 1000 > (dx < 0 ? -dx : dx) * 1192 : (dy < 0 ? -dy : dy) >= (dx < 0 ? -dx : dx)) return MG_VERTICAL;
-    if (vp_open) {
-        if (on_row) return MG_VOLUME;   // begun on a slider: never the close (27 Dec), even at the edge
-        if (dx > 0 && x0 < MG_EDGE_PX) return MG_CLOSE;
-        return dx > 0 ? MG_CLOSE : MG_IGNORE;
-    }
-    return on_row ? MG_VOLUME : MG_PAGE;
-}
-
-bool music_vp_pull_closes(int g, int dy, int y0, int list_scroll_y, bool on_row)
-{
-    return !on_row && g == MG_VERTICAL && dy > 0 && (y0 < MUSIC_VP_PULL_BAND || list_scroll_y <= 0);
+    return abs(dy) >= abs(dx) ? MG_VERTICAL : MG_PAGE;
 }
 bool music_vg_swipe_dismiss(bool vg_up, bool ring_held, int g, int dy)
 {
@@ -337,15 +285,6 @@ void music_scale565(const uint16_t *src, int sn, uint16_t *dst, int dn)
             dst[y * dn + x] = (uint16_t)((r << 11) | (g << 5) | b);
         }
     }
-}
-
-int music_lerp(int a, int b, int t) { return a + (b - a) * t / 1000; }
-
-void music_vp_fold(int t, bool *bands, int *panel_opa)
-{
-    t = t < 0 ? 0 : t > 1000 ? 1000 : t;
-    *bands = t < 500;
-    *panel_opa = t <= 700 ? 255 : 255 - 255 * (t - 700) / 300;
 }
 
 int music_progress_px(long long pos_ms, long long dur_ms, int w)
@@ -468,28 +407,36 @@ void music_vdrag_begin(vol_drag_t *d, int vol, int cap, long long now_ms)
     if (vol < 0) vol = 0;
     *d = (vol_drag_t){ .pos = music_vol_to_pos_cap(vol, cap), .begin = vol, .vol = vol, .cap = cap, .t = now_ms };
 }
+static int vd_pos(const vol_drag_t *d, int v)
+{
+    if (!d->even) return music_vol_to_pos_cap(v, d->cap);
+    return v >= d->cap ? 100 : (v * 100 + d->cap / 2) / d->cap;
+}
+static int vd_vol(const vol_drag_t *d, int pos) { return d->even ? (pos * d->cap + 50) / 100 : music_pos_to_vol_cap(pos, d->cap); }
+void music_vdrag_even(vol_drag_t *d) { d->even = true; d->pos = vd_pos(d, d->begin); }
 int music_vdrag_move(vol_drag_t *d, float dpos, long long now_ms)
 {
-    int pos0 = music_vol_to_pos_cap(d->begin, d->cap);
+    int pos0 = vd_pos(d, d->begin);
     // the finger is ahead of a volume still rising, and turns back: from what is shown, not from where it had got to
     // (2 of travel first: a finger at rest trembles)
     d->back = dpos < 0 ? d->back - dpos : dpos > 0 ? 0 : d->back;
-    if (d->back >= 2 && music_pos_to_vol_cap((int)(d->pos + 0.5f), d->cap) > d->vol) {
-        d->pos = music_vol_to_pos_cap(d->vol, d->cap) - d->back;
+    if (d->back >= 2 && vd_vol(d, (int)(d->pos + 0.5f)) > d->vol) {
+        d->pos = vd_pos(d, d->vol) - d->back;
         dpos = 0;
     }
     d->pos += dpos;
     if (d->pos < 0) d->pos = 0;
     if (d->pos > 100) d->pos = 100;
     int pos = (int)(d->pos + 0.5f);
-    int want = pos == pos0 ? d->begin : music_pos_to_vol_cap(pos, d->cap);   // not yet a step: exactly what it was
+    int want = pos == pos0 ? d->begin : vd_vol(d, pos);   // not yet a step: exactly what it was
     if (d->begin > d->cap && (pos >= 100 || want > d->begin)) want = d->begin;   // above its limit (the Sonos app): only down
     want = music_vol_guard(want, d->begin);
+    if (d->gentle && want > d->begin + VOL_RISE_SOFT) want = d->begin + VOL_RISE_SOFT;
     if (want <= d->vol) {
         d->vol = want;
         d->bank = 0;
     } else {
-        d->bank += (int)(now_ms - d->t) * VOL_RISE_PS;   // thousandths of a point
+        d->bank += (int)(now_ms - d->t) * (d->gentle ? VOL_RISE_PS / 2 : VOL_RISE_PS);   // thousandths of a point
         while (d->bank >= 1000 && d->vol < want) { d->vol++; d->bank -= 1000; }
         if (d->vol == want) d->bank = 0;   // nothing saved up for later
     }
@@ -510,16 +457,28 @@ int music_ring_off_tangent(int x0, int y0, int dx, int dy)
     return (int)lround(atan2(across, along) * 180.0 / M_PI);
 }
 
-int music_ring_gesture(int x0, int y0, int dx, int dy, int held_ms)
+bool music_ring_at_end(int x, int y, int pos)
+{
+    if (pos < 0) return false;
+    long dx = x - RING_CX, dy = y - RING_CY;
+    int ex, ey;
+    music_ring_point(pos, &ex, &ey);
+    double along = music_ring_dsweep(music_ring_sweep(ex, ey), music_ring_sweep(x, y)) / 10.0 * M_PI / 180.0 * RING_R;
+    return dx * dx + dy * dy >= (long)RING_END_IN * RING_END_IN && fabs(along) <= RING_END_PX;
+}
+
+int music_ring_gesture(int x0, int y0, int dx, int dy, int held_ms, bool at_end)
 {
     int d2 = dx * dx + dy * dy;
-    if (y0 < MUSIC_VP_PULL_BAND) return d2 < 100 ? MG_WAIT : MG_IGNORE;   // the top edge: the pull down's, start to end
     if (d2 <= RING_HOLD_SLOP * RING_HOLD_SLOP) return held_ms >= RING_HOLD_MS ? MG_RING : MG_WAIT;
     long rx = x0 - RING_CX, ry = y0 - RING_CY;
-    if (rx * rx + ry * ry < (long)RING_TURN_IN * RING_TURN_IN) return MG_IGNORE;   // the band's inner part: as ever
+    if (!at_end && rx * rx + ry * ry < (long)RING_TURN_IN * RING_TURN_IN) return MG_IGNORE;   // the band's inner part: as ever
     if (d2 < RING_TURN_PX * RING_TURN_PX) return MG_WAIT;                           // not yet a direction
-    bool pull = y0 < RING_PULL_Y && dy > 0;   // down from the upper part: a turn only when it follows the ring closely
-    return music_ring_off_tangent(x0, y0, dx, dy) <= (pull ? RING_PULL_DEG : RING_TURN_DEG) ? MG_TURN : MG_IGNORE;
+    int off = music_ring_off_tangent(x0, y0, dx, dy);
+    if (y0 >= RING_PULL_Y) return off <= RING_TURN_DEG ? MG_TURN : MG_IGNORE;
+    bool steep = dy > 0 && dy > tan(RING_STEEP_DEG * M_PI / 180.0) * abs(dx);   // down from the upper part: the pull, unless it follows the ring closely
+    if (off <= (steep ? RING_PULL_DEG : RING_TOP_DEG)) return MG_TURN;
+    return !steep && off <= RING_TOP_DEG + RING_UNSURE_DEG && d2 < RING_UNSURE_PX * RING_UNSURE_PX ? MG_WAIT : MG_IGNORE;
 }
 
 

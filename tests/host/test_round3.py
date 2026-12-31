@@ -139,12 +139,6 @@ class Cards(unittest.TestCase):
         self.assertIn('if (s_bright_val) lv_label_set_text_fmt(s_bright_val, "%d%%", pct);', body(NAV, "static void bright_same(int pct)     //"))
         self.assertIn("s_bright_val = m_value(r, bt, false);", NAV)
 
-    def test_arc_shadow_under_the_equalizer(self):   # 6:33: the shadow stayed; gone 17 Dec (#10, no background)
-        spr = (ROOT / "firmware/main/sprites.c").read_text()
-        render = body(spr, "void sprites_voice_render(", "\n}\n")
-        self.assertNotIn("shadow", render.split("{", 1)[1])
-        self.assertIn("memset(alpha, 0, (size_t)w * h);", render)
-
     def test_alerts_reach_chat_only_when_tapped(self):   # 6:34: staged until you pick one
         post = body(WATCH, "static void post_alerts(", "\n}\n")
         self.assertIn("if (!*s_open_alert || !nav_chat_settled() || talk_busy()) return;", post)
@@ -170,7 +164,7 @@ class Cards(unittest.TestCase):
 class Messages(unittest.TestCase):
     def test_long_alert_opens_at_its_first_line(self):
         a = body(NAV, "bool nav_chat_alert3(", "\nbool nav_chat_take_tap")
-        self.assertIn("top = lv_obj_get_child(s_chat_list, -1);", a)
+        self.assertIn("top = lv_obj_get_parent(lv_obj_get_parent(bubble(text, false)));", a)
         self.assertIn("s_alert_top = top;", a)
         self.assertLess(a.index("scroll_newest();"), a.index("if (s_alert_top) {"))
 
@@ -225,7 +219,7 @@ class PalsFreedOnClose(unittest.TestCase):
     (11 Dec: the SCREEN_UNLOADED hook never fired, so the 6:27-6:44 freezes' memory stayed)."""
     def test_freed_when_the_panel_closes(self):
         src = (ROOT / "firmware/main/nav.c").read_text()
-        self.assertIn("if (a->var == s_pals) pals_closed();", src)
+        self.assertIn(".landed = pals_landed, .leaving = pal_live_stop, .closed = pals_closed, .freed = pals_freed }", src)
         self.assertNotIn("LV_EVENT_SCREEN_UNLOADED", src)
         self.assertRegex(src, r"static bool pal_wanted\(int i\)[\s\S]{0,300}s_pals_open && d <= 1")
 
@@ -291,7 +285,7 @@ class SharedDrag(unittest.TestCase):
 
 
 class EverySurfaceShared(unittest.TestCase):
-    """Every surface uses ui_press / ui_drag (owner, Sonos thread 7:59): no screen keeps
+    """Every surface uses ui_press / ui_drag: no screen keeps
     its own finger tracker, projection or squish."""
     def test_no_screen_tracks_the_finger_itself(self):
         for f in ("nav.c", "watch.c", "music.c"):
@@ -352,20 +346,5 @@ class FadeFreedWhenCovered(unittest.TestCase):
         self.assertLess(b.index("bigbuf_drop(fade_from);"), b.index("continue;"))
 
 
-class BarShadows(unittest.TestCase):
-    """Test sheet #42: one soft shadow behind the whole equalizer arc (13 Dec: not one per
-    bar). Made once as a blurred mask; voice_draw draws only the band and white bars."""
-    # 17 Dec (#10, no background): the arc's shadow and band are gone; the bars stand
-    # alone in purple on black (tests/host/test_listening_arc.py, test_micro_anim.py)
-    def test_no_per_bar_shadow(self):
-        src = (ROOT / "firmware/main/sprites.c").read_text()
-        d = src[src.index("static void voice_draw("):]
-        d = d[:d.index("\n}\n")]
-        self.assertNotIn("pass", d)
-        self.assertNotIn("V_BAR_SH", src)
-        self.assertIn("vbar(t, cx, cy, ca, sa, r0, r1, hw, purple);", d)
-
-    def test_no_arc_shadow_any_more(self):
-        src = (ROOT / "firmware/main/sprites.c").read_text()
-        for gone in ("shadow_make(", "box_pass(", "V_SH_", "s_sh"):
-            self.assertNotIn(gone, src)
+if __name__ == "__main__":
+    unittest.main()

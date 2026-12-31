@@ -81,6 +81,9 @@ class Fake:
             out = {"CurrentURI": f"x-rincon-queue:{self.uuid(n)}#0", "CurrentURIMetaData": ""}
         elif action == "GetVolume":
             out = {"CurrentVolume": str(self.vol[n])}
+        elif action == "GetGroupVolume":
+            g = [m for m in self.names if self.lead[m] == n]
+            out = {"CurrentVolume": str(round(sum(self.vol[m] for m in g) / len(g)))}
         elif action == "GetMute":
             out = {"CurrentMute": "0"}
         elif action == "SetVolume":

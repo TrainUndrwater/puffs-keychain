@@ -1,4 +1,4 @@
-# Building the puck
+# Building The Puck
 
 Notes for building and maintaining it yourself. Setup and flashing are in
 [FLASHING.md](FLASHING.md), and what each build milestone does is in
@@ -168,8 +168,7 @@ Only recordings made since the last sync would be lost.
 * **Pal video** (`config/video.cfg`): a pal state plays `<state>.h264` from
   the pal's folder when it's there, streamed from the card a piece at a time
   and decoded with Espressif's `esp_h264` (version 1.5.1, pinned in
-  `main/idf_component.yml`), then scaled up to the frame. In the light theme
-  it plays `<state>-light.h264` (the pal on white). Make clips with
+  `main/idf_component.yml`), then scaled up to the frame. Make clips with
   `tools/pals_to_h264.py` (ffmpeg with libx264). Build with
   `-D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;config/m5-talk.cfg;config/video.cfg;config/secrets.cfg"`.
 * **RAM tests**, one at a time, each measured (reset reason, internal heap
@@ -189,8 +188,7 @@ The chat font `firmware/main/puffs_font_bold_22.c` is Montserrat Bold (SIL Open 
 License 1.1), converted with lv_font_conv. The `firmware/main/inter_*.c`
 fonts are Inter v4.1 by Rasmus Andersson (https://github.com/rsms/inter),
 SIL Open Font License 1.1, converted with lv_font_conv 1.5.3.
-The Watch home screen's clock `firmware/main/oswald_110_clock.c` is Oswald (Vernon Adams and
-contributors, https://github.com/google/fonts ofl/oswald), SIL Open Font License 1.1: only the
-digits and the colon, baked from `firmware/fonts/Oswald-wght.ttf` (licence beside it,
-`firmware/fonts/OFL-Oswald.txt`) with lv_font_conv 1.5.3 (options at the top of the file).
-`inter_medium_40_date.c` (digits and capitals) and `inter_semibold_27.c` are Inter, as above.
+The clocks (`firmware/main/oswald_*.c`) are Oswald (Vernon Adams and contributors,
+https://github.com/google/fonts ofl/oswald), SIL Open Font License 1.1, baked from
+`firmware/fonts/Oswald-wght.ttf` (licence beside it, `firmware/fonts/OFL-Oswald.txt`) with
+lv_font_conv 1.5.3 (options at the top of each file).

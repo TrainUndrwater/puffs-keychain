@@ -169,11 +169,9 @@ class LeavingChatCancels(unittest.TestCase):
         m = self.m
         # the Mac's transcript arriving after you left: not put back on home
         cap = m[m.index("case EV_TALK_CAPTION:"):m.index("case EV_TALK_SPEAKING:")]
-        self.assertIn("!ask_dismissed && !ask_swiped && !voicechat_on()", cap)
-        # what you said so far, on the pal while it waits: never in UI v2, never once the ask was closed
-        for at in re_find_all(m, "avatar_talk_wait(talk_partial());"):
-            guard = m[m.rfind("if (", 0, at):at]
-            self.assertIn("!ask_dismissed && !voicechat_on()", guard)
+        self.assertNotIn("avatar_talk_heard(", cap)
+        self.assertNotIn("avatar_talk_wait(", m)                   # nor what you said so far, while it waits
+        self.assertNotIn("avatar_talk_heard(", m)
 
 
 def re_find_all(s, needle):
@@ -186,7 +184,7 @@ def re_find_all(s, needle):
 
 class FacePalTap(unittest.TestCase):
     def test_tap_bounces_the_face_pal(self):
-        # 3:33 PM: the dog on the UI v2 face no longer reacted to taps (the bounce went to the hidden home pal)
+        # the face on UI v2 no longer reacted to taps (the bounce went to the hidden home pal)
         av, face = read("avatar.c"), read("voicechat_face.c")
         tap = av[av.index("void avatar_tap("):]
         self.assertIn("if (s_vcface && on_pal) {", tap)
@@ -208,24 +206,14 @@ class FrostMemory(unittest.TestCase):
         self.assertNotIn("heap_caps_malloc", read("home_mic.c"))
 
 
-class ClassicHoldsNoV2Buffers(unittest.TestCase):
-    """GF's memory audit, 19 Dec: UI v2 kept ~540 KB of PSRAM after going back to Classic. In Classic the
-    tick releases every UI v2 picture; UI v2 makes them again."""
+class OneHome(unittest.TestCase):
+    """Classic went on 21 Dec: nothing asks which home it is any more (30 Dec), so nothing can go back to it."""
 
-    def test_classic_releases_everything(self):
-        vc = read("voicechat.c")
-        off = vc[vc.index("if (!s_on) {   // switched off"):][:500]
-        self.assertIn("release();", off)
-        rel = vc[vc.index("static void release(void)"):vc.index("static void build(void)")]
-        for x in ("lv_obj_delete(s_ov);", "&s_strip_pic, &s_fold_pic", "heap_caps_free(pics[i]->buf);",
-                  "s_baked_pal[0] = 0;", "vcface_release();", "ui_frost_release();"):
-            self.assertIn(x, rel)
-        face = read("voicechat_face.c")
-        fr = face[face.index("void vcface_release(void)"):]
-        for x in ("sprites_clear_mirror(s_pal);", "lv_timer_delete(s_clock_t);", "lv_obj_delete(s_face);", "heap_caps_free(s_cmem);"):
-            self.assertIn(x, fr)
-        self.assertLess(fr.index("sprites_clear_mirror(s_pal);"), fr.index("lv_obj_delete(s_face);"))   # never a deleted mirror
-        self.assertIn("heap_caps_free(s_area);", read("ui_frost.c"))
+    def test_no_question_left(self):
+        for p in sorted(FW.glob("*.[ch]")):
+            t = p.read_text(errors="ignore")
+            for gone in ("voicechat_on(", "voicechat_set(", "chat_style", "vcface_release", "ui_frost_release"):
+                self.assertNotIn(gone, t, p.name)
 
     def test_v2_sizes(self):
         h = read("voicechat_logic.h")
@@ -261,7 +249,7 @@ class ClockWeightAndTint(unittest.TestCase):
         for c in (fox, zip_):
             self.assertLess(abs(lum(c) - lum(top)), 6)              # as light as before: readable
         face = read("voicechat_face.c")
-        self.assertIn("tint_set(vc_clock_tint(CLOCK_TOP_COL, pal), vc_clock_tint(CLOCK_BOT_COL, pal));", face)
+        self.assertIn("tint_set(vc_clock_tint(CLOCK_TOP_COL, pal), vc_clock_tint(CLOCK_BOT_COL, pal), false);", face)
         self.assertIn("s_shown_min = -1;", face[face.index("static void tint_set("):])   # made again for a new pal
 
 
@@ -403,7 +391,7 @@ class HomeStatusHasNoBackground(unittest.TestCase):
         self.assertIn("show(s_pill_bg, on && !home);", ap)
         self.assertIn("y = PILL_Y;   // the same on home and in every app", ap)
         w = read("watch.c")
-        self.assertIn("ui_status_home(vface && nav_on_home() && (s_view == W_NONE || s_list_page == P_NOW));", w)
+        self.assertIn("ui_status_home(nav_on_home() && (s_view == W_NONE || s_list_page == P_NOW));", w)
 
 
 class MicSendSizesMatchHome(unittest.TestCase):
@@ -564,7 +552,7 @@ class AlertWordsBakedOnce(unittest.TestCase):
         w = read("watch.c")
         lf = w[w.index("static void list_fill(void)\n{"):]
         lf = lf[:lf.index("\n}\n")]
-        self.assertTrue(lf.rstrip().endswith("if (s_list_page == 3) cards_bake();   // after the theme: the words in their final colours"))
+        self.assertTrue(lf.rstrip().endswith("if (s_list_page == 3) cards_bake();"))
         b = w[w.index("static bool bake_label("):]
         b = b[:b.index("\n}\n")]
         self.assertIn("LV_COLOR_FORMAT_RGB565", b)
@@ -620,8 +608,8 @@ class StatusPillSteadyThroughAlertsPull(unittest.TestCase):
 
     def test_steady(self):
         w = read("watch.c")
-        self.assertIn("ui_status_home(vface && nav_on_home() && (s_view == W_NONE || s_list_page == P_NOW));", w)
-        self.assertNotIn("ui_status_home(vface && home_free)", w)
+        self.assertIn("ui_status_home(nav_on_home() && (s_view == W_NONE || s_list_page == P_NOW));", w)
+        self.assertNotIn("ui_status_home(home_free)", w)
         self.assertIn("ui_status_hold(UI_STATUS_HOLD_NOW, true);", w[w.index("void watch_pull_begin(void)"):][:900])   # Now has the battery itself
 
 
@@ -742,7 +730,7 @@ class PullDownOpensAlertsOnlyOnHome(unittest.TestCase):
         d = n[n.index("static void drag_cb(lv_event_t *e)"):]
         d = d[:d.index("\n}\n")]
         self.assertLess(d.index("if (s_panel) return;"), d.index("watch_pull_begin();"))   # every app is a panel
-        for opener in ("s_music = new_screen();", "s_hlab = new_screen();", "s_guide = new_screen();", "s_cams = new_screen();"):
+        for opener in ("s_music = new_screen();", "*a->panel = new_screen();"):
             self.assertIn(opener, n)
         ms = n[n.index("void nav_music_sheet(int phase, int dy, float v)"):]
         ms = ms[:ms.index("\n}\n")]
@@ -826,8 +814,7 @@ class PullDownClosesEveryApp(unittest.TestCase):
         self.assertIn("UI_DRAG_OWN_VERTICAL", sc)      # the feel pad keeps its drags
         self.assertIn("s_pd.scroller = o;", sc)   # a scrolled list scrolls first (unless the pull began in the top strip: test_pull_top_strip)
         # every panel that opens with go() is a panel the tick sees (none is a screen of its own)
-        for opener in ("s_hlab = new_screen();", "s_guide = new_screen();", "s_cams = new_screen();", "s_pals = new_screen();"):
-            self.assertIn(opener, n)
+        self.assertIn("*a->panel = new_screen();", n)
 
 
 class NoBottomEdgeClose(unittest.TestCase):
@@ -1110,16 +1097,13 @@ class PullFollowsFinger1to1(unittest.TestCase):
 
 
 class PullNotSettledMidPull(unittest.TestCase):
-    """20 Dec: Messages was still hard to pull down. The nav tick's half-open watchdog
-    (s_drag NONE, the sheet between 0 and 1, no spring) sprang Messages back open under the finger mid-pull; the
+    """20 Dec: Messages was hard to pull down. The nav tick's half-open watchdog
+    (s_drag NONE, the sheet between 0 and 1, no spring; since 31 Dec sheet_rest.h) sprang Messages back open under the finger mid-pull; the
     pull then saw a spring and let go. It skips Messages while the shared pull holds it."""
 
     def test_watchdog_skips_the_pull(self):
         n = read("nav.c")
-        w = n[n.index("// a sheet never stays half open"):]
-        w = w[:w.index("bsp_display_unlock();")]
-        self.assertIn("if (s_pd.mode == 2) continue;", w)   # any sheet the shared pull holds, not a Messages case
-        self.assertLess(n.index("static struct { int mode; lv_point_t p0;"), n.index("// a sheet never stays half open"))
+        self.assertIn("if (finger || k == n) { *since = 0; return NULL; }", read("sheet_rest.h"))   # never under a finger, whoever holds it (test_sheets_rest.py)
         t = n[n.index("static void pull_down_tick(lv_timer_t *t)"):]
         self.assertIn('"messages pull: from y %d, %d px: taken over (%s)"', t[:t.index("\n}\n")])
 
@@ -1291,7 +1275,6 @@ class AppNamedCharacters(unittest.TestCase):
         n = read("nav.c")
         self.assertIn('&icon_pals, "Faces");', n)   # Faces since 23 Dec
         self.assertIn('current ? "Current character" :', n)
-        self.assertIn('m_choice(pg, "Faces", "Watch", home_watch_on(), home_pick_cb, 0)', n)   # Display's choice (21 Dec redesign)
         for f in ("nav.c", "watch.c", "music.c", "haptic_lab.c", "cameras_app.c", "cam_alert.c", "voicechat.c", "avatar.c"):
             for m in re.finditer(r'(?:label|m_row|m_link|m_title|icon_tile|set_text|title)\([^\n]*"([^"\n]*)"', read(f)):
                 self.assertIsNone(re.search(r"\b[Pp]als?\b", m.group(1)), (f, m.group(0)))

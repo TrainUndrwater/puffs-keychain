@@ -100,19 +100,24 @@ HEAD = r"""
 #include <stdlib.h>
 #include <string.h>
 #include "event_logic.h"
-LV_FONT_DECLARE(inter_semibold_17); LV_FONT_DECLARE(inter_semibold_20); LV_FONT_DECLARE(inter_bold_26); LV_FONT_DECLARE(inter_regular_19);
+#include "maps_logic.h"
+#include "mapbox_logo.h"
+LV_FONT_DECLARE(inter_semibold_17); LV_FONT_DECLARE(inter_semibold_20); LV_FONT_DECLARE(inter_bold_26); LV_FONT_DECLARE(inter_regular_19); LV_FONT_DECLARE(inter_regular_15);
 #define CARD_W PLACE_MAP_W
 #define C_CARD 0xFDFDFD
 #define C_INK 0
 #define CARDS 12
 #define LOOK_MS 400
+#define EV_R 28
 #define heap_caps_malloc(n, c) malloc(n)
 #define heap_caps_free free
 #define use_log(...) ((void)0)
 static size_t cpy(char *d, const char *s, size_t n) { snprintf(d, n, "%s", s); return 0; }
 #define strlcpy cpy
 void lv_image_cache_drop(const void *);
+bool watch_now_up(void) { return false; }
 static bool mapbox_has(const char *id) { return id[1] != 'f'; }
+static bool mapbox_coming(const char *id) { (void)id; return false; }
 """
 MAIN = r"""
 static uint16_t fb[466 * 700]; static uint8_t buf[466 * 700 * 2];
@@ -151,7 +156,7 @@ class Card(unittest.TestCase):
         part = lambda a, b: c[c.index(a):c.index(b)]  # noqa: E731
         src = HEAD + part("typedef struct {\n    lv_obj_t *card", "// ---- the task's jobs").replace("static EXT_RAM_BSS_ATTR", "static") + H.func(c, "static card_t *find_card(") + "\n" + \
             part("// display lock held: the strip's pictures off", "void place_cards_release(void) {") + "static void look_cb(lv_timer_t *t) {}\nstatic void tap_cb(lv_event_t *e) {}\n" + \
-            part("static void delete_cb(", "lv_obj_t *place_card_create(").replace("lv_timer_delete(s_look)", "lv_timer_delete(s_look)") + c[c.index("// ---- the calendar card"):] + MAIN
+            part("static void delete_cb(", "static void place_strip(card_t *c)   //").replace("lv_timer_delete(s_look)", "lv_timer_delete(s_look)") + c[c.index("// ---- the calendar card"):] + MAIN
         base = {"event": 1, "when": "Tomorrow, 11:30 AM to 12:30 PM", "title": "A made-up game"}
         J = lambda **k: json.dumps(dict(base, **k), separators=(",", ":"))  # noqa: E731
         cards = [J(), J(where="Room 4"), J(notes="Bring a towel."),
@@ -159,7 +164,7 @@ class Card(unittest.TestCase):
                    title="A made-up title so long that it needs two lines and more"),
                  J(where="Made-Up Pool", chips=["22 min drive"], map="m0123456789"), J(where="Made-Up Pool", map="mf123456789"),
                  '{"place":1,"name":"x"}']
-        out = H.run(src, FW / "event_logic.c", FW / "place_logic.c", FW / "inter_semibold_17.c", FW / "inter_semibold_20.c", FW / "inter_bold_26.c", FW / "inter_regular_19.c",
+        out = H.run(src, FW / "event_logic.c", FW / "place_logic.c", FW / "inter_semibold_17.c", FW / "inter_semibold_20.c", FW / "inter_bold_26.c", FW / "inter_regular_19.c", FW / "inter_regular_15.c",
                     args=[os.environ.get("EVENT_OUT", ""), *cards]).splitlines()
         if os.environ.get("EVENT_OUT"):
             print("\n".join(out))
@@ -173,7 +178,7 @@ class Card(unittest.TestCase):
         w, h, words, at, tap, corner, inside, up, down, _ = rows[3]
         self.assertEqual((h - at, tap, corner, inside), (164, 1, 1, 1), out)                    # the map at the foot, round there; only it takes the tap
         self.assertLess(words, at)
-        self.assertEqual((rows[4][1] - rows[4][3], rows[4][4]), (164, 0), out)                  # Mapbox's: the same, no tap; over: words only
+        self.assertEqual((rows[4][1] - rows[4][3], rows[4][4]), (164, 1), out)                  # Mapbox's: the same; over: words only
         self.assertEqual(rows[5][3], -1, out)
         self.assertLess(h, 515)                                                                 # every line it can have
 
@@ -191,7 +196,6 @@ class Card(unittest.TestCase):
             for line in src.splitlines():
                 if ("use_log(" in line or "ESP_LOG" in line) and ("event" in line):
                     self.assertNotRegex(line.split("use_log(")[-1].split('"', 2)[-1], r"title|place\b|street|p->when|addr", line)
-        self.assertIn("!event_is_json(json)) home_watch_weather(json)", nav)
         self.assertIn('"event_logic.c" "inter_bold_26.c" "inter_regular_19.c"', read("CMakeLists.txt"))
         self.assertIn("s_card_preview = true;", H.func(nav, "void nav_chat_card_now("))           # never kept in the history
 

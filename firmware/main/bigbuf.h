@@ -18,6 +18,10 @@ void bigbuf_room(size_t *free_now, size_t *largest);   // PSRAM free and largest
 void bigbuf_fixed_init(void);   // at boot, before the face, while PSRAM is one piece
 int bigbuf_fixed_free(void);    // how many of the two a borrower may take now (0 while the face holds or hasn't lent them)
 void bigbuf_fixed_on_back(void (*fn)(void));   // called (any task, no lock of ours held) when a frame block comes back that the face is owed
+// The face's last picture in the block it lends (bigfix_keep, 31 Dec): said before the block is put back, asked once the lend ends
+void bigbuf_face_keep(const void *p);
+bool bigbuf_face_kept(const void *p);
+void *bigbuf_face_take_kept(const void *p);
 void bigbuf_fixed_lend(bool on);   // the face lends its pair (sprites: while any arena_lend holder is on)
 void *bigbuf_face_get(size_t n, bool zero, bool pool_ok);   // the face's own frame ask: its pair first, the pool only if pool_ok
 // the single kept block's calls (camplay, draw): kept as names, the frame blocks behind them

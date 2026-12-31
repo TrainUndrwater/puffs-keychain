@@ -8,6 +8,7 @@ import struct
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -417,6 +418,7 @@ class Recents(Base):
         self.assertEqual(out["rooms"], "Living Room, Kitchen")
         self.assertEqual(out["group"], "Living Room|Kitchen")
         self.s.toggle_room("Kitchen")                     # apart again
+        self.fake.calls.clear()
         self.assertEqual(self.fake.lead["RINCON_K"], "RINCON_K")
         self.s.play_recent(rid=r["id"])
         self.assertEqual(self.fake.lead["RINCON_K"], "RINCON_L")   # back together, then played
@@ -461,12 +463,12 @@ class Recents(Base):
         self.event("10.9.9.12", SPOT_URI, "Road Trip")
         self.s.select("Living Room")
         rec = self.s.recents()
-        newer = dict(rec[0], id="zz", uri="x-rincon-cpcontainer:other", title="Theater mix", t=rec[0]["t"] + 60)
+        newer = dict(rec[0], id="zz", uri="x-rincon-cpcontainer:other", title="Cinema mix", t=rec[0]["t"] + 60)
         self.s.recents = lambda: [newer] + rec
         out = self.s.recents_out()["items"]
         self.assertEqual(out[0]["title"], "Road Trip")
         self.assertTrue(out[0]["playing"])
-        self.assertEqual(out[1]["title"], "Theater mix")
+        self.assertEqual(out[1]["title"], "Cinema mix")
 
     def test_find_by_loose_name(self):
         self.s.recents()
@@ -667,6 +669,45 @@ class Speakers(Base):
         self.assertEqual(self.fake.lead["RINCON_K"], "RINCON_K")
         self.assertEqual(now["room"], "Kitchen")          # the keychain follows the music
 
+    # 31 Dec: a room that joins what plays comes in at the group's volume, the ring's number, set before it joins
+    def sends(self):
+        return [(self.fake.UUID[ip], a.get("DesiredVolume", "join")) for ip, n, a in self.fake.calls if n in ("SetVolume", "SetAVTransportURI")]
+
+    def plays_at(self, living, kitchen):
+        self.s.select("Living Room")
+        self.fake.state["10.9.9.12"] = "PLAYING"
+        self.fake.vol.update({"10.9.9.12": living, self.ip("RINCON_K"): kitchen})
+        self.fake.calls.clear()
+
+    def ip(self, uuid):
+        return next(i for i, u in self.fake.UUID.items() if u == uuid)
+
+    def test_a_joining_room_takes_the_groups_volume_first(self):
+        for how in (lambda: self.s.toggle_room("Kitchen", want=True), lambda: self.s.act("everywhere"), lambda: self.s.bring("Kitchen", "Living Room")):
+            for kitchen in (3, 40):
+                self.setUp()
+                self.plays_at(20, kitchen)
+                how()
+                self.assertEqual([x for x in self.sends() if x[0] == "RINCON_K"], [("RINCON_K", "20"), ("RINCON_K", "join")])
+                self.assertEqual(self.fake.vol["10.9.9.12"], 20)
+                self.assertFalse({"SetGroupVolume", "SetMute"} & set(self.fake.actions()))
+
+    def test_its_own_limit_holds_and_quiet_music_leaves_it(self):
+        self.plays_at(90, 3)
+        self.s.toggle_room("Kitchen", want=True)
+        self.assertEqual(self.sends()[0], ("RINCON_K", str(self.s.room_cap("Kitchen"))))
+        self.setUp()
+        self.plays_at(20, 40)
+        self.fake.state["10.9.9.12"] = "PAUSED_PLAYBACK"
+        self.s.toggle_room("Kitchen", want=True)
+        self.assertEqual(self.sends(), [("RINCON_K", "join")])
+
+    def test_a_join_that_fails_puts_its_volume_back(self):
+        self.plays_at(20, 7)
+        with mock.patch.object(self.s, "join", side_effect=ps.SonosError("no")), self.assertRaises(ps.SonosError):
+            self.s.toggle_room("Kitchen", want=True)
+        self.assertEqual(self.sends(), [("RINCON_K", "20"), ("RINCON_K", "7")])
+
     def test_ticks_wait_for_sonos_to_report_the_new_group(self):
         # 11 Dec: Sonos grouped it, the tick didn't move (read before Sonos reported it)
         waits = []
@@ -711,6 +752,7 @@ class Volumes(Base):
     def test_members_carry_their_own_volume(self):
         self.s.select("Living Room")
         self.s.toggle_room("Kitchen")
+        self.fake.vol.update({"10.9.9.11": 20, "10.9.9.12": 30})
         now = self.s.now_playing()
         self.assertEqual({m["name"]: m["volume"] for m in now["members"]}, {"Living Room": 30, "Kitchen": 20})
 
@@ -718,6 +760,7 @@ class Volumes(Base):
         # Each speaker by its own SetVolume (each keeps its own limit), in proportion; a number they said, by the same amount
         self.s.select("Living Room")
         self.s.toggle_room("Kitchen")
+        self.fake.vol.update({"10.9.9.11": 20, "10.9.9.12": 30})
         self.fake.calls.clear()
         self.s.act("set_volume", 35)
         self.assertNotIn("SetGroupVolume", self.fake.actions())
@@ -732,6 +775,7 @@ class Volumes(Base):
     def test_one_drag_keeps_the_balance_it_began_with(self):
         self.s.select("Living Room")
         self.s.toggle_room("Kitchen")
+        self.fake.vol.update({"10.9.9.11": 20, "10.9.9.12": 30})
         for v in (7, 3, 1, 0, 2, 25):
             self.s.act("vol", v, drag=4, came=25)
         self.assertEqual(self.fake.vol, {"10.9.9.11": 20, "10.9.9.12": 30})
@@ -742,6 +786,7 @@ class Volumes(Base):
     def test_a_muted_room_stays(self):
         self.s.select("Living Room")
         self.s.toggle_room("Kitchen")
+        self.fake.vol.update({"10.9.9.11": 20, "10.9.9.12": 30})
         self.fake.mute = {"10.9.9.11"}
         self.s.act("vol", 35, came=25)
         self.assertEqual(self.fake.vol, {"10.9.9.11": 20, "10.9.9.12": 42})
@@ -1028,8 +1073,8 @@ class PlayFix(Base):
 
     def test_friendly_lines(self):
         e = ps.SonosError("AddURIToQueue: speaker said 500 (UPnP 800)")
-        self.assertEqual(ps.friendly(e, "/music/play", "", "Theater"), "Couldn't play that on Theater")
-        self.assertEqual(ps.friendly(e, "/music/act", "toggle", "Theater"), "Couldn't play on Theater")
+        self.assertEqual(ps.friendly(e, "/music/play", "", "Cinema"), "Couldn't play that on Cinema")
+        self.assertEqual(ps.friendly(e, "/music/act", "toggle", "Cinema"), "Couldn't play on Cinema")
         self.assertEqual(ps.friendly(e, "/music/act", "next", ""), "Couldn't skip")
         self.assertEqual(ps.friendly(ps.SonosError("Play: speaker didn't answer (timed out)"), "/music/act", "play"),
                          "The speakers didn't answer")
@@ -1233,8 +1278,8 @@ class VolumeCap(Base):
     def test_every_speaker_call_is_clamped(self):
         src = (Path(ps.__file__)).read_text()
         self.assertEqual(src.count('"SetGroupVolume"'), 0)   # never: it scales members past their own limits
-        self.assertEqual(src.count('"SetVolume"'), 4)        # speaker_volume, set_volume (each member, and one room), bring (only down)
-        self.assertIn("low = self.vol_clamp(min(self._level(m) for m in ours), name)", src)
+        self.assertEqual(src.count('"SetVolume"'), 4)        # speaker_volume, set_volume (each member, and one room), a room that joins
+        self.assertIn("want, own = self.vol_clamp(level, z[\"name\"]), self._level(z)", src)
         self.assertEqual(src.count("self.vol_clamp(v, "), 2)
         self.assertIn("caps = [self.room_cap(m[\"name\"]) for m in ms]", src)
         self.assertIn("new = vol_group(bal[\"base\"], bal[\"still\"], caps, target, came)", src)

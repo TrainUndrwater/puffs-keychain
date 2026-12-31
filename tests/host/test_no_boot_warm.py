@@ -24,7 +24,8 @@ class NothingWarmedAtBoot(unittest.TestCase):
         init = body(NAV, "void nav_init(lv_obj_t *home)")
         for gone in ("settings_warm", "chat_warm", "SETTINGS_WARM_MS", "CHAT_WARM_MS", "lv_snapshot_take"):
             self.assertNotIn(gone, init)
-        self.assertNotIn("build_settings();", init)   # 28 Dec: Settings is made at its first open (test_settings_lazy)
+        self.assertNotIn("settings_build(", init)
+        self.assertNotIn("&s_settings", init)   # 28 Dec: Settings is made at its first open (test_settings_lazy)
 
     def test_no_warm_entry_points_in_nav(self):
         for gone in ("static void settings_warm(", "static void chat_warm(", "s_settings_warm", "s_chat_warm",

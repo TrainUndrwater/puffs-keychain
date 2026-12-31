@@ -15,7 +15,7 @@ def body(src, head):
 
 class NoRestart(unittest.TestCase):
     def test_set_pal_asks_the_player(self):
-        b = body(S, "static bool set_pal(const char *pal, bool save)")
+        b = body(S, "static bool set_pal(const char *pal, bool save, const sprite_hdr_t *known)")
         self.assertNotIn("esp_restart", b)
         self.assertIn("s_resize_w = h.w;", b)
         # the size is asked for before the reopen, so no frame of the new pal is read at the old size
@@ -116,7 +116,7 @@ class AlwaysThePal(unittest.TestCase):
     def test_thumbs_kept_and_made_after_boot(self):
         self.assertIn("#define PAL_THUMB 80", N)
         self.assertIn("lv_timer_set_repeat_count(lv_timer_create(pal_thumbs_boot, 20000, NULL), 1);", N)
-        o = body(N, "static void open_pals(void)\n{")
+        o = body(N, "static void pals_up(void)\n{")
         self.assertIn("pal_thumbs_request();", o)
         c = body(N, "static void pals_closed(void)\n{")
         self.assertNotIn("s_thumb", c)   # kept when the picker closes
@@ -181,17 +181,17 @@ class NeverRestarts(unittest.TestCase):
         self.assertIn("resize_buffers(s_prev_w, s_prev_h)", r)
         self.assertIn("storage_event(", r)                                # and it's in events.log
         self.assertNotIn("nvs_", r)                                      # no flash write from a PSRAM stack
-        self.assertNotIn("esp_restart", body(S, "static bool set_pal(const char *pal, bool save)"))
+        self.assertNotIn("esp_restart", body(S, "static bool set_pal(const char *pal, bool save, const sprite_hdr_t *known)"))
 
     def test_refused_up_front(self):
-        b = body(S, "static bool set_pal(const char *pal, bool save)")
-        self.assertIn("if (resize && !sprites_pal_fits(pal))", b)
-        refuse = b[b.index("if (resize && !sprites_pal_fits(pal))"):]
+        b = body(S, "static bool set_pal(const char *pal, bool save, const sprite_hdr_t *known)")
+        self.assertIn("if (resize && !sprites_size_fits(h.w, h.h))", b)
+        refuse = b[b.index("if (resize && !sprites_size_fits(h.w, h.h))"):]
         refuse = refuse[:refuse.index("return false;")]
         self.assertNotIn("strlcpy(s_pal", refuse)   # nothing switched before the refusal
         self.assertLess(b.index("return false;\n    }\n    if (resize)"), b.index("strlcpy(s_pal, pal"))
-        f = body(S, "bool sprites_pal_fits(const char *pal)")
-        self.assertIn("pals_switch_fits(heap_caps_get_free_size(MALLOC_CAP_SPIRAM), own, h.w, h.h)", f)
+        f = body(S, "bool sprites_size_fits(int w, int h)")
+        self.assertIn("pals_switch_fits(heap_caps_get_free_size(MALLOC_CAP_SPIRAM), own, w, h)", f)
 
     def test_picker_makes_room_then_stays_on_refusal(self):
         b = body(N, "static void pal_pick_home(lv_timer_t *t)")
@@ -213,7 +213,7 @@ class SharpAtOnce(unittest.TestCase):
     the 80 px small picture scaled up to 300 until all four sizes are made."""
     def test_biggest_first(self):
         t = body(N, "static void pal_prep_task(void *arg)")
-        i_big = t.index("px[PAL_STEPS - 1] = scale_still_ex(full, side, side, PAL_BIG, 256, false, light);")
+        i_big = t.index("px[PAL_STEPS - 1] = scale_still_ex(full, side, side, PAL_BIG, 256, false);")
         i_rest = t.index("for (int k = 0; full && k < PAL_STEPS - 1; k++) {")
         self.assertLess(i_big, i_rest)
         self.assertLess(t.index("if (early) {"), i_rest)       # shown before the others are made
@@ -234,7 +234,7 @@ class MiddlePalMoves(unittest.TestCase):
         for n in ("#define PAL_LIVE_MS 150", "sprites_guest(PAL_DIR[s_pal_i], s_pal_live_img, pal_live_first);",
                   "sprites_guest(NULL, NULL, NULL);", "pal_live_arm();   // the middle pal moves a moment later",
                   "pal_live_stop();   // the still back before anything moves", "pal_live_stop();   // the pick's bounce scales the still",
-                  "if (closing && o == s_pals) pal_live_stop();", "if (s_pals && s_panel == s_pals) { s_pals_up = true; pal_live_arm(); }",
+                  ".landed = pals_landed, .leaving = pal_live_stop, .closed = pals_closed, .freed = pals_freed }", "if (closing) app_leaving(o);", "s_pals_up = true;            // home is covered now\n    pal_live_arm();",
                   "still_crop((const uint16_t *)d->data, d->header.w, d->header.h, &ox, &oy, &side);"):
             self.assertIn(n, nav, n)
         closed = nav.split("static void pals_closed(void)\n{")[1].split("\n}\n")[0]

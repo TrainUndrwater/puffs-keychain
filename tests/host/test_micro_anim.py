@@ -23,8 +23,7 @@ class Timing(unittest.TestCase):
         so = Path(cls.tmp.name) / "ma.so"
         subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-o", str(so), str(FW / "micro_anim.c"), "-lm"], check=True)
         L = cls.L = ctypes.CDLL(str(so))
-        for f in ("ma_added_scale", "ma_added_opa", "ma_tick", "ma_shake_x", "ma_bolt_scale", "ma_squish_w",
-                  "ma_unfurl", "ma_retract"):
+        for f in ("ma_added_scale", "ma_added_opa", "ma_tick", "ma_shake_x", "ma_bolt_scale", "ma_squish_w"):
             getattr(L, f).argtypes = [ctypes.c_int]
             getattr(L, f).restype = ctypes.c_float
         L.ma_squish_pos.argtypes = [ctypes.c_int, ctypes.c_float]
@@ -94,75 +93,6 @@ class Timing(unittest.TestCase):
         self.assertAlmostEqual(self.peak(L.ma_squish_w, 0, 300), 1.45, places=2)   # up to 1.45x mid-travel
         self.assertEqual((L.ma_squish_w(0), L.ma_squish_w(300), L.ma_squish_w(400)), (1, 1, 1))
 
-    def test_arc(self):
-        L = self.L
-        self.assertEqual(L.ma_unfurl(0), 0)
-        self.assertEqual(L.ma_unfurl(260), 1)
-        self.assertAlmostEqual(self.peak(L.ma_unfurl, 0, 260), 1.06, delta=0.015)   # a slight overshoot
-        self.assertEqual((L.ma_retract(0), L.ma_retract(200)), (1, 0))
-        self.assertTrue(all(L.ma_retract(t) >= L.ma_retract(t + 1) for t in range(200)))
-
-
-class TallerThickerBars(unittest.TestCase):
-    """Person, 17 Dec, on the bare arc (#10): taller and thicker lines.
-     Bars 1.5x wider (5 -> 7.5
-    px), quiet bars a 14 px line (was a 6 px dot), loud ones up to ~39 px (was 28), and none ever
-    reaching the status row (the % and the orange badge, y 40..88) on home."""
-    S = src("sprites.c")
-
-    def d(self, name):
-        return float(re.search(rf"#define {name}\s+\(?([-\d.]+)", self.S).group(1))
-
-    def bars(self, span, loud):
-        """The bars as voice_draw places them (12 px wide, square ends since 17 Dec):
-        (angle cos, sin, r0, r1, length) each."""
-        R = 233 - self.d("V_INSET")
-        band, edge, hw = self.d("V_BAND"), self.d("V_BAR_EDGE"), self.d("V_BAR_W") / 2
-        ri, rm = R - band, R - band / 2
-        maxhl, minhl = band / 2 - edge, self.d("V_BAR_MIN") / 2
-        hl = maxhl if loud else minhl
-        out = []
-        for i in range(25):
-            a = math.pi / 2 + (math.radians(108) / 2 - math.radians(108) * i / 24) * span
-            ca, sa = math.cos(a), math.sin(a)
-            rlo, rhi = ri + edge, math.sqrt((R - edge) ** 2 - hw * hw)
-            if abs(rlo * ca) < self.d("V_ROW_HALF") and sa > 0.1:
-                rlo = max(rlo, (233 - self.d("V_ROW_Y") + hw * abs(ca)) / sa)
-            r0, r1 = max(rm - hl, rlo), min(rm + hl, rhi)
-            out.append((ca, sa, r0, r1, r1 - r0))
-        return out
-
-    def corners(self, ca, sa, r0, r1):
-        hw = self.d("V_BAR_W") / 2
-        return [(233 + r * ca + k * sa * hw, 233 - r * sa + k * ca * hw) for r in (r0, r1) for k in (-1, 1)]
-
-    def test_thicker(self):
-        self.assertEqual(self.d("V_BAR_W"), 12)                            # 7.5 round, then 12 square (17 Dec)
-        self.assertIn("float hw = V_BAR_W / 2.0f;", self.S)
-        self.assertIn("vbar(t, cx, cy, ca, sa, r0, r1, hw, purple);", self.S)   # a rectangle: right angles
-        self.assertNotIn("vdisc(", self.S)                                 # no round ends left
-        # neighbours never merge: the narrowest gap is at the bars' inner ends (~3 px), ~6 px at the rim
-        for span in (1.0, 1.07):
-            b = self.bars(span, True)
-            step = math.radians(108) / 24 * span
-            gap = min(2 * r0 * math.sin(step / 2) for _, _, r0, _, _ in b) - self.d("V_BAR_W")
-            self.assertGreater(gap, 2.5)
-
-    def test_taller(self):
-        quiet = self.bars(1, False)
-        self.assertTrue(all(b[4] >= 13.5 for b in quiet))                  # quiet: a 14 px bar
-        loud = max(b[4] for b in self.bars(1, True))
-        self.assertGreaterEqual(loud, 38)                                  # loud: ~39 px
-        self.assertIn("float minhl = V_BAR_MIN / 2.0f;", self.S)
-
-    def test_never_over_the_status_row(self):
-        for span in (0.5, 1.0, 1.07):
-            for ca, sa, r0, r1, _ in self.bars(span, True):
-                for x, y in self.corners(ca, sa, r0, r1):
-                    if 233 - 65 <= x <= 233 + 65:                          # over the % and the badge
-                        self.assertLessEqual(y, self.d("V_ROW_Y") + 0.01, (span, x, y))   # the row's top (45 since 19 Dec)
-                    self.assertLessEqual(math.hypot(x - 233, y - 233), 233.01)   # inside the glass
-
 
 class Wiring(unittest.TestCase):
     def test_added_from_the_bridge(self):
@@ -206,12 +136,6 @@ class Wiring(unittest.TestCase):
         self.assertNotIn("lv_anim_set_repeat_count", u)
         self.assertNotIn("lv_timer_create", u)
         self.assertEqual(u.count("lv_anim_start(&a);"), u.count("lv_anim_set_completed_cb(&a,"))
-
-    def test_arc_unfurls_and_retracts(self):
-        s = src("sprites.c")
-        self.assertIn("ma_unfurl((int)((now - s_vo_on_us) / 1000))", s)
-        self.assertIn("s_vo_span_off * ma_retract(off_ms)", s)
-        self.assertIn("* s_vo_span;", body(s, "static void voice_draw(", "\n}\n"))
 
 
 if __name__ == "__main__":

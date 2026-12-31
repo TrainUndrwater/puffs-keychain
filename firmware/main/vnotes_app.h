@@ -8,6 +8,8 @@
 
 // All of these: the display lock held
 void vnapp_build(lv_obj_t *panel);       // once, on first open
+void vnapp_freed(void);   // closed and its panel deleted: what pointed into it is forgotten (nav.c apps_free)
+bool vnapp_busy(void);                   // a recording needs its screen: not freed
 void vnapp_shown(void);                  // every open: recording, its screen; else the list
 void vnapp_hidden(void);                 // closed: playing stops, the open note's words go back to PSRAM
 void vnapp_tick(void);                   // nav's tick: what the recorder and the Mac did since

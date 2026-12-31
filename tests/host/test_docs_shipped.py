@@ -20,8 +20,9 @@ class DocsMatchShipped(unittest.TestCase):
         self.page = (ROOT / "docs" / "guide.html").read_text()
 
     def test_battery_is_850(self):
-        for name, text in (("README", self.readme), ("GUIDE.md", self.guide), ("guide.html", self.page)):
+        for name, text in (("README", self.readme), ("GUIDE.md", self.guide)):   # (the showcase page only says a battery)
             self.assertIn("850 mAh", text, name)
+        for name, text in (("README", self.readme), ("GUIDE.md", self.guide), ("guide.html", self.page)):
             self.assertNotIn("320 mAh", text, name)
 
     def test_no_wake_word_in_current_behaviour(self):
@@ -31,7 +32,7 @@ class DocsMatchShipped(unittest.TestCase):
             self.assertIn("Experimental", text, name)
 
     def test_pull_down_on_home_is_now(self):
-        self.assertIn("pull down for Now", self.readme)
+        self.assertIn("pull down for Now.", self.readme)
         self.assertNotIn("pull down for Messages", self.readme)
         self.assertIn("| Pull down on home | Now: ", self.guide)
 

@@ -18,7 +18,6 @@
 #define DOT_LIGHT_LOST_MS 30000
 #define DOT_LIGHT_HOLD_MS 3000   // up for this long after a raise, a touch, a button or an alert
 #define DOT_LIGHT_PASS_MS 1000   // the main loop's pace meanwhile
-#define TIME_LIGHT_HOLD_MS 500    // the time shown: up for this long to draw the new minute
 bool dot_light_ok(bool day_check, bool dot, bool ble_linked, bool wifi_off_rest, int64_t unheard_ms);
 bool dot_nap_ok(bool dot, bool on_battery, int64_t dot_ms, bool wifi_on, bool ota_pulling, bool idle,
                 bool ble_off, int touch_idle_ms);

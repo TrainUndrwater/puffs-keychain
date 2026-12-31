@@ -39,19 +39,22 @@ HARNESS = r'''
 typedef void *SemaphoreHandle_t; typedef void *TaskHandle_t;
 static int64_t g_now = 1000000;
 static int64_t esp_timer_get_time(void) { return g_now; }
-static int g_locked;
-static int xSemaphoreTake(SemaphoreHandle_t m, int t) { (void)m; (void)t; g_locked++; return 1; }
+static int g_locked, g_hung;   /* one thread here: a plain mutex taken while held would never come back (g_hung) */
+static int xSemaphoreTake(SemaphoreHandle_t m, int t) { (void)t; if (g_locked || m != (void *)1) g_hung++; g_locked++; return 1; }
 static int xSemaphoreGive(SemaphoreHandle_t m) { (void)m; g_locked--; return 1; }
+static int xSemaphoreTakeRecursive(SemaphoreHandle_t m, int t) { (void)t; if (m != (void *)3) g_hung++; g_locked++; return 1; }
+static int xSemaphoreGiveRecursive(SemaphoreHandle_t m) { (void)m; g_locked--; return 1; }
 static SemaphoreHandle_t xSemaphoreCreateMutex(void) { return (void *)1; }
+static SemaphoreHandle_t xSemaphoreCreateRecursiveMutex(void) { return (void *)3; }
 static TaskHandle_t xTaskGetCurrentTaskHandle(void) { return NULL; }
 static void xTaskNotifyGive(TaskHandle_t t) { (void)t; }
-static int g_allocs;
-static void *heap_caps_malloc(size_t n, int caps) { (void)caps; g_allocs++; return malloc(n); }
+static int g_allocs, g_room = -1;   /* how many more asks succeed; -1: all */
+static void *heap_caps_malloc(size_t n, int caps) { (void)caps; if (!g_room) return NULL; if (g_room > 0) g_room--; g_allocs++; return malloc(n); }
 static void heap_caps_free(void *p) { if (p) g_allocs--; free(p); }
 static size_t g_free = 100 * 1024;   /* PSRAM free: little by default, so the ring keeps 4 blocks */
 static size_t heap_caps_get_free_size(int caps) { (void)caps; return g_free; }
 static size_t heap_caps_get_largest_free_block(int caps) { (void)caps; return g_free; }
-static void *psram_top_alloc(size_t n) { g_allocs++; return malloc(n); }   /* the ring as one piece (27 Dec) */
+static void *psram_top_alloc(size_t n) { if (g_room >= 0) return NULL; g_allocs++; return malloc(n); }   /* the ring as one piece (27 Dec) */
 static int xTaskCreatePinnedToCoreWithCaps(void (*f)(void *), const char *n, int st, void *a, int pr, TaskHandle_t *h, int core, int caps)
     { (void)f; (void)n; (void)st; (void)a; (void)pr; (void)core; (void)caps; *h = (void *)2; return pdPASS; }
 static volatile bool s_paused, s_close_req;
@@ -89,6 +92,8 @@ void set_lend(int v) { s_lend = v; }
 void drop(void) { ra_free(); }
 void detach(void) { ra_detach(3); }
 int locked(void) { return g_locked; }
+int hung(void) { return g_hung; }
+void room(int n) { g_room = n; }
 void setup(uint8_t *b0, uint8_t *b1, uint16_t *s0, uint16_t *s1) { s_buf[0]=b0; s_buf[1]=b1; s_span[0]=s0; s_span[1]=s1; }
 int frame_ring(int slot, int w, int h) { uint32_t len = 0; return rd((uint8_t *)&len, 4) == 4 && unpack_ring(len, slot, w, h); }
 int frame_old(const uint8_t *p, size_t len, int slot, int w, int h) { return unpack_rows(p, len, slot, w, h); }
@@ -109,11 +114,11 @@ class Ring(unittest.TestCase):
     def setUpClass(cls):
         d = pathlib.Path(tempfile.mkdtemp())
         parts = [
-            block("static SemaphoreHandle_t s_card_mu;", "static void card_unlock(void) { if (s_card_mu) xSemaphoreGive(s_card_mu); }"),
+            block("static SemaphoreHandle_t s_card_mu;", "static void card_unlock(void) { if (s_card_mu) xSemaphoreGiveRecursive(s_card_mu); }"),
             block("#define AR_SECTOR 512", "static int64_t s_card_us;"),
             fn("static void aligned_seek(int fd, off_t off)\n{"),
             fn("static size_t aligned_read_inner(int fd, uint8_t *dst, size_t n)\n{"),
-            "static TaskHandle_t s_player_th;\n" + fn("static size_t aligned_read(int fd, void *dst, size_t n)"),
+            fn("static size_t aligned_read(int fd, void *dst, size_t n)"),
             block("#define RA_BLOCKS 6", "static unsigned ra_ahead_kb(void)") + fn("static unsigned ra_ahead_kb(void)")[len("static unsigned ra_ahead_kb(void)"):],
             fn("static bool unpack_rows(const uint8_t *p, size_t len, int slot, uint16_t w, uint16_t h)\n{"),
             fn("static bool unpack_ring(uint32_t len, int slot, uint16_t w, uint16_t h)\n{"),
@@ -133,6 +138,25 @@ class Ring(unittest.TestCase):
     def setUp(self):
         self.L.drop()
         self.L.set_lend(0)
+        self.L.room(-1)
+
+    def tearDown(self):
+        self.assertEqual((self.L.hung(), self.L.locked()), (0, 0))   # never taken while held as a plain lock, always given back
+
+    def test_no_room_for_the_ring(self):
+        """31 Dec: PSRAM's largest piece at 61 KB, the fourth block didn't fit: the player hung in its own lock, home lost
+        its face and every later drawing found no room. Now the face reads on straight from the card."""
+        _, data = self.frames_file()
+        for fit in range(4):
+            self.L.file(data, len(data))
+            held = self.L.allocs()
+            self.L.room(fit)
+            self.L.seek(14, 14, 1)
+            self.assertEqual((self.L.hung(), self.L.locked(), self.L.on(), self.L.blocks()), (0, 0, 0, 0), fit)
+            self.assertEqual(self.L.allocs(), held, fit)   # what did fit went back
+            out = ctypes.create_string_buffer(5000)
+            self.assertEqual(self.L.rd(out, 5000), 5000)
+            self.assertEqual(out.raw, data[14:5014])
 
     def frames_file(self, n=5, w=380, h=380, seed=5):
         rnd = random.Random(seed)

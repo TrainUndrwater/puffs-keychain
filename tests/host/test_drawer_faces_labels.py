@@ -15,9 +15,8 @@ def strings(src):   # C string literals, comments dropped
 
 
 class Faces(unittest.TestCase):
-    def test_drawer_and_settings_say_faces(self):
+    def test_drawer_says_faces(self):
         self.assertIn('&icon_pals, "Faces")', NAV)
-        self.assertIn('m_choice(pg, "Faces", "Watch",', NAV)
 
     def test_no_visible_characters_left(self):
         for f in sorted(FW.glob("*.c")):

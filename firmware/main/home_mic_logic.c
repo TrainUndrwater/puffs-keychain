@@ -46,9 +46,9 @@ hm_place_t hm_place(bool on_home, bool drawing, bool listening, int rest_stage, 
     return hm_shown(drawing, listening, rest_stage, alerts) ? HM_DRAWING : HM_NONE;
 }
 
-bool hm_bar_up(bool bar_moving, bool strip_on, bool call_home, bool demo)
+bool hm_bar_up(bool bar_moving, bool call_home, bool demo)
 {
-    return bar_moving || (strip_on && (call_home || demo));
+    return bar_moving || call_home || demo;
 }
 
 bool hm_music_tap_acts(bool bar_up)

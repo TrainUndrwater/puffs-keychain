@@ -108,7 +108,7 @@ class Rekey(unittest.TestCase):
         self.assertFalse(out["ok"])                                         # no good backup: Puffs told nothing
         self.assertEqual(kc.key, puffs_away.home_key(OLD))
 
-    def test_tool_writes_the_file_when_asked(self):   # 8:55 PM: the bridge may not write config.json either
+    def test_tool_writes_the_file_when_asked(self):   # the bridge may not write config.json either
         b = self.path.with_name("config.json.bak-rekey-y")
         b.write_text(self.path.read_text())
         before = self.path.read_text()

@@ -64,6 +64,7 @@ static inline int camplay_bufs(size_t free_now, size_t largest, int side, int bu
 #define MEDIA_PARTS 4
 typedef struct { uint8_t *p[MEDIA_PARTS]; } media_pic_t;
 typedef struct { int x, y, w, h; bool alpha; } media_part_t;
+// tail: its columns, on the left (a reply's); below 0, that many on the right (your own: gallery_talk.c), here and below
 media_part_t media_part(int i, int iw, int h, int r, int tail);   // part i's place in the iw x h picture
 size_t media_part_bytes(media_part_t q);   // w x h x 2, x 3 with its A8 plane
 size_t media_pic_bytes(int iw, int h, int r, int tail);     // all four
@@ -78,6 +79,16 @@ void media_pic_put_row(media_pic_t *m, int iw, int h, int r, int tail, int y, co
 void media_pic_round(media_pic_t *m, int iw, int h, int r, int tail, int up);
 // src (s x s RGB565) made iw wide with a box filter (nearest where s < iw), its middle h rows kept, into m, rounded
 void media_pic_make(media_pic_t *m, int iw, int h, int r, int tail, int up, const uint16_t *src, int s);
+// The same bubble tiny (RGB565A8, its shape baked), for where the whole one isn't in memory: a drawing's bubble is never
+// black (30 Dec). Never drawn enlarged: LVGL's scaling took Messages to 11 fps (31 Dec). From the full screen's picture (src, s x s) or, src NULL, from the whole one's parts
+#define MEDIA_SMALL_W 72
+#define MEDIA_SMALL_H 52
+#define MEDIA_SMALL_BYTES (MEDIA_SMALL_W * MEDIA_SMALL_H * 3)   // 11 KB
+// w x h of it: MEDIA_SMALL_W x _H, or another of its picture's own proportions (gallery_talk.c)
+void media_small_make(uint8_t *out, int sw, int sh, const uint16_t *src, int s, const media_pic_t *m, int iw, int h, int r, int tail, int up);
+// ...and enlarged, once, into the whole one's own parts, which the picture itself is then decoded over (nav.c camcard_soften).
+// small: a copy of it (what's outside its shape is written over)
+void media_soft_make(media_pic_t *m, uint8_t *small, int sw, int sh, int iw, int h, int r, int tail, int up);
 // The tail's shape, shared with nav.c's text bubbles (Apple's swoosh). In tail space: x outward from the bubble's side,
 // y up from its bottom; r the bubble's corner radius, out how far the tip sticks out, up where it leaves the side, lap
 // how far it overlaps the bubble's own rounded corner

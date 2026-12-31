@@ -1,4 +1,5 @@
 // The Cameras app: see cameras_app.h.
+#include "ui_gone.h"
 #include "cameras_app.h"
 #include "ui_status.h"   // UI_CONTENT_TOP
 #include "camplay.h"
@@ -60,7 +61,8 @@ static ui_pager_t s_pager;   // Today and Settings side by side, sliding as Sono
 static data_t *s_d;                                     // on screen (UI side, display lock)
 static lv_image_dsc_t s_tile_dsc[CAMS_N], s_thumb_dsc[TODAY_N];
 static QueueHandle_t s_q;
-typedef struct { char path[96]; int kind; char id[24], where[32], line[128]; } job_t;   // 0 load, 1 act, 2 replay
+typedef struct { char path[96]; int kind; char id[24], where[32], line[128]; } job_t;   // 0 load, 1 act, 2 replay, 3 the app was freed
+static TaskHandle_t s_task;   // (display lock)
 static volatile bool s_open;
 // The Mac asleep (20 Dec: Today was empty: it had been asleep since 4:13,
 // and one failed ask left the bare title): Today says so, shows today's last list if there is one, and asks again
@@ -444,6 +446,15 @@ static void worker(void *arg)
         } else {
             wait = RETRY_MS;
         }
+        if (j.kind == 3) {   // not opened again meanwhile: nothing left to do
+            bsp_display_lock(-1);
+            bool end = !s_open;
+            if (end) s_task = NULL;
+            bsp_display_unlock();
+            if (!end) continue;
+            heap_caps_free(buf);
+            vTaskDeleteWithCaps(NULL);
+        }
         if (!buf) continue;
         if (j.kind == 1) {   // a switch or a mute, then the pages again
             watch_request(j.path, true, buf, CBUF, 6000);
@@ -518,13 +529,13 @@ void camapp_build(lv_obj_t *panel)
         lv_obj_set_flex_align(pg, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     }
     ui_cache_list(s_page[PG_TODAY]);   // a settled card is drawn once, then replayed as the pages slide
-    s_q = xQueueCreate(4, sizeof(job_t));
-    xTaskCreatePinnedToCoreWithCaps(worker, "cameras", 6144, NULL, 3, NULL, 0, MALLOC_CAP_SPIRAM);
+    if (!s_q) s_q = xQueueCreate(4, sizeof(job_t));
 }
 
 void camapp_shown(void)
 {
     s_open = true;
+    if (!s_task && xTaskCreatePinnedToCoreWithCaps(worker, "cameras", 6144, NULL, 3, &s_task, 0, MALLOC_CAP_SPIRAM) != pdPASS) s_task = NULL;
     s_away = false;
 #if CONFIG_PUFFS_LIVE_VOICE
     s_ask[0] = 0;
@@ -544,4 +555,9 @@ void camapp_hidden(void)
     for (int i = 0; i < CAMS_N; i++) lv_image_cache_drop(&s_tile_dsc[i]);
     for (int i = 0; i < TODAY_N; i++) lv_image_cache_drop(&s_thumb_dsc[i]);
     data_drop_px(s_d);   // the words stay for the next open (today's only)
+}
+void camapp_freed(void)   // (today's list stays: ~2 KB of words)
+{
+    ui_pager_gone(&s_pager);
+    post(3, NULL, NULL, NULL, NULL);
 }

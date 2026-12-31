@@ -26,6 +26,7 @@ static void anim_clock_start(void) {} static void anim_clock_log(const char *n) 
 #define ESP_LOGI(...)
 static void ui_meas_begin(const char *n) {} static void ui_meas_end(const char *n) {}
 static void use_log(const char *f, ...) {}
+static int TAUGHT; static void bright_learn_touch(int pct) { TAUGHT = pct; }
 static int PANEL = -1, SENT, SAVED = -1, SAVES;
 static void bsp_display_brightness_set(int v) { PANEL = v; SENT++; }
 typedef int nvs_handle_t;

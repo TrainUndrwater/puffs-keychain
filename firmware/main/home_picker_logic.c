@@ -113,6 +113,47 @@ void hp_over(uint16_t *dst, int stride, int bx, int by, hp_rect_t clip, const hp
     }
 }
 
+// the clock's part of one row of the disc: glass x1..x2; cut[x - cut_x]: the home row the face begins at in that column
+static void clock_row(uint16_t *row, int bx, int x1, int x2, int y, int cx, int cy, int k, bool smooth, const hp_clock_t *c, const int16_t *cut, int cut_x)
+{
+    int64_t hstep = (256LL << FX) / k;
+    int hy = 233 + (int)(((y - cy) * hstep) >> FX), iy = hy - c->y;   // (>> of a negative: down, as wanted)
+    if (iy < 0 || iy >= c->h) return;
+    const uint8_t *al = c->a + (size_t)iy * c->w, *al2 = smooth && k < 224 && iy + 1 < c->h ? al + c->w : al;
+    int nx = smooth && k < 224 ? 1 : 0;
+    uint16_t col = grey(c, iy);
+    for (int x = x1; x <= x2; x++) {
+        if (hy >= cut[x - cut_x]) continue;
+        int ix = 233 + (int)(((x - cx) * hstep) >> FX) - c->x;
+        if (ix < 0 || ix + nx >= c->w) continue;
+        int v = nx ? (al[ix] + al[ix + 1] + al2[ix] + al2[ix + 1]) >> 2 : al[ix];
+        if (!v) continue;
+        uint16_t *p = row + (x - bx);
+        *p = v >= 252 ? col : mix(*p, col, v + 1);
+    }
+}
+// where the clock can stand on the glass: *x1..*x2, *y1..*y2 (within what they hold); false: nowhere
+static bool clock_box(const hp_clock_t *c, int cx, int cy, int k, int *x1, int *y1, int *x2, int *y2)
+{
+    if (!c || !c->a || c->w <= 0 || c->h <= 0) return false;
+    *x1 = imax(*x1, cx + (c->x - 233) * k / 256 - 1);
+    *x2 = imin(*x2, cx + (c->x + c->w - 233) * k / 256 + 1);
+    *y1 = imax(*y1, cy + (c->y - 233) * k / 256 - 1);
+    *y2 = imin(*y2, cy + (c->y + c->h - 233) * k / 256 + 1);
+    return *x1 <= *x2 && *y1 <= *y2;
+}
+// one row of the frame, top one first: the columns it is the first lit one of begin at home row `at`. fx: the first column's, 16.16
+static int cut_row(int16_t *cut, int n, const uint16_t *s, int w, int64_t fx, int64_t fstep, int at)
+{
+    int found = 0;
+    for (int i = 0; i < n; i++, fx += fstep) {
+        if (cut[i] != HP_NO_CUT) continue;
+        int sx = (int)(fx >> FX);
+        if (sx >= 0 && sx < w && lit(s[sx])) { cut[i] = (int16_t)at; found++; }
+    }
+    return found;
+}
+
 // glass pixel -> home, 16.16: home = 233 + (glass - middle) * 256 / k
 void hp_draw(uint16_t *dst, int stride, int bx, int by, hp_rect_t clip, const hp_face_t *f, const hp_clock_t *c, int cx, int cy,
              int k, int ring, bool smooth)
@@ -133,31 +174,18 @@ void hp_draw(uint16_t *dst, int stride, int bx, int by, hp_rect_t clip, const hp
     int64_t fy0 = face ? (int64_t)f->y0 * (1 << FX) + (int64_t)(233 - f->top) * (1 << FX) * 256 / f->scale + (1 << (FX - 1)) : 0;
 
     // the clock: cut off above the face's outline, a column at a time (voicechat_face.c clock_draw_cb)
-    bool clock = c && c->a && c->w > 0 && c->h > 0;
-    int ky1 = 0, ky2 = -1, kx1 = 0, kx2 = -1;
+    int kx1 = cx1, kx2 = cx2, ky1 = cy1, ky2 = cy2;
+    bool clock = c && c->a && c->w > 0 && c->h > 0, inked = clock_box(c, cx, cy, k, &kx1, &ky1, &kx2, &ky2);
     int16_t cut[466];   // the home row the face begins at in this column
-    if (clock) {
-        kx1 = imax(cx1, cx + (c->x - 233) * k / 256 - 1);
-        kx2 = imin(cx2, cx + (c->x + c->w - 233) * k / 256 + 1);
-        ky1 = imax(cy1, cy + (c->y - 233) * k / 256 - 1);
-        ky2 = imin(cy2, cy + (c->y + c->h - 233) * k / 256 + 1);
+    if (inked) {
         if (kx2 - kx1 >= 466) kx2 = kx1 + 465;
-        if (ky1 <= ky2 && kx1 <= kx2) {
-            int left = kx2 - kx1 + 1;
-            for (int i = 0; i < left; i++) cut[i] = 466;
-            if (face && !f->over) {
-                int foot = 233 + (int)(((ky2 - cy) * hstep) >> FX);   // the lowest home row asked for
-                int e = imin(f->h, f->y0 + (foot + 1 - f->top) * 256 / f->scale + 2);   // (a row over: cut[] rounds down)
-                for (int sy = imax(0, f->y0 - 8); sy < e && left; sy++) {
-                    const uint16_t *s = f->px + (size_t)sy * f->w;
-                    int16_t at = (int16_t)(f->top + (sy - f->y0) * f->scale / 256);
-                    for (int i = 0; i <= kx2 - kx1; i++) {
-                        if (cut[i] != 466) continue;
-                        int sx = (int)((fx0 + (int64_t)(kx1 + i - cx) * fstep) >> FX);
-                        if (sx >= 0 && sx < f->w && lit(s[sx])) { cut[i] = at; left--; }
-                    }
-                }
-            }
+        int left = kx2 - kx1 + 1;
+        for (int i = 0; i < left; i++) cut[i] = HP_NO_CUT;
+        if (face && !f->over) {
+            int foot = 233 + (int)(((ky2 - cy) * hstep) >> FX);   // the lowest home row asked for
+            int e = imin(f->h, f->y0 + (foot + 1 - f->top) * 256 / f->scale + 2);   // (a row over: cut[] rounds down)
+            for (int sy = imax(0, f->y0 - 8); sy < e && left; sy++)
+                left -= cut_row(cut, kx2 - kx1 + 1, f->px + (size_t)sy * f->w, f->w, fx0 + (int64_t)(kx1 - cx) * fstep, fstep, f->top + (sy - f->y0) * f->scale / 256);
         }
     }
     for (int y = cy1; y <= cy2; y++) {
@@ -180,7 +208,7 @@ void hp_draw(uint16_t *dst, int stride, int bx, int by, hp_rect_t clip, const hp
         if (a > x1) memset(row + (x1 - bx), 0, (size_t)(a - x1) * 2);
         if (b < x2) memset(row + (b + 1 - bx), 0, (size_t)(x2 - b) * 2);
         if (a <= b) {
-            const uint16_t *s = f->px + (size_t)sy * f->w, *t = s + f->w;
+            const uint16_t *s = f->px + (size_t)(sy - f->first) * f->w, *t = s + f->w;
             uint16_t *p = row + (a - bx);
             uint32_t fx = (uint32_t)(fx0 + (int64_t)(a - cx) * fstep), st = (uint32_t)fstep;
             int n = b - a + 1;
@@ -194,25 +222,101 @@ void hp_draw(uint16_t *dst, int stride, int bx, int by, hp_rect_t clip, const hp
         }
         if (clock && face && f->over && c->shade)
             shade_row(row + (x1 - bx), x2 - x1 + 1, (233LL << FX) + (int64_t)(x1 - cx) * hstep, hstep, 233 + (int)(((y - cy) * hstep) >> FX), c->shade);
-        if (y >= ky1 && y <= ky2) {
-            int hy = 233 + (int)(((y - cy) * hstep) >> FX), iy = hy - c->y;   // (>> of a negative: down, as wanted)
-            if (iy >= 0 && iy < c->h) {
-                const uint8_t *al = c->a + (size_t)iy * c->w, *al2 = smooth && k < 224 && iy + 1 < c->h ? al + c->w : al;
-                int nx = smooth && k < 224 ? 1 : 0;
-                uint16_t col = grey(c, iy);
-                for (int x = imax(x1, kx1); x <= imin(x2, kx2); x++) {
-                    if (hy >= cut[x - kx1]) continue;
-                    int ix = 233 + (int)(((x - cx) * hstep) >> FX) - c->x;
-                    if (ix < 0 || ix + nx >= c->w) continue;
-                    int v = nx ? (al[ix] + al[ix + 1] + al2[ix] + al2[ix + 1]) >> 2 : al[ix];
-                    if (!v) continue;
-                    uint16_t *p = row + (x - bx);
-                    *p = v >= 252 ? col : mix(*p, col, v + 1);
-                }
-            }
-        }
+        if (inked && y >= ky1 && y <= ky2) clock_row(row, bx, imax(x1, kx1), imin(x2, kx2), y, cx, cy, k, smooth, c, cut, kx1);
         edge_row(row, bx, x1, x2, cx, y - cy, r, ring);
     }
+}
+
+// the frame's row under the card's row y (hp_draw's own sum)
+static int bake_row(const hp_face_t *f, int y)
+{
+    int64_t step = (256LL << FX) / HP_K * 256 / f->scale;
+    int64_t fy = (int64_t)f->y0 * (1 << FX) + (int64_t)(233 - f->top) * (1 << FX) * 256 / f->scale + (1 << (FX - 1)) + (int64_t)(y - HP_BOX / 2) * step;
+    return (int)(fy >> FX);
+}
+int hp_bake_need(const hp_face_t *f) { return imin(f->h, imax(HP_BAKE_ROWS, bake_row(f, 1) - bake_row(f, 0) + 4)); }
+typedef struct { const hp_face_t *f; int16_t *cut; hp_rows_t next; void *ctx; int y, left; int64_t fx, fstep; } bake_t;
+static bool bake_next(bake_t *b, uint16_t *into, int n)   // n more rows, the clock's outline taken from them
+{
+    const hp_face_t *f = b->f;
+    if (!b->next(b->ctx, into, n)) return false;
+    for (; n--; into += f->w, b->y++)
+        if (b->left && b->y >= f->y0 - 8) b->left -= cut_row(b->cut, HP_BOX, into, f->w, b->fx, b->fstep, f->top + (b->y - f->y0) * f->scale / 256);
+    return true;
+}
+bool hp_bake_rows(uint16_t *card, int16_t *cut, const hp_face_t *f, uint16_t *buf, int rows, hp_rows_t next, void *ctx)
+{
+    size_t w = (size_t)f->w;
+    int from = 0, to = 0;   // the frame's rows in buf
+    bake_t b = { .f = f, .cut = cut, .next = next, .ctx = ctx, .left = f->over ? 0 : HP_BOX, .fstep = (256LL << FX) / HP_K * 256 / f->scale };
+    b.fx = (int64_t)f->cx * (1 << FX) - (int64_t)f->dx * (1 << FX) * 256 / f->scale + (1 << (FX - 1)) - HP_BOX / 2 * b.fstep;
+    for (int i = 0; i < HP_BOX; i++) cut[i] = HP_NO_CUT;
+    for (int y = 0; y < HP_BOX;) {
+        int a = imax(from, imin(bake_row(f, y), f->h - 1));
+        if (!y) a = 0;
+        if (a < to) memmove(buf, buf + (size_t)(a - from) * w, (size_t)(to - a) * w * 2);
+        for (; to < a; to++) if (!bake_next(&b, buf, 1)) return false;   // rows no card row needs
+        from = a;
+        int n = imin(f->h, from + rows) - to;
+        if (n > 0 && !bake_next(&b, buf + (size_t)(to - from) * w, n)) return false;
+        to += imax(0, n);
+        int e = y;
+        while (e < HP_BOX - 1 && (to == f->h || bake_row(f, e + 1) + 2 <= to)) e++;
+        hp_face_t p = *f;
+        p.px = buf;
+        p.first = from;
+        hp_draw(card, HP_BOX, 0, 0, (hp_rect_t){ 0, y, HP_BOX - 1, e }, &p, NULL, HP_BOX / 2, HP_BOX / 2, HP_K, 0, true);
+        y = e + 1;
+    }
+    return true;
+}
+void hp_finish(uint16_t *card, const int16_t *cut, bool over, const hp_clock_t *c)
+{
+    const float r = 233.0f * HP_K / 256;
+    const int m = HP_BOX / 2;
+    const int64_t hstep = (256LL << FX) / HP_K;
+    int kx1 = m - (int)r, kx2 = m + (int)r, ky1 = kx1, ky2 = kx2;
+    bool inked = clock_box(c, m, m, HP_K, &kx1, &ky1, &kx2, &ky2);
+    for (int y = m - (int)r; y <= m + (int)r; y++) {
+        int half = half_at(r, y - m);
+        if (half < 0) continue;
+        uint16_t *row = card + (size_t)y * HP_BOX;
+        int x1 = m - half, x2 = m + half;
+        if (over && c && c->a && c->shade) shade_row(row + x1, x2 - x1 + 1, (233LL << FX) + (int64_t)(x1 - m) * hstep, hstep, 233 + (int)(((y - m) * hstep) >> FX), c->shade);
+        if (inked && y >= ky1 && y <= ky2) clock_row(row, 0, imax(x1, kx1), imin(x2, kx2), y, m, m, HP_K, true, c, cut, 0);
+        edge_row(row, 0, x1, x2, m, y - m, r, 256);
+    }
+}
+
+// The kept still's rows: u16 first column, u16 count, the pixels from its first lit one to its last
+size_t hp_pack(const uint16_t *card, uint8_t *out)
+{
+    size_t at = 0;
+    for (int y = 0; y < HP_BOX; y++, card += HP_BOX) {
+        int a = 0, b = HP_BOX;
+        while (a < b && !card[a]) a++;
+        while (b > a && !card[b - 1]) b--;
+        uint16_t h[2] = { (uint16_t)a, (uint16_t)(b - a) };
+        if (out) { memcpy(out + at, h, 4); memcpy(out + at + 4, card + a, h[1] * 2u); }
+        at += 4 + h[1] * 2u;
+    }
+    return at;
+}
+bool hp_unpack(uint16_t *card, const uint8_t *in, size_t n)
+{
+    const uint8_t *end = in + n;
+    for (int y = 0; y < HP_BOX; y++, card += HP_BOX) {
+        uint16_t h[2];
+        if (end - in < 4) return false;
+        memcpy(h, in, 4);
+        in += 4;
+        if (h[0] + h[1] > HP_BOX || (size_t)(end - in) < h[1] * 2u) return false;
+        memmove(card + h[0], in, h[1] * 2u);   // (first: `in` may lie at the end of this same card)
+        in += h[1] * 2u;
+        memset(card, 0, h[0] * 2u);
+        memset(card + h[0] + h[1], 0, (size_t)(HP_BOX - h[0] - h[1]) * 2);
+    }
+    return in == end;
 }
 
 void hp_zoom(uint16_t *dst, int stride, int bx, int by, hp_rect_t clip, const uint16_t *home, int cx, int cy, int k, int ring)
@@ -243,6 +347,51 @@ void hp_zoom(uint16_t *dst, int stride, int bx, int by, hp_rect_t clip, const ui
             }
             for (; n-- > 0; fx += st) *p++ = s[fx >> FX];
         }
+        edge_row(row, bx, x1, x2, cx, y - cy, r, ring);
+    }
+}
+
+#define CARD_IN 155   // the still's pixels this near its middle have none of its ring
+void hp_zoom_card(uint16_t *dst, int stride, int bx, int by, hp_rect_t clip, const uint16_t *card, int cx, int cy, int k, int ring, bool smooth)
+{
+    if (k <= 0) return;
+    float r = 233.0f * k / 256;
+    int ri = (int)r;
+    int32_t st = (int32_t)(((uint32_t)HP_K << FX) / (uint32_t)k), mid = (HP_BOX / 2) << FX, in = smooth ? st / 2 - (1 << (FX - 1)) : 0;
+    for (int y = imax(clip.y1, cy - ri); y <= imin(clip.y2, cy + ri); y++) {
+        int half = half_at(r, y - cy);
+        int x1 = imax(clip.x1, cx - half), x2 = imin(clip.x2, cx + half);
+        if (half < 0 || x1 > x2) continue;
+        int32_t fy = mid + (y - cy) * st + in;
+        fy = imax((HP_BOX / 2 - CARD_IN + 2) << FX, imin(fy, (HP_BOX / 2 + CARD_IN - 3) << FX));
+        int sy = fy >> FX, w = half_at(CARD_IN, imax(iabs(sy - HP_BOX / 2), iabs(sy + 1 - HP_BOX / 2)));
+        int32_t lo = (HP_BOX / 2 - w) << FX, hi = (HP_BOX / 2 + w - 1) << FX, fx = mid + (x1 - cx) * st + in;
+        const uint16_t *s = card + (size_t)sy * HP_BOX, *t = s + HP_BOX;
+        uint16_t *row = dst + (size_t)(y - by) * stride, *p = row + (x1 - bx);
+        int n = x2 - x1 + 1;
+        for (; n > 0 && fx < lo; n--, fx += st) *p++ = s[lo >> FX];
+        int m = fx <= hi ? imin(n, (hi - fx) / st + 1) : 0;
+        n -= m;
+        if (smooth) {
+            uint32_t v = (uint32_t)(fy >> (FX - 5)) & 31;
+            for (; m--; fx += st) {
+                int i = fx >> FX;
+                uint32_t u = (uint32_t)(fx >> (FX - 5)) & 31;
+                if (!(s[i] | s[i + 1] | t[i] | t[i + 1])) { *p++ = 0; continue; }
+                uint32_t a = ((spread(s[i]) * (32 - u) + spread(s[i + 1]) * u) >> 5) & 0x07E0F81Fu;
+                uint32_t b = ((spread(t[i]) * (32 - u) + spread(t[i + 1]) * u) >> 5) & 0x07E0F81Fu;
+                *p++ = fold((a * (32 - v) + b * v) >> 5);
+            }
+        } else {
+            for (; m >= 4; m -= 4, p += 4) {
+                p[0] = s[fx >> FX]; fx += st;
+                p[1] = s[fx >> FX]; fx += st;
+                p[2] = s[fx >> FX]; fx += st;
+                p[3] = s[fx >> FX]; fx += st;
+            }
+            for (; m-- > 0; fx += st) *p++ = s[fx >> FX];
+        }
+        for (; n-- > 0;) *p++ = s[hi >> FX];
         edge_row(row, bx, x1, x2, cx, y - cy, r, ring);
     }
 }

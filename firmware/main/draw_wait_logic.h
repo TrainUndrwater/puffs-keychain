@@ -21,5 +21,11 @@ uint32_t dw_tile_rgb(int cell, int age_ms);      // its colour, age_ms after its
 void dw_pencil(uint32_t t_ms, int *dx16, int *dy16, int *trail, int *trail_opa);
 void dw_trail_pt(int k, float *x, float *y);     // the line's k-th point (0..DW_TRAIL), from the badge's middle
 
-typedef enum { DW_SENDING, DW_DRAWING, DW_BRINGING } dw_step_t;
-const char *dw_step_text(dw_step_t s);
+// The bar under the title (31 Dec: the bar only, no words under it):
+// white, round-ended, on white at 22%. It goes from one word of draw.c's (once a second) to the next in even steps
+#define DW_BAR_W 260
+#define DW_BAR_H 12
+#define DW_BAR_X 53
+#define DW_BAR_MS 1000
+int dw_bar_px(int permille);                     // its white part, px: 0, or at least its two round ends
+int dw_bar_at(int from, int to, int age_ms);     // between two words

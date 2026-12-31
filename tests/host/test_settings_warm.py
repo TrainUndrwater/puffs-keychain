@@ -23,7 +23,7 @@ class SettingsNotWarmed(unittest.TestCase):
         self.assertNotIn("settings_warm", body("void nav_init(lv_obj_t *home)"))
 
     def test_pal_row_baked_at_the_open(self):
-        t = body("static void tile_open(int which)\n{")
+        t = body("static void settings_up(void)   // every open")
         self.assertIn("lv_timer_create(pal_row_bake_cb, PAL_ROW_BAKE_MS, NULL)", t)
         self.assertLess(NAV.index("#define PAL_ROW_BAKE_MS"), NAV.index("static void tile_open(int which)\n{"))
         self.assertLess(NAV.index("static void pal_row_bake_cb(lv_timer_t *t);"), NAV.index("static void tile_open(int which)\n{"))

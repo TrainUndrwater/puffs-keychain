@@ -51,6 +51,5 @@ bool pal_head_bake(const uint16_t *px, int w, int h, uint8_t *scratch, int T, ui
 int pal_fallback_pick(const char *const *names, int n);
 
 // The sheet's kept preview block (27 Dec, nav.c pal_res_take): a face's picture job reads its preview.bin straight
-// into it only when the block was taken, nobody owns or fills it, the job is the middle face (dist 0) and the theme
-// is dark (light pictures are made from a copy)
-bool pals_res_claim(bool have, int owner, bool busy, int dist, bool light);
+// into it only when the block was taken, nobody owns or fills it, the job is the middle face (dist 0)
+bool pals_res_claim(bool have, int owner, bool busy, int dist);

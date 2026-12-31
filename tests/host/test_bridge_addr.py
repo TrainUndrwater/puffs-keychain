@@ -117,8 +117,8 @@ class Words(unittest.TestCase):
 
     def test_lines_white(self):
         n = (FW / "nav.c").read_text()
-        self.assertIn("label(row, CHAT_FONT_TIME, s_light ? 0x000000 : 0xFFFFFF, text);   // white", n)
-        self.assertIn("uint32_t c = s_light ? 0x000000 : 0xFFFFFF;   // every note line white", n)
+        self.assertIn("label(row, CHAT_FONT_TIME, 0xFFFFFF, text);   // white", n)
+        self.assertIn("uint32_t c = 0xFFFFFF;   // every note line white", n)
 
 
 class DrawRetry(unittest.TestCase):

@@ -32,7 +32,7 @@ class SettingsIosStyle(unittest.TestCase):
     def test_rows_unchanged(self):
         s = self.s
         for name in ('"General"', '"Display"', '"AI"', '"Sound & voice"', '"Haptics"', '"Wi-Fi"', '"Mac"', '"Version"', '"Card"',
-                     '"Brightness"', '"Dark mode"', '"Volume"', '"Boost"', '"Chime"', '"Voice"',
+                     '"Brightness"', '"Volume"', '"Boost"', '"Chime"', '"Voice"',
                      '"Wake word"', '"Always on"'):
             self.assertIn(name, s)
         self.assertIn('ui_page_follow_back(s_set_scroll, &s_m_back);', s)
@@ -56,7 +56,7 @@ class BatteryPage(unittest.TestCase):
         for t in ('"Voltage"', '"Charging stops at"', '"USB power"', '"Limit we set, not measured"', '"Charger chip"',
                   '"The battery has no thermometer"'):
             self.assertIn(t, s)
-        tick = s[s.index('static void settings_tick(void)'):]
+        tick = s[s.index("static void settings_tick(void)\n{"):]
         tick = tick[:tick.index('\n}\n')]
         self.assertNotIn('power_read()', tick)          # no I2C on the LVGL task
         self.assertIn('power_detail_watch();', tick)
@@ -94,8 +94,8 @@ class Redesign21Dec(unittest.TestCase):
 
     def setUp(self):
         self.s = open(NAV).read()
-        self.home = self.s[self.s.index("lv_obj_t *pg = s_mpage[MP_HOME] = m_page();"):self.s.index("pg = s_mpage[MP_GENERAL] = m_page();")]
-        self.gen = self.s[self.s.index("pg = s_mpage[MP_GENERAL] = m_page();"):self.s.index("// DISPLAY (was Appearance)")]
+        self.home = part(self.s, "static void m_home(void)")
+        self.gen = part(self.s, "static void m_general(void)")
 
     def test_home_order_ai_before_sound(self):
         h = self.home
@@ -115,7 +115,7 @@ class Redesign21Dec(unittest.TestCase):
         self.assertIn("esp_app_get_description()->version", g)
         for gone in ('"Connectivity"', '"Device"', '"Appearance"', "MP_CONN", "MP_DEVICE", "s_set_val["):
             self.assertNotIn(gone, self.s)
-        tick = part(self.s, "static void settings_tick(void)")   # the moved labels still follow
+        tick = part(self.s, "static void settings_tick(void)\n{")   # the moved labels still follow
         for n in ("set_if_changed(s_set_macval, mac);", "set_if_changed(s_set_wifiname, wifi);", 'set_if_changed(s_set_card, "No card");'):
             self.assertIn(n, tick)
 
@@ -142,7 +142,11 @@ class Redesign21Dec(unittest.TestCase):
     def test_bar_changes_only_on_a_change(self):
         b = part(self.s, "static void bat_bar_show(const power_detail_t *d)")
         self.assertIn("if (pct == s_bb_pct && chg == s_bb_chg) return;", b)
-        self.assertLess(b.index("if (pct == s_bb_pct && chg == s_bb_chg) return;"), b.index("lv_obj_"))
+        self.assertLess(b.index("if (pct == s_bb_pct && chg == s_bb_chg) return;"), b.index("bat_bar_draw("))
+        self.assertNotIn("lv_obj_", b)
+        self.assertIn("bat_bar_draw(pct, chg);", b)
+        self.assertNotIn("power_read", b)
+        b = part(self.s, "static void bat_bar_draw(int pct, int chg)\n{")
         self.assertIn("ui_status_batt(pct, chg).low", b)   # the firmware's own low threshold, not a new number
         self.assertNotIn("power_read", b)
         self.assertIn('"--"', b)
@@ -159,26 +163,25 @@ class Redesign21Dec(unittest.TestCase):
         self.assertLess(bake.index("pal_head_bake("), bake.index("heap_caps_free(scratch);"))   # its scratch freed at once
         self.assertIn("if (s_pal_row_px && !strcmp(s_pal_row_for, sprites_face())) return;", bake)   # once per pal
         self.assertIn("lv_timer_create(pal_row_bake_cb, PAL_ROW_BAKE_MS, NULL)", part(s, "static void pal_pick_home(lv_timer_t *t)"))
-        self.assertIn("lv_timer_create(pal_row_bake_cb, PAL_ROW_BAKE_MS, NULL)", part(s, "static void tile_open(int which)\n{"))   # no warm: at the open
+        self.assertIn("lv_timer_create(pal_row_bake_cb, PAL_ROW_BAKE_MS, NULL)", part(s, "static void settings_up(void)   // every open"))   # no warm: at the open
         # never from an event or draw callback
         for m in __import__("re").finditer(r"static void (\w+)\(lv_event_t \*e\)\n\{", s):
             self.assertNotIn("pal_row_bake", part(s, m.group(0)), m.group(1))
         self.assertNotIn("apps_tile_refresh", s)
 
-    def test_choices_and_check_rows(self):
+    def test_display_page(self):
         s = self.s
-        self.assertIn("static lv_obj_t *m_choice(lv_obj_t *pg, const char *a, const char *b, int on, lv_event_cb_t cb, int aw)", s)
-        self.assertIn("box(c, (i ? M_CHOICE_W - aw : aw) - 4, M_CHOICE_H - 8, 11, 0x626267);", s)
-        disp = s[s.index("// DISPLAY (was Appearance)"):s.index("// AI: the one main switch")]
-        self.assertLess(disp.index('"Brightness"'), disp.index('"Dark mode"'))
-        self.assertNotIn("m_group(", disp[:disp.index('"Dark mode"')])   # one card for both
+        disp = part(s, "static void m_look(void)")
+        # Brightness, then HOME SCREEN with the push switch: no Dark mode, no Faces | Watch (30 Dec), no empty heading
+        self.assertEqual(re.findall(r'm_(row|group|switch|slider|choice|value|link)\(', disp), ["row", "value", "slider", "group", "row", "switch"])
+        self.assertLess(disp.index('m_group(pg, "HOME SCREEN");'), disp.index('"Push to switch"'))
 
     def test_remote_show_commands(self):
         show = part(self.s, "static bool show_do(const char *what)")
         self.assertIn('else if (!strcmp(what, "settings:sound")) { tile_open(TILE_SETTINGS); m_show_sound(); }', show)
         self.assertIn("m_show(MP_SOUND);", show)
         self.assertNotIn("m_show(3", show)
-        self.assertIn("hlab_open_panel();", show)
+        self.assertIn("app_open(&s_hlab);", show)
         self.assertNotIn("TILE_HAPTICS", show)
 
 

@@ -98,3 +98,46 @@ void mem_map(const char *where)
     }
     mem_splits(where);
 }
+
+// Who holds PSRAM: its used blocks added up by kind, the biggest first (31 Dec: what an app keeps once it's closed). A kind is
+// the block's first word when that points into the program (an LVGL class: the ELF names it), else its size. Asked for by
+// the device's memory tour ("mem" over /api/show, tools/app_memory.py), never on its own.
+#define CENSUS_KINDS 160
+#define CENSUS_SAID 24
+typedef struct { unsigned key, n, bytes; } kind_t;
+typedef struct { kind_t *k; int n; unsigned other; bool big; } census_t;   // big: this pass counts those of 4 KB and up, so the small ones can't fill the table first
+static bool census_cb(walker_heap_into_t heap, walker_block_info_t b, void *user)
+{
+    (void)heap;
+    census_t *c = user;
+    if (!b.used || (b.size >= 4096) != c->big) return true;
+    unsigned key = b.size >= 4 ? *(const unsigned *)b.ptr : 0;
+    if (!((key >= 0x3C000000u && key < 0x3E000000u) || (key >= 0x42000000u && key < 0x44000000u)) || b.size >= 4096) key = (unsigned)b.size;
+    int i = 0;
+    while (i < c->n && c->k[i].key != key) i++;
+    if (i == CENSUS_KINDS) { c->other += b.size; return true; }
+    if (i == c->n) c->k[c->n++] = (kind_t){ .key = key };
+    c->k[i].n++;
+    c->k[i].bytes += b.size;
+    return true;
+}
+void mem_census(const char *where)
+{
+    census_t c = { .k = heap_caps_calloc(CENSUS_KINDS, sizeof(kind_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) };
+    if (!c.k) return;
+    for (int pass = 0; pass < 2; pass++) { c.big = !pass; heap_caps_walk(MALLOC_CAP_SPIRAM, census_cb, &c); }
+    char line[128];
+    size_t len = 0;
+    for (int said = 0, part = 1; said < CENSUS_SAID; said++) {
+        kind_t *top = NULL;
+        for (int i = 0; i < c.n; i++) if (c.k[i].bytes && (!top || c.k[i].bytes > top->bytes)) top = &c.k[i];
+        if (top) {
+            len += (size_t)snprintf(line + len, sizeof(line) - len, top->key >= 0x3C000000u ? " %x*%u=%uK" : " %u*%u=%uK", top->key, top->n, top->bytes / 1024);
+            top->bytes = 0;
+        }
+        if (len && (!top || len > 70 || said == CENSUS_SAID - 1)) { use_log("psram who %s %d:%s", where ? where : "?", part++, line); len = 0; }
+        if (!top) break;
+    }
+    if (c.other) use_log("psram who %s: %u KB of other kinds", where ? where : "?", c.other / 1024);
+    heap_caps_free(c.k);
+}

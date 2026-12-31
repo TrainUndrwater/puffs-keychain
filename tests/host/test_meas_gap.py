@@ -28,6 +28,7 @@ static int64_t now_us;
 #define STOP_MS 120
 static int named, named_ms; static void who_ran(int ms, const char *what) { if (ms >= STOP_MS) { named = what[0]; named_ms = ms; } }
 static const char *s_name = "x";
+static bool s_asked;
 static int64_t s_r0, s_render_us, s_seen;
 static int s_first = -1, s_frames, s_max, s_gap;
 %s
@@ -44,6 +45,10 @@ int main(void) {
     for (int t = 3520; t < 3700; t += 10) touch(t, 5 + (t - 3500) / 10);   /* a slow drag with nothing drawn: counted */
     pic(3710); assert(s_gap > 155); s_gap = 155;
     pic(3910); assert(s_gap == 200);                    /* no finger (a glide): counted */
+    for (int t = 3920; t < 4300; t += 10) { now_us = t * 1000; ui_meas_finger(false, 0, 0); }   /* 31 Dec: no finger and nothing to draw */
+    pic(4310); assert(s_gap == 200);
+    s_asked = true; for (int t = 4320; t < 4600; t += 10) { now_us = t * 1000; ui_meas_finger(false, 0, 0); }   /* asked for and not drawn */
+    pic(4610); assert(s_gap == 300);
     return 0;
 }
 """

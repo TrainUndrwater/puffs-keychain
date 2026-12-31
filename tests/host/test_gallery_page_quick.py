@@ -226,7 +226,7 @@ class Present(unittest.TestCase):
         self.assertIn("thumb_quick(im);", body("static lv_obj_t *side_make("))
         self.assertIn("thumb_quick(s_vimg);", body("static void view_show(int i)"))
         b = body("static void thumb_quick_cb(")
-        self.assertIn("pal_fast_wanted(s_paging || s_dragging", b)
+        self.assertIn("pal_fast_wanted(s_paging || s_dragging || s_shrinking,", b)   # and on its way into its tile (10-16 fps through LVGL)
         self.assertLess(b.index("ui_layer_drain("), b.index("pal_fast_blit("))
         self.assertLess(b.index("pal_fast_blit("), b.index("lv_event_stop_processing(e);"))
         for f in ("gallery.c", "gallery.h", "live.c", "main.c"):

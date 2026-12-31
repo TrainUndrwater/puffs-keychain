@@ -33,12 +33,13 @@ typedef struct { bool str, esc; } js_pack_t;
 size_t js_pack(js_pack_t *k, char *b, size_t n);
 
 // ---- the requests
-bool sf_ask_body(char *out, size_t n, const char *query, const char *group, const char *token, bool no_station);
-// It picked a station for words that name none (30 Dec: "relaxing piano"): asked once more, no_station, which says so. What it picks
-// then goes: the words may be a station's own name
+bool sf_ask_body(char *out, size_t n, const char *query, const char *group, const char *token);
+// Both say so when the words name no station (30 Dec, "relaxing piano": a station was picked, and a second search took 5 to 7 s). Did it
+// pick one all the same? It goes: the words may be a station's own name
+bool sf_word(const char *s, const char *word);         // that whole word is in it, big letters or small
 bool sf_station_unasked(const char *answer, size_t n, const char *query);
 // The second one, around the first answer's own "output" (sent from where it is, not copied): head, inside, tail
-bool sf_go_body(char *head, size_t hn, char *tail, size_t tn, const char *query, const char *group, const char *token, bool no_station, const char *approval);
+bool sf_go_body(char *head, size_t hn, char *tail, size_t tn, const char *query, const char *group, const char *token, const char *approval);
 
 typedef enum {
     SF_OK,          // approval: what to approve

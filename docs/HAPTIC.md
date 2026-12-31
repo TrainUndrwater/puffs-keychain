@@ -1,6 +1,6 @@
 # Haptic motor
 
-The puck can buzz. The motor is SparkFun's Qwiic Haptic Driver (ROB-17590): a DA7280 driver chip and a small LRA coin motor (Jinlong G1040003D). The datasheets, the motor spec and SparkFun's design files are in the project's `docs/haptic-da7280/` folder.
+The Puck can buzz. The motor is SparkFun's Qwiic Haptic Driver (ROB-17590): a DA7280 driver chip and a small LRA coin motor (Jinlong G1040003D). The datasheets, the motor spec and SparkFun's design files are in the project's `docs/haptic-da7280/` folder.
 
 ![Wiring](haptic-wiring.png)
 

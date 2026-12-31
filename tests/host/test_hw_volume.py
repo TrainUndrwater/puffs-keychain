@@ -182,7 +182,7 @@ class Wiring(unittest.TestCase):
 
     def test_where_it_applies(self):
         f = H.func(MV, "bool hw_volume_here(void)")
-        for k in ("nav_chat_on_top()", "voicechat_on()", "if (app_screen_dark() || cam_alert_showing() || watch_active()) return false;"):
+        for k in ("nav_chat_on_top()", "if (app_screen_dark() || cam_alert_showing() || watch_active()) return false;"):
             self.assertIn(k, f)
         self.assertIn("bool nav_chat_on_top(void) { return s_v[SHEET_CHAT] > 0 && !s_panel && s_v[SHEET_TRAY] <= 0; }",
                       self.src("nav.c"))
@@ -191,7 +191,7 @@ class Wiring(unittest.TestCase):
         hv = (FW / "hw_volume.c").read_text()
         here = hv[hv.index("bool hw_volume_here(void)"):]
         here = here[:here.index("\n}\n")]
-        self.assertIn("return (voicechat_on() && nav_chat_on_top()) || nav_voice_page_on_top();", here)
+        self.assertIn("return nav_chat_on_top() || nav_voice_page_on_top();", here)
         nav = (FW / "nav.c").read_text()
         self.assertIn("return s_settings && s_panel == s_settings && s_mp_cur == MP_VOICE && s_v[SHEET_CHAT] <= 0 && s_v[SHEET_TRAY] <= 0;", nav)
         # the device's own volume: the Settings level, live on the speaker, and its slider follows

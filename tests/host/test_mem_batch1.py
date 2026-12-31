@@ -88,7 +88,7 @@ class LiveKitBodyPerFetch(unittest.TestCase):
         self.assertEqual(f.count("heap_caps_malloc(BODY_MAX + 1, MALLOC_CAP_SPIRAM)"), 1)
         loop = f[f.index("for (;;)"):]
         self.assertIn("heap_caps_malloc(BODY_MAX + 1", loop)   # inside the loop, not before it
-        self.assertIn("if (!body) { atomic_store(&s_due, true); continue; }", loop)
+        self.assertIn("if (!body) { atomic_store(&s_due, true); chore_end(); continue; }", loop)
         self.assertLess(loop.index("fetch(body);"), loop.index("heap_caps_free(body);"))
         # fetch wipes the body (it held the key) before it goes back
         self.assertIn("memset(body, 0, BODY_MAX + 1);", body(k, "static void fetch("))

@@ -11,6 +11,7 @@ bool ui_fps_stroke(int x0, int y0, int x1, int y1, int ms);   // one stroke betw
 // the last real press is kept (esp_timer µs; 0 = none since)
 void ui_fps_watch_real(void);
 int64_t ui_fps_real_press_at(void);
+void ui_fps_eat(void);   // the touch line woke the screen (wake_touch_logic.h): what is still down of that touch presses nothing
 bool ui_fps_made_up(void);   // the touch now being read is a stroke of ours, no finger
 // Where the touch now down first landed (read straight from the touch, so a fast pull from the edge isn't
 // first seen 10-30 px in by a timer): false when no touch is down or the read isn't hooked (nav hooks it at boot)

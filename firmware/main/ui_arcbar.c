@@ -20,7 +20,6 @@ typedef struct {
     lv_obj_t *list, *bar;
     arcbar_thumb_t th;
     uint8_t opa;
-    bool light;
 } ab_t;
 
 static void list_cb(lv_event_t *e);
@@ -41,7 +40,7 @@ static void draw_cb(lv_event_t *e)
     d.radius = AB_R;
     d.width = AB_WIDTH;
     d.rounded = 1;
-    d.color = a->light ? lv_color_black() : lv_color_white();
+    d.color = lv_color_white();
     d.start_angle = arcbar_deg(-ARCBAR_SPAN / 2);
     d.end_angle = arcbar_deg(ARCBAR_SPAN / 2);
     d.opa = (lv_opa_t)((AB_TRACK * a->opa) / 255);
@@ -152,14 +151,6 @@ void ui_arcbar_attach(lv_obj_t *list)
     lv_obj_add_event_cb(list, list_cb, LV_EVENT_SCROLL, a);
     lv_obj_add_event_cb(list, list_cb, LV_EVENT_SCROLL_END, a);
     lv_obj_add_event_cb(list, list_cb, LV_EVENT_DELETE, a);
-}
-
-void ui_arcbar_set_light(lv_obj_t *list, bool light)
-{
-    ab_t *a = find(list);
-    if (!a || a->light == light) return;
-    a->light = light;
-    if (a->opa) lv_obj_invalidate(a->bar);
 }
 
 void ui_arcbar_flash(lv_obj_t *list)

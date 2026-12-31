@@ -91,7 +91,7 @@ class ChatBandsLazy(unittest.TestCase):
         self.assertIn("nav_chat_bands_view(s_apps_bg);", nav)
         self.assertIn("nav_chat_bands_view(s_stack_bg);", watch)
         self.assertIn("nav_chat_bands_view(s_list_bg);", vn)
-        self.assertIn("bool on = !s_light && nav_chat_bands_take();", body(nav, "static void apps_backdrop_sync(void)"))
+        self.assertIn("bool on = nav_chat_bands_take();", body(nav, "static void apps_backdrop_sync(void)"))
         self.assertIn("if (on && nav_chat_bands_take()) {", body(watch, "static void stack_backdrop(bool on)"))
         self.assertIn("show(s_list_bg, nav_chat_bands_take());", body(vn, "void vnapp_shown(void)"))
         # every ui_backdrop_create of the shared bands is registered (a view missed would see them freed under it)
@@ -240,7 +240,7 @@ class MadeAsTheFingerLands(unittest.TestCase):
         self.assertLess(d.index("bands_early();"), d.index("LV_EVENT_PRESSING"))
         b = nav[nav.index("static void bands_early(void)\n{"):]
         b = b[:b.index("\n}\n")]
-        for no in ("live_busy()", "talk_busy()", "s_light", "ui_backdrop_ready(&s_chat_bd)"):
+        for no in ("live_busy()", "talk_busy()", "ui_backdrop_ready(&s_chat_bd)"):
             self.assertLess(b.index(no), b.index("nav_chat_bands_take()"))
         self.assertIn("s_bands_wanted_ms -= CHAT_BANDS_GRACE_MS - CHAT_BANDS_TICK_MS;", b)   # opened nothing: back in 1-2 s
 

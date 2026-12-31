@@ -49,7 +49,7 @@ static int night, clock_ok = 1, panel = 100, asleep, stage, drawn, pct_max, slid
 static lv_timer_t tm1; static void (*tcb)(lv_timer_t *);
 static lv_timer_t *lv_timer_create(void (*cb)(lv_timer_t *), int ms, void *u) { tcb = cb; return &tm1; }
 static void lv_timer_delete(lv_timer_t *t) { tcb = 0; }
-static void bsp_display_brightness_set(int p) { panel = p; if (p > pct_max) pct_max = p; }
+static int level = 255; static void board_display_level(int l) { level = l; panel = (l * 100 + 254) / 255; if (panel > pct_max) pct_max = panel; }
 static void bsp_display_unlock(void) {}
 static bool screen_lock(const char *w) { return true; }
 static void board_display_sleep(void) { asleep = 1; }
@@ -59,7 +59,7 @@ static int nav_brightness(void) { return slider; }
 static bool vcface_clock_ready(void) { return clock_ok; }
 static bool vcface_rest_drawn(void) { return drawn; }
 static int avatar_rest_stage(void) { return stage; }
-static void avatar_rest(int s) { stage = s; if (s == 1) drawn = 0; }
+static void fade_none(void); static void avatar_rest(int s) { stage = s; if (s) fade_none(); if (s == 1) drawn = 0; }
 static struct { int battery_mv; } pw = { 3900 }; static typeof(pw) power_read(void) { return pw; }
 static void watch_rest_close(void) {} static bool live_busy(void) { return false; } static bool draw_busy(void) { return false; }
 static bool camplay_holds_awake(void) { return clip; } static int dozes; static bool music_doze(void) { dozes++; return playing; }
@@ -68,10 +68,11 @@ static void lv_obj_invalidate(void *o) {} static void *lv_screen_active(void) { 
 static void batlog(const char *l) { printf("[%s]", l); }
 static int64_t remote, owner, s_woke_at; static int64_t use_log_test_ms(void) { return remote; } static int64_t owner_last_ms(const char **w) { return owner; }
 static void pwrsleep_light(bool on) {}
+static void nav_bright_wake(void) {} static void nav_bright_rest(bool used) {}
 static bool s_just_woke, s_panel_off; static int64_t s_black_at, s_last_activity, s_rest_req, s_time_at, s_cam_off_activity = INT64_MIN, s_cam_time_at; static int s_cam_from; static bool s_cam_hello, used_since_boot;
 #define CAM_ALERT_MS 30000
 #define NO_CAM INT64_MIN
-static int s_panel_pct = 100; static bool s_on_battery, s_power_known = true;
+static int s_panel = 255; static bool s_on_battery, s_power_known = true;
 static enum { SCREEN_AWAKE, SCREEN_DOZING, SCREEN_OFF } s_screen;
 #define REST_BLACK_MS 1000
 typedef struct { double lat, lon; bool ok; } wx_place_t; static int placed = 1, s_hour = 12;   // noon in London; "dark": 2 AM there
@@ -79,6 +80,17 @@ static bool live_kit_place(wx_place_t *p) { *p = (wx_place_t){ 51.5, -0.1, place
 static time_t clk(time_t *t) { return 1798632000 + (s_hour - 12) * 3600 + T / 1000 - 1000; }
 #define time clk
 static bool rest_dark(void) { return night; }
+#include "rest_fade.h"
+static int in_app, inactive = 1 << 20, fades; static rest_fade_t pic;
+static bool nav_home_settled(void) { return !in_app; } static bool watch_active(void) { return false; }
+static void ui_meas_begin(const char *n) { fades++; }
+typedef struct { int frames, draw_ms; } ui_meas_took_t; static bool ui_meas_take(const char *n, ui_meas_took_t *o) { *o = (ui_meas_took_t){ 15, 135 }; return true; }
+#define use_log(...) (printf("["), printf(__VA_ARGS__), printf("] "))
+static int lv_display_get_inactive_time(void *d) { return inactive; }
+typedef int lv_event_t; static void (*strip)(lv_event_t *); static void *lv_display_get_default(void) { return 0; }
+#define lv_display_add_event_cb(d, f, c, u) (strip = f)
+static void avatar_rest_fade(rest_fade_t f) { pic = f; }
+static void fade_none(void) { pic = (rest_fade_t){ 0 }; }
 '''
 
 
@@ -95,7 +107,8 @@ def rest_main():
 
 RUN = STUBS + rest_main() + r'''
 static void show(void) { printf(" %s%s%d\n", s_screen == SCREEN_AWAKE ? "awake" : s_screen == SCREEN_DOZING ? "time" : "off", asleep ? "/panel off " : " ", panel); }
-static void pass(int s) { for (int i = 0; i < s * 10; i++) { T += 100; screen_maybe_sleep(false); rest_tick(); } }
+static void turn(int ms) { for (int k = 0; k < ms; k += 10) { T += 10; inactive += 10; if (tcb) tcb(&tm1); } }
+static void pass(int s) { for (int i = 0; i < s * 10; i++) { turn(100); screen_maybe_sleep(false); rest_tick(); } }
 static void ramp(void) { for (int i = 0; i < 40 && tcb; i++) { T += 10; if (i == 2) drawn = 1; tcb(&tm1); } }
 int main(int c, char **v)
 {
@@ -158,7 +171,7 @@ class Stages(unittest.TestCase):
         self.assertLess(i, MAIN.index("overlay = MOOD_WAKE;"))
         self.assertIn("!app_alert_only() && !cam_alert_showing()) {", MAIN[i:i + 400])
         mus = (pathlib.Path(__file__).resolve().parents[2] / "firmware/main/music.c").read_text()
-        self.assertLess(mus.index("if (!s_open && (app_alert_only() || cam_alert_showing())) {"), mus.index("} else if (s_want_open || (home"))
+        self.assertLess(mus.index("if (!s_open && (app_alert_only() || cam_alert_showing() || !nav_still())) {"), mus.index("} else if (s_want_open || (home"))
 
     def test_day_and_night_level(self):   # 30 Dec: 7% sunrise to sunset, 5% at night
         self.assertEqual(self.end("usb", "dark", 62), "time 5")
@@ -195,7 +208,7 @@ class Stages(unittest.TestCase):
         self.assertEqual(self.end("usb", "night", 7200), "time 5")
 
     def test_rest_button(self):
-        self.assertEqual(self.end("batt", "rest", 1), "time 7")
+        self.assertEqual(self.end("batt", "rest", 2), "time 7")   # a second's fade first
         self.assertEqual(self.end("batt", "rest", 598), "time 7")
         self.assertEqual(self.end("batt", "rest", 603), "off/panel off 0")
         self.assertEqual(self.end("usb", "rest", 7200), "time 7")
@@ -361,8 +374,14 @@ SCREEN = r"""
 #include "lvgl.h"
 #include "src/core/lv_obj_private.h"
 #include <stdio.h>
+#include "src/draw/lv_draw_private.h"
+#include "src/misc/lv_area_private.h"
+#include <string.h>
+#include "rest_fade.h"
 static lv_obj_t *s_scr, *s_rest;
 static int s_rest_stage, drawn;
+static bool ui_layer_drain(lv_layer_t *l, const char *w) { while (l->draw_task_head) { lv_draw_dispatch_wait_for_request(); lv_draw_dispatch(); } return true; }
+static lv_obj_t *s_sprite; static lv_obj_t *vcface_obj(void) { return NULL; } static void vcface_dim(int b) {}
 static void vcface_rest(lv_obj_t *o) { (void)o; }
 static void pal_cover_apply(void) {}
 %s
@@ -400,7 +419,7 @@ int main(void)
 class NothingUnderTheClock(unittest.TestCase):   # 30 Dec: Music's title scrolled, unseen, all the time the clock showed
     @unittest.skipUnless(lvgl_host.available(), "no LVGL here")
     def test_it_isnt_drawn_and_comes_back(self):
-        awake, *rest = map(int, lvgl_host.run(SCREEN % lvgl_host.func(AV, "void avatar_rest(int stage)")).split())
+        awake, *rest = map(int, lvgl_host.run(SCREEN % AV[AV.index("static bool s_alone;"):AV.index("\n}\n", AV.index("void avatar_rest(int stage)")) + 3]).split())
         self.assertGreater(awake, 20)
         for clock, off, back in (rest[:3], rest[3:]):
             self.assertEqual((clock, off), (0, 0))
@@ -413,7 +432,7 @@ class Wired(unittest.TestCase):
         self.assertIn("lv_layer_top()", r)                     # over the status strip and the badge
         self.assertIn("lv_obj_move_foreground(s_rest)", r)
         self.assertIn("    vcface_rest(stage == 1 ? s_rest : NULL);\n    pal_cover_apply();", r)
-        self.assertIn("bool off = s_covered || s_rest_stage || s_face;\n    sprites_hold(128, off);", AV)
+        self.assertIn("bool off = s_covered || s_rest_stage;\n    sprites_hold(128, off);", AV)
 
     def test_no_zs_no_dot(self):
         for f in ("avatar.c", "main.c", "icons_inflate.c", "icons_z.c", "CMakeLists.txt"):

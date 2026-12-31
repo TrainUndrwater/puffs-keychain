@@ -40,9 +40,11 @@ static char s_tag[32];      // ui_meas_tag's words
 static core_load_t s_load;  // who had the cores as it began (core_load.h)
 static bool s_loads;        // it is to be said: in a talk, or a Messages scroll
 static bool s_idle;         // the running one is an idle measurement (ui_meas_begin_idle)
+static bool s_asked;         // something is to be drawn since the last picture
 static void inv_cb(lv_event_t *e)
 {
     const lv_area_t *a = lv_event_get_param(e);
+    s_asked = true;
     if (s_name && a) s_inv_px += (int64_t)lv_area_get_width(a) * lv_area_get_height(a);
 }
 
@@ -96,6 +98,7 @@ static void render_cb(lv_event_t *e)
     int ms = (int)((now - s_r0) / 1000);
     s_render_us += now - s_r0;
     s_r0 = 0;
+    s_asked = false;
     if (s_frames && (int)((now - s_seen) / 1000) > s_gap) s_gap = (int)((now - s_seen) / 1000);   // not before the first
     if (ms >= STOP_MS) who_ran(ms, "picture");
     else if (s_frames) who_ran((int)((now - s_seen) / 1000), "wait");
@@ -112,6 +115,7 @@ void ui_meas_finger(bool down, int x, int y)   // ui_fps.c, each read of the tou
     static int lx, ly;
     static int64_t since;
     int64_t now = esp_timer_get_time();
+    if (!down && !s_asked) s_seen = now;   // nothing to draw is no stop (31 Dec: a new cover's fade waited for its first colour that shows, 211-371 ms)
     if (!down || x - lx > STILL_PX || lx - x > STILL_PX || y - ly > STILL_PX || ly - y > STILL_PX) { lx = x; ly = y; since = now; return; }
     if (now - since > STILL_US) s_seen = now;
 }
@@ -143,6 +147,15 @@ void ui_meas_begin(const char *name)
     s_tag[0] = 0;
     s_loads = core_load_due(name, live_busy());
     if (s_loads) core_load_take(&s_load);
+}
+
+bool ui_meas_take(const char *name, ui_meas_took_t *o)
+{
+    if (!s_name || strcmp(name, s_name)) return false;
+    s_name = NULL;
+    s_looks = false;
+    *o = (ui_meas_took_t){ .frames = s_frames, .draw_ms = (int)((s_render_us - s_wait_us) / 1000) };
+    return true;
 }
 
 void ui_meas_end(const char *name)

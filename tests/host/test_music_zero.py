@@ -135,11 +135,11 @@ class Screen(unittest.TestCase):
         d = MUSIC[MUSIC.rindex("static void drag_tick(lv_timer_t *t)"):]
         self.assertIn("s_swiped = s_zero_on;", d)
         self.assertLess(d.index("if (s_zero_on) {   // up by itself"), d.index("nav_music_sheet(0, dy, 0);"))
-        self.assertLess(d.index("if (s_zero_on) { ring_width(RING_W, false); vg_hide(); }"), d.index("vp_show(true, 0);"))
+        self.assertLess(d.index("if (s_zero_on) { ring_width(RING_W, false); vg_hide(); }"), d.index("pick_show(true);"))
 
     def test_only_over_now_playing(self):
         c = f("static void zero_check(void)")
-        for w in ("nav_music_on_top()", "s_cur == PG_NOW", "!vp_open()", "!pick_open()", "!s_vol_held", "!s_vg_on", "!s_pend.on", "s_d->now.ok", "vol_known",
+        for w in ("nav_music_on_top()", "s_cur == PG_NOW", "!pick_open()", "!s_vol_held", "!s_vg_on", "!s_pend.on", "s_d->now.ok", "vol_known",
                   "app_screen_awake()", "!cam_quiet_now()", "!cam_alert_showing()", "!talk_busy()", "!live_busy()"):
             self.assertIn(w, c)
         self.assertIn("if (s_panel) zero_check();", f("void music_tick(void)"))

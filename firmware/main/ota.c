@@ -85,7 +85,18 @@ static char s_take_after[65];       // the build restarted for (boot): taken as 
 
 static volatile bool s_restart;   // main's loop restarts after writing battery.log
 
-bool ota_restart_wanted(void) { return s_restart; }
+// A camera alert showing, waiting for the screen or being fetched goes before an install (30 Dec: the download's
+// 2 x 256 KB left 172 KB, no still and no clip). An offer isn't taken, a download stops and gives its buffers back, a
+// restart waits; the bridge keeps offering the build (nothing is reported), so it starts again once the alert is gone
+#define CAM_FIRST "a camera alert goes first"
+static bool cam_first(void) { return watch_cam_fetching() || cam_alert_waiting() || cam_alert_showing(); }
+static volatile bool s_room_held;   // the download's buffers (or the face's lent blocks) are held
+void ota_room_wait(void)
+{
+    for (int i = 0; i < 100 && s_room_held; i++) vTaskDelay(pdMS_TO_TICKS(50));
+}
+
+bool ota_restart_wanted(void) { return s_restart && !cam_first(); }
 
 // What GET /api/ota says of this start, kept at boot: IDF maps flash to read it, and doing that on the web server's stack
 // (in PSRAM) stops the chip (30 Dec, 27 Dec; tests/host/test_flash_map.py)
@@ -255,8 +266,12 @@ static void write_task(void *arg)   // internal-RAM stack: flash writes can't ru
     xSemaphoreGive(s_wdone);
     if (why) { vTaskDelete(NULL); return; }
     // the fetch reports "got"; main's loop writes battery.log and restarts (silently: only a real
-    // power-on chimes); if it doesn't within 15 s, restart from here (an internal stack)
-    for (int i = 0; i < 150; i++) vTaskDelay(pdMS_TO_TICKS(100));
+    // power-on chimes); if it doesn't within 15 s, restart from here (an internal stack). A camera alert's time doesn't
+    // count, 10 minutes at most (main's loop stuck with one up)
+    for (int i = 0, all = 0; i < 150 && all < 6000; all++) {
+        vTaskDelay(pdMS_TO_TICKS(100));
+        if (!cam_first()) i++;
+    }
     storage_drain(2000);
     esp_restart();
 }
@@ -387,6 +402,7 @@ static void pull_task(void *arg)
     const ota_face_ops_t ops = { room_get, make_room_if_all, hold_still, still_get, borrow_all, piece_get, bigbuf_drop };
     int path;
     bool lent, borrowed;
+    s_room_held = true;
     ui_status_updating(true);   // "Updating" in the status pill while it comes in
     chunk = ota_face_take(&ops, &buf, &buf2, &path, &lent, &borrowed);
     use_log("ota: buffers from %s, %s (%d x %d KB)", path == OTA_FACE_BORROWED ? "the face's frames" : path == OTA_FACE_STILL ?
@@ -397,7 +413,8 @@ static void pull_task(void *arg)
         use_log("ota: app closed, PSRAM largest %u KB: %s", blk, buf ? "trying again" : "still no memory");
     }
     // the last step: one restart, the offer taken right after boot (the bridge keeps offering it: not a failure)
-    bool restart_room = !buf && ota_restart_for_room(false, !strcmp(s_take_after, s_offer),
+    bool cam = cam_first();   // one came while the room was made
+    bool restart_room = !buf && !cam && ota_restart_for_room(false, !strcmp(s_take_after, s_offer),
                                                      live_busy() || talk_busy() || audio_note_active());
     use_log("ota: fetching, PSRAM %u KB free, largest %u, with its %d x %d KB", (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
             (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024), buf2 ? 2 : buf ? 1 : 0, chunk / 1024);
@@ -406,6 +423,7 @@ static void pull_task(void *arg)
     int pieces = 0;
     bool writer = false;
     if (!hex32(s_offer, want)) why = "bad sha";
+    else if (cam) why = CAM_FIRST;
     else if (!buf) why = "no memory";
     if (!why) {
         s_full = xQueueCreate(3, sizeof(piece_t));
@@ -439,14 +457,15 @@ static void pull_task(void *arg)
             for (long off = 0; off < size && !why; ) {
                 xQueueReceive(s_free, &pc, portMAX_DELAY);   // a buffer the writer is done with
                 if (s_wfail) { xQueueSend(s_free, &pc, 0); why = "write failed"; break; }
+                if (cam_first()) { xQueueSend(s_free, &pc, 0); why = CAM_FIRST; break; }
                 int len = size - off < chunk ? (int)(size - off) : chunk, n = -1;
                 snprintf(path, sizeof(path), "/ota/image?off=%ld&len=%d", off, len);
                 int64_t tn = esp_timer_get_time();
-                for (int tries = 0; tries < 3 && n != len; tries++) n = watch_request(path, false, pc.p, len + 1, 20000);
+                for (int tries = 0; tries < 3 && n != len && !(tries && cam_first()); tries++) n = watch_request(path, false, pc.p, len + 1, 20000);
                 int64_t dt = esp_timer_get_time() - tn;
                 t_net += dt;
                 if (dt > t_max) t_max = dt;
-                if (n != len) { xQueueSend(s_free, &pc, 0); why = "transfer failed"; break; }
+                if (n != len) { xQueueSend(s_free, &pc, 0); why = cam_first() ? CAM_FIRST : "transfer failed"; break; }
                 pc.n = n;
                 xQueueSend(s_full, &pc, portMAX_DELAY);
                 pieces++;
@@ -468,6 +487,7 @@ static void pull_task(void *arg)
     bigbuf_drop(buf);
     if (lent) arena_lend_one(false, 0);   // the face takes its block back and moves again
     give_frames_back(borrowed);   // every end: got, failed, no room, a transfer cut off
+    s_room_held = false;
     ui_status_updating(false);
     int ms = (int)((esp_timer_get_time() - t0) / 1000);
     if (why && restart_room) {
@@ -485,6 +505,9 @@ static void pull_task(void *arg)
         if (!strcmp(why, NO_ROOM)) {   // tight internal RAM for a moment: try again at a later check-in
             ESP_LOGW(TAG, "%s: trying again in %d s", why, OTA_RETRY_MS / 1000);
             s_retry_at = esp_timer_get_time() / 1000 + OTA_RETRY_MS;
+            s_offer[0] = 0;
+        } else if (!strcmp(why, CAM_FIRST)) {   // not a failure: no report, so the bridge offers it again
+            use_log("ota: stopped after %d pieces, %s: again once it's gone", pieces, why);
             s_offer[0] = 0;
         } else {
             snprintf(s_failed, sizeof(s_failed), "%s", s_offer);   // never again on its own: restage it
@@ -516,6 +539,13 @@ void ota_offer(long size, const char *sha, bool now)
     if (s_pulling || !sha || strlen(sha) != 64 || sync_away() || !strcmp(s_last, sha) || !strcmp(s_failed, sha)) return;
     if (!strcmp(s_offer, sha) && s_offer_size == -1) return;   // refused this one already
     if (esp_timer_get_time() / 1000 < s_retry_at) return;   // no room for the tasks a moment ago
+    static bool waits;   // said once per wait
+    if (cam_first()) {   // offered again at the next check-in
+        if (!waits) use_log("ota: a build waits, %s", CAM_FIRST);
+        waits = true;
+        return;
+    }
+    waits = false;
     snprintf(s_offer, sizeof(s_offer), "%s", sha);
     power_status_t p = power_read();
     // (resting on battery is fine: main keeps Wi-Fi up while ota_pulling(), 19 Dec)

@@ -114,11 +114,10 @@ void vc_downscale565(const uint16_t *src, int stride, int sw, int sh, uint16_t *
 // going: the bar is sliding off for good (VC_LEAVE), so once away it stays away.
 bool vc_bar_away(bool away, bool in_chat, bool leaving, bool all_up, bool going);
 
-// The idle pause: may the 60 a second tick stop? Off (all taken down), or on with nothing moving:
+// The idle pause: may the 60 a second tick stop? With nothing moving:
 // no record screen or fold, no turn, no mic held or follow-up window, no hands-free pulse, and
 // the pal's stills made (or not makeable now). Anything that starts again calls voicechat_wake().
-bool vc_can_pause(bool on, bool phase_idle, bool talk_busy, bool listen_raw, bool handsfree,
-                  bool pal_talking, bool pal_settled);
+bool vc_can_pause(bool phase_idle, bool talk_busy, bool listen_raw, bool handsfree, bool pal_talking, bool pal_settled);
 // The moving pal (voicechat_pal.c, ~367 KB of PSRAM) only while it can be seen (22 Dec: PSRAM fell to 95 KB in a call
 // with a drawing): the record screen from home, its pal shown, nothing full screen over it (a camera alert or a drawing).
 // Never over Messages (a call is there: no pal at all). In a call, never while a drawing is made either.
@@ -238,3 +237,5 @@ bool vc_tap_counts(int x0, int y0, int x1, int y1, int cx, int cy, int half);
 // sends sound all the time, silence too, so "playing" alone meant Puffs always; Puffs only while it's audible
 #define VC_PUFFS_AUDIBLE_DB -55.0f
 bool vc_puffs_speaks(bool playing, float puffs_db);
+// "9:05", "12:59": 12-hour, no AM/PM, no leading zero (home's clock)
+void vc_clock_text(int hour24, int min, char *buf, size_t n);
