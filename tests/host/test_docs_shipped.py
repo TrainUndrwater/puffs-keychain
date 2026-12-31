@@ -31,7 +31,7 @@ class DocsMatchShipped(unittest.TestCase):
             self.assertIn("Experimental", text, name)
 
     def test_pull_down_on_home_is_now(self):
-        self.assertIn("pull down for Notifications", self.readme)
+        self.assertIn("pull down for Now", self.readme)
         self.assertNotIn("pull down for Messages", self.readme)
         self.assertIn("| Pull down on home | Now: ", self.guide)
 

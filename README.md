@@ -60,7 +60,7 @@ Build it with off-the-shelf parts from Amazon.
 <p><img src="docs/guide-images/device-angle.webp" width="300" alt="The Waveshare round AMOLED board in its case"> <img src="docs/guide-images/battery.webp" width="260" alt="A LiPo battery"></p>
 
 * **$85, three parts:** You're the key. No custom boards. No 3D printer. Optional upgrades add touch feedback and clearer sound (see [Hardware](#hardware-parts-and-assembly) below).
-* **Buttons and gestures:** The top button talks and the side button rests. On home, swipe up for the apps and pull down for Notifications. Every app slides up from the bottom, and a pull down takes it home. Swipe right to go back a page. In Sonos, the two buttons set the volume instead.
+* **Buttons and gestures:** The top button talks and the side button rests. On home, swipe up for the apps and pull down for Now. Every app slides up from the bottom, and a pull down takes it home. Swipe right to go back a page. In Sonos, the two buttons set the volume instead.
 * **Home:** Your face, or a Watch-style clock face if you'd rather. A status strip sits at the top of every screen, and the weather card shows hourly and five-day forecasts.
 * **Rest and battery:** An 850 mAh battery fills the back of the case. Put it down and it rests: only the time after a minute. On battery, the screen goes off after 10 minutes (3 at night) and it naps, with Wi-Fi on lightly by day and off overnight; a pick-up, a touch or a button wakes it. Raise it and it wakes with a wave. On the charger the time stays on and it never deep sleeps. Resting on battery below 10%, it sleeps deeply until you charge it.
 
