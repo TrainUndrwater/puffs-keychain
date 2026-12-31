@@ -87,6 +87,10 @@ static volatile bool s_restart;   // main's loop restarts after writing battery.
 
 bool ota_restart_wanted(void) { return s_restart; }
 
+// What GET /api/ota says of this start, kept at boot: IDF maps flash to read it, and doing that on the web server's stack
+// (in PSRAM) stops the chip (30 Dec 1:55 PM, 27 Dec; tests/host/test_flash_map.py)
+static const char *volatile s_state = "usb";   // USB-flashed builds carry no state
+static char s_bad_slot[17];
 static void check_healthy(void *arg)
 {
     (void)arg;
@@ -104,6 +108,7 @@ static void check_healthy(void *arg)
     }
     if (esp_ota_mark_app_valid_cancel_rollback() == ESP_OK) {
         ESP_LOGI(TAG, "new build marked good");
+        s_state = "good";
         report("good", "", 0);   // tools/puffs_ota.py waits for this
         s_settling = false;      // the report is due now: ota_settling() stays true until it's sent
     }
@@ -123,9 +128,12 @@ void ota_boot_check(void)
     const esp_partition_t *run = esp_ota_get_running_partition();
     const esp_app_desc_t *d = esp_app_get_description();
     const esp_partition_t *bad = esp_ota_get_last_invalid_partition();
+    if (bad) snprintf(s_bad_slot, sizeof(s_bad_slot), "%s", bad->label);
     if (bad) use_log("ota: a build in %s didn't stay up and was rolled back", bad->label);
-    esp_ota_img_states_t st;
-    if (run && esp_ota_get_state_partition(run, &st) == ESP_OK && st == ESP_OTA_IMG_PENDING_VERIFY) {
+    esp_ota_img_states_t st = ESP_OTA_IMG_UNDEFINED;
+    if (run && esp_ota_get_state_partition(run, &st) == ESP_OK && st == ESP_OTA_IMG_VALID) s_state = "good";
+    if (st == ESP_OTA_IMG_PENDING_VERIFY) {
+        s_state = "checking";
         use_log("ota: new build %s in %s, checking it stays up", d->version, run->label);
         s_settling = true;
         const esp_timer_create_args_t a = { .callback = check_healthy, .name = "ota_check" };
@@ -563,20 +571,16 @@ esp_err_t ota_get_handler(httpd_req_t *req)
     if (!sync_authorized_signed_only(req)) return ESP_OK;   // no token-only path
     const esp_partition_t *run = esp_ota_get_running_partition();
     const esp_app_desc_t *d = esp_app_get_description();
-    esp_ota_img_states_t st = ESP_OTA_IMG_UNDEFINED;
-    if (run) esp_ota_get_state_partition(run, &st);
-    const char *state = st == ESP_OTA_IMG_PENDING_VERIFY ? "checking" :
-                        st == ESP_OTA_IMG_VALID ? "good" : "usb";   // USB-flashed builds carry no state
     char elf[65];
     for (int i = 0; i < 32; i++) sprintf(elf + 2 * i, "%02x", d->app_elf_sha256[i]);
-    const esp_partition_t *bad = esp_ota_get_last_invalid_partition();
+    const char *bad = s_bad_slot;
     char r[320];
     snprintf(r, sizeof(r),
              "{\"slot\":\"%s\",\"state\":\"%s\",\"version\":\"%.32s\",\"elf_sha256\":\"%s\","
              "\"spare\":%s,\"rolled_back_from\":%s%s%s,\"up_s\":%lld}",
-             run ? run->label : "?", state, d->version, elf,
+             run ? run->label : "?", s_state, d->version, elf,
              esp_ota_get_next_update_partition(NULL) ? "true" : "false",
-             bad ? "\"" : "", bad ? bad->label : "null", bad ? "\"" : "",
+             *bad ? "\"" : "", *bad ? bad : "null", *bad ? "\"" : "",
              (long long)(esp_timer_get_time() / 1000000));
     httpd_resp_set_type(req, "application/json");
     return httpd_resp_sendstr(req, r);

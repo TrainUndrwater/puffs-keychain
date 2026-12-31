@@ -110,7 +110,7 @@ class PalLend(unittest.TestCase):
         self.assertIn("if (s_music && s_panel == s_music) arena_lend(SPR_LEND_MUSIC, true);", po)
         pu = nav[nav.index("static void pal_uncover(void)"):][:300]
         self.assertLess(pu.index("arena_lend(SPR_LEND_MUSIC, false);"), pu.index("avatar_cover(false);"))
-        pc = nav[nav.index("static void panel_closed(lv_anim_t *a)\n{"):][:900]
+        pc = nav[nav.index("static void panel_closed(lv_anim_t *a)\n{"):][:1200]
         self.assertIn("arena_lend(SPR_LEND_MUSIC, false);", pc)
         self.assertEqual(nav.count("arena_lend(SPR_LEND_MUSIC, true);"), 1)   # only once it covers
 

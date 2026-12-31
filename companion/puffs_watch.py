@@ -3,20 +3,14 @@
 Puffs watching: a short "waiting on you" queue for the keychain.
 
 Every few minutes (15 by default; 5, 15 or 60 from the keychain) the bridge
-looks at new mail and the to-do list, asks Claude which items need you, and
-keeps each one as a short spoken question ("Dana asked if you can do Friday.
-Want me to draft a reply?"). The keychain polls GET /watch for the count.
+looks at the to-do list, asks Claude which items need you, and keeps each one
+as a short spoken question. It also runs the web watches you start by voice.
+The keychain polls GET /watch for the count. New mail is not checked (30 Dec).
 
 Rules (owner, 9 Dec):
   * Puffs never sends mail. A yes makes ONE draft per item (puffs_mail), and
     every change replaces that same draft. You send it yourself.
   * Only short lines are spoken; drafts are shown, not read out.
-  * Only mail and the to-do list. No calendar, no urgent chime.
-
-Reading mail needs an account that can read: Gmail with an app password
-(IMAP) or a Fastmail token with mail access. Gmail sign-in with only the
-"compose" permission and drafts-only Fastmail tokens can't read, and are
-skipped (the Watching screen says so).
 
 State lives in ~/.config/puffs/watch.json (items, what was seen, settings).
 """
@@ -24,10 +18,6 @@ from __future__ import annotations
 
 import datetime as dt
 import difflib
-import email
-import email.header
-import email.policy
-import email.utils
 import json
 import re
 import threading
@@ -36,13 +26,14 @@ import time
 from pathlib import Path
 
 import puffs_ble
+import puffs_docs
 import puffs_mail
 
 STATE_PATH = Path("~/.config/puffs/watch.json").expanduser()
 EVERY_CHOICES = (5, 15, 60)
 TODO_FILES = ("Lists/To-Do.md", "Lists/To Do.md", "Lists/Todo.md")
 
-CLASSIFY = """You sort a person's new email and to-do items for their tiny voice keychain.
+CLASSIFY = """You sort a person's new to-do items for their tiny voice keychain.
 For each item decide if it is waiting on THEM: a real person asked them something,
 needs an answer or a decision, or a to-do item that an email would move forward.
 Skip newsletters, receipts, notifications, marketing, automated mail and FYIs.
@@ -94,9 +85,9 @@ WATCH_EVERY = {"15min": 15, "hourly": 60, "daily": 1440}
 SOURCE_LABEL = {"mail": "Mail", "todo": "To-do", "web": "Web"}
 
 MATCH = """The person asked their keychain to watch for some things. Here are their watches and some
-new emails and to-do items. Which items match a watch? Be strict: only clear matches.
+new to-do items. Which items match a watch? Be strict: only clear matches.
 For each match write "question": one short spoken line (under 22 words) saying what came in and asking a
-yes/no question about the next step, e.g. "Dana replied about the lease. Want me to draft a reply?", and
+yes/no question about the next step, e.g. "Milk is on your list again. Add it to groceries?", and
 "title": a 2-5 word label. Answer with JSON only:
 {"matches": [{"watch": "<watch id>", "key": "<item key>", "title": ..., "question": ...}]} (empty list if none)."""
 
@@ -113,13 +104,13 @@ then answer with JSON only:
 hit is true only when the watch's condition is met now (and wasn't already reported: see 'reported')."""
 
 PLAN_NEW = """The person told their keychain what to keep an eye on. Turn it into one watch. Answer with
-JSON only: {"title": "<2-5 words>", "source": "mail" | "todo" | "web", "what": "<precise description for the
+JSON only: {"title": "<2-5 words>", "source": "todo" | "web", "what": "<precise description for the
 checker>", "every": "15min" | "hourly" | "daily", "until": "<YYYY-MM-DD or empty>", "once": true | false,
 "plan": "<one short spoken line ending with 'Watch it?', e.g. 'I'll check the price every morning until
 Christmas. Watch it?'>"}
-mail and to-do are checked every 15 minutes (every = "15min"). Prices, stock, news and other web things are
-checked daily unless they ask otherwise. once: true for a single event (a reply, a delivery, a price drop),
-false for a standing watch ("anything from the bank"). If what they said isn't something to watch, answer
+to-do is checked every 15 minutes (every = "15min"). Prices, stock, news and other web things are
+checked daily unless they ask otherwise. once: true for a single event (a delivery, a price drop),
+false for a standing watch. You can't watch for new email: then "none" with "say": "I don't check new email anymore." If what they said isn't something to watch, answer
 {"none": true, "say": "<short spoken reply>"}."""
 
 WATCH_ANSWER = """The person is answering their keychain about a watch it proposed or is running.
@@ -138,105 +129,9 @@ def log(msg: str) -> None:
         print(time.strftime("%H:%M:%S"), "watch:", msg, flush=True)
 
 
-def _hdr(v) -> str:
-    try:
-        return str(email.header.make_header(email.header.decode_header(v or "")))
-    except Exception:
-        return str(v or "")
-
-
-def _text_of(msg) -> str:
-    if msg.is_multipart():
-        for part in msg.walk():
-            if part.get_content_type() == "text/plain" and not part.get_filename():
-                try:
-                    return part.get_content()
-                except Exception:
-                    pass
-        for part in msg.walk():
-            if part.get_content_type() == "text/html":
-                try:
-                    return re.sub(r"<[^>]+>", " ", part.get_content())
-                except Exception:
-                    pass
-        return ""
-    try:
-        return msg.get_content()
-    except Exception:
-        return ""
-
-
 def _short(s: str, n: int) -> str:
     s = re.sub(r"\s+", " ", s or "").strip()
     return s if len(s) <= n else s[: n - 1] + "…"
-
-
-def read_new_mail(mail: "puffs_mail.Mailboxes", since_days: int = 3, limit: int = 25) -> tuple[list[dict], list[str]]:
-    """Unread inbox mail from the last few days, every account that can read.
-    Never marks anything read (BODY.PEEK). Returns (messages, notes)."""
-    out, notes = [], []
-    for name, be in (mail.backends.items() if mail else []):
-        try:
-            if isinstance(be, puffs_mail.GmailImap):
-                out += _imap_unread(be, name, since_days, limit)
-            elif isinstance(be, puffs_mail.Fastmail):
-                out += _jmap_unread(be, name, since_days, limit)
-            else:
-                notes.append(f"{name}: can only make drafts (no permission to read mail)")
-        except Exception as e:
-            notes.append(f"{name}: couldn't read mail ({e.__class__.__name__})")
-    return out, notes
-
-
-def _imap_unread(be, account: str, since_days: int, limit: int) -> list[dict]:
-    c = be._conn()
-    try:
-        c.select("INBOX", readonly=True)
-        since = (dt.date.today() - dt.timedelta(days=since_days)).strftime("%d-%b-%Y")
-        typ, data = c.search(None, "UNSEEN", "SINCE", since)
-        nums = (data[0].split() if data and data[0] else [])[-limit:]
-        msgs = []
-        for n in nums:
-            typ, d = c.fetch(n, "(BODY.PEEK[]<0.20000>)")
-            raw = next((p[1] for p in d or [] if isinstance(p, tuple)), b"")
-            m = email.message_from_bytes(raw, policy=email.policy.default)
-            name, addr = email.utils.parseaddr(_hdr(m["From"]))
-            when = email.utils.parsedate_to_datetime(m["Date"]) if m["Date"] else None
-            msgs.append({"key": "mail:" + (m["Message-ID"] or f"{account}:{n.decode()}").strip(),
-                         "account": account, "from_name": name or addr, "from_addr": addr,
-                         "subject": _hdr(m["Subject"]), "text": _short(_text_of(m), 1500),
-                         "ts": when.timestamp() if when else time.time()})
-        return msgs
-    finally:
-        try:
-            c.logout()
-        except Exception:
-            pass
-
-
-def _jmap_unread(be, account: str, since_days: int, limit: int) -> list[dict]:
-    s = be._session()
-    since = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=since_days)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    mb = be._call(s["api"], [["Mailbox/query", {"accountId": s["acct"], "filter": {"role": "inbox"}}, "m"]])["m"]["ids"]
-    if not mb:
-        return []
-    q = be._call(s["api"], [["Email/query", {"accountId": s["acct"],
-                                             "filter": {"inMailbox": mb[0], "notKeyword": "$seen", "after": since},
-                                             "sort": [{"property": "receivedAt", "isAscending": False}],
-                                             "limit": limit}, "q"]])["q"]["ids"]
-    if not q:
-        return []
-    g = be._call(s["api"], [["Email/get", {"accountId": s["acct"], "ids": q,
-                                           "properties": ["from", "subject", "receivedAt", "preview", "messageId"]}, "g"]])["g"]
-    msgs = []
-    for e in g.get("list", []):
-        frm = (e.get("from") or [{}])[0]
-        when = dt.datetime.fromisoformat(e["receivedAt"].replace("Z", "+00:00")) if e.get("receivedAt") else None
-        msgs.append({"key": "mail:" + ((e.get("messageId") or [e["id"]])[0]), "account": account,
-                     "from_name": frm.get("name") or frm.get("email", ""), "from_addr": frm.get("email", ""),
-                     "subject": e.get("subject") or "", "text": _short(e.get("preview") or "", 1500),
-                     "ts": when.timestamp() if when else time.time()})
-    return msgs
 
 
 def read_todo(files) -> list[dict]:
@@ -264,7 +159,7 @@ class Watcher:
         self.cfg = cfg
         self.tools = tools
         self.lock = threading.RLock()
-        self.state = {"settings": {"mail": True, "todo": True, "drafts": True, "every": 15},
+        self.state = {"settings": {"mail": False, "todo": True, "drafts": True, "every": 15},
                       "items": [], "seen": [], "drafts": [], "last_check": 0, "notes": [],
                       "rules": [], "watches": []}
         try:
@@ -272,6 +167,11 @@ class Watcher:
             self.state.update({k: v for k, v in saved.items() if k in self.state})
         except (OSError, ValueError):
             pass
+        # New mail isn't checked anymore (30 Dec): Puffs' switch shows off, and a mail watch rests, saying why
+        self.state["settings"]["mail"] = False
+        for w in self.state["watches"]:
+            if w["source"] == "mail" and w["status"] in ("active", "proposed"):
+                w.update(status="paused", latest="New email isn't checked anymore")
         self._wake = threading.Event()
         # Accept / Decline on an invite: the RSVP on the real event (owner, 22 Dec 5:44 PM: Accept drafted a mail).
         # rsvp(item, "accepted" | "declined") -> True once the calendar took it, False if it couldn't; None: no
@@ -295,7 +195,7 @@ class Watcher:
         return self.tools
 
     def _claude(self, system: str, user: str, max_tokens: int = 1500, background: bool = False) -> str:
-        """background = the sorting Puffs does on its own (new mail, watch matching): it stops with
+        """background = the sorting Puffs does on its own (to-do items, watch matching): it stops with
         the month's money for extras, and runs on Haiku (owner, 18 Dec 10:29 AM, to fit $5 a month;
         "watch_model" in config.json changes it, "" = the talk model)."""
         import puffs_llm
@@ -327,15 +227,12 @@ class Watcher:
     def check(self) -> None:
         st = self.state["settings"]
         tools = self._tools()
-        new, notes = [], []
         seen = set(self.state["seen"])
-        if st.get("mail", True):
-            msgs, notes = read_new_mail(getattr(tools, "mail", None))
-            muted = [str(x).lower() for x in self.state.get("rules", [])]
-            new += [m for m in msgs if m["key"] not in seen and not any(
-                r and (r in m["from_addr"].lower() or r == m["from_name"].lower()) for r in muted)]
+        if not puffs_docs.is_open():
+            log("not checked: the Puffs folder isn't open yet")   # (an unread list isn't an empty one: what waits stays)
+            return
         todos = read_todo(tools.files) if st.get("todo", True) else []
-        new += [{**t, "ts": time.time()} for t in todos if t["key"] not in seen]
+        new = [{**t, "ts": time.time()} for t in todos if t["key"] not in seen]
         # to-do items that were checked off leave the queue
         open_todo = {t["key"] for t in todos}
         with self.lock:
@@ -351,7 +248,7 @@ class Watcher:
                     continue
                 self.state["items"].append({
                     "id": f"w{int(time.time() * 1000) % 10**9}{len(self.state['items'])}",
-                    "key": src["key"], "source": "Mail" if src["key"].startswith("mail:") else "To-do",
+                    "key": src["key"], "source": "To-do",
                     "title": _short(p.get("title") or src.get("subject") or src.get("text", ""), 40),
                     "question": _short(p.get("question") or "", 160),
                     "to_name": _short(p.get("to_name") or src.get("from_name", ""), 40),
@@ -359,6 +256,7 @@ class Watcher:
                     "subject": _short(p.get("subject") or ("Re: " + src.get("subject", "")), 120),
                     "context": _short(json.dumps({k: src.get(k) for k in ("from_name", "subject", "text")}), 1800),
                     "account": src.get("account", ""), "ts": src.get("ts", time.time()),
+                    "added": time.time(),   # ts is the mail's own time
                     "from_addr": src.get("from_addr", ""), "mail_subject": _short(src.get("subject", ""), 120),
                 })
                 puffs_ble.nudge("alert")   # a resting keychain hears it over Bluetooth (docs/BLE.md)
@@ -368,26 +266,21 @@ class Watcher:
                 if not src or not w or any(i["key"] == src["key"] for i in self.state["items"]):
                     continue
                 self._add_hit(w, src["key"], h.get("title") or src.get("subject") or src.get("text", ""),
-                              h.get("question") or "", "Mail" if src["key"].startswith("mail:") else "To-do",
+                              h.get("question") or "", "To-do",
                               json.dumps({k: src.get(k) for k in ("from_name", "subject", "text")}),
                               src.get("from_name", ""), src.get("from_addr", ""), "Re: " + src.get("subject", ""),
                               src.get("account", ""))
             self.state["seen"] = (self.state["seen"] + [n["key"] for n in new])[-500:]
             self.state["last_check"] = time.time()
-            self.state["notes"] = notes
+            self.state["notes"] = []
             self._save()
         self._check_web()
-        log(f"checked: {len(new)} new, {len(picked)} need you, {len(hits)} watch hits, {len(self.state['items'])} waiting"
-            + (f" ({'; '.join(notes)})" if notes else ""))
+        log(f"checked: {len(new)} new, {len(picked)} need you, {len(hits)} watch hits, {len(self.state['items'])} waiting")
 
     def _classify(self, new: list[dict]) -> list[dict]:
         rows = []
         for n in new[:30]:
-            if n["key"].startswith("mail:"):
-                rows.append({"key": n["key"], "kind": "email", "from": f"{n['from_name']} <{n['from_addr']}>",
-                             "subject": n["subject"], "text": n["text"][:1200]})
-            else:
-                rows.append({"key": n["key"], "kind": "to-do", "text": n["text"]})
+            rows.append({"key": n["key"], "kind": "to-do", "text": n["text"]})
         try:
             out = self._claude(CLASSIFY, json.dumps(rows, ensure_ascii=False), background=True)
             out = out[out.find("{"): out.rfind("}") + 1]
@@ -485,7 +378,10 @@ class Watcher:
                        for w in self.state["watches"] if w["status"] in ("active", "paused")]
             drafts = [{"title": d["title"], "to": d["to_name"], "done": d.get("done", False),
                        "age_min": int((now - d["ts"]) / 60)} for d in self.state["drafts"][-10:]][::-1]
-            return {"count": len(items), "items": items[:12], "drafts": drafts, "watches": watches[:WATCH_MAX],
+            # A camera's alert plays full screen on Puffs and goes (30 Dec): never counted, nor in the twelve; the newest
+            # few come after them for their words
+            told = [i for i in items if not i.get("camera")]
+            return {"now_ms": int(now * 1000) + 1, "count": len(told), "items": told[:12] + [i for i in items if i.get("camera")][:4], "drafts": drafts, "watches": watches[:WATCH_MAX],
                     "settings": self.state["settings"], "last_check_min": int((now - self.state["last_check"]) / 60)
                     if self.state["last_check"] else -1, "notes": self.state["notes"][:3]}
 
@@ -498,6 +394,19 @@ class Watcher:
             self.state["items"] = [i for i in self.state["items"] if i["id"] != iid]
             self._save()
             return len(self.state["items"]) < n
+
+    def clear_all(self, at: float) -> int:
+        """Clear all on Puffs: what was waiting at that time (the list it showed), as if each were swiped away,
+        also past the twelve it was sent. Newer ones, snoozed ones and chat drafts stay. Safe to hear twice."""
+        def waiting(i: dict) -> bool:
+            return (i.get("added", i.get("ts", 0)) <= at and i.get("snooze_until", 0) <= at and not i.get("chat_draft"))
+        with self.lock:
+            keep = [i for i in self.state["items"] if not waiting(i)]
+            gone = len(self.state["items"]) - len(keep)
+            if gone:
+                self.state["items"] = keep
+                self._save()
+            return gone
 
     def skip(self, iid: str) -> None:
         with self.lock:   # to the back of the queue
@@ -693,7 +602,7 @@ class Watcher:
             return ""
         if w["status"] == "proposed":
             return w.get("plan", "")
-        how = {"15min": "with your mail", "hourly": "every hour", "daily": "every morning"}.get(w["every"], "")
+        how = {"hourly": "every hour", "daily": "every morning"}.get(w["every"], "")
         if w["source"] == "todo":
             how = "on your to-do list"
         latest = w.get("latest") or "Nothing yet"
@@ -703,8 +612,10 @@ class Watcher:
                 once: bool = True, plan: str = "") -> dict:
         source = source if source in SOURCE_LABEL else "web"
         every = every if every in WATCH_EVERY else ("daily" if source == "web" else "15min")
+        if source == "mail":
+            raise ValueError("new email isn't checked anymore, so Puffs can't watch for it")
         if source != "web":
-            every = "15min"   # mail and to-do go with the regular check
+            every = "15min"   # to-do goes with the regular check
         with self.lock:
             active = [w for w in self.state["watches"] if w["status"] == "active"]
             if len(active) >= WATCH_MAX:
@@ -822,6 +733,7 @@ class Watcher:
                 "id": f"{eid}"[:20], "key": f"camera:{eid}", "source": src, "title": _short(line, 40),
                 "question": _short(sub or line, 160), "to_name": "", "to_addr": "", "subject": "", "context": "",
                 "account": "", "ts": at or time.time(),   # at: Nest's own event time, the time the card shows
+                "added": time.time(),   # when it began to wait: Clear all goes by this
                 "watch": "camera", "camera": eid, "clip": clip, "camera_where": where})
             self._save()
         log(f"camera alert: {where}: {line}")
@@ -872,17 +784,13 @@ class Watcher:
     def _match_watches(self, new: list[dict]) -> list[dict]:
         self._expire()
         with self.lock:
-            ws = [w for w in self.state["watches"] if w["status"] == "active" and w["source"] in ("mail", "todo")
+            ws = [w for w in self.state["watches"] if w["status"] == "active" and w["source"] == "todo"
                   and not w["id"].startswith("test")]   # [TEST] watches (tools/seed_test_watches.py) never run
         if not ws:
             return []
         rows = []
         for n in new[:30]:
-            if n["key"].startswith("mail:"):
-                rows.append({"key": n["key"], "kind": "email", "from": f"{n['from_name']} <{n['from_addr']}>",
-                             "subject": n["subject"], "text": n["text"][:800]})
-            else:
-                rows.append({"key": n["key"], "kind": "to-do", "text": n["text"]})
+            rows.append({"key": n["key"], "kind": "to-do", "text": n["text"]})
         try:
             out = self._claude(MATCH, json.dumps({"watches": [{"id": w["id"], "source": w["source"], "what": w["what"]}
                                                               for w in ws], "items": rows}, ensure_ascii=False), 800, background=True)
@@ -905,7 +813,7 @@ class Watcher:
         for w in due:
             budget = getattr(self, "budget", None)   # the day's ceiling (puffs_budget; audit, 18 Dec)
             if budget is not None and not budget.take("web_checks"):
-                break   # the rest wait for tomorrow; mail and to-do checks carry on
+                break   # the rest wait for tomorrow; to-do checks carry on
             try:
                 res = self._web_check(w)
             except Exception as e:
@@ -992,6 +900,8 @@ class Watcher:
         p = json.loads(raw[raw.find("{"): raw.rfind("}") + 1])
         if p.get("none"):
             return {"intent": "unclear", "say": _short(p.get("say") or "Sorry, what should I keep an eye on?", 120)}
+        if p.get("source") == "mail":
+            return {"intent": "unclear", "say": "I don't check new email anymore."}
         w = self.propose(p.get("title", ""), p.get("source", "web"), p.get("what", said), p.get("every", ""),
                          p.get("until", ""), bool(p.get("once", True)), p.get("plan", ""))
         w["say"] = w["plan"]
@@ -1042,7 +952,7 @@ class Watcher:
     def set_settings(self, new: dict) -> dict:
         with self.lock:
             s = self.state["settings"]
-            for k in ("mail", "todo", "drafts"):
+            for k in ("todo", "drafts"):   # "mail" stays off
                 if k in new:
                     s[k] = bool(new[k])
             if new.get("every") in EVERY_CHOICES:

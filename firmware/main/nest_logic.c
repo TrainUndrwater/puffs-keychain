@@ -28,6 +28,9 @@ bool nest_kit_read(nest_kit_t *k, const char *json)
         if (k->cams >= NEST_CAMS || !take(k->cam[k->cams].device, sizeof(k->cam[0].device), str(c, "device"))) continue;
         if (strncmp(k->cam[k->cams].device, "enterprises/", 12)) continue;
         snprintf(k->cam[k->cams].where, sizeof(k->cam[0].where), "%s", w && *w ? w : "Camera");
+        k->cam[k->cams].people_only = cJSON_IsTrue(cJSON_GetObjectItem(c, "people_only"));
+        const char *crop = str(c, "crop");
+        k->cam[k->cams].side = !crop ? 0 : !strcmp(crop, "right") ? 1 : !strcmp(crop, "left") ? -1 : 0;
         k->cams++;
     }
     cJSON_ArrayForEach(c, cJSON_GetObjectItem(j, "events")) {
@@ -46,6 +49,19 @@ const char *nest_where(const nest_kit_t *k, const char *device)
 {
     for (int i = 0; i < k->cams; i++) if (!strcmp(k->cam[i].device, device)) return k->cam[i].where;
     return "Camera";
+}
+
+bool nest_people_only(const nest_kit_t *k, const char *device)
+{
+    for (int i = 0; i < k->cams; i++) if (!strcmp(k->cam[i].device, device)) return k->cam[i].people_only;
+    return false;
+}
+
+int nest_crop_x(const nest_kit_t *k, const char *device, int w, int side)
+{
+    int at = 0;
+    for (int i = 0; i < k->cams; i++) if (!strcmp(k->cam[i].device, device)) at = k->cam[i].side;
+    return ((w - side) * (1 + at) / 2) & ~1;   // even: two pixels share their colour
 }
 
 // ---------------------------------------------------------------- when
@@ -138,12 +154,12 @@ bool nest_may_live(nest_limits_t *l, int cam, int64_t now)
     return true;
 }
 
-bool nest_may_look(nest_limits_t *l, int cam, int64_t now, int day, bool chime)
+bool nest_may_look(nest_limits_t *l, int cam, int64_t now, int day, bool always)
 {
     nest_cam_t *c = &l->cam[cam < 0 || cam >= NEST_CAMS ? NEST_CAMS : cam];
     if (l->day != day) { l->day = day; l->looks = 0; }
     if (l->looks >= NEST_DAILY_LOOKS) return false;
-    if (!chime && c->look_at && now - c->look_at < NEST_COOLDOWN_MS) return false;
+    if (!always && c->look_at && now - c->look_at < NEST_COOLDOWN_MS) return false;
     c->look_at = now;
     l->looks++;
     return true;
@@ -255,14 +271,16 @@ bool nest_said_read(nest_said_t *s, const char *json)
     copy_words(s->line, sizeof(s->line), str(j, "line"));
     copy_words(s->kind, sizeof(s->kind), str(j, "kind"));
     s->package = cJSON_IsTrue(cJSON_GetObjectItem(j, "package"));
+    s->nobody = cJSON_IsFalse(cJSON_GetObjectItem(j, "people"));
     s->ok = s->line[0] && s->kind[0];
     cJSON_Delete(j);
     return s->ok;
 }
 
 // puffs_cameras.py handle() and decide(), for the case without a face check
-nest_verdict_t nest_decide(const nest_said_t *s, bool person, bool chime, bool deliveries_only)
+nest_verdict_t nest_decide(const nest_said_t *s, bool person, bool chime, bool deliveries_only, bool people_only)
 {
+    if (people_only && !chime && s->ok && s->nobody) return NEST_TAKE_BACK;   // even a parcel or a van: nobody is there
     if (deliveries_only && !chime && !(s->ok && (s->package || !strcmp(s->kind, "delivery")))) return NEST_TAKE_BACK;
     if (!s->ok) return NEST_GOOGLES_WORDS;
     if (!strcmp(s->kind, "nothing") && !s->package && !chime) return NEST_TAKE_BACK;

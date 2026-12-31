@@ -72,21 +72,6 @@ menu "Puffs keychain recorder"
                 next question, stay quiet and the conversation ends with the falling
                 notes. A BOOT press while it listens hangs up. Was 4.5 s.
 
-        choice PUFFS_REST_MODE
-            prompt "What resting shows (battery test, owner 17 Dec 6:02 PM)"
-            default PUFFS_REST_BOTH   # owner, 18 Dec 9:10 AM: Z's, then the dot after 3 min
-            help
-                Both: the Z's, then after 3 minutes only the green dot. Z's only or the dot only:
-                one look the whole time it rests (a rest press too), to compare what each costs
-                in battery.log. Deep sleep on battery after a long rest is unchanged.
-            config PUFFS_REST_BOTH
-                bool "The Z's, then the green dot"
-            config PUFFS_REST_ZZZ
-                bool "Only the Z's"
-            config PUFFS_REST_DOT
-                bool "Only the green dot"
-        endchoice
-
         config PUFFS_REST_WIFI_OFF
             bool "Wi-Fi off while the screen rests (experiment)"
             default n
@@ -233,10 +218,6 @@ menu "Puffs keychain recorder"
         config PUFFS_SCREEN_TIMEOUT_SEC
             int "Doze after this many idle seconds: sleeping critter, dimmed screen (0 = never)"
             default 60
-        config PUFFS_SLEEP_BRIGHTNESS
-            int "Brightness while dozing (percent of the slider)"
-            default 75
-            range 1 100
         config PUFFS_SCREEN_OFF_SEC
             int "Turn the screen off after dozing this many seconds (0 = never)"
             default 600

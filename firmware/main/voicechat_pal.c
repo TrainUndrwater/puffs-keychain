@@ -84,7 +84,7 @@ static size_t read_all(int fd, void *dst, size_t n)
 // ---------------------------------------------------------------- made once per pal
 static void build_task(void *arg)
 {
-    char pal[16], src[96], dst[96], tmp[100];
+    char pal[24], src[96], dst[96], tmp[100];
     strlcpy(pal, (const char *)arg, sizeof(pal));
     paths(pal, src, dst, sizeof(src));
     snprintf(tmp, sizeof(tmp), "%s.tmp", dst);

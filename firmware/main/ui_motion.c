@@ -2,6 +2,7 @@
 #include "ui_motion.h"
 #include <math.h>
 #include <stdlib.h>
+#include "ui_frost.h"
 #include "ui_meas.h"
 #include "src/core/lv_obj_scroll_private.h"   // lv_obj_scroll_by_raw
 
@@ -73,6 +74,7 @@ static void shift_to(int32_t off)
     s_g.off = off;
     if (s_g.solo) {
         if (still_there(s_g.solo)) lv_obj_set_style_translate_y(s_g.solo, off, 0);
+        ui_frost_motion();   // the glass keeps its blur, as in a whole list's glide (nav.c, its LV_EVENT_SCROLL; none here)
         return;
     }
     // as LVGL's own animated scroll moves a list: one begin and one end for the whole glide (glide_ends), not a pair

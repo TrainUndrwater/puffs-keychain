@@ -50,6 +50,7 @@ void audio_set_click_volume(int pct);    // the speaker is awake: a tick plays a
 void audio_error_cue(void);           // two soft falling notes: an ask failed (silent in Incognito)
 int audio_chime_settle_ms(void);       // from a start chime to opening the mic
 bool audio_chime_done(int tail_ms);    // no chime asked for or playing, and tail_ms since the last one ended
+void audio_ref_realign(void);         // the voice writes again after waiting for a chime (live.c)
 // Speaker volume 0-100 % (Settings > Sound), saved in NVS.
 int audio_volume(void);
 void audio_set_volume(int pct, bool save);

@@ -84,7 +84,8 @@ class UiCache(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
     def test_lists_registered(self):
-        self.assertIn("ui_cache_list(s_chat_list)", (MAIN / "nav.c").read_text())
+        self.assertNotIn("ui_cache_list(", (MAIN / "nav.c").read_text())   # Messages: no faster with them (30 Dec, 21.2 fps with, 21.6 without)
+        self.assertIn("ui_cache_list(s_list)", (MAIN / "speaker_tiles.c").read_text())
         self.assertIn("ui_cache_list(s_list)", (MAIN / "watch.c").read_text())
         self.assertIn("ui_cache_list(l)", (MAIN / "music.c").read_text())
         self.assertIn('"ui_cache.c"', (MAIN / "CMakeLists.txt").read_text())
@@ -159,15 +160,16 @@ class YieldsToAsks(unittest.TestCase):
         d = tempfile.mkdtemp()
         (Path(d) / "t.c").write_text("#include <stdio.h>\n#define PUFFS_BLEND_HOST_TEST\n#include \"ui_cache_logic.h\"\n"
             "int main(void){printf(\"%d%d%d%d\", uc_must_yield(true, 2000000, 60000), uc_must_yield(false, 2000000, 60000),"
-            "uc_must_yield(false, 200000, 60000), uc_must_yield(false, 2000000, 20000));return 0;}")
+            "uc_must_yield(false, 200000, 60000), uc_must_yield(false, 2000000, 20000));"
+            "int64_t s = 0; printf(\" %d%d%d%d\", uc_talk_begins(true, 5000, &s), uc_talk_begins(true, 7999, &s), uc_talk_begins(true, 8000, &s), uc_talk_begins(false, 9000, &s) || s);return 0;}")
         subprocess.check_call(["cc", "-I", str(MAIN), "-I", str(MAIN / "lvfast"), "-o", str(Path(d) / "t"), str(Path(d) / "t.c")])
-        self.assertEqual(subprocess.check_output([str(Path(d) / "t")]).decode(), "1011")
+        self.assertEqual(subprocess.check_output([str(Path(d) / "t")]).decode(), "1011 1100")   # given back as a talk begins, made again 3 s in
 
     def test_the_check_obeys_it(self):
-        self.assertIn("bool yield = uc_must_yield(talk_busy(), ps_free, int_free), off = s_off || yield;", self.SRC)
-        self.assertIn("if (off) { drop(r, true); continue; }", self.SRC)   # every picture goes back
+        self.assertIn("bool yield = uc_must_yield(uc_talk_begins(s_talk, now, &talk_since), ps_free, int_free), off = yield;", self.SRC)
+        self.assertIn("if (off || !list_on(r->list)) { drop(r, true); continue; }", self.SRC)   # every picture goes back
         self.assertIn("    if (off) return;\n    // 2. rows that have settled", self.SRC)   # and none is made
-        self.assertIn('"giving the pictures back (a voice ask)"', self.SRC)   # with the memory figures, in the log
+        self.assertIn('"giving the pictures back (a talk)"', self.SRC)   # with the memory figures, in the log
 
 
 class OffUnlessAsked(unittest.TestCase):
@@ -182,6 +184,71 @@ class OffUnlessAsked(unittest.TestCase):
         self.assertIn("#if CONFIG_PUFFS_ROW_PICTURES\nstatic bool s_off;\n#else\nstatic bool s_off = true;", src)
         self.assertNotIn("PUFFS_ROW_PICTURES", (Path(__file__).resolve().parents[2] / "firmware/sdkconfig.defaults").read_text())
         self.assertIn("CONFIG_PUFFS_ROW_PICTURES=y", (Path(__file__).resolve().parents[2] / "firmware/config/perf-row-pictures.cfg").read_text())
+
+REAL = r"""
+#include "lvgl.h"
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#define EXT_RAM_BSS_ATTR
+#define ESP_LOGI(...) ((void)0)
+#define MALLOC_CAP_SPIRAM 1
+#define MALLOC_CAP_INTERNAL 2
+#define heap_caps_malloc(n, c) malloc(n)
+#define heap_caps_realloc(p, n, c) realloc(p, n)
+#define heap_caps_free free
+static size_t PS = 1300 * 1024; static int64_t US = 1000000; static bool TALK;
+static size_t heap_caps_get_free_size(int c) { return c == 1 ? PS : 60 * 1024; }
+#define heap_caps_get_largest_free_block(c) heap_caps_get_free_size(c)
+#define heap_caps_get_minimum_free_size(c) heap_caps_get_free_size(c)
+static int64_t esp_timer_get_time(void) { return US; }
+bool talk_busy(void) { return TALK; }
+bool ui_layer_drain(lv_layer_t *l, const char *w) { while (l->draw_task_head) { lv_draw_dispatch_wait_for_request(); lv_draw_dispatch(); } return true; }
+@SRC@
+static uint16_t FB[466 * 466], REF[466 * 466];
+static void shown(lv_display_t *d, const lv_area_t *a, uint8_t *p) { int w = lv_area_get_width(a); for (int y = a->y1; y <= a->y2; y++, p += w * 2) memcpy(FB + y * 466 + a->x1, p, w * 2); lv_display_flush_ready(d); }
+static void go(int ms) { for (int k = 0; k < ms; k += 20) { US += 20000; lv_tick_inc(20); lv_timer_handler(); } }
+static lv_obj_t *L, *LB[16];
+static int pics(void) { int n = 0; for (int i = 0; i < UC_ROWS; i++) n += s_row[i].row != NULL; return n; }
+static void whole(void) { lv_obj_invalidate(lv_screen_active()); lv_refr_now(NULL); }
+/* the same frame drawn from its pictures and by LVGL itself */
+static int differ(void) { whole(); memcpy(REF, FB, sizeof FB); bool was = s_list_on[0]; ui_cache_only(L, false); check(false); assert(!pics()); whole(); int n = 0, big = 0; for (int i = 0; i < 466 * 466; i++) n += FB[i] != REF[i]; for (int y = 0; y < 466; y++) big += !uc_same_line(FB + y * 466, REF + y * 466, 466); ui_cache_only(L, was); return big || n > 40 ? n + 1 : 0; }   /* (a rounding step where a tail's edge meets its bubble's) */
+int main(void)
+{
+    lv_init(); lv_display_t *d = lv_display_create(466, 466); static uint8_t buf[466 * 48 * 2]; lv_display_set_buffers(d, buf, NULL, sizeof buf, LV_DISPLAY_RENDER_MODE_PARTIAL); lv_display_set_flush_cb(d, shown);
+    lv_obj_t *s = lv_screen_active(); lv_obj_set_style_bg_color(s, lv_color_hex(0x302050), 0); lv_obj_set_style_bg_grad_color(s, lv_color_hex(0x9060C0), 0); lv_obj_set_style_bg_grad_dir(s, LV_GRAD_DIR_VER, 0);
+    L = lv_obj_create(s); lv_obj_remove_style_all(L); lv_obj_set_size(L, 466, 440); lv_obj_set_flex_flow(L, LV_FLEX_FLOW_COLUMN);
+    for (int i = 0; i < 16; i++) {
+        lv_obj_t *r = lv_obj_create(L); lv_obj_remove_style_all(r); lv_obj_set_size(r, 466, LV_SIZE_CONTENT); lv_obj_set_style_pad_ver(r, 5, 0); lv_obj_add_flag(r, LV_OBJ_FLAG_OVERFLOW_VISIBLE);
+        lv_obj_t *t = lv_obj_create(r), *b = lv_obj_create(r); lv_obj_remove_style_all(t); lv_obj_remove_style_all(b); lv_obj_set_size(t, 24, 24); lv_obj_set_style_radius(t, 8, 0); lv_obj_set_style_bg_opa(t, 255, 0); lv_obj_set_style_bg_color(t, lv_color_hex(i & 1 ? 0x2060FF : 0xFFFFFF), 0); lv_obj_align(t, i & 1 ? LV_ALIGN_BOTTOM_RIGHT : LV_ALIGN_BOTTOM_LEFT, i & 1 ? -20 : 20, 0);
+        lv_obj_set_size(b, 330, LV_SIZE_CONTENT); lv_obj_set_style_pad_all(b, 16, 0); lv_obj_set_style_radius(b, 26, 0); lv_obj_set_style_bg_opa(b, 255, 0); lv_obj_set_style_bg_color(b, lv_color_hex(i & 1 ? 0x2060FF : 0xFFFFFF), 0); lv_obj_align(b, i & 1 ? LV_ALIGN_TOP_RIGHT : LV_ALIGN_TOP_LEFT, i & 1 ? -30 : 30, 0);
+        LB[i] = lv_label_create(b); lv_obj_set_width(LB[i], 298); lv_obj_set_style_text_font(LB[i], &lv_font_montserrat_22, 0); lv_obj_set_style_text_color(LB[i], lv_color_hex(i & 1 ? 0xFFFFFF : 0x101010), 0); lv_label_set_text_fmt(LB[i], "Made-up message %d, with words enough for three lines or so", i);
+    }
+    ui_cache_list(L); go(3000); assert(!pics());                                       /* off, as built */
+    ui_cache_only(L, true); go(6000); int most = pics(); assert(most >= 12); assert(!s_inexact);
+    for (int y = 0; y < 700; y += 97) { lv_obj_scroll_to_y(L, y, LV_ANIM_OFF); int n = differ(); if (n) { printf("%d px differ at %d", n, y); return 0; } go(3000); assert(pics() > 5); }
+    lv_obj_scroll_to_y(L, 0, LV_ANIM_OFF); go(3000); uint32_t made = s_made; go(2000); assert(s_made == made);              /* at rest: made once */
+    int k = pics(); lv_label_set_text(LB[1], "Other words now"); lv_refr_now(NULL); assert(pics() == k - 1); assert(!differ());   /* new words: never the old picture */
+    go(4000); made = s_made; ui_cache_only(L, false); go(200); ui_cache_only(L, true); for (int y = 0; y < 60; y++) { lv_obj_scroll_to_y(L, y * 9, LV_ANIM_OFF); go(20); } assert(s_made <= made + 1);   /* none made while it moves */
+    go(6000); assert(pics() > 5); TALK = true; go(200); assert(!pics()); go(2600); assert(!pics()); go(5000); assert(pics() >= 5 && s_bytes <= UC_BUDGET_TALK); assert(!differ());   /* a talk begins: all back; later, fewer */
+    go(4000); assert(pics()); PS = 390 * 1024; go(400); assert(!pics()); PS = 580 * 1024; go(3000); assert(!pics());                        /* memory short: none */
+    printf("ok, %d", most); return 0;
+}
+"""
+
+
+class RealLvgl(unittest.TestCase):
+    """29 Dec: the pictures again, for Messages in a talk. LVGL itself draws the same list both ways, at many places of a scroll."""
+    def test_the_same_picture_and_when_they_are_made(self):
+        import lvgl_host as H
+        if not H.available():
+            self.skipTest("no LVGL here")
+        src = "\n".join(x for x in (MAIN / "ui_cache.c").read_text().splitlines()
+                        if not (x.startswith("#include") and any(k in x for k in ("esp_", "sdkconfig", "ui_drain"))))
+        self.assertTrue(H.run(REAL.replace("@SRC@", src), "-I" + str(MAIN / "lvfast"), "-DPUFFS_BLEND_HOST_TEST").startswith("ok"))
+
 
 if __name__ == "__main__":
     unittest.main()

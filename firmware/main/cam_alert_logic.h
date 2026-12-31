@@ -114,10 +114,10 @@ cam_pending_t cam_alert_pending(bool awake, bool on_battery, bool wake_asked, in
 #define CAM_QUIET_TO   (7 * 60)
 bool cam_quiet_hours(bool clock_set, int hour, int min);
 // Wi-Fi while the screen rests (owner, 18 Dec 8:59 AM, "save battery"): plugged in or awake, on;
-// on battery the Z's on (alerts come at once), the green dot off but up every 5 minutes to ask
+// on battery the time on (alerts come at once), off (screen dark) off but up every 5 minutes to ask
 // the bridge for an alert (main.c), quiet hours off but up once an hour, for battery.log and a waiting build only
 // (owner, 20 Dec 10:59 PM; until then nothing from 9:30 PM to 7 AM). wifi_off_rest (the battery-test
-// switch REST_WIFI_OFF) treats the Z's like the dot.
+// switch REST_WIFI_OFF) treats the time like off.
 typedef enum { CAM_WIFI_ON, CAM_WIFI_OFF, CAM_WIFI_CHECK, CAM_WIFI_NIGHT } cam_wifi_t;
 #define CAM_STAGE_AWAKE 0
 #define CAM_STAGE_ZZZ   1

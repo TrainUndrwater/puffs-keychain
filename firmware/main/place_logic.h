@@ -42,9 +42,10 @@ typedef struct {
 
 bool place_is_json(const char *json);                 // a place card's JSON ("place":1), not the weather's or Music's
 bool place_parse(const char *json, place_t *p);       // false: not a place card, or no name and no address
-bool place_id_ok(const char *id);                     // "p" + 10 lowercase hex: safe in a URL
+bool place_id_ok(const char *id);                     // "p" (the Mac's) or "m" (Mapbox's, on the card: mapbox.c) + 10 lowercase hex: safe in a URL
 // One JSON string field at the top level (unescaped; \u00XX kept if printable ASCII, else '?'); false if absent
 bool place_json_str(const char *json, const char *key, char *out, size_t n);
+int place_json_strs(const char *json, const char *key, char *out, size_t each, int most);   // an array of strings; the empty ones left out
 // The address line: "400 Broad St, Seattle · 12 min drive" (the middle dot is in Inter 21), or either alone
 void place_sub_line(char *out, size_t n, const place_t *p);
 // The full screen's pill: "Space Needle · 400 Broad St, Seattle"
@@ -64,6 +65,11 @@ uint8_t place_corner_a(int x, int y, int r);
 void place_top_alpha(uint8_t *top, int r);
 // row y of the strip (PLACE_MAP_W RGB565 pixels) into whichever part holds it
 void place_put_row(uint8_t *top, uint8_t *body, int r, int y, const uint16_t *line);
+// The same for a strip at a card's foot (the calendar card): its bottom r rows are the ones with the corners;
+// foot: so many rows of the card below it (Mapbox's name stands at the map's own bottom edge: no corner cuts it)
+#define PLACE_FOOT 14
+void place_foot_alpha(uint8_t *top, int r, int foot);
+void place_put_foot_row(uint8_t *top, uint8_t *body, int r, int y, const uint16_t *line);
 
 // Directions on your phone (owner, 22 Dec 3:42 PM): the full-screen map's button shows a QR code of Apple Maps'
 // directions TO the place, its address only, percent-encoded. Never a start point, never home: there is no parameter

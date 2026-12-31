@@ -272,7 +272,7 @@ class Glass(unittest.TestCase):
         # 27 Dec: a seam across the buttons where a 48-row strip boundary crossed them (the blur from a part-captured
         # frame). Every strip of a frame must come from one blur of one whole earlier frame.
         for w, h in ((84, 84), (364, 84)):
-            for strip in (12, 24, 48):
+            for strip in (12, 24, 40, 48):
                 a, b = self.scene(w, h, seed=1), self.scene(w, h, seed=5)   # the face, then its next frame
                 g, m = self.glass(w, h)
                 self.frame(a, w, h, g, strip)

@@ -52,6 +52,7 @@ float gp_rubber(float x, float d)
 // same whatever the frame time.
 
 #define SPRINGS 4
+#define GONE_PX 10.0f                    // the last rows are a sliver at the round glass' rim, and a flick crawls over them for 0.1 s
 typedef struct {
     void *obj;
     gp_apply_cb apply;
@@ -59,6 +60,7 @@ typedef struct {
     float x, v, to;      // px, px/s
     float k, c;          // stiffness, damping (unit mass)
     int32_t last;
+    int leaves;          // gp_spring_leaves: 1 going up in value, -1 down; 0: it settles
 } spring_t;
 static spring_t s_spring[SPRINGS];
 static lv_timer_t *s_timer;
@@ -81,6 +83,7 @@ static void step_all(lv_timer_t *t)
             s->x += s->v * h;
         }
         bool settled = fabsf(s->x - s->to) < 0.5f && fabsf(s->v) < 20.0f;
+        if (s->leaves && (s->x - s->to) * s->leaves > -GONE_PX) settled = true;   // out of sight: nothing left to see
         int32_t v = settled ? (int32_t)lrintf(s->to) : (int32_t)lrintf(s->x);
         if (v != s->last) { s->apply(s->obj, v); s->last = v; }
         if (settled) {
@@ -115,6 +118,17 @@ void gp_spring(void *obj, gp_apply_cb apply, gp_done_cb done,
     lv_timer_resume(s_timer);
 }
 
+void gp_spring_ahead(int ms)
+{
+    if (!s_timer) return;
+    s_last_tick -= (uint32_t)ms;
+    lv_timer_ready(s_timer);
+}
+void gp_spring_leaves(void *obj)
+{
+    spring_t *s = find(obj);
+    if (s && obj) s->leaves = s->to > s->x ? 1 : -1;
+}
 void gp_spring_stop(void *obj)
 {
     spring_t *s = find(obj);

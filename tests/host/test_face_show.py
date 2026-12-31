@@ -33,6 +33,31 @@ class Logic(unittest.TestCase):
         lib.face_show_tick.argtypes = [ctypes.POINTER(Show), ctypes.c_char_p, ctypes.c_longlong, ctypes.c_longlong]
         lib.face_show_back.argtypes = [ctypes.POINTER(Show), ctypes.c_char_p]
 
+    def title(self, folder, n=24):
+        b = ctypes.create_string_buffer(b"\xff" * n, n)
+        self.lib.face_title.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_size_t]
+        self.lib.face_title.restype = None
+        self.lib.face_title(folder, b, n)
+        return b.value
+
+    def test_names_on_screen(self):
+        """28 Dec: a second otter, "Fishy Otter". Uploads take no space in a folder name."""
+        self.assertEqual(self.title(b"fishy-otter"), b"Fishy Otter")
+        for f in (b"juniper", b"finn", b"family", b"ollie", b"pip", b"bramble", b"rowan", b"dog", b"beavers",      # shown
+                  b"tansy", b"flurry", b"moss", b"zip", b"santa", b"drizzle", b"fern", b"fox", b"christmas",       # hidden
+                  b"creature", b"monster", b"reindeer", b"reindeer7", b"pip8", b"pip824", b"finn8", b"ollie8", b"juniper8"):
+            self.assertEqual(self.title(f), f.capitalize())   # as before
+        # the only other folders with a dash (hidden): a space there too
+        self.assertEqual([self.title(f) for f in (b"tansy-320", b"tansy-hifi", b"reindeer7-115")],
+                         [b"Tansy 320", b"Tansy Hifi", b"Reindeer7 115"])
+        self.assertEqual(self.title(b"a_b"), b"A_b")
+        self.assertEqual(self.title(b""), b"")
+        self.assertEqual(self.title(b"fishy-otter", 7), b"Fishy ")   # cut, still ended
+
+    def test_one_helper_names_every_face(self):
+        self.assertEqual(NAV.count("face_title("), 3)   # the card's list, the no-card fallback, Settings' row
+        self.assertNotIn("toupper", NAV)
+
     def test_refuses_unknown_hidden_retired_and_bad_names(self):
         c = self.lib.face_show_check
         self.assertEqual(c(b"reindeer7", True, False), OK)
@@ -79,7 +104,7 @@ class NeverSaved(unittest.TestCase):
             self.assertIsNone(SAVE.search(b), fn)
         self.assertIn("sprites_preview_pal(arg)", body(NAV, "static bool face_show_cmd(const char *arg)"))
         self.assertIn("sprites_preview_pal(saved)", body(NAV, "static void face_show_end(int act)"))
-        self.assertIn('if (!strncmp(what, "face ", 5)) return face_show_cmd(what + 5);', body(NAV, "bool nav_show(const char *what)"))
+        self.assertIn('if (!strncmp(what, "face ", 5)) return face_show_cmd(what + 5);', body(NAV, "static bool show_do(const char *what)"))
 
     def test_show_pal_is_set_pal_without_save_and_nvs_only_under_save(self):
         self.assertIn("bool sprites_preview_pal(const char *pal) { return set_pal(pal, false); }", SPRITES)
@@ -87,8 +112,8 @@ class NeverSaved(unittest.TestCase):
         sp = body(SPRITES, "static bool set_pal(const char *pal, bool save)")
         guarded = body(sp, "    if (save) {", "\n    }\n")
         self.assertEqual(sp.count("nvs_"), guarded.count("nvs_"))
-        self.assertIn('nvs_set_str(n, "pal", s_pal)', guarded)
-        self.assertEqual(SPRITES.count('nvs_set_str(n, "pal"'), 1)
+        self.assertIn('nvs_set_str(n, sprites_is_drawing(s_pal) ? "draw" : "pal", s_pal)', guarded)
+        self.assertEqual(SPRITES.count('nvs_set_str(n, sprites_is_drawing'), 1)
 
     def test_the_timer_lives_until_the_show_ends(self):
         end = body(NAV, "static void face_show_end(int act)")

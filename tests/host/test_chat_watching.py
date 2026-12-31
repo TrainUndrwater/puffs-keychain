@@ -92,8 +92,9 @@ class WatchingApp(unittest.TestCase):
         self.assertIn('nav_chat_alert("new", "What should I keep an eye on?', n)
 
     def test_settings_kept(self):
-        for key in ('"mail"', '"todo"', '"drafts"'):
+        for key in ('"todo"', '"drafts"'):
             self.assertIn(key, WATCH)
+        self.assertNotIn("Your inboxes", WATCH)             # new mail isn't checked anymore (30 Dec)
         self.assertIn("static void every_cycle_cb", WATCH)
 
 

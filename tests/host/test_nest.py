@@ -19,7 +19,7 @@ def cjson():
 
 class KitT(C.Structure):
     _fields_ = [("v", C.c_char * 20), ("client", C.c_char * 160), ("secret", C.c_char * 96), ("refresh", C.c_char * 600),
-                ("sub", C.c_char * 200), ("cam", (C.c_char * 224) * 8), ("cams", C.c_int), ("person", C.c_bool), ("chime", C.c_bool),
+                ("sub", C.c_char * 200), ("cam", (C.c_char * 226) * 8), ("cams", C.c_int), ("person", C.c_bool), ("chime", C.c_bool),
                 ("deliveries_only", C.c_bool)]
 
 
@@ -28,7 +28,7 @@ class Event(C.Structure):
 
 
 class Said(C.Structure):
-    _fields_ = [("line", C.c_char * 81), ("kind", C.c_char * 12), ("package", C.c_bool), ("ok", C.c_bool)]
+    _fields_ = [("line", C.c_char * 81), ("kind", C.c_char * 12), ("package", C.c_bool), ("ok", C.c_bool), ("nobody", C.c_bool)]
 
 
 class When(C.Structure):
@@ -50,7 +50,7 @@ class Logic(unittest.TestCase):
         subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-Wall", f"-I{d}", "-o", str(so), str(FW / "nest_logic.c"), str(d / "cJSON.c")], check=True)
         cls.l = C.CDLL(str(so))
         for f in ("nest_kit_read", "nest_event_read", "nest_fresh", "nest_listen", "nest_light_ok", "nest_may_live", "nest_may_look",
-                  "nest_offer_ok", "nest_said_read"):
+                  "nest_offer_ok", "nest_said_read", "nest_people_only"):
             getattr(cls.l, f).restype = C.c_bool
         cls.l.nest_time.restype = C.c_int64
         cls.l.nest_fresh.argtypes = [C.c_void_p, C.c_int64]
@@ -157,10 +157,10 @@ class Logic(unittest.TestCase):
         self.l.nest_yuyv(pic, w, h, 2, 2, 2, 2, out)
         self.assertEqual(out.raw[:8], bytes([10, 103, 11, 203, 14, 103, 15, 203]))
 
-    def say(self, person=True, chime=False, only=False, **k):
+    def say(self, person=True, chime=False, only=False, people_only=False, **k):
         s = Said()
         self.l.nest_said_read(C.byref(s), json.dumps({"line": "UPS left a box", "kind": "delivery", "package": False, **k}).encode())
-        return self.l.nest_decide(C.byref(s), C.c_bool(person), C.c_bool(chime), C.c_bool(only))
+        return self.l.nest_decide(C.byref(s), C.c_bool(person), C.c_bool(chime), C.c_bool(only), C.c_bool(people_only))
 
     def test_what_shows(self):
         self.assertEqual(self.say(), SHOW)
@@ -172,6 +172,26 @@ class Logic(unittest.TestCase):
         self.assertEqual(self.say(line=""), GOOGLES)
         self.assertEqual(self.say(kind="visitor", only=True), BACK)
         self.assertEqual(self.say(only=True), SHOW)
+
+    def test_a_people_only_camera_shows_only_with_someone_in_view(self):
+        for kind in ("vehicle", "animal", "visitor", "delivery"):
+            self.assertEqual(self.say(kind=kind, people=False, people_only=True), BACK, kind)
+        self.assertEqual(self.say(package=True, people=False, people_only=True), BACK)
+        self.assertEqual(self.say(people=True, people_only=True), SHOW)
+        self.assertEqual(self.say(people=False, people_only=True, chime=True), SHOW)
+        self.assertEqual(self.say(people_only=True), SHOW)                    # it didn't say
+        self.assertEqual(self.say(line="", people=False, people_only=True), GOOGLES)   # the look failed: never hidden
+        self.assertEqual(self.say(kind="vehicle", people=False), GOOGLES)     # the other cameras: as before
+        ok, t = self.kit(cams=[{"device": DEV, "where": "A", "people_only": True}, {"device": DEV + "2", "where": "B"}])
+        self.assertTrue(ok and self.l.nest_people_only(C.byref(t), DEV.encode()))
+        self.assertFalse(self.l.nest_people_only(C.byref(t), (DEV + "2").encode()))
+        # which side of its picture a camera shows (29 Dec): as the Mac's, the others in the middle; never past an edge
+        ok, t = self.kit(cams=[{"device": DEV, "crop": "right"}, {"device": DEV + "2"}, {"device": DEV + "3", "crop": "left"}, {"device": DEV + "4", "crop": "up"}])
+        self.assertEqual([self.l.nest_crop_x(C.byref(t), (DEV + x).encode(), 640, 352) for x in ("", "2", "3", "4", "9")], [288, 144, 0, 144, 144])
+        self.assertIn("nest_crop_x(&s_kit, device, pic.w, CAM_STILL_PX)", read("nest.c"))
+        n = read("nest.c")
+        self.assertIn("if (held_back(&got[i])) continue;", n)                 # no words before the look
+        self.assertIn("a->e.chime || people)) look(", n)
 
 
 def read(f): return (FW / f).read_text()

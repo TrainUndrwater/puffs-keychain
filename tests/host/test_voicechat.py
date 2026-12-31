@@ -413,7 +413,7 @@ class Logic(unittest.TestCase):
         self.assertEqual(self.lib.vc_face_top(322, 437, 256, 145, 464), 145)   # the widest pal (tansy)
         self.assertEqual(self.lib.vc_face_top(241, 339, 256, 145, 464), 145)   # Monster
         face = (FW / "voicechat_face.c").read_text()
-        self.assertIn("vc_place(pw, ph, profile, VCF_PAL_W, VCF_PAL_TOP, VCF_SCENE_W, VCF_SCENE_BOTTOM);", face)
+        self.assertIn("profile, VCF_PAL_W, VCF_PAL_TOP, VCF_SCENE_W, VCF_SCENE_BOTTOM);", face)
         self.assertIn("lv_obj_set_pos(s_pal, VCF_PAL_CX + s_dx - s_cx, s_pal_top - s_y0);", face)   # (s_dx: a face profile, 23 Dec)
         self.assertNotIn("VCF_PAL_TOP + (sy", face)
         # 10:48 AM: at 80 the star sat on the "N alerts" pill (45..93): a scene starts below it
@@ -433,7 +433,7 @@ class Logic(unittest.TestCase):
         # and a scene is 300 px wide on the home face (359 px of art in reindeer5), a pal keeps its rule
         self.assertEqual(self.lib.vc_face_scale_for(359, 340, 300), 300 * 256 // 359)
         self.assertEqual(self.lib.vc_face_scale_for(241, 340, 300), 256)
-        self.assertIn("vc_place(pw, ph, profile, VCF_PAL_W, VCF_PAL_TOP, VCF_SCENE_W, VCF_SCENE_BOTTOM);", (FW / "voicechat_face.c").read_text())
+        self.assertIn("profile, VCF_PAL_W, VCF_PAL_TOP, VCF_SCENE_W, VCF_SCENE_BOTTOM);", (FW / "voicechat_face.c").read_text())
 
     def test_a_full_screen_scene_keeps_its_size(self):
         # owner, 23 Dec 2:38 PM: reindeer5 "stretch roughly between edge to edge": the 466 px cut is shown 1:1
@@ -663,7 +663,7 @@ class Presence(unittest.TestCase):
         self.assertIn('"voicechat_pal.c"', self.read("CMakeLists.txt"))
         self.assertNotIn("vcpal_start()", vc[vc.index("static void rec_begin"):vc.index("static void leave_begin")])   # no big pal (27 Dec)
         self.assertIn("pal_live_off();", vc[vc.index("static void rec_end"):])
-        self.assertIn("vcpal_check(sprites_pal())", vc)
+        self.assertNotIn("vcpal_check(", vc)   # 28 Dec: nothing shows the copy, and making it slowed a new face's first 17 s
         self.assertIn("vc250-listening.bin", pal)                     # made once per pal, on the card
         self.assertIn("h.src_size == (uint32_t)st.st_size", pal)      # remade only when the pal changes
         self.assertIn('use_log("vpal:', pal)
@@ -798,7 +798,7 @@ class Presence(unittest.TestCase):
         # pick B's pill under the clock moved to the status pill on every screen (owner, 12:46-12:47 PM)
         face, w = self.read("voicechat_face.c"), self.read("watch.c")
         self.assertNotIn("vcface_alerts", face + w)
-        self.assertIn("ui_status_alerts(n, open_alert_stack);", w)
+        self.assertNotIn("ui_status_alerts(", w)   # and from there to the Alerts app's icon (29 Dec)
         self.assertIn("ui_status_pill(vface);", w)
         # the orange badge never shows in UI v2 (home, record screen, Messages)
         self.assertIn("|| home_watch_shown() || vface);", w)

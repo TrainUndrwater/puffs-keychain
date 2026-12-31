@@ -71,6 +71,10 @@ bool uf_capture(uf_glass_t *g, const uint16_t *px, int stride, int x0, int y0, i
         uint16_t *c = g->cap + (size_t)Y * g->hw;
         for (int X = X0; X <= X1 && X < g->hw; X++) {
             int a = 2 * X, b = a + 1 <= x1 ? a + 1 : a;
+            // A pair cut by the strip's right edge is left as it was: its left pixel alone isn't the pair's average, so
+            // every waveform frame over a still chat "changed" the glass, which then blurred and redrew the whole bar,
+            // whose capture changed it back: a blur every 60 ms for a whole call. (Never seen yet: it takes what it can.)
+            if (b == a && a + 1 < g->w && !g->fresh) continue;
             uint16_t v = avg565(r[a], r[b]);
             if (c[X] != v) { c[X] = v; changed = true; }
         }

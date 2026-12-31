@@ -25,10 +25,13 @@ import argparse
 import re
 import subprocess
 import sys
+from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(ROOT / "companion"))
+import puffs_faces  # noqa: E402  (the settings file as Puffs gets it; how a face was drawn)
 
 # name -> (scale, px the base sits past the screen's bottom edge). "115": reindeer7-115, approved 23 Dec 3:05 PM.
 PROFILES = {"115": (1.15, 20), "native": (1.0, 0)}
@@ -39,6 +42,8 @@ MIN_FRAMES = 12
 LOOP_MS = 15000
 BUST_FPS = 15
 PROFILES_TXT = Path.home() / ".config" / "puffs" / "face-profiles.txt"
+LOG = Path.home() / "Documents" / "Puffs" / "Logs" / "puffs-battery.log"
+SHOWN_S = 60 + 130   # a "face NAME" show, and the log's next push (2 min at most)
 
 
 def bust_loop_ms(n: int) -> int:
@@ -63,6 +68,37 @@ def add_profile_line(path: Path, name: str, line: str, dry_run: bool = False) ->
     with path.open("a") as f:
         f.write(("" if not text or text.endswith("\n") else "\n") + new + "\n")
     return f"added to {path}: {new}"
+
+
+def reaches(path: Path, name: str) -> str:
+    """28 Dec: "" when the face's line will reach Puffs, else why not (Fishy Otter's was cut off, silently)."""
+    stamp, data, err = puffs_faces.to_send(path)
+    if err:
+        return err
+    return "" if puffs_faces.has_line(data, name) else f"{name} has no line in {path.name}: Puffs would size it by itself"
+
+
+def check_drawn(name: str, since: str, wait_s: float = SHOWN_S, log: Path = LOG, ask=None) -> int:
+    """After an upload (28 Dec: a face isn't done until its speed on Puffs is measured): Puffs shows it on home (never
+    saved, back by itself after 60 s or at a touch), then its log says how it was drawn and how fast it played.
+    0: its own size and speed. 1: automatic, scaled or slow. 2: not measured (Puffs in use, or too few loops)."""
+    import time
+    ask = ask or (lambda c: subprocess.run([sys.executable, str(ROOT / "tools" / "show_one.py"), c]).returncode)
+    rc = ask("awake") or ask("home") or ask("face " + name)
+    if rc:
+        r = {"ok": None, "why": f"{name}: " + ("Puffs is in use" if rc == 3 else "an alert just came up" if rc == 6 else "Puffs didn't take the face")}
+    else:
+        end = time.monotonic() + wait_s
+        while True:
+            r = puffs_faces.drawn(log.read_text(errors="replace") if log.exists() else "", name, since)
+            if r["ok"] is not None or time.monotonic() >= end:
+                break
+            time.sleep(5)
+    if r["ok"] is None:
+        print(f"NOT DONE, not measured: {r['why']}. Later: tools/puffs_add_face.py {name} --check-drawn")
+        return 2
+    print(("Measured on Puffs: " if r["ok"] else "FAILED on Puffs: ") + r["why"])
+    return 0 if r["ok"] else 1
 
 
 def with_start(line: str | None, idle_bin: Path) -> tuple[str, int]:
@@ -210,6 +246,7 @@ def main(argv=None) -> int:
     ap.add_argument("--profile", choices=sorted(PROFILES), help="display profile for 466 frames (default 115; 380 frames get none)")
     ap.add_argument("--loop-ms", type=int, help=f"one loop (default {LOOP_MS} for 466 frames, the frames at {BUST_FPS} fps for 380)")
     ap.add_argument("--profile-line", help='adds "<name> <this>" to face-profiles.txt, e.g. "grow=1.10 bottom=12"')
+    ap.add_argument("--check-drawn", action="store_true", help="only show the face on Puffs and read how it was drawn")
     ap.add_argument("--profiles-file", type=Path, default=PROFILES_TXT, help=argparse.SUPPRESS)   # tests
     ap.add_argument("--staging", type=Path, help="where it's converted (default ~/Puffs/sd-staging-<name>)")
     ap.add_argument("--dry-run", action="store_true", help="check, convert and render; no upload")
@@ -217,6 +254,8 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,30}", a.name):
         sys.exit("the name: lower-case letters, digits and - only")
+    if a.check_drawn:
+        return check_drawn(a.name, f"{datetime.now():%Y-%m-%d %H:%M:%S}")
     src = a.src or ROOT / "avatar" / a.name
     if not src.is_dir():
         sys.exit(f"no folder {src}")
@@ -278,15 +317,19 @@ def main(argv=None) -> int:
     print(f"starts moving at frame {start}; profile line: {a.name} {line}".rstrip())
     if a.profile_line:   # (otherwise only printed: a line added here would block a later --profile-line)
         print(add_profile_line(a.profiles_file.expanduser(), a.name, line, a.dry_run))
+    if a.profile_line and not a.dry_run and (why := reaches(a.profiles_file.expanduser(), a.name)):
+        print(f"STOPPED, not uploaded: {why}")
+        return 1
     if a.dry_run:
         print("dry run: not uploaded. To upload: python3 tools/puffs_upload_pals.py --src", staging, a.name)
         return 0
     if subprocess.run(["pgrep", "-f", "puffs_upload_pals.py"], capture_output=True).returncode == 0:
         print("another upload is running: not uploaded (try again when it's done)")
         return 1
+    since = f"{datetime.now():%Y-%m-%d %H:%M:%S}"
     up = subprocess.run([sys.executable, str(ROOT / "tools" / "puffs_upload_pals.py"), "--src", str(staging), a.name])
     print(f"{a.name}: {'on Puffs: pick it in Faces' if up.returncode == 0 else 'upload FAILED (Puffs awake and on the home Wi-Fi?)'}")
-    return up.returncode
+    return up.returncode or check_drawn(a.name, since)
 
 
 if __name__ == "__main__":

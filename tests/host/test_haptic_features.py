@@ -144,7 +144,7 @@ class HapticFeatures(unittest.TestCase):
         has(self, LAB, "item = i == on + 1 ? off : i - 1;")
 
     def test_click_volume_setting(self):   # 10:15 PM: a Click volume slider; gain, not smaller samples
-        has(self, LAB, 'slider(pg, "Click volume", &s_click_vol_ui, 0, 100, " %", click_vol_changed)->done = click_vol_done;', "if (s->done) s->done();", "click_vol_slider(pg);")
+        has(self, LAB, 'slider(pg, "Click volume", &s_click_vol_ui, 0, 100, " %", click_vol_changed);', "s->done = click_vol_done;", "if (s->done) s->done();", "click_vol_slider(pg);")
         has(self, (FW / "audio.c").read_text(), "chime_play_gain(buf, n, audio_click_gain(audio_click_volume()))", '"click_vol"')
 
     def test_tap_click_everywhere(self):   # 10:21 PM: switcher, settings, approvals, to-dos
@@ -156,7 +156,7 @@ class HapticFeatures(unittest.TestCase):
         has(self, LAB, "lv_obj_set_size(s_scroll, 466, 466);")   # 20 Dec: no close strip (NoBottomEdgeClose)
 
     def test_sliders_let_the_page_scroll(self):   # 17 Dec 11:31 AM
-        has(self, LAB, "mode = d > 0 ? 1 : 2;", "if (code == LV_EVENT_PRESSED) { p0 = p; mode = 0; s->start = *s->v; if (!s->quiet) ui_detent_begin(&s->det, *s->v, s->min, s->max); return; }")
+        has(self, LAB, "mode = d > 0 ? 1 : 2;", "if (code == LV_EVENT_PRESSED) { p0 = p; mode = s->vol && drag_from_top(p.y) ? 2 : 0; s->start = *s->v; if (!s->quiet) ui_detent_begin(&s->det, *s->v, s->min, s->max); return; }")
         self.assertNotIn("if (code == LV_EVENT_PRESSED) lv_obj_remove_flag(s_scroll, LV_OBJ_FLAG_SCROLLABLE);", LAB)
 
     def test_sliders_skinnier(self):   # 17 Dec 11:35 AM: room either side to drag

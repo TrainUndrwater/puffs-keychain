@@ -21,7 +21,9 @@ class ListenStop(unittest.TestCase):
     def test_not_on_boot_press(self):
         b = (FW / "buttons.c").read_text()
         self.assertNotIn('"Stop"', b)
-        self.assertNotIn("gpio_isr_handler_add(PIN_BOOT_BUTTON", b)
+        self.assertEqual(b.count("gpio_isr_handler_add("), 1)      # Force's Teach alone (29 Dec), and it only notes the time
+        isr = b[b.index("static void mark_isr("):b.index("bool buttons_mark(bool on)")]
+        self.assertNotIn("post", isr)
 
 
 if __name__ == "__main__":

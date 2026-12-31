@@ -39,7 +39,7 @@ class GrabBarClear(unittest.TestCase):
         self.assertIn("lv_obj_set_style_pad_top(s_set_scroll, UI_SHEET_TOP, 0);", self.nav)
         self.assertIn("lv_obj_set_style_pad_top(s_scroll, UI_SHEET_TOP, 0);", read("haptic_lab.c"))
         self.assertIn("lv_obj_set_style_pad_top(pg, UI_SHEET_TOP, 0);", read("cameras_app.c"))
-        self.assertIn("page == 3 ? UI_CONTENT_TOP : UI_SHEET_TOP, 0);", read("watch.c"))
+        self.assertIn("page == P_NOW ? 0 : UI_SHEET_TOP, 0);", read("watch.c"))
 
     def test_messages_at_its_top(self):
         self.under("Messages", num(self.nav, r"#define CHAT_PAD_TOP_MIN (\d+)"))
@@ -58,7 +58,7 @@ class GrabBarClear(unittest.TestCase):
     def test_bars_at_the_bottom(self):
         words = 466 + num(read("cam_alert_logic.h"), r"#define CAM_WORDS_Y \((-\d+)\)")
         self.assertGreaterEqual(self.bottom - words, CLEAR)          # the camera player's words
-        pad = num(read("watch.c"), r"lv_obj_set_style_pad_bottom\(s_list, (\d+), 0\);")
+        pad = num(read("watch.c"), r"lv_obj_set_style_pad_bottom\(s_list, page == P_NOW \? 0 : (\d+), 0\);")
         self.assertGreaterEqual(self.bottom - (466 - pad), CLEAR)    # Alerts, scrolled to its end
 
 

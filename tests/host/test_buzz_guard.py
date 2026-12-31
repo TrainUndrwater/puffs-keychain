@@ -24,13 +24,14 @@ class BuzzGuard(unittest.TestCase):
         self.assertIn("if (s_guard && s_i2c_dead) return ESP_ERR_TIMEOUT;", body(self.h, "static esp_err_t wr(uint8_t reg, uint8_t val)\n{"))
         self.assertIn("if (s_guard && s_i2c_dead) return 0;", body(self.h, "static uint8_t rd(uint8_t reg)\n{"))
 
-    def test_one_stop_write_no_retry_no_bus_reset(self):
+    def test_one_stop_write_then_recovery_only_if_it_failed(self):
         g = body(self.h, "static bool buzz_guard_end(")
         self.assertEqual(g.count("i2c_master_transmit("), 1)
         self.assertIn("DA_TOP_CTL1, DA_MODE_INACTIVE | DA_STANDBY_EN", g)
-        self.assertNotIn("i2c_master_bus_reset", g)
         self.assertNotIn("for (", g)
-        self.assertIn('use_log("buzz dropped: %.15s, I2C timeout on 0x%02x at %d ms; stop %s"', g)
+        self.assertIn('use_log("buzz dropped: %.15s, I2C timeout on 0x%02x at %d ms; stop %s%s"', g)
+        # 27 Dec 20:03: a stop that failed means a stuck bus: recovered (hb_recover), then stopped again
+        self.assertIn("rec = bus_recover_after_timeout(&e);", g)
 
     def test_both_players_end_on_it(self):
         for sig, loop in (("static void play_seq(", "if (s_i2c_dead) { done = i; break; }"),
@@ -58,7 +59,7 @@ class BuzzGuard(unittest.TestCase):
         self.assertIn('xTaskCreatePinnedToCore(haptic_boot_task, "haptic_boot", 6144, &b, 5, NULL, 1)', s)
         self.assertIn("while (!b.done) vTaskDelay(pdMS_TO_TICKS(2));", s)
         self.assertIn("static esp_err_t haptic_start_here(void)", self.h)
-        self.assertIn('xTaskCreatePinnedToCore(haptic_task, "haptic", 10240, NULL, 11, NULL, 1);', self.h)
+        self.assertIn('xTaskCreatePinnedToCoreWithCaps(haptic_task, "haptic", 10240, NULL, 11, &s_task, 1, MALLOC_CAP_SPIRAM)', self.h)
 
     def test_detent_is_motor_only(self):
         # the ring's and sliders' 1 % clicks ask for no sound, so they never wait for the speaker's amplifier
@@ -68,7 +69,7 @@ class BuzzGuard(unittest.TestCase):
     def test_ring_hold_logged_once_each_end(self):
         m = (FW / "music.c").read_text()
         self.assertEqual(m.count('use_log("ring hold: from %d", v_begin);'), 1)
-        self.assertEqual(m.count('use_log("ring hold: %d -> %d, %s", v_begin, v_now, v_now != v_begin ? "sent" : "no change");'), 1)
+        self.assertEqual(m.count('use_log("ring hold: %d -> %d, %s (%d on the way), from %d,%d, %d speakers%s", v_begin, v_now, n_sent || v_now != v_begin ? "sent" : "no change",'), 1)
         start = m.index('use_log("ring hold: from %d"')
         self.assertIn("mode = D_RING;", m[start - 300:start])
 

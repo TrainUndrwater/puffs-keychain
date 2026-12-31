@@ -162,7 +162,7 @@ class HeldAfterReading(unittest.TestCase):
 
 
 class DailyCeiling(unittest.TestCase):
-    """5: asks, Mac jobs and web-watch checks are counted per day and stop at a limit."""
+    """5: asks and web-watch checks are counted per day and stop at a limit."""
 
     def setUp(self):
         import puffs_budget
@@ -171,25 +171,26 @@ class DailyCeiling(unittest.TestCase):
         self.f = Path(self.t.name) / "daily-use.json"
         self.clock = [time.mktime((2026, 12, 18, 10, 0, 0, 0, 0, -1))]
         self.said = []
-        self.d = puffs_budget.Daily({"jobs": 2, "asks": 1, "web_checks": 0}, self.f, lambda: self.clock[0], self.said.append)
+        self.d = puffs_budget.Daily({"web_checks": 2, "asks": 1}, self.f, lambda: self.clock[0], self.said.append)
 
     def tearDown(self):
         self.t.cleanup()
 
     def test_counts_stops_and_starts_again_at_midnight(self):
-        self.assertTrue(self.d.take("jobs") and self.d.take("jobs"))
-        self.assertFalse(self.d.take("jobs"))
-        self.assertFalse(self.d.take("jobs"))
+        self.assertTrue(self.d.take("web_checks") and self.d.take("web_checks"))
+        self.assertFalse(self.d.take("web_checks"))
+        self.assertFalse(self.d.take("web_checks"))
         self.assertEqual(len(self.said), 1)                       # said once, not on every refusal
-        self.assertEqual(self.d.left("jobs"), 0)
-        self.assertTrue(all(self.d.take("web_checks") for _ in range(100)))   # 0 = no limit
+        self.assertEqual(self.d.left("web_checks"), 0)
+        free = self.pb.Daily({"asks": 0}, self.f.with_name("free.json"), lambda: self.clock[0], self.said.append)
+        self.assertTrue(all(free.take("asks") for _ in range(500)))   # 0 = no limit
         self.clock[0] += 86400
-        self.assertTrue(self.d.take("jobs"))
+        self.assertTrue(self.d.take("web_checks"))
 
     def test_survives_a_restart_and_the_file_is_private(self):
-        self.d.take("jobs"); self.d.take("jobs")
-        again = self.pb.Daily({"jobs": 2}, self.f, lambda: self.clock[0], self.said.append)
-        self.assertFalse(again.take("jobs"))
+        self.d.take("web_checks"); self.d.take("web_checks")
+        again = self.pb.Daily({"web_checks": 2}, self.f, lambda: self.clock[0], self.said.append)
+        self.assertFalse(again.take("web_checks"))
         self.assertEqual(self.f.stat().st_mode & 0o777, 0o600)
 
     def test_an_ask_past_the_limit_gets_a_spoken_line_and_no_claude(self):
@@ -199,16 +200,7 @@ class DailyCeiling(unittest.TestCase):
         self.assertEqual([v for k, v in b.ask_stream("hi") if k == "say"], ["from Claude"])
         self.assertEqual([v for k, v in b.ask_stream("hi") if k == "say"], [self.pb.DONE_FOR_TODAY])
 
-    def test_jobs_and_web_watches_ask_the_counter(self):
-        import puffs_jobs, puffs_watch
-        j = puffs_jobs.LongJobs.__new__(puffs_jobs.LongJobs)
-        j.lock, j.state, j.budget = __import__("threading").Lock(), {"jobs": [], "next": 1}, self.d
-        j._cancel, j._save, j.activity, j.log, j._run = {}, lambda: None, lambda *a: None, lambda *a: None, lambda jid: None
-        j.start("One", "do it"); j.state["jobs"][0]["status"] = "done"
-        j.start("Two", "do it"); j.state["jobs"][1]["status"] = "done"
-        with self.assertRaises(ValueError) as e:
-            j.start("Three", "do it")
-        self.assertIn("for today", str(e.exception))
+    def test_web_watches_ask_the_counter(self):
         src = (HERE / "puffs_watch.py").read_text()
         self.assertIn('budget.take("web_checks")', src)
         self.assertIn("puffs_budget.Daily(cfg.get(\"daily_limits\")", (HERE / "puffs_bridge.py").read_text())
@@ -458,14 +450,14 @@ class InstalledCopy(unittest.TestCase):
 
 class MonthInDollars(unittest.TestCase):
     """Owner, 18 Dec: no more than $5 a month. Real token use is turned into
-    dollars; asks stop at the limit, Mac jobs and web watches at 60% of it."""
+    dollars; asks stop at the limit, web watches at 60% of it."""
 
     def make(self, **kw):
         import puffs_budget
         self.b = puffs_budget
         self.t = [time.mktime((2026, 12, 18, 12, 0, 0, 0, 0, -1))]
         self.path = Path(tempfile.mkdtemp()) / "use.json"
-        return puffs_budget.Daily({"asks": 0, "jobs": 0, "web_checks": 0}, self.path, now=lambda: self.t[0],
+        return puffs_budget.Daily({"asks": 0, "web_checks": 0}, self.path, now=lambda: self.t[0],
                                   log=lambda *_: None, **kw)
 
     def test_price_of_one_answer(self):
@@ -479,9 +471,8 @@ class MonthInDollars(unittest.TestCase):
     def test_extras_stop_first_then_asks_and_the_first_resets(self):
         d = self.make(monthly_usd=5)
         d.spend(2.99)
-        self.assertTrue(d.take("jobs") and d.take("web_checks") and d.take("asks"))
+        self.assertTrue(d.take("web_checks") and d.take("asks"))
         d.spend(0.02)   # past $3
-        self.assertFalse(d.take("jobs"))
         self.assertFalse(d.take("web_checks"))
         self.assertTrue(d.take("asks"))
         d.spend(2.0)    # past $5
@@ -489,7 +480,7 @@ class MonthInDollars(unittest.TestCase):
         again = self.b.Daily({"asks": 0}, self.path, now=lambda: self.t[0], log=lambda *_: None, monthly_usd=5)
         self.assertFalse(again.take("asks"))            # kept across a restart
         self.t[0] += 20 * 86400                          # January
-        self.assertTrue(again.take("asks") and again.take("jobs"))
+        self.assertTrue(again.take("asks") and again.take("web_checks"))
         self.assertEqual(again.spent(), 0)
 
     def test_mail_sort_stops_with_the_extras_and_can_use_its_own_model(self):
@@ -540,7 +531,7 @@ class MonthInDollars(unittest.TestCase):
             self.b.ACTIVE = old
         self.assertAlmostEqual(d.spent(), 0.10)
         root = Path(__file__).resolve().parents[1]
-        for f, n in (("puffs_bridge.py", 2), ("puffs_watch.py", 3), ("puffs_jobs.py", 1), ("puffs_cameras.py", 1)):   # cameras: one helper makes every Haiku call (18 Dec)
+        for f, n in (("puffs_bridge.py", 2), ("puffs_watch.py", 3), ("puffs_cameras.py", 1)):   # cameras: one helper makes every Haiku call (18 Dec)
             text = (root / f).read_text()
             calls = text.count("messages.create(") + text.count("messages.stream(")
             noted = text.count("puffs_budget.note(") + text.count("_note_cost(resp)") + text.count("self._note_cost(")

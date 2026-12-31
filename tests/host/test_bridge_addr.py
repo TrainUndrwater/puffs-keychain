@@ -57,13 +57,62 @@ class Addr(unittest.TestCase):
         self.assertIn("sync_bridge_checkin(ok);", m)
         lv = (FW / "live.c").read_text()
         self.assertIn("if (len < 0) sync_bridge_forget();", lv)
-        self.assertIn("now_ms() - m0 < LIVE_MAC_RETRY_BEFORE_MS", lv)                         # one retry, same wait
+        self.assertIn("bridge_open_again(way, now_ms() - m0, LIVE_MAC_RETRY_BEFORE_MS)", lv)   # one retry, same wait
+
+
+
+class AsleepMac(unittest.TestCase):
+    """29 Dec 7:16 AM: a talk pressed while the Mac slept spent 7 s looking its name up, past the 3 s it had."""
+    KEPT, LAST, LOOKUP, NONE = range(4)
+
+    @classmethod
+    def setUpClass(cls):
+        cls.L = lib("bridge_addr_logic.c")
+        cls.L.bridge_addr_way.argtypes = [ctypes.c_bool] * 3
+        cls.L.bridge_open_again.argtypes = [ctypes.c_int, ctypes.c_int64, ctypes.c_int]
+        cls.L.bridge_open_again.restype = ctypes.c_bool
+        cls.L.bridge_way_name.restype = ctypes.c_char_p
+
+    def test_way(self):
+        w = self.L.bridge_addr_way
+        self.assertEqual(w(True, True, True), self.KEPT)       # the Mac awake: as before
+        self.assertEqual(w(True, False, True), self.LAST)      # a check-in just failed, or it just woke: no lookup
+        self.assertEqual(w(True, False, False), self.LOOKUP)   # never seen on this network
+        self.assertEqual(w(False, False, False), self.KEPT)    # away: its one address
+
+    def test_never_past_the_wait(self):
+        o = self.L.bridge_open_ms
+        self.assertEqual(o(self.KEPT, 3000, 0), 3000)          # nothing changes with the Mac awake
+        self.assertEqual(o(self.LAST, 3000, 0), 1000)
+        self.assertEqual(o(self.LOOKUP, 3000, 1500), 1500)
+        self.assertEqual(o(self.LAST, 3000, 2900), 300)
+        for way in range(4):
+            for spent in range(0, 2701, 100):
+                self.assertLessEqual(spent + o(way, 3000, spent), 3000)
+
+    def test_one_more_try(self):
+        a = self.L.bridge_open_again
+        self.assertTrue(a(self.KEPT, 100, 1200))
+        self.assertFalse(a(self.KEPT, 1300, 1200))
+        self.assertFalse(a(self.LAST, 100, 1200))              # it would look the name up all the same: straight to OpenAI
+
+    def test_wired(self):
+        s, lv = (FW / "sync.c").read_text(), (FW / "live.c").read_text()
+        self.assertIn("mdns_query_a(host, BRIDGE_LOOKUP_MS, &at)", s)            # a limit of its own
+        self.assertIn("int nb = s_mac_last == 0 ? 1 : 0;", s)                    # the address being used is never written over
+        i = s.index("sync_bridge_forget();   // a new join may be another network")
+        self.assertIn("s_mac_last = -1;", s[i:i + 160])                          # another network: not this address
+        self.assertLess(lv.index("int64_t m0 = now_ms(), m_open = -1"), lv.index("sync_bridge_url_call(&way)"))   # the lookup counts
+        self.assertIn("if (way == BA_NONE && live_go_solo(", lv)
+        self.assertIn('"live route: %s, %d ms on the Mac (%s)"', lv)
+        for w in range(4):
+            self.assertTrue(self.L.bridge_way_name(w))
 
 
 class Words(unittest.TestCase):
     def test_never_mac_off(self):
         c = (FW / "live_chat.c").read_text()
-        self.assertIn('#define SOLO_LINE "Can\'t reach your Mac: no notes, mail or cameras"', c)
+        self.assertNotIn("SOLO_LINE", c)   # no standing notice since 29 Dec (test_no_mac_notice.py)
         self.assertNotIn('"Mac is off', c)
 
     def test_lines_white(self):

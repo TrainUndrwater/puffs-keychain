@@ -142,7 +142,7 @@ class Cadence(unittest.TestCase):
         self.assertIn("VC_STRIP_FACE_HZ", st)
         # (5) over Messages or a still face: every tick, the whole band, as before
         self.assertIn("if (!vc_strip_face_sync(on_home, now, s_face_seen)) {", st)
-        self.assertIn("render_strip(now);", st)
+        self.assertIn("render_strip_at(now, true);", st)
 
     def test_drawn_at_the_refresh_by_time(self):
         # the slide comes from the clock at the refresh's start, not from a frame count

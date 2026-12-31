@@ -15,3 +15,4 @@ const char *mem_fail_name(int kind)
     static const char *const N[MEM_FAIL_KINDS] = { "internal", "psram", "dma", "any" };
     return kind >= 0 && kind < MEM_FAIL_KINDS ? N[kind] : "?";
 }
+bool mem_fail_hopeless(int kind, size_t size, size_t internal_all) { return kind == MEM_FAIL_INTERNAL && size > internal_all; }

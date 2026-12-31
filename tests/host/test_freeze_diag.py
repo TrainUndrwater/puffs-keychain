@@ -53,7 +53,7 @@ class FreezeDiag(unittest.TestCase):
         d = (FW / "sdkconfig.defaults").read_text()
         self.assertIn("\nCONFIG_LV_OS_FREERTOS=y\n", d)
         self.assertNotIn("\nCONFIG_LV_OS_NONE=y", d)
-        self.assertGreaterEqual(int(re.search(r"\nCONFIG_LV_DRAW_THREAD_STACK_SIZE=(\d+)", d).group(1)), 6144)
+        self.assertGreaterEqual(int(re.search(r"\nCONFIG_LV_DRAW_THREAD_STACK_SIZE=(\d+)", d).group(1)), 4096)   # 4 KB since 27 Dec (iram-1): 2 KB used at worst
         m = (M / "main.c").read_text()
         self.assertIn('xTaskGetHandle("swdraw");', m)
         self.assertIn("vTaskPrioritySet(sw, SWDRAW_PRIO);", m)

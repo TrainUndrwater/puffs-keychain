@@ -13,10 +13,12 @@ def body(t, head):
 
 class AlwaysCloses(unittest.TestCase):
     def test_every_end_goes_through_the_close(self):
-        run = body(L, "static void run_call(char *sdp)")
+        run = body(L, "static bool run_link(char *sdp, int64_t began)")
         after = run[run.index("live_rtc_open(&ev)"):]
-        self.assertNotRegex(after, r"\breturn\b")                     # nothing leaves early once it's open
         work, done = after.split("\ndone:\n")
+        self.assertNotRegex(work, r"\breturn\b")                      # nothing leaves early once it's open
+        self.assertGreater(done.index("return again;"), done.index("live_rtc_close();"))
+        self.assertEqual(done.count("return"), 1)
         self.assertIn("if (opened) {", done)
         self.assertIn("live_rtc_close();", done)
         for why in ("Couldn't get the call ready", "Your Mac isn't answering", "Your Mac had a problem", "Live voice is off",

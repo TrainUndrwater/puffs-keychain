@@ -48,7 +48,7 @@ class HeldNote(unittest.TestCase):
         tick = s[s.index("static void roam_tick"):s.index("static void home_scan_tick")]
         self.assertLess(tick.index("roam_should_look("), tick.index("roam_held_note(&s_roam, avg, now, idle, settled, &held_note)"))
         self.assertIn('use_log("wifi: weak (%d dBm) but %s, no look", ap.rssi, !idle ? "busy" : "settling");', tick)
-        self.assertIn('use_log("wifi: weak at AP %c (%d dBm), %d heard, none %d dB better", a, cur.rssi, k, ROAM_BETTER_DB);', s)
+        self.assertIn('use_log("wifi: weak at AP %c (%d dBm), %d heard, none %d dB better", a, cur.rssi, k, bar);', s)
         self.assertIn('use_log("wifi: moving from AP %c (%d dBm) to AP %c (%d dBm, channel %d)"', s)
         ev = s[s.index("if (s_roam_scanning) {   // the weak-signal look"):][:2500]
         self.assertNotIn("MACSTR", ev)   # labels only, no addresses

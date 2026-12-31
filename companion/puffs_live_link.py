@@ -8,7 +8,8 @@ The answer stays open for the whole conversation, in frames of [type][length, 3 
   ('L' may also carry "added": true, something was saved: the green tick; and "watch": id with "show": its plan,
   a watch to confirm, or "watch": "" once it was answered; or "draw": subject, a picture for the keychain to
   draw itself; or "find": {"id", "room", "query"}, music by name for the keychain to find and start (only when its
-  call came with &find=1: its own switch is on), answered with POST /live/found. "s" is then "looking".)
+  call came with &find=1: its own switch is on), answered with POST /live/found. "s" is then "looking". "left" in it:
+  the rooms left out to ask about first, "Den|Loft"; "include": {"id", "yes"} is their answer to that question.)
   'D' an email draft, whole, as Puffs' bubble in Messages (To:, Subject:, a blank line, the body; plain text)
   'T' a list for Messages (show_text): short Markdown, "## Heading", "- item", "1. step"; it stands in for that
   turn's spoken words in the bubble
@@ -64,14 +65,17 @@ class Link:
         self.lock = threading.Lock()
         self.now = None
         self.finder = puffs_live_memory.Finder()       # music by name, done on the keychain
-        self.pending_draw = None                        # (when, subject, animated, seq): asked as the last call closed
+        self.pending_draw = None                        # (when, subject, animated, seq, change): asked as the last call closed
         self.draw_vs: set = set()                       # the /status answers that carried it (the keychain echoes one)
         self.drew = lambda subject, animated, late: None   # what the next call's carried talk says (memory)
         self._out = threading.Lock()                    # a drawing goes out on the line, or is kept: never neither
 
-    def call(self, offer: str, voice: str, send, about: str = "", find: bool = False) -> None:
+    def call(self, offer: str, voice: str, send, about: str = "", find: bool = False,
+             go_on: bool = False) -> None:
         """Runs one whole conversation; send(kind, payload) -> False once the keychain is gone."""
+        offer, drawing = puffs_live_memory.drawing_of(offer)   # the drawing they pressed talk over
         self.finder.on = find                # each call says it anew
+        self.finder.goes_on = go_on
         out: queue.Queue = queue.Queue()
         session, going = None, None
         line = [True]                       # the keychain still reads this call's frames
@@ -87,6 +91,8 @@ class Link:
         try:
             session = self.make_session(
                 lambda who, words: out.put((b"U" if who == "you" else b"W", words.encode())), state, voice, about)
+            if drawing and hasattr(session, "over_drawing"):
+                session.over_drawing(*drawing)
             with self.lock:                  # one at a time: a new one ends the old one (the keychain restarted)
                 old, self.now = self.now, session
             if old:
@@ -96,12 +102,13 @@ class Link:
                 going = send(b"L", json.dumps({"sid": session.sid}).encode())
             kept = self._take_draw()
             if kept and going is not False:  # no "s": the keychain's call state stays as it is (live.c)
-                going = send(b"L", json.dumps({"draw": kept[1], **({"animated": True} if kept[2] else {})}).encode())
+                going = send(b"L", json.dumps({"draw": kept[1], **({"animated": True} if kept[2] else {}),
+                                                 **({"change": kept[4]} if kept[4] else {})}).encode())
                 if going is not False:
                     self.drew(kept[1], kept[2], False)
                     self.log("live voice: the drawing kept from the last call went out as this one started")
                 else:
-                    self._keep_draw({"draw": kept[1], "animated": kept[2]}, kept[0])
+                    self._keep_draw({"draw": kept[1], "animated": kept[2], "change": kept[4]}, kept[0])
             if self.now is not session:      # replaced while it was still connecting
                 session.stop()
             while going is not False:
@@ -140,7 +147,7 @@ class Link:
 
     def _keep_draw(self, more: dict, when: float | None = None) -> None:
         subject, animated = str(more.get("draw")), more.get("animated") is True
-        self.pending_draw = (time.monotonic() if when is None else when, subject, animated, time.time_ns() // 1000000 % 2**31)
+        self.pending_draw = (time.monotonic() if when is None else when, subject, animated, time.time_ns() // 1000000 % 2**31, str(more.get("change") or ""))
         self.draw_vs = set()
         self.drew(subject, animated, True)
         self.log("live voice: a drawing asked as the call closed is kept, for the keychain's next check-in")
@@ -158,7 +165,7 @@ class Link:
         kept = self.pending_draw
         if not kept or time.monotonic() - kept[0] > STATUS_DRAW_S:
             return None
-        return {"seq": kept[3], "subject": kept[1], **({"animated": True} if kept[2] else {})}
+        return {"seq": kept[3], "subject": kept[1], **({"animated": True} if kept[2] else {}), **({"change": kept[4]} if kept[4] else {})}
 
     def status_sent(self, v: str, had_draw: bool) -> None:
         """The answer that went out (its key v), and whether it carried the drawing."""
@@ -206,13 +213,20 @@ def start(cfg: dict, tools, weather, log=print, brain=None, cameras=None, watche
                 more = {"card": {k: device_text(v) if isinstance(v, str) else v for k, v in card.items()}}
             on_state("looking", **more)
         sky = puffs_live_memory.Weather(weather, weather_ask, lambda card: tell(card=card))
-        lookup = puffs_live.lookup_for(cfg, key, sky.facts,
-                                       puffs_live_memory.CallTools(
-                                           tools, on, cfg, tell, finder=link.finder,
-                                           switch=getattr(brain, "switch", None)) if tools else None)
+        mine = puffs_live_memory.CallTools(tools, on, cfg, tell, finder=link.finder,
+                                           switch=getattr(brain, "switch", None)) if tools else None
+        lookup = puffs_live.lookup_for(cfg, key, sky.facts, mine)
         s = puffs_live.DirectSession(key, ledger, sky.lookup(lookup), on_text, on_state, voice=puffs_live.voice(voice), log=log)
         s.earlier, s.about, s.on = puffs_live_memory.before(brain, cfg), on.text, on
+        if mine and on.cameras is not None:
+            s.unasked = mine.note_unasked
         s.house = puffs_household.for_call(cfg)
+
+        def over_drawing(moving, name):
+            s.about = puffs_live_memory.about_drawing(moving, name)
+            if mine:
+                mine.drawing, s.drawing_asked = True, mine.asked
+        s.over_drawing = over_drawing
         return s
 
     def after(s):
@@ -225,6 +239,8 @@ def start(cfg: dict, tools, weather, log=print, brain=None, cameras=None, watche
             line = on.tell_line() if on is not None else None
             if line:
                 log(line)
+            if getattr(s, "drawing_asked", None):
+                log(puffs_live_memory.drawing_line(s.drawing_asked))
         except Exception as e:            # noqa: BLE001 - the rest of the call is kept either way
             log(f"live voice: the camera note wasn't kept ({type(e).__name__})")
         try:

@@ -13,7 +13,7 @@
   "summary_min_words": 60,
   "summarize_cmd": "",
   "brain": "api",
-  "monthly_usd": 5,
+  "monthly_usd": 15,
   "openai_monthly_usd": 15,
   "voice_monthly_usd": 15,
   "openai_personal_context": false,

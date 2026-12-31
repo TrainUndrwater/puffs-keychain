@@ -31,8 +31,8 @@ class Handlers(unittest.TestCase):
 
     def test_this_is_the_one_looked_at(self):
         g = read("gallery.c")
-        self.assertIn("gallery_seen(s_tile_id[i], true);", body(g, "static void view_show(int i)   //"))
-        self.assertIn("gallery_seen(s_tile_id[was], false);", body(g, "static void view_close(void)"))
+        self.assertIn("seen_set(s_tile_id[i], true);", body(g, "static void view_show(int i)   //"))
+        self.assertIn("seen_set(s_tile_id[was], false);", body(g, "static void view_close(void)"))
         self.assertIn("gallery_seen(gid, true)", body(read("draw.c"), "void draw_card_tap(const char *id)"))
 
 

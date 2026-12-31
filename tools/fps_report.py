@@ -29,14 +29,14 @@ DEFAULT = Path.home() / "Documents" / "Puffs" / "Logs" / "puffs-battery.log"
 FPS = re.compile(r"^(\S+ \S+) \+\d+s (.+?): ([0-9.]+) fps\b")
 BUILD = re.compile(r"ota: new build ([0-9a-f]{7,})|\bboot \(wake reason -?\d+\) build ([0-9a-f]{7,})")
 SETTLE = re.compile(r"\bsettle ([0-9.]+) fps\b")
-BUZZ = re.compile(r"\bbuzz: (\d+) named, (\d+) cut, (\d+) slow, (\d+) fault, (\d+) skipped, (\d+) dropped, tap (\d+)-(\d+) ms, str (\d+)")
+BUZZ = re.compile(r"\bbuzz: (\d+) named, (\d+) cut, (\d+) slow, (\d+) fault, (\d+) skipped, (\d+) dropped(?: \(\d+ stuck\))?, tap (\d+)-(\d+) ms, str (\d+)")
 TAPS = re.compile(r"\btick .*\btaps (\d+)")
 ODD = re.compile(r"^(\S+ \S+) \+\d+s (buzz (?:cut short|slow|fault): .+)")
 CHANGE = 0.09
 MIN_N = 3   # a change needs this many timings on each side (one open is noise)
-# The feel to keep (27 Dec on 30441abf: the Faces switcher judged smooth): real-use medians that
+# The feel to keep (27 Dec on 30441abf: the Faces switcher and the Gallery drag judged smooth): real-use medians that
 # night. No later build may go more than CHANGE under these; other screens aim for them.
-REFERENCE = {"pals glide": 47.0, "pals slide up": 36.0, "pals slide down": 90.0}
+REFERENCE = {"pals glide": 47.0, "pals slide up": 36.0, "pals slide down": 90.0, "gallery page": 30.0, "gallery grow": 32.0}
 REF_BUILD = "30441abf"
 
 

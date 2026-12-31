@@ -109,7 +109,7 @@ static still_err_t read_sps(bits_t *b, sps_t *s)
     if (bit(b)) { l = ue(b); r = ue(b); t = ue(b); d = ue(b); }
     if (b->over || s->frame_num_bits > 16 || s->poc_bits > 16) BROKEN("sps");
     if (w > 256 || h > 256) REFUSE("too big");
-    if (l + r >= w * 8 || t + d >= h * 8 || l > 2048 || t > 2048) BROKEN("crop");
+    if (l + r >= w * 8 || t + d >= h * 8 || l > 2048 || r > 2048 || t > 2048 || d > 2048) BROKEN("crop");
     s->mbw = w; s->mbh = h;
     s->crop_l = 2 * l; s->crop_r = 2 * r; s->crop_t = 2 * t; s->crop_b = 2 * d;
     return STILL_OK;

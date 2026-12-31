@@ -15,9 +15,9 @@
 #define DRAW_QUALITY     "low"
 #define DRAW_COMPRESSION 40                      // a smaller JPEG (owner: "keep file size quite low"; 21 Dec 7:51 PM); 80 made 186 KB (22 Dec 6:49 AM); lower is smaller (OpenAI: 100 is the default, 50 compresses by half); owner 6:56 AM: "ensure that the file size is always small"
 #define DRAW_PREFIX      "Simple, bright children's-book illustration, one clear subject: "
-#define DRAW_SUBJECT_MAX 160                     // bytes of the subject sent (cut on a whole UTF-8 character)
+#define DRAW_SUBJECT_MAX 320                     // (29 Dec: 160 cut the newest change off a picture changed a few times) bytes of the subject sent (cut on a whole UTF-8 character)
 #define DRAW_LOG_CHARS   40                      // never more of the subject than this in a log line
-#define DRAW_BODY_MAX    512
+#define DRAW_BODY_MAX    1024
 #define DRAW_OUT_BUF     4096                    // the decoded JPEG goes to the SD card this much at a time
 #define DRAW_RAM_MAX     (512 * 1024)            // no SD card: the most held in PSRAM while it comes; also the most read back
                                                  // (22 Dec: PSRAM fell to 95 KB in a call with a drawing; no 192 KB kept now)
@@ -46,10 +46,48 @@ int draw_body(char *out, size_t n, const char *subject);
 #define DRAW_ANIM_FRAMES   9
 #define DRAW_ANIM_FRAME_MS 200
 #define DRAW_ANIM_TAIL     "The camera and background stay completely still. It starts and ends in the same pose, so the motion loops smoothly."
-#define DRAW_ANIM_BODY_MAX 640
+#define DRAW_ANIM_BODY_MAX 1152
 int draw_body_anim(char *out, size_t n, const char *subject);
 // Words asking for it to move: animate(d), animation, GIF, dancing, waving, spinning... (the subject or the ask)
 bool draw_anim_intent(const char *words);
+// ---- a change to a drawing already made, in a talk that began over one (29 Dec): the picture itself goes along, so the character stays. OpenAI's reference, 29 Dec 2026: POST /v1/images/edits as
+// JSON, "images": [{"image_url": a base64 data URL}]; output_format gif takes frame_count and frame_duration_ms; no
+// output_compression with it. The body is head + the picture's base64 + tail: the picture is read off the SD card a piece
+// at a time, never whole. Same size, quality and settings as a new drawing. A moving one: its first frame goes
+#define DRAW_EDIT_URL      "https://api.openai.com/v1/images/edits"
+#define DRAW_CHANGE_MAX    160                   // bytes of the change itself (several asked while one is made join up)
+#define DRAW_EDIT_BODY_MAX 1536
+#define DRAW_EDIT_RAW      1536                  // the picture's bytes a piece (a multiple of 3: 2048 of base64)
+#define DRAW_EDIT_GAP_MS   25                    // the pause after a piece in a call (about 60 KB/s: the call first)
+int draw_edit_head(char *out, size_t n, const char *name, const char *change, bool anim);   // its length, or -1
+int draw_edit_tail(char *out, size_t n, bool anim);
+size_t draw_b64_len(size_t bytes);
+size_t draw_b64(char *out, const uint8_t *in, size_t n);   // whole threes but for the last piece; no 0 at the end
+// The changed drawing's own description: the old one and the change, the oldest words cut when it's too long
+void draw_change_name(char *out, size_t n, const char *name, const char *change);
+// A change asked before the last one was made: both, in the order asked. The oldest words go when it's too long
+void draw_change_join(char *out, size_t n, const char *first, const char *then);
+// Does the changed one move? As the picture did, unless they asked for the other kind
+bool draw_change_moves(bool was_moving, bool asked_animated, const char *change);
+// After an edit that brought nothing: drawn from its words instead? Never after a refusal, a missing key, or a request
+// that may have been paid for (sent whole and then no answer, or a 200 cut off)
+bool draw_edit_from_words(int status, bool unsent, bool refused, bool nokey);
+// What a call is told as it begins over a drawing (no quotes or backslashes from the name)
+void draw_about_text(char *out, size_t n, const char *name, bool anim);
+#define DRAW_FROM_WORDS_NOTE "This is a new drawing, so it may look different."
+// "usage" at the answer's end, past megabytes nobody needs (an edit's encrypted_edit_state): found as the stream goes by
+#define DRAW_USAGE_MOST  (8 * 1024 * 1024)       // never read further than this for it, nor longer
+#define DRAW_USAGE_MS    90000
+typedef struct {
+    char w[24];            // the latest quoted key, or number
+    int n;
+    bool in_str, esc, in_usage, out_part, done;
+    char key[24];
+    long text_in, image_in, in_all, out;         // tokens; -1: not seen
+} draw_usage_t;
+void draw_usage_init(draw_usage_t *u);
+void draw_usage_feed(draw_usage_t *u, const char *in, size_t n);   // done once it has what the price needs
+
 // The subject for a log line: at most DRAW_LOG_CHARS characters, "..." if cut, control characters as spaces
 void draw_log_subject(char *out, size_t n, const char *subject);
 // The subject as kept and shown: spaces trimmed, control characters gone, cut to DRAW_SUBJECT_MAX. false: nothing left
@@ -154,13 +192,15 @@ bool draw_intent(const char *words);
 #define DRAW_TOOL_JSON \
     "{\"type\":\"function\",\"name\":\"draw\",\"description\":\"Draw a picture on the keychain's round screen. Use it " \
     "whenever they ask you to draw, sketch, paint or picture something, the weather included: then draw only, " \
-    "no weather. If they change a picture still being drawn, call it again with the whole new description: the newest " \
-    "replaces it. It shows in Messages in about a minute. It can make a moving picture too, a looping animation like a " \
+    "no weather. If they change a picture, still being drawn or already drawn, call it again each time with the whole new " \
+    "description, every earlier change kept, the newest change first, under 300 characters. In a talk that began over a drawing, " \
+    "put only what they want different in change: that drawing itself is then changed, still or moving as it was. It shows in Messages in about a minute. It can make a moving picture too, a looping animation like a " \
     "GIF: set animated true when they ask for it to move. A picture already drawn can't be made to move: offer to draw it " \
     "again, moving.\"," \
     "\"parameters\":{\"type\":\"object\",\"properties\":{\"subject\":{\"type\":\"string\",\"description\":\"what to draw, " \
-    "in a few words\"},\"animated\":{\"type\":\"boolean\",\"description\":\"true only when they ask " \
-    "for it to move: animated, a GIF, dancing, waving\"}},\"required\":[\"subject\",\"animated\"],\"additionalProperties\":false},\"strict\":true}"
+    "in a few words, or the whole changed picture\"},\"animated\":{\"type\":\"boolean\",\"description\":\"true only when they ask " \
+    "for it to move: animated, a GIF, dancing, waving\"},\"change\":{\"type\":\"string\",\"description\":\"only when this talk " \
+    "began over a drawing and they ask to change it or the one it became: just the change, such as give the dragon a red hat. Else empty\"}},\"required\":[\"subject\",\"animated\",\"change\"],\"additionalProperties\":false},\"strict\":true}"
 #define DRAW_TOOL_HINT \
     "When they ask you to draw, sketch, paint or show a picture of something, the weather too, call draw with the subject in a few words, then " \
     "say it's drawing and will show in Messages in a moment. Never describe the picture as if it were already there. draw can " \
@@ -193,15 +233,16 @@ void draw_ring_line(char *out, size_t n, const char *verb, const char *subject);
 int draw_wait_lines(int text_h, int line_h, int most);
 // In a call, as a drawing lands.
 // A context note (session.thinking.append), no reply asked for: JSON for the call's data channel, false if it doesn't fit
-bool draw_landed_note(char *out, size_t n, const char *subject, bool ok);   // ok false: it failed for good (no retry left)
+bool draw_landed_note(char *out, size_t n, const char *subject, bool ok, bool from_words);   // ok false: it failed for good
+// (no retry left). from_words: a change that was drawn anew: they're told it may look different
 
 // ---- a second draw ask while one is drawing
 // The voice is told to send the whole picture with the change (draw_reply_text),
 // so: the same picture again = DK_SAME (left alone); the old picture's words kept and some added = DK_CHANGE (drawn
-// again, merged, "Adding <added>"); anything else = DK_NEW (waits its turn, one at most). In doubt, the old one is kept
+// again, merged, "Adding <added>"; one that waits its turn takes the change too, 29 Dec); anything else = DK_NEW (waits its turn, one at most). In doubt, the old one is kept
 typedef enum { DK_SAME, DK_CHANGE, DK_NEW } draw_kind_t;
 draw_kind_t draw_kind(const char *cur, const char *next, char *added, size_t n);
-typedef enum { DR_STARTED, DR_CHANGED, DR_QUEUED, DR_SAME, DR_FULL, DR_NOT } draw_reply_t;
+typedef enum { DR_STARTED, DR_CHANGED, DR_QUEUED, DR_SAME, DR_FULL, DR_NOT, DR_EDIT, DR_EDIT_NEXT } draw_reply_t;
 // What the voice is told (no quotes or backslashes from the subject: it goes into JSON as it is)
 void draw_reply_text(char *out, size_t n, draw_reply_t r, const char *subject);
 bool draw_tool_output_text(char *out, size_t n, const char *call_id, const char *text);

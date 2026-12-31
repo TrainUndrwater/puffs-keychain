@@ -10,10 +10,14 @@
 #define ROAM_WEAK_MS      60000    // ...for this long, while idle: look for a better access point
 #define ROAM_GAP_MS       600000   // at most one look every 10 minutes
 #define ROAM_BETTER_DB    8        // move only to one this much stronger
+// So weak that it hardly works (29 Dec 3:44 PM: it stayed on one at -82 with another heard at -75):
+#define ROAM_POOR_RSSI      (-80)
+#define ROAM_POOR_GAP_MS    120000 // at most one routine look every 2 minutes there
+#define ROAM_POOR_BETTER_DB 5      // still in both scans (roam_pick2)
 #define ROAM_BOOT_MS      60000    // never in the first minute, nor before a new build is marked good
 #define ROAM_FULL_FAILS   2        // the all-channel join failed this often in a row: today's plain join again
 
-typedef enum { JOIN_PLAIN, JOIN_FAST_CHANNEL, JOIN_ALL_BY_SIGNAL } join_kind_t;
+typedef enum { JOIN_PLAIN, JOIN_FAST_CHANNEL, JOIN_ALL_BY_SIGNAL, JOIN_BOOT_PICK } join_kind_t;   // BOOT_PICK: the boot scan chose it
 
 // How to join: by signal over every channel, unless the last good channel is known and was strong, or the
 // all-channel join failed ROAM_FULL_FAILS times (then the plain join that worked until 24 Dec).
@@ -70,7 +74,12 @@ bool roam_off_this_build(const uint8_t *stored, int n, const uint8_t elf_sha[32]
 // the signal is under ROAM_MOVING_RSSI: one look every ROAM_MOVING_GAP_MS, and one more ROAM_MOVING_GAP_MS after the
 // walk stops. Never busy (a call, a recording, an upload, an install). Only carried + weak costs a scan (~1-2 s radio).
 #define ROAM_MOVING_RSSI    (-67)
-#define ROAM_MOVING_GAP_MS  30000
+// 29 Dec 5:38 PM (the strongest one, and stay with it): carried, every reading stands alone (no average) and
+// weak means a look at every 5 s tick, to whichever is 5 dB stronger in both scans
+#define ROAM_MOVING_GAP_MS  4500
+#define ROAM_AFTER_STOP_MS  5000
+#define ROAM_MOVING_BETTER_DB 5
+#define ROAM_MOVING_FULL_MS 60000   // home's channels heard nothing while carried: every channel at most this often
 #define ROAM_AFTER_LATE_MS  300000   // busy when the after-walk look was due, and still 5 min later: let it go
 typedef enum { LOOK_NONE, LOOK_MOVING, LOOK_AFTER_MOVING } roam_mv_kind_t;
 typedef struct {
@@ -107,6 +116,20 @@ uint16_t roam_chans_learn(uint16_t known, uint16_t heard, bool full);
 // The index to move to, or -1.
 #define ROAM_STILL_BETTER_DB 5
 int roam_pick2(const int8_t *s1, const int8_t *s2, int n, int cur, int cur_avg, bool still);
+// Carried: against the signal right now. 29 Dec 7:14 PM, a walk between two of them: four moves in 35 s. So for
+// ROAM_LOCK_MS after a move (moved_at, 0: none) another has to be ROAM_LOCK_BETTER_DB better: it stays, unless it's really worse
+#define ROAM_LOCK_MS        30000
+#define ROAM_LOCK_BETTER_DB 12
+int roam_moving_bar(int64_t moved_at, int64_t now_ms);
+int roam_pick_moving(const int8_t *s1, const int8_t *s2, int n, int cur, int live, int64_t moved_at, int64_t now_ms);
+// No look and no move under a finger or while something slides (a join stopped the picture 484 ms); at ROAM_HOLD_WEAK_RSSI
+// or worse that waits ROAM_HOLD_WEAK_MS at most. *since: when such a wait began (0: none)
+#define ROAM_HOLD_WEAK_RSSI (-78)
+#define ROAM_HOLD_WEAK_MS   15000
+bool roam_hold(int64_t *since, bool in_hand, int rssi, int64_t now_ms);
+bool roam_moving_full_ok(int64_t full_at, int64_t now_ms);   // full_at: the last look over every channel (0: never)
+// how much stronger one had to be in those scans (for the log)
+int roam_bar_db(const int8_t *s1, const int8_t *s2, int n, int cur, int cur_avg, bool still);
 
 // "wifi: look (KIND) at -N dBm (avg -M), MODE, S scans X ms, T ms, result: R"; returns the length written
 int roam_look_text(char *out, int n, const char *kind, int rssi, int avg, const char *mode, int scans, int scan_ms,
@@ -176,3 +199,89 @@ int roam_heard_line(char *out, int n, const char *labels, const uint8_t *ch, con
 #define ROAM_JOIN_RETRIES 2
 bool roam_fast_targets(const uint8_t last_bssid[6]);   // a last strong access point is known
 int roam_full_fails_after_join(void);                  // any good join: the strongest-first join again
+
+// The boot join (28 Dec: an install restarted Puffs downstairs and it fast-joined the upstairs AP it remembered).
+// At each Wi-Fi start on home's network with its channels known (RTC): one quick scan of those channels first
+// (ROAM_QUICK_DWELL_MS each), then a join straight to the strongest home AP heard (its BSSID and channel). The last
+// AP is kept only when it may still be the right one (sticky: a deep-sleep wake or a Wi-Fi restart within
+// ROAM_BOOT_STICKY_MS of last being joined; never after a cold boot or a software reset) and it is heard within
+// ROAM_BOOT_KEEP_DB of the best. Never an AP more than ROAM_BOOT_KEEP_DB under the best heard. Nothing heard: the
+// every-channel join by signal.
+#define ROAM_BOOT_STICKY_MS  300000
+#define ROAM_BOOT_KEEP_DB    3
+// fast-last: the remembered AP kept; channel-scan: the strongest by the quick scan; full-scan: the strongest by the two
+// full passes (ROAM_FULL_WEAK_RSSI); all-channel: the driver's every-channel join by signal (nothing heard / known)
+typedef enum { BOOT_PATH_FAST_LAST, BOOT_PATH_CHANNEL_SCAN, BOOT_PATH_FULL_SCAN, BOOT_PATH_ALL_CHANNEL } roam_boot_path_t;
+// first_start: the first Wi-Fi start since the chip reset; deep_wake: that reset was a deep-sleep wake; gap_ms: since
+// Puffs was last joined at home (RTC time; <0 unknown)
+bool roam_boot_sticky(bool first_start, bool deep_wake, int64_t gap_ms);
+// rssi[i]: AP i as heard by the boot scan (0: not heard); last: the remembered AP's index (-1: not heard / none).
+// The index to join, or -1 (nothing heard). *path: fast-last when the last one was kept, else channel-scan.
+int roam_boot_pick(const int8_t *rssi, int n, int last, bool sticky, roam_boot_path_t *path);
+const char *roam_boot_path_name(roam_boot_path_t p);
+// "wifi: boot join 3901 ms from Wi-Fi start to IP (home, AP B -52 dBm, channel-scan; scan 140 ms heard A ch6 -71, B ch11 -52)"
+// ap: the joined AP's label ('?' unknown), rssi its signal (0 unknown); path: a roam_boot_path_t, or -1 for an older
+// join kind named by other (plain, away); labels/ch/heard: what the boot scan heard (k: 0, no scan ran; -1 scan heard
+// nothing). Returns the length written.
+int roam_boot_text(char *out, int n, int ms, const char *net, char ap, int rssi, int path, const char *other,
+                   int scan_ms, const char *labels, const uint8_t *ch, const int8_t *heard, int k);
+
+// 28 Dec: the quick looks scan only channels heard before, so an access point on another channel (or a missed beacon) was never
+// heard. When the best home AP heard (or the joined one's averaged signal) is under ROAM_FULL_WEAK_RSSI: two full
+// all-channel active passes, ROAM_FULL_DWELL_MS a channel (~1.6 s each), merged best-of-two; the two passes are the
+// switch's usual two scans. At boot, after a stop, and while carried at most once every ROAM_FULL_MOVING_GAP_MS.
+#define ROAM_FULL_WEAK_RSSI     (-68)
+#define ROAM_FULL_DWELL_MS      120
+#define ROAM_FULL_MOVING_GAP_MS 180000
+#define ROAM_LOOK_BOOT          12
+// s: the quick scan by label (0: not heard); cur_avg: the joined AP's averaged signal (0: none); kind: LOOK_MOVING,
+// LOOK_AFTER_MOVING, ROAM_LOOK_BOOT (others: never); last_full_ms: the last full look (0: never)
+bool roam_full_wanted(const int8_t *s, int n, int cur_avg, int kind, int64_t now_ms, int64_t last_full_ms);
+void roam_merge_best(int8_t *out, const int8_t *a, const int8_t *b, int n);   // out[i]: the stronger heard (0: neither)
+
+// AP letters that mean the same access point across restarts (28 Dec). One access point shows several addresses differing only in the
+// last byte (per SSID / radio): grouped by the first 5 bytes under one letter, up to ROAM_AP_ADDRS last bytes counted.
+// Kept in RTC (no-init, sealed) and NVS; never logged, only letters and counts.
+#define ROAM_AP_MAX   6
+#define ROAM_AP_ADDRS 4
+#define ROAM_APS_MAGIC 0x41505331u
+typedef struct {
+    uint32_t magic;
+    uint8_t n;
+    uint8_t key[ROAM_AP_MAX][5];
+    uint8_t tail[ROAM_AP_MAX][ROAM_AP_ADDRS];
+    uint8_t ntail[ROAM_AP_MAX];
+    uint32_t sum;
+} roam_aps_t;
+// the letter ('?' when full); *changed: 1 a new letter, 2 a new address under a known letter, 0 neither
+char roam_ap_label(roam_aps_t *a, const uint8_t bssid[6], int *changed);
+int roam_ap_find(const roam_aps_t *a, const uint8_t bssid[6]);   // its index, -1: not known (adds nothing)
+void roam_aps_seal(roam_aps_t *a);
+bool roam_aps_ok(const roam_aps_t *a);
+// roam_heard_line with each letter's address count ("AP A (2 addr) ch6 -60 dBm" when more than one); addrs NULL: none
+int roam_heard_line2(char *out, int n, const char *labels, const uint8_t *ch, const int8_t *rssi, const uint8_t *addrs,
+                     int k, int others, int best_other);
+
+// 28 Dec (boot-join-2): RTC_DATA_ATTR zero-initialised variables live in .rtc.bss, which IDF clears on every reset but
+// a deep-sleep wake (cpu_start.c), so after an install (software reset) home's channels were 0, the boot scan was
+// skipped and the driver's every-channel join ran ("all-channel", no heard list). Home's channels are kept in RTC
+// no-init memory too, sealed; and with none known the boot goes straight to the full passes, never to no scan.
+#define ROAM_CHANS_MAGIC 0x43484e31u
+typedef struct { uint32_t magic; uint16_t chans; uint16_t pad; uint32_t sum; } roam_chans_keep_t;
+void roam_chans_keep_seal(roam_chans_keep_t *k, uint16_t chans);
+// the channels to use: the RTC ones when set, else the sealed no-init copy, else 0
+uint16_t roam_chans_restore(uint16_t rtc_chans, const roam_chans_keep_t *k);
+// the boot's first scan: 0 the quick one on chans, 1 the first full pass (no channels known)
+int roam_boot_first_stage(uint16_t chans);
+// The boot's next scan after a pass (iram-2, 28 Dec: two full passes took ~2.2 s each, 8.4 s to an address): after
+// the quick one, a full pass when weak (ROAM_BOOT_FULL); after the full pass, a confirm scan of only the channels it
+// heard home on (ROAM_BOOT_CONFIRM, ROAM_QUICK_DWELL_MS a channel, ~150 ms each), merged best-of-two with it; after
+// that, or a full pass that heard nothing, the join (-1). *chans: the scan's channels (0: every channel), *dwell: ms.
+#define ROAM_BOOT_QUICK   0
+#define ROAM_BOOT_FULL    1
+#define ROAM_BOOT_CONFIRM 2
+int roam_boot_next(int stage, bool weak, uint16_t full_ch, uint16_t *chans, int *dwell);
+// One boot pass, always logged: "wifi: boot scan quick 140 ms: heard AP A ch6 -70 dBm, AP B (2 addr) ch6 -78 dBm" or
+// "wifi: boot scan full 1 1610 ms: heard none (err 0, 3 records total)". stage: 0 quick, 1 full, 2 confirm.
+int roam_boot_pass_text(char *out, int n, int stage, int ms, const char *labels, const uint8_t *ch, const int8_t *rssi,
+                        const uint8_t *addrs, int k, int err, int total);

@@ -5,7 +5,7 @@ middle face's 270 px preview block is taken first as the sheet opens and kept wh
 call's buffers freed, largest 488 KB, then "no room for a 270 px preview (largest 64 KB)")."""
 import ctypes, pathlib, re, subprocess, tempfile, unittest
 
-from test_face_tear import whole_in_one_pass
+from test_face_tear import STRIP, per_strip, whole_in_one_pass
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 FW = ROOT / "firmware" / "main"
@@ -70,8 +70,9 @@ class Logic(unittest.TestCase):
     def test_moves_up_to_two_scans_land_whole(self):
         # a slide redraws the whole glass, a glide the pictures' band: started behind a scan, each scan shows one
         # picture whole (the old, then the new), drawn top to bottom
-        for y0, y1, strip_us in ((0, 465, 1500), (0, 465, 2500), (0, 465, 3000), (113, 383, 2800), (113, 383, 3400)):
-            d = -(-(y1 - y0 + 1) // 48) * strip_us
+        for y0, y1, us48 in ((0, 465, 1500), (0, 465, 2500), (0, 465, 3000), (113, 383, 2800), (113, 383, 3400)):
+            strip_us = per_strip(us48)   # measured for 48-row strips, scaled to the shipped height
+            d = -(-(y1 - y0 + 1) // STRIP) * strip_us
             for ph in range(0, 16667, 250):
                 hold = self.L.wait_p(ph, d, y0, y1)
                 self.assertTrue(hold or self.L.safe_p(ph, d, y0, y1), (y0, y1, strip_us, ph))
@@ -100,7 +101,7 @@ class PreviewFramesTakeTheWait(unittest.TestCase):
         self.assertIn("refr_cb_once();", g)
         self.assertLess(g.index("int got = stored_box(slot, &box);"), g.index("got = changed_box(slot, &box);"))
         self.assertIn("face_box_scaled(&b, c.x1, c.y1, lv_image_get_scale(s_guest_img), 2,", g)
-        self.assertEqual(g.count("s_guest_inv = true;"), 2)   # whole first frame, or the box
+        self.assertEqual(g.count("s_guest_inv = true;"), 3)   # whole first frame, or the box (the picker's card: its own)
         self.assertIn("if (!got) return;   // nothing moved", g)
         self.assertIn("guest_show(slot, first);", SP)
         self.assertNotIn("lv_image_set_src(s_guest_img, &s_dsc[slot]);", SP)   # no whole-square redraw a frame

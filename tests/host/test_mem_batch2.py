@@ -104,7 +104,7 @@ class ChatBandsLazy(unittest.TestCase):
         ap = body(nav, "static void apply_sheet(int which, float v)")
         self.assertLess(ap.index("nav_chat_bands_take();"), ap.index("chat_restore_once();"))   # before the rows
         os_ = body(nav, "static void open_shot_take(void)     //")
-        self.assertLess(os_.index("nav_chat_bands_take();"), os_.index("heap_caps_get_largest_free_block"))
+        self.assertLess(os_.index("nav_chat_bands_take();"), os_.index("ui_slide_bands("))
         self.assertIn("ok = nav_chat_bands_take();", body(nav, "static void chat_backdrop(bool opening)\n{"))
 
     def test_take_rescue_logs_and_free(self):
@@ -124,9 +124,7 @@ class ChatBandsLazy(unittest.TestCase):
     def test_alerts_pull_takes_and_ahead_does_not_churn(self):
         w = rd("watch.c")
         pb = body(w, "void watch_pull_begin(void)")
-        self.assertLess(pb.index("nav_chat_bands_take();"), pb.index("warm_take()"))
-        self.assertIn("nav_chat_bands_ok()", body(w, "static bool list_ready_for_pull(void)"))
-        self.assertIn("!nav_chat_bands_ok()", body(w, "static bool warm_keep(void)   //"))
+        self.assertLess(pb.index("nav_chat_bands_take();"), pb.index("list_open(P_NOW);"))
         self.assertIn("if (back && s_pull_live[0]) nav_chat_bands_take();", body(w, "static void pull_pic_drop(bool back)"))
         self.assertNotIn("ui_backdrop_ready(nav_chat_bands())", w)
 
@@ -217,7 +215,7 @@ class SonosBuffersOnUse(unittest.TestCase):
         self.assertIn("if (!known_ip(ip) || !sd_heap_ok() || !bufs()) { miss(", body(sd, "static bool soap("))
         self.assertLess(body(sd, "static bool avt(").index("if (!bufs()) return false;"), body(sd, "static bool avt(").index("snprintf(s_args"))
         self.assertLess(body(sd, "static void ssdp(void)").index("if (!bufs()) return;"), body(sd, "static void ssdp(void)").index("recv(s, s_rx"))
-        self.assertIn("!bufs() || !sd_refresh(true)", body(sd, "bool sd_play("))
+        self.assertIn("!bufs() || !sd_refresh(true)", body(sd, "sd_play_t sd_play(const char *uri"))
         self.assertIn("if (!bufs()) return 0;", body(sd, "static int enqueue("))
 
     def test_taken_with_room_and_freed_once(self):
@@ -230,6 +228,21 @@ class SonosBuffersOnUse(unittest.TestCase):
         self.assertIn("s_rx = s_tx = s_args = s_meta = NULL;", i)   # one free; the next idle sees NULL
         self.assertIn("sd_bufs_idle();", rd("music.c"))
         self.assertNotIn("heap_caps_malloc(RX_CAP", sd)
+
+
+
+class MadeAsTheFingerLands(unittest.TestCase):
+    """28 Dec: 45f6e8dd made the gradient in the drawer's first frame, 15-17 ms of it: now as the finger lands on home"""
+    def test_wired(self):
+        nav = (pathlib.Path(__file__).resolve().parents[2] / "firmware" / "main" / "nav.c").read_text()
+        d = nav[nav.index("static void drag_cb(lv_event_t *e)"):]
+        self.assertLess(d.index("if (s_panel) return;"), d.index("bands_early();"))
+        self.assertLess(d.index("bands_early();"), d.index("LV_EVENT_PRESSING"))
+        b = nav[nav.index("static void bands_early(void)\n{"):]
+        b = b[:b.index("\n}\n")]
+        for no in ("live_busy()", "talk_busy()", "s_light", "ui_backdrop_ready(&s_chat_bd)"):
+            self.assertLess(b.index(no), b.index("nav_chat_bands_take()"))
+        self.assertIn("s_bands_wanted_ms -= CHAT_BANDS_GRACE_MS - CHAT_BANDS_TICK_MS;", b)   # opened nothing: back in 1-2 s
 
 
 if __name__ == "__main__":

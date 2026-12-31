@@ -11,7 +11,7 @@ class Unwedge(unittest.TestCase):
     def test_general_call_reset_between_tries(self):
         self.assertIn(".device_address = 0x00", SRC)
         self.assertIn("uint8_t rst = 0x06;", SRC)
-        i = SRC.index("bus_recover(c[0].sda, c[0].scl);\n            bus_general_reset(")
+        i = SRC.index("bus_recover(c[0].sda, c[0].scl);\n        bus_general_reset(")
         self.assertGreater(i, 0)
 
     def test_idle_before_restart(self):
@@ -19,6 +19,7 @@ class Unwedge(unittest.TestCase):
         body = SRC[SRC.index("static void haptic_shutdown(void)"):]
         body = body[:body.index("\n}\n")]
         self.assertIn("wr(DA_TOP_CTL1, DA_MODE_INACTIVE | DA_STANDBY_EN);", body)
+        self.assertNotIn("BUS_UNLOCK", body)   # 28 Dec: a buzz still playing could start the motor again, or be cut mid-transfer
 
 
 if __name__ == "__main__":

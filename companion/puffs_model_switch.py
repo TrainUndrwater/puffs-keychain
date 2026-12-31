@@ -5,7 +5,7 @@ answered on the Mac, with no model call and no restart. The choice is kept in
 ~/.config/puffs/brain.json (the bridge can't write config.json, on purpose) and survives a
 restart. With no choice saved, it's Claude. The Mac app and the keychain use the same switch (POST /model).
 
-It switches everything that goes through puffs_llm: talking, mail sorting, watches, Mac jobs and Tell Puffs.
+It switches everything that goes through puffs_llm: talking, mail sorting, watches and Tell Puffs.
 Camera pictures stay with Claude (puffs_llm says why), and so do the summaries of recordings (puffs_sync runs
 on its own). The talk so far goes along as words, without what was looked up: GPT can only be chosen once the
 owner has said yes to it having notes, cameras and mail. Nothing here falls back from one to the other.

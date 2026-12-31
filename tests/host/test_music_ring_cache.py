@@ -206,7 +206,7 @@ class InTheFirmware(unittest.TestCase):
         self.assertIn("s_rc_moved = esp_timer_get_time();", fn("static void ring_set("))
         t = MUSIC[MUSIC.index("void music_tick(void)"):]
         self.assertIn("if (s_panel && s_open) ring_cache_warm();", t)
-        self.assertLess(t.index("if (s_panel && s_open && music_moving()) return;"), t.index("ring_cache_warm();"))
+        self.assertLess(t.index("if (s_panel && s_open && (music_moving() || nav_music_sliding() || nav_sheet_busy())) return;"), t.index("ring_cache_warm();"))
 
     def test_nothing_cached_while_held(self):
         for head in ("static bool ring_cache_build(", "static void ring_cache_warm(", "static bool ring_cache_blit("):

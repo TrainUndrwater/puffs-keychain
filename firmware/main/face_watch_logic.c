@@ -1,13 +1,25 @@
 #include "face_watch_logic.h"
 
-bool face_wd_due(bool missing, int64_t now_ms, int64_t *since_ms, int64_t *fired_ms)
+int face_wd_step(face_wd_t *w, bool eligible, bool app_closed, int64_t now_ms, int64_t last_frame_ms)
 {
-    if (!missing) { *since_ms = 0; *fired_ms = 0; return false; }
-    if (!*since_ms) *since_ms = now_ms;
-    if (now_ms - *since_ms < FACE_WD_MS) return false;
-    if (*fired_ms && now_ms - *fired_ms < FACE_WD_MS) return false;
-    *fired_ms = now_ms;
-    return true;
+    if (app_closed) { w->stopped = false; w->n = 0; }   // an app closed: three fresh tries
+    if (!eligible) { w->watching = false; return FACE_WD_WAIT; }
+    if (!w->watching) { w->watching = true; w->since_ms = now_ms; }
+    int64_t from = last_frame_ms > w->since_ms ? last_frame_ms : w->since_ms;
+    if (now_ms - from < FACE_WD_MS || w->stopped) return FACE_WD_WAIT;
+    if (w->n && now_ms - w->fired_ms[w->n - 1] < FACE_WD_GAP_MS) return FACE_WD_WAIT;
+    int k = 0;   // only the fires inside the window count
+    for (int i = 0; i < w->n; i++)
+        if (now_ms - w->fired_ms[i] < FACE_WD_WINDOW_MS) w->fired_ms[k++] = w->fired_ms[i];
+    w->n = k;
+    if (w->n == FACE_WD_MAX) {   // (never: the third fire stops it; kept safe)
+        w->stopped = true;
+        return FACE_WD_WAIT;
+    }
+    w->fired_ms[w->n++] = now_ms;
+    if (w->n < FACE_WD_MAX) return FACE_WD_FIRE;
+    w->stopped = true;
+    return FACE_WD_FIRE_LAST;
 }
 
 const char *face_wd_reason(bool frames_out, bool rebuild_failed, bool no_file, bool read_failing)

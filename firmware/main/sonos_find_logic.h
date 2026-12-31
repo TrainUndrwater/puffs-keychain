@@ -33,9 +33,12 @@ typedef struct { bool str, esc; } js_pack_t;
 size_t js_pack(js_pack_t *k, char *b, size_t n);
 
 // ---- the requests
-bool sf_ask_body(char *out, size_t n, const char *query, const char *group, const char *token);
+bool sf_ask_body(char *out, size_t n, const char *query, const char *group, const char *token, bool no_station);
+// It picked a station for words that name none (30 Dec: "relaxing piano"): asked once more, no_station, which says so. What it picks
+// then goes: the words may be a station's own name
+bool sf_station_unasked(const char *answer, size_t n, const char *query);
 // The second one, around the first answer's own "output" (sent from where it is, not copied): head, inside, tail
-bool sf_go_body(char *head, size_t hn, char *tail, size_t tn, const char *query, const char *group, const char *token, const char *approval);
+bool sf_go_body(char *head, size_t hn, char *tail, size_t tn, const char *query, const char *group, const char *token, bool no_station, const char *approval);
 
 typedef enum {
     SF_OK,          // approval: what to approve
@@ -50,6 +53,26 @@ sf_ran_t sf_ran(const char *answer, size_t n, const char *approval);
 // For the log only (27 Dec 5:00 PM: Sonos said done, the speaker had nothing loaded): which tool ran, how long its own
 // words were (-1: none) and whether they sound like trouble. Never the words themselves: they name the music
 int sf_said(const char *answer, size_t n, const char *approval, char *tool, size_t tn, bool *trouble);
+// What was sent and what came back, without the music: the arguments' names (a switch with its value), the music service
+// Sonos named, and how long the title was. "group_id, playlist, shuffle=false; on Apple Music, a title of 11 B"
+// The title Sonos says it started, and any other name, as a number: letters and digits only, small. 0: none
+unsigned sf_name(const char *s, size_t n);
+unsigned sf_title(const char *answer, size_t n, const char *approval);
+void sf_shape(const char *answer, size_t n, const char *approval, char *out, size_t on);
+
+// ---- did an order change anything? (29 Dec: Sonos said it played, the leader was silent for 17 s, then stood there with its
+// old queue; the next order to the same group worked at once.) One reading of the group's leader, whole or not ok
+typedef struct { bool ok; char state[20], group[SF_GROUP_MAX], lead[40], uri[160], pos[16]; unsigned update; int songs, track; bool error; } sf_mark_t;   // error: its transport reports one
+#define SF_AGAIN_MS 60000   // a second order only this soon after the first
+#define SF_UNSURE_MS 15000  // no answer to the order at all (Wi-Fi went): once more only after this long with nothing new on the leader
+#define SF_PRESS_MS  3000   // the music went in and the leader stands still: Play is sent to it this long after the order
+bool sf_failed(const sf_mark_t *was, const sf_mark_t *is);   // the leader says itself that it couldn't play it: nothing to wait for
+// NULL: the same order may go out once more. Else why not. started: Sonos said it had; other: a press, a call or another ask since
+// Does the leader play, and something else than before the order? Its old music going on, or its next song, isn't that
+bool sf_new_music(const sf_mark_t *was, const sf_mark_t *is);
+// The new music is loaded, and twice in a row (seen, is) the leader stood still with it: one Play is due
+bool sf_press_play(const sf_mark_t *was, const sf_mark_t *seen, const sf_mark_t *is, long long age_ms);
+const char *sf_again_no(const sf_mark_t *was, const sf_mark_t *is, bool started, bool other, long long age_ms);
 
 // ---- the sign-in: "id\nclient\nrefresh", one NVS string, so a power cut leaves the old one or the new one whole
 typedef struct { char id[SF_ID_MAX + 1], client[SF_CLIENT_MAX + 1], refresh[SF_REFRESH_MAX + 1]; } sf_keep_t;

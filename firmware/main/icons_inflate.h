@@ -8,7 +8,7 @@
 #include "icons_z.h"
 
 // The drawer's icons: RGB565A8 100x100 (headers from the first begin), .data NULL while the drawer is away (never drawn then)
-extern lv_image_dsc_t icon_chat, icon_pals, icon_settings, icon_music, icon_cameras, icon_guide, icon_gallery, icon_notes;
+extern lv_image_dsc_t icon_chat, icon_pals, icon_settings, icon_music, icon_cameras, icon_guide, icon_gallery, icon_notes, icon_force, icon_alerts;
 
 // The pull begins (or a tap opens it): a buffer for all eight. Where from, in order: a free frame block (bigbuf), PSRAM
 // with room to spare, else the pal's frames are asked for (it's covered) and the icons come once they're lent; until
@@ -23,13 +23,6 @@ bool drawer_icons_held(void);   // between begin and end
 int drawer_icon_index(const lv_image_dsc_t *d);   // IZ_* (icons_z.h), -1: not one of them
 bool drawer_icon_ready(const lv_image_dsc_t *d);   // its pixels are in
 uint32_t drawer_icon_tint(const lv_image_dsc_t *d);   // its plain tile's colour (RGB888)
-
-// The z's pixels (ARGB8888), shared by the small z's (ZU_FX) and the big Z's one-off scale (ZU_BIG): inflated when the
-// first user takes them, freed when the last lets go. NULL: no room (the caller shows its fallback).
-#define ZU_FX  1u
-#define ZU_BIG 2u
-const uint8_t *zzz_use(unsigned who, bool on);   // on: the pixels (zzz0, then zzz1, then zzz2, one block); off: NULL
-const uint8_t *zzz_px(int i);   // one Z's pixels while someone holds them, else NULL
 
 // Inflates one stream into out (exactly b->len bytes). false on a bad stream (out partly written).
 bool iz_inflate(const iz_blob_t *b, uint8_t *out);

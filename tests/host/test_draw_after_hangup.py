@@ -12,9 +12,9 @@ class DrawAfterHangUp(unittest.TestCase):
         self.assertIn('const cJSON *dr = cJSON_GetObjectItem(root, "draw");', ms)
         self.assertIn("dseq->valuedouble != s_draw_seq", ms)
         self.assertIn("s_draw_seq = dseq->valuedouble;", ms)
-        self.assertIn('draw_start_anim(dsub, cJSON_IsTrue(cJSON_GetObjectItem(dr, "animated")))', ms)
+        self.assertIn('draw_start_change(dsub, cJSON_IsTrue(cJSON_GetObjectItem(dr, "animated")), cJSON_GetStringValue(cJSON_GetObjectItem(dr, "change")))', ms)
         # set before it starts: a second answer with the same seq can't start a second paid drawing
-        self.assertLess(ms.index("s_draw_seq = dseq->valuedouble;"), ms.index("bool started = draw_start_anim(dsub"))
+        self.assertLess(ms.index("s_draw_seq = dseq->valuedouble;"), ms.index("bool started = draw_start_change(dsub"))
 
 
 if __name__ == "__main__":

@@ -21,11 +21,11 @@ def sample(now: float) -> dict:
                    "provider_month_usd": {"claude": [1.2, 5.0], "openai": [5.02, 15.0]}, "build": "0000000 sample",
                    "keychain_s": 5, "model": {"now": "gpt", "gpt_ready": True}, "live": None, "warnings": [], "openai_sees": sees,
                    "features": {"cameras": {"count": 3, "paused_min": 0}, "watch": True, "sonos": {"rooms": 7},
-                                "long_jobs": True, "away": False, "tts": "chatterbox", "brain": "api"},
+                                "long_jobs": False, "away": False, "tts": "chatterbox", "brain": "api"},
                    "panel": {"device": {"battery": 78, "charging": False, "usb": False, "at": now - 120, "build": "0000000"},
                              "last_alert": now - 1200, "staged": False, "needs": [],
                              "notes": {"last": now - 300, "waiting": 0, "failed": 0, "folder": "/tmp"}}},
-        "switches": {"cameras": True, "watch": True, "sonos": True, "long_jobs": True, "away": True, **sees,
+        "switches": {"cameras": True, "watch": True, "sonos": True, "long_jobs": False, "away": True, **sees, "notes_on_puffs": True,
                      "away_set": False, "cameras_set": True, "tts": "chatterbox"},
         "updates": []}
 
@@ -34,7 +34,7 @@ def states(now: float) -> dict:
     well = sample(now)
     bad = copy.deepcopy(well)
     bad["health"]["warnings"] = [
-        {"key": "mail:fastmail", "title": "Puffs can't read Fastmail mail", "sub": "The sign-in may have expired.", "since": now - 9000},
+        {"key": "cameras", "title": "The camera sign-in expired", "sub": "No camera alerts until it's renewed.", "since": now - 9000},
         {"key": "vnotes", "title": "1 couldn't be written up", "sub": "", "since": now - 600}]
     bad["health"]["panel"]["notes"]["failed"] = 1
     bad["updates"] = ["The bridge's new version starts with Restart."]

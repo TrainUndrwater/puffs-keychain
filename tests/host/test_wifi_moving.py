@@ -125,16 +125,15 @@ class MovingLook(unittest.TestCase):
         """roam_tick every 5 s while carried: the times a look started"""
         return [t for t in range(t0, t1, step) if self.mv(m, True, 0, rssi, t, idle)]
 
-    def test_every_30_s_while_carried_and_once_after(self):
+    def test_every_5_s_while_carried_and_once_after(self):
         m = Mv()
         t0 = 600 * S
         looks = self.run_walk(m, t0, t0 + 95 * S)
-        self.assertEqual([t - t0 for t in looks], [0, 30 * S, 60 * S, 90 * S])
+        self.assertEqual([t - t0 for t in looks], list(range(0, 95 * S, 5 * S)))
         stop = t0 + 97 * S
         after = [t for t in range(stop, stop + 120 * S, 5 * S) if self.mv(m, False, stop, -80, t)]
         self.assertEqual(len(after), 1)
-        self.assertGreaterEqual(after[0] - stop, 30 * S)
-        self.assertLess(after[0] - stop, 35 * S)
+        self.assertEqual(after[0] - stop, 5 * S)
         self.assertEqual(self.mv(m, False, stop, -80, stop + 600 * S), 2 * 0)   # only once per walk
 
     def test_kinds(self):
@@ -206,7 +205,7 @@ class MovingLook(unittest.TestCase):
             if self.mv(m, True, 0, -80, t):
                 self.assertEqual(self.pick([-80, -84], 0, -80), -1)
                 notes += self.L.roam_note_due(ctypes.byref(last), t)
-        self.assertEqual(notes, 3)   # 10 looks, the "none better" line every 2 min
+        self.assertEqual(notes, 3)   # 60 looks, the "none better" line every 2 min
 
     def test_ping_pong_between_two_equal_aps(self):
         # in the middle between A and B, both swinging -74..-80: never moves (8 dB), so no flapping
@@ -233,7 +232,7 @@ class MovingLook(unittest.TestCase):
         s = (FW / "sync.c").read_text()
         tick = s[s.index("static void roam_tick"):s.index("static void roam_before_upload")]
         self.assertIn("bool carried = motion_carried(&carry_end);", tick)
-        self.assertIn("roam_moving_look(&s_mv, carried, carry_end, avg, now, idle, after_busy)", tick)
+        self.assertIn("roam_moving_look(&s_mv, carried, carry_end, avg, now, idle && !hold, after_busy || hold)", tick)
         self.assertIn("bool idle = !audio_note_active() && !talk_busy() && !live_busy()", tick)   # never recording/call
         self.assertIn("!uploading();", tick)
         self.assertLess(tick.index("roam_moving_look("), tick.index("roam_should_look("))
@@ -250,7 +249,7 @@ class MovingLook(unittest.TestCase):
         m = (FW / "motion.c").read_text()
         burst = m[m.index("static void burst"):m.index("static void motion_task")]
         self.assertIn("carry_sample(&s_carry, (int)(mag * 1000.0f)", burst)   # the raise burst's own samples
-        self.assertEqual(m.count("read_accel(g)"), 5)                       # no new sensor reads
+        self.assertEqual(m.count("read_accel(g)"), 6)                       # no new sensor reads (the sixth: Force's, only while it is open)
         self.assertIn('"motion_carry_logic.c"', (FW / "CMakeLists.txt").read_text())
 
 

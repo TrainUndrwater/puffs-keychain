@@ -41,19 +41,12 @@ final class Bridge: ObservableObject {
     struct Model: Decodable { let now: String; let gpt_ready: Bool; let say: String? }
     struct Features: Decodable {
         struct Cam: Decodable { let count: Int; let paused_min: Int }
-        struct Sonos: Decodable { let rooms: Int }
         let cameras: Cam?
-        let watch: Bool
-        let sonos: Sonos?
-        let long_jobs: Bool
         let away: Bool
         let tts: String?
     }
     struct Switches: Decodable, Equatable {
         var cameras: Bool
-        var watch: Bool
-        var sonos: Bool
-        var long_jobs: Bool
         var away: Bool
         var away_set: Bool
         var cameras_set: Bool
@@ -274,9 +267,6 @@ final class Bridge: ObservableObject {
         guard state == .running, let f = health?.features, let s = switches else { return [] }
         var out: [String] = []
         if s.cameras_set && s.cameras != (f.cameras != nil) { out.append("Camera alerts \(s.cameras ? "on" : "off")") }
-        if s.watch != f.watch { out.append("Watching \(s.watch ? "on" : "off")") }
-        if s.sonos != (f.sonos != nil) { out.append("Music \(s.sonos ? "on" : "off")") }
-        if s.long_jobs != f.long_jobs { out.append("Mac jobs \(s.long_jobs ? "on" : "off")") }
         if s.away_set && s.away != f.away { out.append("Away access \(s.away ? "on" : "off")") }
         if let now = health?.openai_sees {
             for (key, name) in Self.sees where s[key] != nil && now[key] != nil && s[key] != now[key] {

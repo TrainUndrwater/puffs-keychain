@@ -73,10 +73,6 @@ class FixedPurple(unittest.TestCase):
         self.assertEqual(mid, [0x71, 0x5E, 0x6B])   # music_mix3: the plain mean (test_music)
         self.assertGreater(sum(mid), 90)            # a colour, never black
 
-    def test_alerts_warm_picture_survives_a_pal_switch(self):
-        self.assertNotIn("sprites_pal()", fn(WATCH, "static uint32_t warm_sig(void)"))
-
-    @unittest.skipUnless(MONSTER_IDLE.exists(), "the monster's sprite is not on this Mac")
     def test_worked_out_as_the_device_does(self):
         # PSPR v2 (sprites.c): a 14-byte header, then per frame a u32 length and per row x0, n, n RGB565 pixels.
         # bottom_clean is left out here: its fade touches the last 16 rows only, well under one step of the mean.

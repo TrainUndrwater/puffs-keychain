@@ -15,9 +15,10 @@ bool haptic_present(void);
 // Since the last take, for battery.log's minute (owner, 20 Dec 1:49 PM: inconsistent vibration): buzzes that aren't quick
 // ones, those that went wrong (haptic_buzz_odd), taps skipped as a buzz was on, drops at a full queue, and the
 // shortest and longest a tap's buzz really took (0: none)
-typedef struct { uint16_t named, cut, slow, fault, skipped, dropped, tap_min, tap_max; } haptic_tally_t;
+typedef struct { uint16_t named, cut, slow, fault, skipped, dropped, stuck, tap_min, tap_max; } haptic_tally_t;   // stuck: dropped with the stop failing too
 bool haptic_tally_take(haptic_tally_t *out);   // false: nothing to say (at most quick buzzes, all of them right)
 void haptic_skipped(void);                     // a tap whose buzz the gate held back: another was playing
+int haptic_supply_mv(void);   // the chip's supply at the last good buzz of 20 ms or more, -1: none yet (no I2C here)
 uint32_t haptic_quick_count(void);   // taps, detents and ticks played since boot (battery.log's tick; no SD line each)
 bool haptic_ensure(void);   // present, or found now on a second look (once, if boot missed it)
 int haptic_resonance_hz(void);
@@ -60,7 +61,10 @@ bool haptic_wait_idle(int timeout_ms);
 // ---- the Haptics lab (haptic_lab.c): its own step lists, and a saved tune per preset
 #include "haptic_lab_logic.h"
 void haptic_play_seq(const hl_seq_t *q, const char *name);   // checked (hl_check) first; unsafe ones never play
+int haptic_stack_left(void);                                  // the haptic task's least stack left (B), -1: none
+uint32_t haptic_start_worst_us(void);                         // worst buzz start latency since boot (queued to taken)
 bool haptic_busy(void);                                       // a pattern is playing or queued
+uint32_t haptic_drive_at(void);      // when the last haptic_play_events first drove the motor, us (0: not yet)
 
 // ---- haptics phase 2 (haptic_event.h): a named haptic, iOS-style ("selection", "light", "success",
 // "silent.on", "purr", ...), with its click sound where it has one. Only the Haptics app's Experimental

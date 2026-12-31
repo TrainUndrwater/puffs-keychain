@@ -15,7 +15,7 @@ FIX = Path(__file__).resolve().parent / "fixtures"
 
 class Zone(ctypes.Structure):
     _fields_ = [("uuid", ctypes.c_char * 32), ("coord", ctypes.c_char * 32),
-                ("ip", ctypes.c_char * 16), ("name", ctypes.c_char * 40), ("group", ctypes.c_char * 64)]
+                ("ip", ctypes.c_char * 16), ("name", ctypes.c_char * 40), ("group", ctypes.c_char * 64), ("wired", ctypes.c_bool)]
 
 
 # the fonts Music draws song, artist, room and Recent names with (music.c, ui_card.c's cards)
@@ -61,7 +61,7 @@ class Parse(unittest.TestCase):
     def test_direct_summary_counts_only_music(self):
         src = (FW / "sonos_direct.c").read_text()
         self.assertIn('const char *state = !sp_is_music(uri) ? "stopped"', src)
-        self.assertIn("if (!sp_is_music(turi)) { s_g[s_ng].playing = false;", src)
+        self.assertRegex(src, r'if \(!sp_is_music\(turi\)\) \{[^\n]*\n\s+char ht\[16\] = "";\n\s+s_g\[s_ng\]\.playing = false;')
 
     def buf(self, s="", n=4096):
         return ctypes.create_string_buffer(s.encode(), n)
@@ -236,7 +236,7 @@ class Parse(unittest.TestCase):
 
     def test_group_replay_brings_the_rooms_back_together(self):
         src = (FW / "sonos_direct.c").read_text()
-        body = src[src.index("bool sd_play("):]
+        body = src[src.index("sd_play_t sd_play(const char *uri"):]
         body = body[:body.index("\n}\n")]
         self.assertIn('strtok_r(g, "|", &sv)', body)
         self.assertIn("x-rincon:%s", body)                 # joins the leader
@@ -348,6 +348,10 @@ class Rules(unittest.TestCase):
         self.assertIn(".keep_alive_enable = true", self.SD)
         for t in re.findall(r"soap\([^;]*?, (\d+)\)", self.SD):
             self.assertLessEqual(int(t), 3000)
+        named = dict(re.findall(r"#define (\w+_MS) +(\d+)", self.SD))     # the two slow orders, only when one is given
+        self.assertEqual({t for t in re.findall(r"soap\([^;]*?, ([A-Z]\w+_MS)\)", self.SD)}, {"QUEUE_ADD_MS", "HAND_OVER_MS"})
+        self.assertLessEqual(int(named["HAND_OVER_MS"]), 6000)
+        self.assertLessEqual(int(named["QUEUE_ADD_MS"]), 10000)
 
     def test_quiet_speakers_never_hold_the_app_up(self):
         # speakers that don't answer: the Mac's way for a while, a few tries per refresh, no error shown
@@ -363,7 +367,7 @@ class Rules(unittest.TestCase):
         body = self.SD[i:self.SD.index("\n}\n", i)]
         self.assertIn("attempt < 2", body)
         self.assertIn("esp_http_client_close(s_http);   // drop the dead socket", body)
-        self.assertIn("if (now_ms() - t0 > 400) break;", body)   # a timeout isn't sent twice (no double Next)
+        self.assertIn("now_ms() - t0 > 400) break;", body)   # a timeout isn't sent twice (no double Next)
 
     def test_only_known_speakers(self):
         i = self.SD.index("static bool soap(")
@@ -376,10 +380,13 @@ class Rules(unittest.TestCase):
             self.assertNotRegex(line, r"\bip\b|s_hosts\[|->ip", line)
 
     def test_replay_adds_before_clearing(self):
-        i = self.SD.index("bool sd_play(")
+        i = self.SD.index("sd_play_t sd_play(const char *uri")
         body = self.SD[i:self.SD.index("\n}\n", i)]
-        self.assertNotIn("RemoveAllTracksFromQueue", self.SD)
-        self.assertLess(body.index("enqueue(c, uri"), body.index("RemoveTrackRangeFromQueue"))
+        named = [l for l in self.SD.splitlines() if "RemoveAllTracksFromQueue" in l]
+        self.assertEqual(len(named), 1)                       # soap's look before the silent test's own command: compared with, never sent from here
+        self.assertIn('!strcmp(action, "RemoveAllTracksFromQueue")', named[0])
+        self.assertLess(body.index("enqueue(c, uri"), body.index("play_queue(c, first)"))
+        self.assertNotIn("RemoveTrackRangeFromQueue", body)   # (play_queue's)
         self.assertIn("sp_queue_alt(uri, meta, s_apple_sn, k,", body)
 
     def test_play_recovers_when_nothing_is_loaded(self):
@@ -390,24 +397,24 @@ class Rules(unittest.TestCase):
         self.assertIn("s_empty = true", body)
         self.assertIn('snprintf(s_err, sizeof(s_err), "701")', body)   # 10:06: counted as "no answer" and sent to the Mac
         self.assertIn("play_group(c)", self.SD[self.SD.index("bool sd_act("):])
-        w = self.MU[self.MU.index("case J_ACT:"):self.MU.index("case J_PLAY:")]
+        w = self.MU[self.MU.index("case J_ACT:"):self.MU.index("case J_AGAIN:")]
         self.assertIn("sd_nothing_loaded()", w)
         self.assertIn("speakers directly", w)            # each control says which way it went
         self.assertIn("through the Mac", w)
 
     def test_queue_and_play_use_the_groups_as_they_are_now(self):
         # 11 Dec 10:33: rooms grouped in the Sonos app; only a group's leader takes queue calls
-        i = self.SD.index("bool sd_play(")
+        i = self.SD.index("sd_play_t sd_play(const char *uri")
         self.assertIn("sd_refresh(true)", self.SD[i:i + 400])
-        self.assertIn('sd_refresh(!strcmp(a, "toggle") || !strcmp(a, "play"))', self.SD)
-        for fn in ("static int enqueue(", "static bool play_group(", "bool sd_play("):
+        self.assertIn('sd_refresh(!strcmp(a, "play") || !strcmp(a, "pause"))', self.SD)
+        for fn in ("static int enqueue(", "static bool play_group(", "sd_play_t sd_play(const char *uri"):
             j = self.SD.index(fn)
             body = self.SD[j:self.SD.index("\n}\n", j)]
             self.assertNotIn("z->ip", body, fn)   # always the leader's address (c->ip), never the room's own
 
     def test_refusals_logged_with_their_code(self):
         self.assertIn("sp_fault(s_rx, s_err", self.SD)
-        self.assertIn('"%s: speaker said no (UPnP %s)"', self.SD)
+        self.assertIn('music_log("%s: a speaker said no (UPnP %.8s)"', self.SD)
 
     def test_psram_budget(self):
         # 11 Dec 9:37: 2 KB of PSRAM left with Music open; keep these small
@@ -419,12 +426,12 @@ class Rules(unittest.TestCase):
 
     def test_mac_off_falls_back(self):
         i = self.MU.index("static void worker(")
-        w = self.MU[i:self.MU.index("if (!s_open) continue;", i)]
+        w = self.MU[i:self.MU.index("if (!s_open || (!app_screen_awake()", i)]
         self.assertIn("direct_state(buf)", w)
         self.assertIn("recents_from_card(buf)", w)        # the list from the card with the Mac off
         self.assertIn("s_d->rec_never = true", w)          # nothing anywhere: "Needs your Mac"
-        self.assertIn("sd_play(s_play_uri, s_play_meta, here, NULL)", w)   # a Recent entry plays without the Mac, in the chosen room
-        self.assertIn("sd_play(s_play_uri, s_play_meta, s_play_room, s_play_group)", w)   # no room known: where it played
+        self.assertIn("sd_play(s_play_uri, s_play_meta, here, NULL)", self.MU)   # a Recent entry plays without the Mac, in the chosen room
+        self.assertIn("sd_play(s_play_uri, s_play_meta, s_play_room, s_play_group)", self.MU)   # no room known: where it played
         self.assertIn("Needs your Mac", self.MU)
         self.assertIn("sd_any_playing()", w)               # the wake check, direct
 
@@ -475,12 +482,12 @@ class TicksFollowRealGroups(unittest.TestCase):
         self.assertFalse(settled(b"RINCON_OFFICE", b"RINCON_OFFICE"))   # stale: Bedroom still follows Office
         self.assertTrue(settled(b"RINCON_OFFICE", b"RINCON_BEDROOM"))   # reported: Bedroom leads the rest
         src = (FW / "sonos_direct.c").read_text()
-        body = src[src.index("bool sd_toggle_room"):src.index("// AddURIToQueue for one link")]
+        body = src[src.index("bool sd_room_in"):src.index("// AddURIToQueue for one link")]
         self.assertIn("(joining || !mine || !sd_follows(mine->coord, zu))", body)
 
     def test_toggle_waits_for_the_new_grouping(self):
         src = (FW / "sonos_direct.c").read_text()
-        body = src[src.index("bool sd_toggle_room"):src.index("// AddURIToQueue for one link")]
+        body = src[src.index("bool sd_room_in"):src.index("// AddURIToQueue for one link")]
         self.assertIn("sd_group_settled(joining", body)
         self.assertIn("vTaskDelay(pdMS_TO_TICKS(250))", body)
         self.assertIn("t < 8", body)   # ~2 s at most
@@ -567,14 +574,86 @@ class VolumeCap(unittest.TestCase):
             if ps:
                 self.assertEqual(got, ps.vol_plan(cur, caps, t))          # Puffs and the Mac agree
 
+    def share(self, base, t, came=-1, caps=None, still=()):   # by Puffs, and the Mac says the same
+        import sys
+        sys.path.insert(0, str(FW.parents[1] / "companion"))
+        import puffs_sonos as ps
+        n = len(base)
+        caps, out, mute = caps or [45] * n, (ctypes.c_int * 16)(), [i in still for i in range(n)]
+        self.L.sp_vol_group((ctypes.c_int * 16)(*[-1 if b is None else b for b in base]), (ctypes.c_bool * 16)(*mute), (ctypes.c_int * 16)(*caps), n, t, came, out)
+        got = [None if v < 0 else v for v in list(out)[:n]]
+        self.assertEqual(got, ps.vol_group(list(base), mute, caps, t, came), (base, t, came, caps, still))
+        return got
+
+    def test_a_group_in_proportion(self):   # 30 Dec: 37 to 7 left two of five rooms at 0
+        P, five = self.share, [40, 37, 35, 30, 28]
+        self.assertEqual(P(five, 7), [8, 8, 7, 6, 6])
+        self.assertEqual(P(five, 7, 37), [8, 8, 7, 6, 6])
+        self.assertEqual(P([40, 3, 1], 2), [5, 1, 1])               # never 0 by its share
+        self.assertEqual(P(five, 0), [0] * 5)                       # but with all of them
+        self.assertEqual(P([20, 30], 35), [28, 42])
+        self.assertEqual(P([10, 30, 0], 20), [15, 44, 0])           # one at 0 stays
+        self.assertEqual(P([20, 30], 35, still=(0,)), [20, 42])     # and one muted
+        self.assertEqual(P([30, 30], 10, still=(0,)), [30, 10])
+        self.assertEqual(P([0, 0], 6), [6, 6])                      # all at 0: they come back
+        self.assertEqual(P([0, 20], 14, still=(1,)), [4, 20])       # up by the 4 asked for
+        self.assertEqual(P([0, 60], 34, still=(1,), caps=[45, 60]), [4, 60])   # never to where a loud muted one is
+        self.assertEqual(P([0, 60], 20, still=(1,), caps=[45, 60]), [0, 60])
+        self.assertEqual(P([2, 0, 0, 0, 0], 6), [14, 0, 0, 0, 0])   # the only one heard: twice what was asked for at most
+        self.assertEqual(P([2, 0, 0, 0, 0], 1), [4, 0, 0, 0, 0])
+        self.assertEqual(P([1, 45], 24), [2, 45])                   # a quiet one beside one at its limit
+        self.assertEqual(P([10, 10], 35, 30), [15, 15])             # shown at 30, at 10 by now: 5 up from there
+        self.assertEqual(P([10], 35, 30), [15])
+        self.assertEqual(P([0, 0], 35, 30), [5, 5])
+        self.assertEqual(P([10, 10], 25, 30), [10, 10])
+        self.assertEqual(P([5, 35], 35, 20, caps=[60, 60]), [9, 50])   # no room more than 15 up in a drag
+        self.assertEqual(P([20, 20], 45), [45, 45])                 # asked for by its number: as far as the group goes
+        self.assertEqual(P([20, 55], 45), [24, 55])                 # above its limit (the Sonos app): louder leaves it
+        self.assertEqual(P([45, 3], 25), [45, 4])                   # never stuck
+        self.assertEqual(P([20, None, 40], 15), [10, None, 20])     # no answer: left alone
+        self.assertEqual(P([40, 40], 35, 36), [35, 35])
+        self.assertEqual(P([20, 20], 30, 40), [20, 20])             # turned down is never louder
+
+    def test_a_group_in_proportion_any_way(self):
+        import random
+        rnd = random.Random(8)
+        for _ in range(4000):
+            n = rnd.randint(2, 6)
+            base = [rnd.choice((None, 0, rnd.randint(1, 70), rnd.randint(1, 45), rnd.randint(1, 45))) for _ in range(n)]
+            caps, still = [rnd.choice((45, 60, 15)) for _ in range(n)], [i for i in range(n) if rnd.random() < .15]
+            known = [b for b in base if b is not None]
+            if not known:
+                continue
+            came = (2 * sum(known) + len(known)) // (2 * len(known))
+            t = rnd.randint(0, min(60, came + 15))
+            got = self.share(base, t, came, caps, still)
+            heard = [i for i, b in enumerate(base) if b and i not in still]
+            for i, (a, b) in enumerate(zip(base, got)):
+                if a is None or not heard:
+                    continue
+                if not a or i in still:
+                    self.assertEqual(a, b)
+                    continue
+                self.assertEqual(b == 0, t == 0 and came != 0)
+                self.assertLessEqual(b - a, max(0, min(15, 2 * (t - came))))
+                self.assertTrue(b <= a or b <= caps[i])
+                self.assertTrue(t <= came or b >= a)
+                self.assertTrue(t > came or b <= a)
+
     def test_every_speaker_call_clamps(self):
         d = (FW / "sonos_direct.c").read_text()
-        self.assertEqual(d.count('"SetVolume"'), 3)
+        self.assertEqual(d.count('"SetVolume"'), 4)
+        b = d[d.index("sd_bring_t sd_bring("):]                                  # a room asked about first: only ever down, within its own
+        b = b[:b.index("\n}\n")]
+        self.assertLess(b.index("low = sp_vol_clamp(low, sp_room_cap(z->name));"), b.index('if (had > low) {'))
+        self.assertEqual(b.count('"SetVolume"'), 1)
         self.assertNotIn('"SetGroupVolume"', d)   # it scales every member: one could pass its own limit
         sv = d[d.index("static bool set_volume("):]
         sv = sv[:sv.index("\n}\n")]
         self.assertIn("v = sp_vol_clamp(v, group_cap(z));", sv)                  # the group: its loudest-allowed
-        self.assertIn("sp_vol_plan(cur, caps, n, v, nv);", sv)                   # then each member within its own
+        self.assertIn("return vol_rooms(idx, n, v, 0, g, from, &silent);", sv)   # then each member within its own
+        r = d[d.index("static bool vol_rooms("):d.index("bool sd_vol_rooms(")]
+        self.assertLess(r.index("caps[k] = sp_room_cap(m->name);"), r.index('"SetVolume"'))
         self.assertIn("v = v > sp_vol_cap(cap) ? sp_vol_from(v, volume_of(z->ip), cap) : sp_vol_clamp(v, cap);", sv)   # one room: its own
         s = d[d.index("bool sd_svol("):]
         s = s[:s.index("\n}\n")]
@@ -582,7 +661,7 @@ class VolumeCap(unittest.TestCase):
         self.assertIn('jki(&b, "volume_max", group_cap(z));', d)
         self.assertIn('jki(&b, "max", sp_room_cap(s_z[i].name));', d)
         m = (FW / "music.c").read_text()
-        b = m[m.index("static void send_volume(const char *room, int v)"):]
+        b = m[m.index("static void send_volume(const char *room, int v, int from, unsigned drag)"):]
         self.assertIn("v = *room ? sp_vol_clamp(v, sp_room_cap(room)) : sp_vol_clamp(v, s_vol_cap);", b[:b.index("\n}\n")])
         self.assertIn('if (cJSON_IsNumber(JS(j, "volume_max"))) s_vol_cap = JS(j, "volume_max")->valueint;', m)
         self.assertIn('nvs_set_str(h, CAPS_NVS_KEY, s_caps_line);', m)          # kept for the Mac-off way
@@ -605,6 +684,6 @@ class VolumeCap(unittest.TestCase):
         m = (FW / "music.c").read_text()
         self.assertIn("music_vol_to_pos_cap(v, slider_cap(s)) / 100);   // full past the cap", m)
         self.assertIn("snprintf(b, sizeof(b), \"%d%%\", v);", m)            # the real %
-        self.assertIn("if (v_begin > slider_cap(s) && pos >= 100) v = v_now = v_begin;", m)
-        self.assertIn("if (v != v_begin && now_ms() - sent_at > 300) {", m)
-        self.assertIn("if (v_now != v_begin) send_volume(", m)              # a touch sends nothing
+        self.assertIn("if (d->begin > d->cap && (pos >= 100 || want > d->begin)) want = d->begin;", (FW / "music_logic.c").read_text())
+        self.assertIn("if (v != v_sent && now_ms() - sent_at > 300) {", m)
+        self.assertIn("if (n_sent || v_now != v_begin) send_volume(", m)              # a touch sends nothing

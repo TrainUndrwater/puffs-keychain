@@ -40,3 +40,16 @@ int face_show_back(face_show_t *f, const char *current)
     if (!f->on) return FACE_ACT_NONE;
     return over(f, current);
 }
+
+void face_title(const char *dir, char *out, size_t n)
+{
+    if (!out || !n) return;
+    size_t i = 0;
+    bool cap = true;
+    for (; dir && dir[i] && i + 1 < n; i++) {
+        char ch = dir[i] == '-' ? ' ' : dir[i];
+        out[i] = cap && ch >= 'a' && ch <= 'z' ? (char)(ch - 'a' + 'A') : ch;
+        cap = ch == ' ';
+    }
+    out[i] = 0;
+}

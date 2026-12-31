@@ -54,8 +54,22 @@ void *bigbuf_face_get(size_t n, bool zero, bool pool_ok)
     if (p && zero) memset(p, 0, n);
     return p;
 }
-void bigbuf_put(void *p) { if (!p) return; take(); if (!bigfix_give(&s_fx, p)) bigpool_put(&s_pool, p, ms()); give(); }
-void bigbuf_drop(void *p) { if (!p) return; take(); if (!bigfix_give(&s_fx, p)) bigpool_drop(&s_pool, p); give(); }
+// 28 Dec 8:44: a clip closed mid-frame, its decoder's block came back ~100 ms later and the face, asleep between two
+// tries, was home 0.35 s after the close instead of 0.1. A block back while nothing lends the pair wakes the face
+static void (*s_on_back)(void);
+void bigbuf_fixed_on_back(void (*fn)(void)) { s_on_back = fn; }
+static void back(void *p, bool drop)
+{
+    if (!p) return;
+    take();
+    bool fixed = bigfix_give(&s_fx, p), owed = fixed && !s_fx.lent;
+    if (!fixed && drop) bigpool_drop(&s_pool, p);
+    else if (!fixed) bigpool_put(&s_pool, p, ms());
+    give();
+    if (owed && s_on_back) s_on_back();
+}
+void bigbuf_put(void *p) { back(p, false); }
+void bigbuf_drop(void *p) { back(p, true); }
 static size_t trim(int age_ms)   // pool spares only: the face's pair is never in the pool
 {
     take();
@@ -94,4 +108,5 @@ void bigbuf_room(size_t *free_now, size_t *largest)
 void bigbuf_reserve_init(void) { bigbuf_fixed_init(); }
 void *bigbuf_get_pic(size_t n, bool zero) { return bigbuf_get(n, zero); }
 void bigbuf_room_pic(size_t *free_now, size_t *largest) { bigbuf_room(free_now, largest); }
+bool bigbuf_is_fixed(const void *p) { take(); bool f = p && bigfix_of(&s_fx, p) >= 0; give(); return f; }
 bool bigbuf_reserved_free(void) { return bigbuf_fixed_free() > 0; }

@@ -5,9 +5,11 @@
 // top to bottom over d microseconds. A tear is the scan line passing the write line (or the
 // write line passing the scan line) while we write. Started phi microseconds after a TE pulse,
 // the write is safe when, within every scan pass it overlaps, the scan stays on one side of it.
-// The write goes in strips (48 rows sent in ~1.1 ms, then the next one drawn), so it runs up to a
-// strip ahead of the straight line d draws: the margin (27 Dec, TE_PACE_MARGIN 32; it was 12) keeps
-// a strip's burst behind a scan that started just ahead of it (the scan moves ~31 rows per burst).
+// The write goes in strips (CONFIG_PUFFS_LCD_BUF_LINES rows, 40 since 28 Dec, sent in ~0.9 ms; 48 in
+// ~1.1 ms before, then the next one drawn), so it runs up to a strip ahead of the straight line d
+// draws: the margin (27 Dec, TE_PACE_MARGIN 32; it was 12) keeps a strip's burst behind a scan that
+// started just ahead of it (the scan moves ~26 rows per 40-row burst; ~31 per 48-row one). d comes from
+// the learned microseconds a row, so the strip height itself is not an input here.
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>

@@ -17,11 +17,10 @@ import puffs_sync
 import puffs_vnotes
 
 SWITCHES = ("live_voice", "voice_personal", "voice_private", "voice_cameras", "gpt_pictures")
-MISSES = 2          # mail checks in a row (15 min apart) or tries at a note before a person hears of it
+MISSES = 2          # tries at a note before a person hears of it
 NAMES = {"claude": "Anthropic", "openai": "OpenAI"}
 
 _lock = threading.Lock()
-_mail: dict = {}      # account -> {"since": its first failed check, "last": the newest one, "n": how many}
 _since: dict = {}     # a warning's key -> when it was first seen
 _cache: dict = {}     # what was read from a file -> (the file's stamp, the answer)
 
@@ -31,27 +30,10 @@ def consents(cfg: dict) -> dict:
     return {k: cfg.get(k) is True for k in SWITCHES}
 
 
-def _mail_down(watcher) -> list[tuple[str, float]]:
-    """(account, since) for each mailbox that couldn't be read MISSES checks in a row: one miss is only the Wi-Fi."""
-    state = getattr(watcher, "state", None) or {}
-    at = state.get("last_check") or 0
-    bad = {n.split(":")[0] for n in state.get("notes") or [] if "couldn't read mail" in n}
-    for name in set(_mail) - bad:
-        del _mail[name]
-    for name in bad:
-        m = _mail.setdefault(name, {"since": at, "last": 0, "n": 0})
-        if at != m["last"]:
-            m["last"], m["n"] = at, m["n"] + 1
-    return [(name, m["since"]) for name, m in sorted(_mail.items()) if m["n"] >= MISSES]
-
-
-def warnings(cfg: dict, watcher=None, cameras=None, month: dict | None = None) -> list[dict]:
+def warnings(cfg: dict, cameras=None, month: dict | None = None) -> list[dict]:
     """What needs a person: [{"key", "title", "sub", "since"}]. Never an address, a subject or a note's words."""
     out = []
     with _lock:
-        for name, since in _mail_down(watcher):
-            out.append({"key": f"mail:{name}", "title": f"Puffs can't read {name[:1].upper() + name[1:]} mail",
-                        "sub": "The sign-in may have expired.", "since": since})
         if getattr(cameras, "signin_told", False):
             out.append({"key": "cameras", "title": "The camera sign-in expired",
                         "sub": "No camera alerts until it's renewed.", "since": 0})

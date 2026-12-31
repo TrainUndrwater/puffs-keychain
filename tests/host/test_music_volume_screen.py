@@ -87,7 +87,7 @@ class Band(unittest.TestCase):   # 27 Dec: the ring was hard to hit, a press bec
 
     def test_buttons_inside_the_band_keep_their_taps(self):
         b = fn("static bool ring_band(lv_point_t p)")
-        for o in ("s_chip", "s_ctl_room", "s_np_prev", "s_np_play", "s_np_next", "s_prev", "s_play", "s_next",
+        for o in ("s_bub", "s_ctl_room", "s_np_prev", "s_np_play", "s_np_next", "s_prev", "s_play", "s_next",
                   "s_shuf", "s_rep"):
             self.assertIn(o, b)
         self.assertIn("if (hit(own[i], p, 6)) return false;", b)

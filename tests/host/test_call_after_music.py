@@ -77,12 +77,12 @@ class Wired(unittest.TestCase):
         loop = s[i:i + 700]
         self.assertIn("if (bounce && calm_connecting(live_state())) {", loop)
         self.assertIn("heap_caps_free(bounce);", loop)
-        self.assertEqual(s.count("if (!bounce && calm_iram_take_ok(calm_call_live(live_state())) && iram_room("), 2)
+        self.assertEqual(s.count("if (!bounce && calm_iram_take_ok(calm_call_live(live_mem_state())) && iram_room("), 2)
 
     def test_decoder_tables_go_on_connect(self):
         c = rd("camplay.c")
         self.assertIn("if (!s_dec_drop && calm_connecting(live_state()) && jpeg_mem_internal()) s_dec_drop = true;", c)
-        self.assertIn("if (!calm_iram_take_ok(calm_call_live(live_state()))) return false;", rd("jpeg_mem.c"))
+        self.assertIn("if (!calm_iram_take_ok(calm_call_live(live_mem_state()))) return false;", rd("jpeg_mem.c"))
 
 
 if __name__ == "__main__":

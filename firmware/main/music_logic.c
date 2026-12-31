@@ -129,14 +129,6 @@ int music_pick_playing(const bool *playing, const bool *leads, const bool *selec
     return -1;
 }
 
-// Speakers: the rooms in the music first, then the rest, each in its own order (owner, 11 Dec 12:37)
-void music_order_selected(const bool *selected, int n, int *order)
-{
-    int k = 0;
-    for (int pass = 0; pass < 2; pass++)
-        for (int i = 0; i < n; i++) if (selected[i] == (pass == 0)) order[k++] = i;
-}
-
 // Recent: the one playing now goes first (owner, 11 Dec 12:37). Returns where it was, or -1.
 int music_playing_index(const bool *playing, int n)
 {
@@ -226,6 +218,40 @@ void music_band_tile(uint32_t left, uint32_t right, uint32_t bot, uint16_t *dst,
     }
 }
 
+// A colour f/1024 of the way from a to b, and whether three colours have moved enough from the ones drawn to redraw for:
+// FADE_SEE of 255 in any channel. The screen's own step is 8 (4 in green), dithered in sixteenths, so less hardly shows.
+uint32_t music_fade_mix(uint32_t a, uint32_t b, int f)
+{
+    uint32_t o = 0;
+    for (int sh = 0; sh <= 16; sh += 8) {
+        int x = ch(a, sh), y = ch(b, sh);
+        o |= (uint32_t)(x + ((y - x) * f + (y >= x ? 512 : -512)) / 1024) << sh;
+    }
+    return o;
+}
+bool music_fade_due(const uint32_t *drawn, const uint32_t *now)
+{
+    for (int i = 0; i < 3; i++)
+        for (int sh = 0; sh <= 16; sh += 8) {
+            int d = ch(drawn[i], sh) - ch(now[i], sh);
+            if (d >= FADE_SEE || d <= -FADE_SEE) return true;
+        }
+    return false;
+}
+
+void music_zero_arm(music_zero_t *z, int64_t now) { z->armed = true; z->t0 = now; }
+bool music_zero_due(music_zero_t *z, bool playing, int vol, int64_t now, bool can)
+{
+    if (!z->seen) { z->seen = true; z->was = playing; z->off = now; }   // playing when first heard of: no start seen
+    if (playing && !z->was && now - z->off >= ZERO_REST_MS) music_zero_arm(z, now);
+    if (!playing && z->was) z->off = now;
+    z->was = playing;
+    if (z->armed && (now - z->t0 > ZERO_WAIT_MS || (playing && vol > 0))) z->armed = false;
+    if (!z->armed || !playing || !can) return false;
+    z->armed = false;
+    return true;
+}
+
 // ---- the Volume panel's finger (owner, 11 Dec 1:07): what a gesture is, decided once it has
 // moved 10 px. Vertical = a scroll or a swipe for its whole length, never a volume. A volume
 // change only from a sideways drag that started on that slider's row. Closing: a swipe right from
@@ -253,12 +279,6 @@ bool music_vg_swipe_dismiss(bool vg_up, bool ring_held, int g, int dy)
 }
 
 // a slider dragged from where its knob was (no jump to the finger): a tap never changes it
-int music_vol_drag(int v_start, int dx, int track_w)
-{
-    if (track_w <= 0) return v_start;
-    int v = v_start + (dx * 100 + (dx >= 0 ? track_w / 2 : -track_w / 2)) / track_w;
-    return v < 0 ? 0 : v > 100 ? 100 : v;
-}
 
 // Volume on a curve (owner, 13 Dec 7:18 PM: most listening is under 20%, rarely past 25-30): the
 // first half of a slider's travel is 0-20%, the second half 20-100%. pos and vol both 0..100.
@@ -437,6 +457,45 @@ int music_vg_num_y(int hw, int h)
     return cy < VG_NUM_Y_TOP ? VG_NUM_Y_TOP : cy;
 }
 
+bool music_ring_left(int x, int y)
+{
+    long dx = x - RING_CX, dy = y - RING_CY;
+    return dx * dx + dy * dy < (long)RING_LEAVE * RING_LEAVE;
+}
+int music_vol_guard(int v, int from) { return from >= 0 && v > from + VOL_RISE_MAX ? from + VOL_RISE_MAX : v; }
+void music_vdrag_begin(vol_drag_t *d, int vol, int cap, long long now_ms)
+{
+    if (vol < 0) vol = 0;
+    *d = (vol_drag_t){ .pos = music_vol_to_pos_cap(vol, cap), .begin = vol, .vol = vol, .cap = cap, .t = now_ms };
+}
+int music_vdrag_move(vol_drag_t *d, float dpos, long long now_ms)
+{
+    int pos0 = music_vol_to_pos_cap(d->begin, d->cap);
+    // the finger is ahead of a volume still rising, and turns back: from what is shown, not from where it had got to
+    // (2 of travel first: a finger at rest trembles)
+    d->back = dpos < 0 ? d->back - dpos : dpos > 0 ? 0 : d->back;
+    if (d->back >= 2 && music_pos_to_vol_cap((int)(d->pos + 0.5f), d->cap) > d->vol) {
+        d->pos = music_vol_to_pos_cap(d->vol, d->cap) - d->back;
+        dpos = 0;
+    }
+    d->pos += dpos;
+    if (d->pos < 0) d->pos = 0;
+    if (d->pos > 100) d->pos = 100;
+    int pos = (int)(d->pos + 0.5f);
+    int want = pos == pos0 ? d->begin : music_pos_to_vol_cap(pos, d->cap);   // not yet a step: exactly what it was
+    if (d->begin > d->cap && (pos >= 100 || want > d->begin)) want = d->begin;   // above its limit (the Sonos app): only down
+    want = music_vol_guard(want, d->begin);
+    if (want <= d->vol) {
+        d->vol = want;
+        d->bank = 0;
+    } else {
+        d->bank += (int)(now_ms - d->t) * VOL_RISE_PS;   // thousandths of a point
+        while (d->bank >= 1000 && d->vol < want) { d->vol++; d->bank -= 1000; }
+        if (d->vol == want) d->bank = 0;   // nothing saved up for later
+    }
+    d->t = now_ms;
+    return d->vol;
+}
 int music_ring_hold(int dx, int dy, int held_ms)
 {
     if (dx * dx + dy * dy > RING_HOLD_SLOP * RING_HOLD_SLOP) return MG_IGNORE;
@@ -454,22 +513,15 @@ int music_ring_off_tangent(int x0, int y0, int dx, int dy)
 int music_ring_gesture(int x0, int y0, int dx, int dy, int held_ms)
 {
     int d2 = dx * dx + dy * dy;
+    if (y0 < MUSIC_VP_PULL_BAND) return d2 < 100 ? MG_WAIT : MG_IGNORE;   // the top edge: the pull down's, start to end
     if (d2 <= RING_HOLD_SLOP * RING_HOLD_SLOP) return held_ms >= RING_HOLD_MS ? MG_RING : MG_WAIT;
     long rx = x0 - RING_CX, ry = y0 - RING_CY;
     if (rx * rx + ry * ry < (long)RING_TURN_IN * RING_TURN_IN) return MG_IGNORE;   // the band's inner part: as ever
     if (d2 < RING_TURN_PX * RING_TURN_PX) return MG_WAIT;                           // not yet a direction
-    return music_ring_off_tangent(x0, y0, dx, dy) <= RING_TURN_DEG ? MG_TURN : MG_IGNORE;
+    bool pull = y0 < RING_PULL_Y && dy > 0;   // down from the upper part: a turn only when it follows the ring closely
+    return music_ring_off_tangent(x0, y0, dx, dy) <= (pull ? RING_PULL_DEG : RING_TURN_DEG) ? MG_TURN : MG_IGNORE;
 }
 
-int music_ring_hold_vol(int v_begin, int dsweep, int cap)
-{
-    if (v_begin < 0) v_begin = 0;
-    int pos0 = music_vol_to_pos_cap(v_begin, cap), pos = music_ring_move(pos0, dsweep);
-    if (pos == pos0) return v_begin;   // held, or not yet a step: exactly what it was (no rounding jump)
-    int v = music_pos_to_vol_cap(pos, cap);
-    if (v_begin > cap) return pos >= 100 || v > v_begin ? v_begin : v;   // above its limit: only down
-    return v < 0 ? 0 : v > cap ? cap : v;
-}
 
 int music_ring_dsweep(int from, int to)
 {
@@ -506,14 +558,14 @@ void music_pick_lines(const char *name, int n, bool playing, int cap, char *main
     snprintf(sub, sn, "%s \xC2\xB7 up to %d%%", playing ? "Playing" : "Idle", cap);
 }
 
-void music_sheet_line(bool selected, const char *with, const char *line, char *out, size_t n)
+void music_tile_line(bool tv, const char *with, const char *line, char *out, size_t n)
 {
-    if (with && *with) {
-        if (selected) snprintf(out, n, "In this group");
-        else snprintf(out, n, "With %s", with);
-    } else snprintf(out, n, "%s", line && *line ? line : "Idle");
+    static const char DOT[] = "Playing \xC2\xB7 ";
+    if (tv) snprintf(out, n, "Playing the TV");
+    else if (with && *with) snprintf(out, n, "With %s", with);
+    else if (line && !strncmp(line, DOT, sizeof(DOT) - 1)) snprintf(out, n, "Playing %s", line + sizeof(DOT) - 1);
+    else snprintf(out, n, "%s", line && *line ? line : "Playing");
 }
-
 // ---- the volume ring's cached picture (music_logic.h)
 static inline uint16_t ring_white(uint16_t c2, uint8_t mix)   // lv_color_16_16_mix(white, c2, mix), step for step
 {
@@ -534,4 +586,18 @@ void music_ring_mix(uint16_t *d, const uint8_t *t, const uint8_t *v, int n, uint
         if (ot && t[i]) d[i] = ring_white(d[i], ot >= 253 ? t[i] : (uint8_t)(((int32_t)t[i] * ot) >> 8));
         if (ov && v[i]) d[i] = ring_white(d[i], ov >= 253 ? v[i] : (uint8_t)(((int32_t)v[i] * ov) >> 8));
     }
+}
+
+// "Kitchen", or "Kitchen + 2" with two more speakers playing along
+void music_where(char *out, size_t n, const char *room, int nmem)
+{
+    if (nmem > 1) snprintf(out, n, "%s + %d", room, nmem - 1);
+    else snprintf(out, n, "%s", room);
+}
+
+music_press_t music_press(bool shows, bool going, bool failed, bool sent, long long since_ms)
+{
+    if (sent) return MUSIC_PRESS_NOTHING;
+    if (shows) return since_ms < MUSIC_PRESS_MORE_MS ? MUSIC_PRESS_NOTHING : MUSIC_PRESS_PAUSE;
+    return going ? MUSIC_PRESS_REQUEST : failed ? MUSIC_PRESS_AGAIN : MUSIC_PRESS_PLAY;
 }

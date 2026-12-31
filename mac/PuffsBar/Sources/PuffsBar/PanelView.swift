@@ -201,23 +201,10 @@ struct PanelView: View {
                         }
                         Switch("Camera alerts", s?.cameras ?? false, "cameras")
                     }
-                    Divider()
                 }
-                Row(icon: "envelope.fill", color: Badge.blue, title: "Mail and to-dos", sub: "Drafts mail, never sends it") {
-                    Switch("Mail and to-dos", s?.watch ?? true, "watch")
-                }
-                Divider()
                 if let n = bridge.health?.panel?.notes {
+                    if s?.cameras_set ?? false { Divider() }
                     notes(n)
-                    Divider()
-                }
-                Row(icon: "music.note", color: Badge.orange, title: "Music",
-                    sub: f?.sonos.map { $0.rooms > 0 ? "\($0.rooms) Sonos room\($0.rooms == 1 ? "" : "s")" : "Looking for Sonos" } ?? "Off") {
-                    Switch("Music", s?.sonos ?? true, "sonos")
-                }
-                Divider()
-                Row(icon: "magnifyingglass", color: Badge.violet, title: "Mac jobs", sub: "Notes, calendar and web search") {
-                    Switch("Mac jobs", s?.long_jobs ?? true, "long_jobs")
                 }
                 if s?.away_set ?? false {
                     Divider()
@@ -407,7 +394,7 @@ private struct Switch: View {
 private enum Badge {
     static let pink = Color(red: 0.84, green: 0.15, blue: 0.49), blue = Color(red: 0.12, green: 0.48, blue: 0.88)
     static let gray = Color(red: 0.29, green: 0.29, blue: 0.32), orange = Color(red: 0.76, green: 0.35, blue: 0)
-    static let violet = Color(red: 0.36, green: 0.36, blue: 0.84), teal = Color(red: 0.06, green: 0.5, blue: 0.53)
+    static let teal = Color(red: 0.06, green: 0.5, blue: 0.53)
     static let green = Color(red: 0.11, green: 0.49, blue: 0.23)
 }
 

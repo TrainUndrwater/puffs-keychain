@@ -87,9 +87,9 @@ class Join(unittest.TestCase):
         done = s[s.index("if (s_roam_scanning) {   // the weak-signal look"):]
         self.assertIn("static EXT_RAM_BSS_ATTR wifi_ap_record_t all[20];", done)
         self.assertIn("if (!strcmp((const char *)all[i].ssid, CONFIG_PUFFS_WIFI_SSID)) {", done)
-        self.assertIn("roam_heard_line(line, sizeof(line), lab, ch, rs, k, others, best_other);", done)
-        self.assertLess(done.index("roam_heard_line("), done.index("roam_pick2(s_scan1, s_scan2, s_ap_n, ci, avg, still)"))
-        self.assertNotIn("ssid);", done[:done.index("roam_pick2(")].replace("all[i].ssid, CONFIG", ""))  # no names logged
+        self.assertIn("roam_heard_line2(s_evt_line, sizeof(s_evt_line), lab, ch, rs, na, k, others, best_other);", done)
+        self.assertLess(done.index("roam_heard_line2("), done.index("roam_pick2(s_scan1, s_scan2, ap_n(), ci, avg, still)"))
+        self.assertNotIn("ssid);", done[:done.index("roam_pick2(")].replace("all[i].ssid, CONFIG", "").replace("bssid);", ""))  # no names logged (ap_label takes addresses, logs letters)
 
     def test_country_left_at_its_default(self):
         # IDF's default is "01", channels 1-11 already: nothing set
@@ -107,7 +107,8 @@ class Lease(unittest.TestCase):
         self.assertLess(init.index("esp_netif_set_hostname(sta, CONFIG_PUFFS_HOSTNAME);"), init.index("esp_wifi_start()"))
         self.assertLess(init.index("esp_netif_create_default_wifi_sta();"), init.index("esp_netif_set_hostname("))
         ev = s[s.index("static void wifi_event"):]
-        self.assertIn('"wifi: boot join %d ms from Wi-Fi start to IP (%s)"', ev)
+        self.assertIn("roam_boot_text(s_evt_line, sizeof(s_evt_line), ", ev)   # 28 Dec: the line names AP, dBm, path, scan
+        self.assertIn('"wifi: boot join %d ms from Wi-Fi start to IP (%s"', (FW / "wifi_roam_logic.c").read_text())
         self.assertIn("join_t0 = 0;", ev)   # once, at boot
 
 

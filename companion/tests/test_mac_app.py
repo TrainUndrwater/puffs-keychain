@@ -30,9 +30,9 @@ class ConfigHelper(unittest.TestCase):
     def test_get_reports_switches_without_secrets(self):
         r = self.cli("get")
         out = json.loads(r.stdout)
-        self.assertEqual(out, {"cameras": True, "watch": True, "sonos": True, "long_jobs": True, "away": True,
+        self.assertEqual(out, {"cameras": True, "watch": True, "sonos": True, "long_jobs": False, "away": True,
                                "live_voice": False, "voice_personal": False, "voice_private": False,
-                               "voice_cameras": False, "gpt_pictures": False,
+                               "voice_cameras": False, "gpt_pictures": False, "notes_on_puffs": True,
                                "away_set": True, "cameras_set": True, "tts": "say"})
         self.assertNotIn("k" * 40, r.stdout)
         self.assertNotIn("x" * 20, r.stdout)
@@ -67,7 +67,7 @@ class BridgeSide(unittest.TestCase):
                                   watcher=object(), sonos=Sonos(), cameras=Cams())
         self.assertEqual(f["cameras"], {"count": 2, "paused_min": 0})
         self.assertEqual(f["sonos"], {"rooms": 3})
-        self.assertTrue(f["watch"]) ; self.assertTrue(f["long_jobs"]); self.assertFalse(f["away"])
+        self.assertTrue(f["watch"]) ; self.assertIs(f["long_jobs"], False); self.assertFalse(f["away"])
         off = puffs_bridge.features({"brain": "api", "tools": True})
         self.assertIsNone(off["cameras"]); self.assertIsNone(off["sonos"]); self.assertFalse(off["watch"])
 

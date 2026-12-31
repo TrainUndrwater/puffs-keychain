@@ -77,7 +77,7 @@ class PassMarksNothing(unittest.TestCase):
         w = (FW / "watch.c").read_text()
         self.assertIn("if (!screen_pass_running()) return true;", w)
         acts = [l for l in w.splitlines() if "post_job(J_ACT" in l and ('"done"' in l or '"no"' in l)]
-        self.assertEqual(len(acts), 3)
+        self.assertEqual(len(acts), 2)
         for l in acts:
             self.assertIn("may_mark(", l)
         # and the pal never reads an alert out during a pass (20 Dec 9:43 AM: it read one out)

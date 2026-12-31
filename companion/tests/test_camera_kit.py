@@ -57,12 +57,21 @@ class Kit(unittest.TestCase):
         self.assertEqual([c["where"] for c in got["cams"]], ["Side Gate", "Camera A"])
         self.assertEqual((got["client"], got["secret"], got["refresh"]), ("cid", "not-real", "fake-refresh"))
         self.assertEqual(cams.kit(got["v"]), (204, b""))
+        self.assertFalse([c for c in got["cams"] if "people_only" in c])
         made = self.g.subs[SUB + "-puffs"]
         self.assertEqual((made["topic"], made["messageRetentionDuration"]), (TOPIC, "600s"))
         self.assertFalse([w for w in self.said if "fake-refresh" in w or "not-real" in w])
         cams.settings["deliveries_only"] = True       # a switch changed: Puffs hears of it
         self.assertEqual(cams.kit(got["v"])[0], 200)
         self.assertLess(len(json.dumps(got)), 3800)   # nest_logic.h NEST_KIT_MAX
+
+    def test_puffs_hears_which_cameras_need_a_person_in_view(self):
+        code, got = self.ready(puffs_cameras.Cameras({"cameras": {**self.c, "people_only": ["Side Gate"]}}))
+        self.assertEqual([c.get("people_only") for c in got["cams"]], [True, None])
+
+    def test_puffs_hears_which_side_a_camera_shows(self):
+        code, got = self.ready(puffs_cameras.Cameras({"cameras": {**self.c, "crop": {"Side Gate": "right"}}}))
+        self.assertEqual([c.get("crop") for c in got["cams"]], ["right", None])
 
     def test_the_subscription_is_made_once(self):
         self.ready(puffs_cameras.Cameras({"cameras": self.c}))

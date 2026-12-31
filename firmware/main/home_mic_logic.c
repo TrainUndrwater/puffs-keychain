@@ -40,6 +40,12 @@ bool hm_shown(bool on_home, bool listening, int rest_stage, bool covered)
     return on_home && !listening && rest_stage == 0 && !covered;
 }
 
+hm_place_t hm_place(bool on_home, bool drawing, bool listening, int rest_stage, bool alerts, bool clip)
+{
+    if (hm_shown(on_home, listening, rest_stage, alerts || clip)) return HM_HOME;
+    return hm_shown(drawing, listening, rest_stage, alerts) ? HM_DRAWING : HM_NONE;
+}
+
 bool hm_bar_up(bool bar_moving, bool strip_on, bool call_home, bool demo)
 {
     return bar_moving || (strip_on && (call_home || demo));

@@ -14,6 +14,7 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "haptic.h"
 #include "iram_logic.h"
 #include "jpeg_mem.h"
 #include "live.h"
@@ -99,4 +100,7 @@ void iram_stacks_poll(void)
     if (now - s_stacks_at < STACKS_EVERY_MS) return;
     s_stacks_at = now;
     stack_lines("stacks left", true);
+    // the haptic task's stack moved to PSRAM (28 Dec): still said hourly, with its worst buzz start
+    int hl = haptic_stack_left();
+    if (hl >= 0) use_log("stacks left psram: haptic %d, start worst %u us", hl, (unsigned)haptic_start_worst_us());
 }

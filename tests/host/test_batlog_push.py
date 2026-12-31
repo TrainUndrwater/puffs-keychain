@@ -65,10 +65,40 @@ class PushBuffer(unittest.TestCase):
         n = self.lib.batlog_push_flush(buf, n, cap, b"g 7\n", 0, True, ctypes.byref(skipped))
         self.assertTrue(buf.value.endswith(b"g 7\n"))   # fits: in
 
+    def test_the_oldest_that_had_to_go_are_counted(self):
+        """28 Dec: 8:50:16-8:51:30 fell off the front of a full buffer, and nothing said so"""
+        cap = 24
+        buf = ctypes.create_string_buffer(cap)
+        n = self.add(buf, 0, cap, "a 1\nb 2\nc 3\nd 4\n")
+        skipped = ctypes.c_int(0)
+        n = self.lib.batlog_push_flush(buf, n, cap, b"e 5\nf 6\ng 7\n", 0, False, ctypes.byref(skipped))
+        kept = buf.value.count(b"\n")
+        self.assertTrue(buf.value.endswith(b"g 7\n"))
+        self.assertEqual(skipped.value, 7 - kept)
+        self.assertGreater(skipped.value, 0)
+
+    def test_half_full_posts_sooner(self):
+        d = self.lib.batlog_push_due
+        d.restype, d.argtypes = ctypes.c_bool, [ctypes.c_int, ctypes.c_int, ctypes.c_int64, ctypes.c_bool]
+        self.assertTrue(d(0, 15360, 120000, True))
+        self.assertFalse(d(5000, 15360, 60000, True))
+        self.assertFalse(d(9000, 15360, 19000, True))
+        self.assertTrue(d(9000, 15360, 20000, True))
+        self.assertFalse(d(15000, 15360, 60000, False))   # the Mac away: every 2 minutes only
+        self.assertTrue(d(15000, 15360, 120000, False))
+        # the busiest minutes of 28 Dec (8:44-8:45: 30 KB in two) as they came: nothing falls off the front
+        cap, buf, n, sk, since, lost = 15360, ctypes.create_string_buffer(15360), 0, ctypes.c_int(0), 0, 0
+        for sec in range(120):
+            n = self.lib.batlog_push_flush(buf, n, cap, b"x" * 260 + b"\n", 0, False, ctypes.byref(sk))
+            since += 1000
+            if d(n, cap, since, True):
+                n, since = self.lib.batlog_push_drop(buf, n, n), 0
+        self.assertEqual(sk.value, 0)
+
     def test_flush_uses_it(self):
         m = (FW / "main.c").read_text()
         self.assertIn("s_push_n = batlog_push_flush(s_push, s_push_n, BATLOG_PUSH_CAP, s_batlog, sent, busy, &s_push_skipped);", m)
-        self.assertIn("lines skipped while a post was out", m)
+        self.assertIn("lines left out here, no room", m)
 
 
 class BridgeAppends(unittest.TestCase):
@@ -116,7 +146,7 @@ class FirmwarePushes(unittest.TestCase):
         m = (FW / "main.c").read_text()
         self.assertIn('watch_post("/batlog", body, out, sizeof(out), 4000)', m)
         self.assertIn("xTaskCreatePinnedToCoreWithCaps(push_task,", m)   # never blocks the loop
-        self.assertIn("if (sync_connected() && now_ms() - push_at >= BATLOG_PUSH_EVERY_MS) {", m)
+        self.assertIn("if (sync_connected() && batlog_push_due(s_push_n + s_batlog_n, BATLOG_PUSH_CAP, now_ms() - push_at, s_push_ok)) {", m)
         self.assertIn('"batlog_push_logic.c"', (FW / "CMakeLists.txt").read_text())
 
 

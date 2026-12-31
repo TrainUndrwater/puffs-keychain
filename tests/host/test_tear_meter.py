@@ -2,7 +2,7 @@
 real numbers (rows, first strip sent, frame done, last TE pulse) with te_pace_safe_p, summed per movement into a
 "tear: <name> ..." line after ui_meas's fps line. The verdict's arithmetic, the wiring in board.c (measurement only:
 it never holds a strip) and a begin/end for every movement the pass covers."""
-import ctypes, pathlib, re, subprocess, tempfile, unittest
+import ctypes, pathlib, re, subprocess, sys, tempfile, unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 FW = ROOT / "firmware" / "main"
@@ -24,6 +24,7 @@ unsigned judged(void) { return s.judged; }
 int risk_pct(void) { return tear_pct(s.risk, s.judged); }
 int waited_pct(void) { return tear_pct(s.waited, s.frames); }
 int us_row(void) { return tear_us_row(&s); }
+int rows(void) { return tear_rows(&s); }
 int pct(unsigned k, unsigned n) { return tear_pct(k, n); }
 '''
 
@@ -77,6 +78,9 @@ class Verdict(unittest.TestCase):
         self.assertEqual(self.L.risk_pct(), 33)
         self.assertEqual(self.L.waited_pct(), 50)
         self.assertEqual(self.L.us_row(), (466 * 60 + 100 * 40 + 200 * 50) // (466 + 100 + 200))
+        self.assertEqual(self.L.rows(), round((466 + 100 + 200) / 3))   # the judged frames' only
+        self.L.reset()
+        self.assertEqual(self.L.rows(), 0)
         self.assertEqual(self.L.pct(0, 0), 0)
         self.assertEqual(self.L.pct(2, 3), 67)
 
@@ -113,7 +117,7 @@ class BoardWiring(unittest.TestCase):
 class TearLine(unittest.TestCase):
     def test_line(self):
         m = read("ui_meas.c")
-        self.assertIn('"tear: %s%s%s %u frames, %.1f fps, %d%% at risk, %d%% waited, us/row %d"', m)
+        self.assertIn('"tear: %s%s%s %u frames, %.1f fps, %d%% at risk, %d%% waited, us/row %d, rows %d"', m)
         self.assertIn("s_tear = (tear_sum_t){ 0 };", m)   # each begin starts afresh
         self.assertIn("if (s_name) tear_sum_add(&s_tear, rows, d_us, risk, waited);", m)
 
@@ -129,15 +133,16 @@ class TearLine(unittest.TestCase):
                   "pals glide", "pals change", "messages chatscroll"],
         "haptic_lab.c": ["haptics scroll"],
         "vnotes_app.c": ["notes list scroll", "notes player scroll", "notes slide"],
-        "music.c": ["speakers scroll", "music recent scroll", "music volume scroll", "music page", "music volume page",
-                    "music art", "speakers sheet open"],
+        "speaker_tiles.c": ["speakers scroll", "speakers sheet"],
+        "music.c": ["music recent scroll", "music volume scroll", "music page", "music volume page",
+                    "music art"],
         "gallery.c": ["gallery scroll", "gallery grow", "gallery page", "gallery drag", "gallery shrink", "gallery close"],
-        "watch.c": ["alerts pull", "alerts close", "alerts card drag", "alerts scroll"],
+        "watch.c": ["now pull", "alerts card drag", "alerts scroll"],
         "home_watch.c": ["watch stack"],
         "voicechat.c": ["talk bar", "talk bar fold"],
         "camplay.c": ["camera clip"],
         "cam_alert.c": ["camera player"],
-        "sprites.c": ["face loop"],
+        "sprites.c": ["face loop", "faces preview"],
         "ui_motion.c": ["messages glide"],
     }
 
@@ -154,15 +159,151 @@ class TearLine(unittest.TestCase):
     def test_face_loop_only_in_the_meter_build(self):
         s = read("sprites.c")
         i = s.index('ui_meas_begin_idle("face loop")')
-        self.assertIn("#if defined(CONFIG_PUFFS_TEAR_METER) && CONFIG_PUFFS_TEAR_METER", s[i - 600:i])
+        self.assertIn("#if defined(CONFIG_PUFFS_TEAR_METER) && CONFIG_PUFFS_TEAR_METER", s[i - 1100:i])
 
-    def test_pass_script(self):
-        p = (ROOT / "tools" / "tear_pass.sh").read_text()
-        for c in ("chatscroll", "alertdrag", "watchdrag", "camplayer", "musicvol 1", "musicsheet 1", "gallery open",
-                  "palnext", "notes", "talkbar 1", "talkdemo", "stroke 233 380 233 160 220"):
-            self.assertIn(f'"{c}|', p)
-        self.assertNotIn("sonos", p.lower().replace("sonos logo", ""))
-        self.assertIn("for pass in 1 2", p)
+    def test_face_loop_asks_for_the_bar_not_the_style(self):
+        # 28 Dec: gated by !voicechat_on(), always true since Classic went: 0 "face loop" lines in the log, ever
+        self.assertIn("s_on = true;", read("voicechat.c")[read("voicechat.c").index("void voicechat_init(void)"):])
+        s = read("sprites.c")
+        i = s.index('ui_meas_begin_idle("face loop")')
+        gate = s[s.rindex("if (cur == SPR_IDLE", 0, i):i]
+        self.assertIn("!voicechat_moving()", gate)
+        self.assertNotIn("voicechat_on()", gate)
+        self.assertIn("60000000LL", gate)   # one loop a minute: the log isn't flooded
+
+    def test_idle_measurement_ends_or_is_dropped(self):
+        m = read("ui_meas.c")
+        self.assertIn("void ui_meas_drop_idle(void) { if (s_idle) { s_name = NULL; s_looks = s_idle = false; } }", m)
+        s = read("sprites.c")
+        self.assertEqual(s.count("ui_meas_drop_idle();"), 2)   # home's row begun afresh; the preview stopped or changed
+        self.assertIn("if (frame == 0) ui_meas_drop_idle();", s)
+        for n in ("face loop", "faces preview"):
+            for k in range(s.count(f'"{n}"')):
+                i = -1
+                for _ in range(k + 1):
+                    i = s.index(f'"{n}"', i + 1)
+                self.assertGreater(s.rfind("#if defined(CONFIG_PUFFS_TEAR_METER)", 0, i), s.rfind("#endif", 0, i), n)
+
+    def test_a_commanded_glide_is_measured_as_a_fingers(self):
+        n = read("nav.c")
+        b = n[n.index('"palswipe 1"'):]
+        self.assertLess(b.index('ui_meas_begin("pals glide");'), b.index("pal_glide(0);"))
+
+
+class Pass(unittest.TestCase):
+    SH = ROOT / "tools" / "tear_pass.sh"
+
+    def run_pass(self, fail_at=None, rc=0):
+        """The pass with a sender that only notes what it's sent (nothing leaves this Mac), no real waits."""
+        d = pathlib.Path(tempfile.mkdtemp())
+        sent = d / "sent"
+        (d / "send").write_text(f'#!/bin/bash\necho "$1" >> {sent}\n[ "$1" = "{fail_at}" ] && exit {rc}\nexit 0\n')
+        (d / "sleep").write_text("#!/bin/bash\n")
+        for f in ("send", "sleep"):
+            (d / f).chmod(0o755)
+        r = subprocess.run(["bash", str(self.SH), "--rounds", "1"], capture_output=True, text=True,
+                           env={"PATH": f"{d}:/usr/bin:/bin", "HOME": str(d), "SHOW": str(d / "send"), "NO_LOG_WAIT": "1", "NOW_HM": "1200"})
+        return r, sent.read_text().splitlines()
+
+    def test_covers_the_screens(self):
+        r, sent = self.run_pass()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        for c in ("apps", "settings", "chat", "chatscroll", "chatcard", "stroke 10 8 10 420 320", "gallery", "gallery open",
+                  "stroke 380 233 90 233 220", "pals", "palswipe 1", "palswipe -1", "notes", "camplayer"):
+            self.assertIn(c, sent)
+
+    def test_nothing_that_saves_sounds_or_records(self):
+        _, sent = self.run_pass()
+        for c in sent:
+            self.assertFalse(c.startswith(("music", "palpick", "haptics", "talk", "alertseed", "loud", "quiet", "fpsswipe")), c)
+        for k, c in enumerate(sent):   # on Voice notes only the pull from the top band: never its record button
+            if c == "notes":
+                self.assertEqual(sent[k + 1], "stroke 10 40 10 430 300")
+                self.assertEqual(sent[k + 2], "home")
+        self.assertEqual(sent.count("palswipe 1"), sent.count("palswipe -1"))
+
+    def test_stops_for_good_at_the_owner(self):
+        for rc, out in ((3, 3), (4, 4), (6, 6), (1, 4)):   # 1: the sender crashed
+            r, sent = self.run_pass("chat", rc)
+            self.assertEqual(r.returncode, out)
+            self.assertEqual(sent[-1], "chat")   # nothing after it, not even home
+
+    def test_a_refused_screen_stops_it_and_an_empty_one_is_skipped(self):
+        r, sent = self.run_pass("settings", 5)
+        self.assertEqual((r.returncode, sent[-1]), (1, "settings"))
+        r, sent = self.run_pass("gallery open", 5)
+        self.assertEqual(r.returncode, 0)
+        self.assertNotIn("stroke 380 233 90 233 220", sent)
+        self.assertEqual(sent[sent.index("gallery open") + 1], "stroke 10 40 10 430 300")
+
+    def test_sender_tells_the_owner_from_a_refusal(self):
+        import importlib.util
+        sp = importlib.util.spec_from_file_location("show_one", ROOT / "tools" / "show_one.py")
+        m = importlib.util.module_from_spec(sp)
+        sp.loader.exec_module(m)
+        self.assertEqual([m.code_for(s) for s in (200, 403, 401, 400, 500)], [0, 3, 3, 5, 4])
+        self.assertIn('httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "the owner is using Puffs")', read("sync.c"))
+
+    def test_real_sender_stops_the_pass(self):
+        """tools/show_one.py itself against a fake Puffs on this Mac: a 403 at one step, or no answer, ends the pass."""
+        import http.server, threading
+        for how, code in (("403", 3), ("drop", 4), ("garbage", 4), ("500", 4)):
+            seen = []
+
+            class Fake(http.server.BaseHTTPRequestHandler):
+                def do_POST(h):
+                    what = h.rfile.read(int(h.headers["Content-Length"])).decode()
+                    seen.append(what)
+                    if what != "gallery open" or how == "ok":   # the step that may be skipped: a failure must not be
+                        h.send_response(200); h.send_header("Content-Length", "0"); h.end_headers()
+                    elif how == "garbage":
+                        h.wfile.write(b"not http\r\n\r\n")
+                    elif how != "drop":
+                        h.send_error(int(how))
+                    h.close_connection = True
+
+                def log_message(h, *a):
+                    pass
+            srv = http.server.HTTPServer(("127.0.0.1", 0), Fake)
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            d = pathlib.Path(tempfile.mkdtemp())
+            (d / ".config/puffs").mkdir(parents=True)
+            (d / ".config/puffs/config.json").write_text('{"token": "test"}')
+            (d / "sleep").write_text("#!/bin/bash\n")
+            (d / "sleep").chmod(0o755)
+            send = d / "send"
+            send.write_text(f'#!/bin/bash\nexec {sys.executable} {ROOT}/tools/show_one.py "$1" --host 127.0.0.1:{srv.server_port}\n')
+            send.chmod(0o755)
+            r = subprocess.run(["bash", str(self.SH), "--rounds", "2"], capture_output=True, text=True,
+                               env={"PATH": f"{d}:/usr/bin:/bin", "HOME": str(d), "SHOW": str(send), "NO_LOG_WAIT": "1", "NOW_HM": "1200"})
+            srv.shutdown(); srv.server_close()
+            self.assertEqual((r.returncode, seen[-1], seen.count("gallery open")), (code, "gallery open", 1), (how, r.stdout, r.stderr))
+
+    def test_no_stroke_starts_on_a_button(self):
+        """Each stroke's start against the boxes that take a tap, on its own screen and on home (where it lands if a
+        screen didn't open). Boxes: x1, y1, x2, y2 with the extra touch margin."""
+        nav, mic = read("nav.c"), read("home_mic.h")
+        for line in ("#define APPS_COL(c)  (233 + ((c) - 1) * 124)", "#define M_HOME_W 400", "#define CHAT_COL_X      40 "):
+            self.assertIn(line, nav)
+        self.assertRegex(mic, r"HOME_BTN_D    84\b")
+        self.assertIn("lv_obj_set_ext_click_area(t, 10);", nav)
+        self.assertRegex(read("watch.c"), r"#define CARD_W   386 ")
+        home = [(45, 306, 141, 402), (325, 306, 421, 402)]          # Sonos, the mic
+        col = lambda x1, x2: [(x1, 0, x2, 465)]                     # wherever it's scrolled to
+        on = {"home": home, "apps": col(49, 417), "settings": col(33, 432), "chat": col(40, 425) + home, "gallery": [],
+              "pals": [(0, 113, 465, 383)], "notes": [(193, 362, 273, 442)] ,
+              "camplayer": [(120, 24, 346, 96)]}
+        _, sent = self.run_pass()
+        screen = "home"
+        for c in sent:
+            if c in on:
+                screen = c
+            if not c.startswith("stroke "):
+                continue
+            x, y = map(int, c.split()[1:3])
+            for b in on[screen] + home:
+                gap = max(b[0] - x, x - b[2], b[1] - y, y - b[3])
+                self.assertGreaterEqual(gap, 20, (screen, c, b))
 
 
 if __name__ == "__main__":

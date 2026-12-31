@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import datetime as dt
 import email
+import email.header
 import email.policy
 import email.utils
 import re
@@ -20,7 +21,15 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 import puffs_mail
-from puffs_watch import _hdr, _short
+from puffs_watch import _short
+
+
+def _hdr(v) -> str:
+    try:
+        return str(email.header.make_header(email.header.decode_header(v or "")))
+    except Exception:   # noqa: BLE001 - a header nobody can decode: shown as it came
+        return str(v or "")
+
 
 MAX_HITS = 12
 

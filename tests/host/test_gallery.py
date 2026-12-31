@@ -35,9 +35,9 @@ class Logic(unittest.TestCase):
         self.assertEqual(xs[:3], [0, 155, 310])
         self.assertEqual(310 + 155, 465)
 
-    def window(self, y, n):
+    def window(self, y, n, ahead=1):
         f, l = ctypes.c_int(), ctypes.c_int()
-        ok = self.lib.gallery_window(y, 466, n, ctypes.byref(f), ctypes.byref(l))
+        ok = self.lib.gallery_window(y, 466, n, ahead, ctypes.byref(f), ctypes.byref(l))
         return (f.value, l.value) if ok else None
 
     def test_only_visible_rows_and_one_more(self):
@@ -47,6 +47,16 @@ class Logic(unittest.TestCase):
         self.assertEqual(f % 3, 0)
         self.assertLessEqual(l - f + 1, 6 * 3)               # never more than the view and a row each way
         self.assertEqual(self.window(0, 4), (0, 3))
+
+    def test_rows_ahead_have_a_limit(self):
+        """nothing open, no call: two rows each way, and never more than 8 rows (24 thumbnails) wherever it is"""
+        self.assertEqual(self.window(0, 240, 2), (0, 23))            # just opened: the rest of the 8 goes below
+        self.assertEqual(self.window(0, 10, 2), (0, 9))
+        for y in range(0, 155 * 80 - 300, 31):
+            f, l = self.window(y, 240, 2)
+            f1, l1 = self.window(y, 240, 1)
+            self.assertLessEqual(l - f + 1, 24)
+            self.assertTrue(f <= f1 and l >= l1, y)                   # always at least the busy window
 
     def test_ids(self):
         self.lib.gallery_id_of.restype = ctypes.c_long
@@ -67,7 +77,7 @@ class Presence(unittest.TestCase):
     def test_in_the_drawer(self):
         self.assertIn('icon_tile(TILE_GALLERY, APPS_COL(1), APPS_ROW(2) + APPS_GRID_Y, &icon_gallery, "Gallery");', NAV)
         self.assertIn("case TILE_GALLERY: gallery_open_panel(); break;", NAV)
-        self.assertIn("&s_gallery };", NAV)   # a shared sheet: up from the bottom, a pull down goes home
+        self.assertIn("&s_gallery, &s_pick,", NAV)   # a shared sheet: up from the bottom, a pull down goes home
         self.assertIn("if (s_gallery && a->var == s_gallery) gallery_hidden();", NAV)
         cm = (FW / "CMakeLists.txt").read_text()
         for f in ("gallery.c", "gallery_logic.c", "icons_z.c"):   # its icon deflated in icons_z.c (27 Dec)
@@ -110,8 +120,10 @@ class TapAndSwipe(unittest.TestCase):
         cb = body(G, "static void tile_cb(lv_event_t *e)")
         self.assertEqual(cb.count("ui_haptic_tap();"), 1)
         self.assertNotIn("haptic_play", G)
-        self.assertIn("lv_obj_set_style_transform_scale(t, 236, 0);", cb)   # 92%
-        self.assertIn("lv_obj_set_style_outline_width(t, 3, 0);", cb)
+        self.assertIn("tile_dip(t, true);", cb); self.assertIn("#define DIP_W (GALLERY_TILE * 92 / 100)", G)
+        dip = G[G.index("static void dip_draw("):G.index("static void tile_dip(")]
+        self.assertIn("DIP_W, DIP_R)", dip); self.assertIn("d.width = 3;", dip)          # its own round corners: LVGL scales a picture without (30 Dec)
+        self.assertNotIn("transform_scale", G)
         self.assertIn("if (lv_indev_get_scroll_obj(lv_indev_active())) return;", cb)   # a scroll isn't a tap
 
     def test_swipe_moves(self):
@@ -119,7 +131,7 @@ class TapAndSwipe(unittest.TestCase):
         self.assertIn("page_begin(p);", v)                                   # sideways: the shared pager feel
         self.assertNotIn("LV_DIR_LEFT", v)
         self.assertIn("if (d == LV_DIR_TOP) view_close();", v)
-        self.assertIn("if (c == LV_EVENT_SHORT_CLICKED) { if (!s_dragged) view_close(); return; }", v)   # (not after a drag)
+        self.assertIn("if (c == LV_EVENT_SHORT_CLICKED) { if (!s_dragged && !voicechat_bar_home()) view_close(); return; }", v)   # (not after a drag)
 
     def test_full_screen_never_black(self):
         show = body(G, "static void view_show(int i)   //")
@@ -169,7 +181,7 @@ class SwipeDownFollowsTheFinger(unittest.TestCase):   # owner, 22 Dec 8:47 PM: "
         self.assertIn("lv_anim_set_exec_cb(&a, back_exec);", rel)                  # or back full screen
         self.assertIn('use_log("gallery: drag %.1f fps', g)
         self.assertIn("int side = gallery_full_side(room_free, big);", g)                     # shown 1:1 when there's room (test_gallery_grow_room)
-        self.assertIn("if (c == LV_EVENT_SHORT_CLICKED) { if (!s_dragged) view_close(); return; }", cb)
+        self.assertIn("if (c == LV_EVENT_SHORT_CLICKED) { if (!s_dragged && !voicechat_bar_home()) view_close(); return; }", cb)
 
 
 class SharedPager(unittest.TestCase):

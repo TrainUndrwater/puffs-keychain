@@ -53,8 +53,22 @@ void *media_lib_calloc(size_t n, size_t each) { return heap_caps_calloc(n, each,
 void *media_lib_realloc(void *p, size_t n) { return heap_caps_realloc(p, n, MALLOC_CAP_SPIRAM); }
 void media_lib_free(void *p) { heap_caps_free(p); }
 
+// Which step the link got to, and when (28 Dec 8:51: 20 s with no link and nothing to say where it stuck)
+static atomic_int s_step;
+static int s_step_ms[ESP_PEER_STATE_CONNECTED + 1];   // ms after the opening
+static int s_end_state;                              // 1 or 8: it gave up by itself; -1: no
+static int s_answer_ms;
+static int64_t s_opened_ms;
+static int since_open(void) { return (int)(esp_timer_get_time() / 1000 - s_opened_ms); }
+
 static int on_state(esp_peer_state_t st, void *ctx)
 {
+    if ((int)st >= ESP_PEER_STATE_NEW_CONNECTION && (int)st <= ESP_PEER_STATE_CONNECTED && (int)st > atomic_load(&s_step)) {
+        s_step_ms[st] = since_open();
+        atomic_store(&s_step, (int)st);
+    } else if (st == ESP_PEER_STATE_DISCONNECTED || st == ESP_PEER_STATE_CONNECT_FAILED) {
+        if (atomic_load(&s_run) && s_end_state < 0) s_end_state = (int)st;
+    }
     ESP_LOGI(TAG, "state %d", (int)st);
     if (st == ESP_PEER_STATE_CONNECTED) {
         atomic_store(&s_connected, true);
@@ -183,6 +197,10 @@ bool live_rtc_open(const live_rtc_events_t *ev)
     s_ev = *ev;
     s_sent = s_got = s_send_fail = s_unsent = s_rx = s_bad = 0;
     atomic_store(&s_rx_ms, 0);
+    atomic_store(&s_step, 0);
+    memset(s_step_ms, 0, sizeof(s_step_ms));
+    s_end_state = s_answer_ms = -1;
+    s_opened_ms = esp_timer_get_time() / 1000;
     atomic_store(&s_offer_ready, false);
     atomic_store(&s_connected, false);
     atomic_store(&s_events_id, -1);
@@ -244,6 +262,7 @@ const char *live_rtc_offer(int wait_ms)
 bool live_rtc_answer(const char *sdp)
 {
     esp_peer_msg_t m = { .type = ESP_PEER_MSG_TYPE_SDP, .data = (uint8_t *)sdp, .size = strlen(sdp) };
+    s_answer_ms = since_open();
     return esp_peer_send_msg(s_peer, &m) == ESP_PEER_ERR_NONE;
 }
 
@@ -265,9 +284,15 @@ void live_rtc_close(void)
     s_mic = (live_ring_t){ 0 };   // its buffer, s_pcm, s_in and s_offer are kept for the next call (live_rtc_open)
     heap_caps_free(s_packet);
     s_packet = NULL;
+    int step = atomic_load(&s_step);
+    if (s_answer_ms >= 0 && step < ESP_PEER_STATE_CONNECTED)   // answered and never up: where it stuck, ms from its opening
+        use_log_keep("live link: stuck at %s; answer %d, pairing %d, paired %d, handshake %d, closed %d ms, %s",
+                     live_link_stuck(step), s_answer_ms, s_step_ms[ESP_PEER_STATE_PAIRING], s_step_ms[ESP_PEER_STATE_PAIRED],
+                     s_step_ms[ESP_PEER_STATE_CONNECTING], since_open(),
+                     s_end_state < 0 ? "still trying" : s_end_state == ESP_PEER_STATE_CONNECT_FAILED ? "failed" : "dropped");
     ESP_LOGI(TAG, "closed: %lu packets sent, %lu played", (unsigned long)s_sent, (unsigned long)s_got);
     // battery.log too: did the mic's packets leave (sent / failed / before the link was up), did OpenAI's come back
-    use_log("live rtc: %lu packets sent, %lu send failed, %lu before connected; %lu in, %lu played, %lu bad; weakest %d dBm",
+    use_log_keep("live rtc: %lu packets sent, %lu send failed, %lu before connected; %lu in, %lu played, %lu bad; weakest %d dBm",
             (unsigned long)s_sent, (unsigned long)s_send_fail, (unsigned long)s_unsent, (unsigned long)s_rx,
             (unsigned long)s_got, (unsigned long)s_bad, sync_rssi_min());
 }

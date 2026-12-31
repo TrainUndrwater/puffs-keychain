@@ -56,12 +56,12 @@ class Compiled(unittest.TestCase):
         subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-Wall", "-Wextra", "-Werror", "-o", str(so),
                         str(FW / "sonos_find_logic.c"), str(FW / "music_logic.c"), "-lm"], check=True)
         cls.c = c = ctypes.CDLL(str(so))
-        for f in ("sf_ask_body", "sf_go_body", "sf_keep_read", "sf_keep_line", "sf_keep_json", "sf_refresh_form", "sf_token", "sf_same"):
+        for f in ("sf_station_unasked", "sf_ask_body", "sf_go_body", "sf_keep_read", "sf_keep_line", "sf_keep_json", "sf_refresh_form", "sf_token", "sf_same"):
             getattr(c, f).restype = ctypes.c_bool
         z, s, v = ctypes.c_size_t, ctypes.c_char_p, ctypes.c_void_p
         c.js_pack.restype, c.js_pack.argtypes = z, [v, v, z]
-        c.sf_ask_body.argtypes = [s, z, s, s, s]
-        c.sf_go_body.argtypes = [s, z, s, z, s, s, s, s]
+        c.sf_ask_body.argtypes = [s, z, s, s, s, ctypes.c_bool]
+        c.sf_go_body.argtypes = [s, z, s, z, s, s, s, ctypes.c_bool, s]
         c.sf_vet.argtypes = [v, z, s, s, z, v]
         c.sf_ran.argtypes = [v, z, s]
         c.sf_said.argtypes = [v, z, s, v, z, v]
@@ -175,10 +175,26 @@ class Compiled(unittest.TestCase):
         line = music[music.index("sonos find: listened"):]
         self.assertNotRegex(line[:line.index(");\n")], r", (is|out|s_find_was)\b(?!\[)[,)]")
 
+    def test_the_log_says_what_was_sent_without_the_music(self):
+        call = {"type": "mcp_call", "name": "x", "approval_request_id": "mcpr_0", "error": None,
+                "arguments": json.dumps({"group_id": GROUP, "playlist": "Quiet \"Lanterns\"", "shuffle": False, "music_service": "Secret"}),
+                "output": '\u2713 Playing playlist "Paper Boats" on Apple Music'}
+
+        def shape(c):
+            raw, out = json.dumps({"output": [c]}).encode(), ctypes.create_string_buffer(200)
+            self.c.sf_shape(raw, ctypes.c_size_t(len(raw)), b"mcpr_0", out, ctypes.c_size_t(200))
+            return out.value.decode()
+        self.assertEqual(shape(call), "group_id, playlist, shuffle=false, music_service; on Apple Music, a title of 11 B")
+        for said in ('Playing "Paper Boats" on Lantern 9', "Playing Paper Boats", 'odd " quote', None, '"a" on ' + "b" * 60):
+            got = shape({**call, "output": said})
+            for private in ("Lantern", "Paper", "Quiet", "Secret", "bbb", GROUP):
+                self.assertNotIn(private, got)
+        self.assertEqual(shape({**call, "arguments": "{bad", "output": None}), "no arguments seen")
+
     # ---- what is sent
     def test_only_the_music_and_the_room_are_sent(self):
         b = ctypes.create_string_buffer(8192)
-        self.assertTrue(self.c.sf_ask_body(b, 8192, 'Jul "live" é'.encode(), GROUP.encode(), b"PASS"))
+        self.assertTrue(self.c.sf_ask_body(b, 8192, 'Jul "live" é'.encode(), GROUP.encode(), b"PASS", False))
         d = json.loads(b.value)
         self.assertEqual(d["input"], [{"role": "user", "content": 'Jul "live" é'}])
         for said in ("Never look anything up first", "with no call, if it isn't music", "Any other title is the name of a playlist",
@@ -189,13 +205,24 @@ class Compiled(unittest.TestCase):
         self.assertEqual((t["require_approval"], t["authorization"]), ("always", "PASS"))
         self.assertEqual(set(d), {"model", "store", "reasoning", "max_output_tokens", "parallel_tool_calls", "include", "instructions",
                                   "tools", "input", "tool_choice"})
-        self.assertFalse(self.c.sf_ask_body(b, 300, b"x", GROUP.encode(), b"PASS"))   # never half a request
-        self.assertFalse(self.c.sf_ask_body(b, 8192, b"", GROUP.encode(), b"PASS"))
+        self.assertFalse(self.c.sf_ask_body(b, 300, b"x", GROUP.encode(), b"PASS", False))   # never half a request
+        self.assertFalse(self.c.sf_ask_body(b, 8192, b"", GROUP.encode(), b"PASS", False))
+
+    def test_a_station_only_for_words_that_name_one(self):
+        def unasked(words, name):
+            raw = json.dumps(answer(name)).encode()
+            return self.c.sf_station_unasked(raw, len(raw), words.encode())
+        for words in ("relaxing piano", "dinner jazz", "Stationary Traveller", "radiohead", "KEXP"):
+            self.assertTrue(unasked(words, "play_station"), words)
+            self.assertTrue(unasked(words, "play_radio"), words)
+            self.assertFalse(unasked(words, "play_playlist"), words)
+        for words in ("a jazz station", "Quiet Radio", "radio paradise", "KEXP 90.3 FM"):
+            self.assertFalse(unasked(words, "play_station"), words)
 
     def test_the_approval_goes_with_the_first_answer(self):
         self.vet(answer())
         h, t = ctypes.create_string_buffer(8192), ctypes.create_string_buffer(300)
-        self.assertTrue(self.c.sf_go_body(h, 8192, t, 300, b"Jul", GROUP.encode(), b"PASS", b"mcpr_0"))
+        self.assertTrue(self.c.sf_go_body(h, 8192, t, 300, b"Jul", GROUP.encode(), b"PASS", False, b"mcpr_0"))
         d = json.loads(h.value + self.output[1:-1] + t.value)               # as sonos_find.c sends it, in three parts
         self.assertEqual(d["input"][1:-1], answer()["output"])
         self.assertEqual(d["input"][-1], {"type": "mcp_approval_response", "approve": True, "approval_request_id": "mcpr_0"})
@@ -281,9 +308,9 @@ class Present(unittest.TestCase):
         src, music, live = read("sonos_find.c"), read("music.c"), read("live.c")
         self.assertIn("uint8_t on = 1, told = 0;", src)
         self.assertIn("if (!atomic_load(&s_on) || atomic_load(&s_task_on)", src)   # nothing asked of anyone
-        self.assertIn('if (sonos_find_on() && !strcmp(action, "play") && *query) {\n        voice_any(room, query, text, n);', music)
+        self.assertIn('if (sonos_find_on() && !strcmp(action, "play") && *query) {\n        voice_try(room, query, ask_new(), text, n);', music)
         self.assertIn("#endif\n    voice_ask(action, room, query, value, text, n);", music)
-        self.assertIn('sonos_find_on() ? "&find=1" : ""', live)
+        self.assertIn('sonos_find_on() ? "&find=1&go_on=1" : ""', live)
         self.assertIn("if (tool && sonos_find_on() &&", live)
         self.assertIn("if (find && sonos_find_on())", live)
 
@@ -295,8 +322,9 @@ class Present(unittest.TestCase):
     def test_it_plays_only_if_the_speaker_says_so(self):
         m = read("music.c")
         heard = m[m.index("static void voice_heard("):m.index("static void voice_job(char *buf)")]
-        self.assertIn("if (fresh) voice_now(out, n);", heard)
+        self.assertIn("if (fresh) { if (direct_state(buf)) voice_now(out, n);", heard)
         self.assertIn("#define HEARD_MS  15000", m)
+        self.assertIn("#define HEARD_QUIET_MS 30000", m)
         self.assertIn("#define FIND_MS   20000", m)
 
     def test_it_listens_on_when_the_speaker_misses_a_question(self):
@@ -312,19 +340,29 @@ class Present(unittest.TestCase):
 #include "sonos_find_logic.h"
 #define HEARD_MS 15000
 #define HEARD_GAP 700
+#define HEARD_QUIET_MS 30000
+static bool job_waits(void) { return false; }
 #define FAST_POLL_MS 4000
 #define pdMS_TO_TICKS(x) (x)
 static int64_t s_ms, s_fast_until; static bool s_quiet, s_there; static int s_from, s_kind, s_picks;
-static char s_find_was[224] = "Old|Band|", s_find_group[64] = "G:1", s_said[300];
+__attribute__((unused)) static char s_find_was[224] = "Old|Band|";
+static char s_find_group[64] = "G:1", s_said[300];
 static int64_t now_ms(void) { return s_ms; }
 static void vTaskDelay(int ms) { s_ms += ms; }
 static void sd_ask_again(void) { s_quiet = false; }
 static bool sd_select(const char *r) { s_picks++; return s_there = s_ms >= s_from; }
 static bool direct_state(char *b) { if (s_quiet) return false; if (s_ms < s_from) { s_ms += 2500; s_quiet = true; return false; } s_ms += 100; return true; }
-static void find_now(char *o, size_t n, bool *p) { *p = s_kind != 0; snprintf(o, n, "%s", s_kind == 2 ? "New|Band|" : s_kind == 1 ? "Old|Band|" : "||"); }
 static void voice_now(char *o, size_t n) { snprintf(o, n, "Playing New"); }
 static const char *sd_room(void) { return "Den"; }
 static bool sd_group_id(char *o, size_t n) { snprintf(o, n, "G:2"); return true; }
+#include <stdatomic.h>
+static atomic_llong s_order_ms; static sf_mark_t s_mark_is, s_mark_was;
+bool sf_failed(const sf_mark_t *was, const sf_mark_t *is) { (void)was; (void)is; return false; }
+static bool lead_awake(void) { if (s_ms >= s_from) return true; s_ms += 2500; memset(&s_mark_is, 0, sizeof(s_mark_is)); return false; }
+static bool new_or_press(void) { s_mark_is.ok = direct_state(NULL); snprintf(s_mark_is.state, sizeof(s_mark_is.state), "%s", s_kind ? "PLAYING" : "STOPPED"); return s_mark_is.ok && s_kind == 2; }
+static int sd_join_step(void) { return -1; }
+static void sd_with_lead(int *in, int *all) { *in = 1; *all = 2; }
+static bool try_other(void) { return false; }
 static int s_misses;
 static void sd_miss_clear(void) {}
 static const char *sd_miss(void) { return "GetTransportInfo no answer, 2500 ms"; }
@@ -345,11 +383,11 @@ int run(int from, int kind, char *out, char *log) { char b[8]; s_ms = 0; s_quiet
                 out, log = ctypes.create_string_buffer(300), ctypes.create_string_buffer(300)
                 return lib.run(start, kind, out, log), out.value.decode(), log.value.decode()
             ms, out, log = run(9000, 2)   # deaf for 9 s, then the new music
-            self.assertTrue(9000 <= ms < 11000 and out == "Playing New" and "something new plays" in log, (ms, out, log))
+            self.assertTrue(9000 <= ms < 13000 and out == "Playing New" and "something new plays" in log, (ms, out, log))
             ms, out, log = run(0, 0)
             self.assertGreaterEqual(ms, 15000)
             self.assertIn("isn't playing", out)
-            self.assertIn("nothing loaded; its group is another one now", log)
+            self.assertIn("STOPPED; its group is another one now", log)
             self.assertIn("plays what it did before", run(0, 1)[2])
             lib.misses()
             ms, out, log = run(10 ** 6, 2)
@@ -370,28 +408,28 @@ int run(int from, int kind, char *out, char *log) { char b[8]; s_ms = 0; s_quiet
     def test_listening_never_waits_on_one_answer_and_a_tv_is_left_alone(self):
         m = read("music.c")
         job = m[m.index("static void voice_job(char *buf)"):m.index("// false: no answer. group, where")]
-        self.assertLess(job.index('!strcmp(action, "heard")'), job.index("if (!sd_ready() || !direct_state(buf))"))
+        self.assertLess(job.index('!strcmp(action, "heard")'), job.index("!sd_ready() || !direct_state(buf)"))
         self.assertLess(job.index("sd_tv_on()"), job.index("voice_find(query"))
         self.assertLess(job.index("sd_tv_on()"), job.index("voice_play(query"))
         self.assertIn('if (!strncmp(text, "Not played: the TV", 18)) return "The TV is on there";', m)
-        listen, waits = (int(re.search(r"#define %s\s+(\d+)" % k, m)[1]) for k in ("HEARD_MS", "HEARD_WAIT_MS"))
+        listen, waits = (int(re.search(r"#define %s\s+(\d+)" % k, m)[1]) for k in ("HEARD_QUIET_MS", "HEARD_WAIT_MS"))
         self.assertGreaterEqual(waits, listen + 15000)
 
     def test_no_search_beside_a_call(self):
         """A call leaves 10 to 13 KB of internal RAM (24 Dec): a search waits for its end, and that is what they hear."""
         src, m = read("sonos_find.c"), read("music.c")
         find = src[src.index("static find_t find_run("):]
-        self.assertLess(find.index("if (live_busy()) return FIND_IN_CALL;"), find.index("ps(ANSWER_MAX + 1)"))
-        self.assertIn("if (r == FIND_IN_CALL) { voice_wait(where, query, text, n); return \"\"; }", m)
+        self.assertLess(find.index("if (live_busy() || !*group) return FIND_IN_CALL;"), find.index("ps(ANSWER_MAX + 1)"))
+        self.assertIn("if (r == FIND_IN_CALL) { voice_wait(in, query, text, n); if (silent) strlcat(text, SILENT_LATER, n); return \"\"; }", m)
         self.assertIn("if (live_busy() && !sd_heap_ok()) { voice_wait(", m)
         wait = m[m.index("static void voice_wait("):m.index("static const char *voice_any(")]
         for said in ("Not playing yet.", "as soon as this call ends", "Never say that it plays"):
             self.assertIn(said, wait)
-        self.assertIn("if (why) nav_toast(why);", m)
+        self.assertIn("if (why && !card) nav_toast(why);", m)   # (its card in Messages says it instead)
 
     def test_it_always_says_why_and_the_glass_shows_it(self):
         m = read("music.c")
-        why = m[m.index("static const char *voice_any("):m.index("static void later_task(")]
+        why = m[m.index("static const char *voice_once("):m.index("static void later_task(")]
         for r in ("NO_SIGNIN", "SIGNIN_ENDED", "NO_MEMORY", "FAILED"):
             said, shown = re.search(r'\{ FIND_%s, "([^"]+)", "([^"]+)" \}' % r, why).groups()
             self.assertGreater(len(said), 30)

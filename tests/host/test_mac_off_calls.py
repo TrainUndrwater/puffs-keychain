@@ -161,16 +161,16 @@ class Hooks(unittest.TestCase):
             self.assertNotIn("kit_used", read(f), f)
 
     def test_fallback_in_run_call(self):
-        rc = body(read("live.c"), "static void run_call(char *sdp)")
+        rc = body(read("live.c"), "static bool run_link(char *sdp, int64_t began)")
         self.assertIn("if (!live_try_mac(mac_known_offline(), kit) && live_go_solo(MAC_UNREACHED, kit, sync_away())) {", rc)
-        self.assertIn(".timeout_ms = live_mac_wait_ms(kit)", rc)
+        self.assertIn(".timeout_ms = kit ? bridge_open_ms(way, live_mac_wait_ms(kit), (int)(now_ms() - m0)) : live_mac_wait_ms(kit)", rc)
         self.assertIn("if (len < 0 && seal && live_go_solo(MAC_UNREACHED, kit, sync_away())) {", rc)
         self.assertLess(rc.index("live_go_solo(MAC_UNREACHED"), rc.index("status == 404"))
         self.assertIn("esp_http_client_set_timeout_ms(c, LIVE_CONNECT_MS);", rc)   # the Mac has it: as before
 
     def test_the_request_is_the_macs(self):
         lv = read("live.c")
-        solo = body(lv, "static void run_solo(const char *offer, int64_t began)")
+        solo = body(lv, "static bool run_solo(const char *offer, int64_t began)")
         self.assertIn('#define OPENAI_SESSIONS "https://api.openai.com/v1/live/sessions"', lv)
         self.assertIn('cJSON_AddItemToObject(req, "session", s);', solo)
         self.assertIn('cJSON_AddStringToObject(tr, "type", "webrtc");', solo)
@@ -185,7 +185,7 @@ class Hooks(unittest.TestCase):
         # the end (carry_on, shared with a call carried on after the Mac is lost): silent at once, session.close,
         # up to 15 s for session.closed, else the hang-up
         self.assertIn("carry_on(sid, key, began, 0, most_ms, false, end);", solo)
-        end = body(lv, "static void carry_on(const char *sid, const char *key, int64_t began, int64_t talk_at, int most_ms, bool carry, const char *end)")
+        end = body(lv, "static bool carry_on(const char *sid, const char *key, int64_t began, int64_t talk_at, int most_ms, bool carry, const char *end)")
         self.assertLess(end.index("atomic_store(&s_stop, true);\n    if (!atomic_load(&s_down) && live_rtc_send"),
                         end.index("if (!atomic_load(&s_closed) && can_hang_up) hang_up(sid, key);"))
         self.assertIn('live_rtc_send("{\\"type\\":\\"session.close\\"}")', end)
@@ -208,8 +208,7 @@ class Hooks(unittest.TestCase):
         self.assertIn(".on_channel_open = on_channel_open, .on_channel_close = on_channel_close, .on_data = on_data,", rtc)
         self.assertIn('.type = ESP_PEER_DATA_CHANNEL_STRING', rtc)
         lc = read("live_chat.c")
-        self.assertIn('#define SOLO_LINE "Can\'t reach your Mac: no notes, mail or cameras"', lc)
-        self.assertIn("if (!s_solo_said && live_solo() && !live_hung() && !home_hold()) { s_solo_said = true; nav_chat_live_line(SOLO_LINE); }", lc)
+        self.assertNotIn("live_solo()", lc)   # Messages never says the Mac is off by itself (29 Dec)
         self.assertIn("void nav_chat_live_line(const char *text)", read("nav.c"))
 
     def test_built(self):

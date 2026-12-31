@@ -75,7 +75,10 @@ typedef struct {
 typedef struct { lv_obj_t *row; uint32_t sig; int64_t since; } uc_pend_t;   // since: ms, 0 = not seen yet
 
 static lv_obj_t *s_list[UC_LISTS];
-static int32_t s_list_x[UC_LISTS];
+static int32_t s_list_x[UC_LISTS], s_list_y[UC_LISTS];
+static int64_t s_list_at[UC_LISTS];   // when it last moved
+static bool s_list_on[UC_LISTS];      // this one, also in a build with them off (ui_cache_only)
+static bool s_talk;
 static EXT_RAM_BSS_ATTR uc_row_t s_row[UC_ROWS];
 static uc_pend_t s_pend[UC_PEND];
 static size_t s_bytes;
@@ -430,7 +433,7 @@ static int32_t dist(lv_obj_t *list, lv_obj_t *row)
 // room for `need` more bytes of pictures, taking it from rows further away than this one
 static bool make_room(lv_obj_t *list, lv_obj_t *row, size_t need)
 {
-    while (s_bytes + need > UC_BUDGET) {
+    while (s_bytes + need > (s_talk ? UC_BUDGET_TALK : UC_BUDGET)) {
         uc_row_t *worst = NULL;
         int32_t worst_d = dist(list, row);
         for (int i = 0; i < UC_ROWS; i++) {
@@ -467,7 +470,7 @@ static bool make(lv_obj_t *list, lv_obj_t *row, lv_obj_t *host, uint32_t sig)
     int32_t w = lv_area_get_width(&a), h = lv_area_get_height(&a);
     if (w <= 0 || h <= 0 || w > 0x3FFF || w * h > UC_MAX_PX) { s_refused++; return false; }
     size_t head = (size_t)h * sizeof(uint32_t), most = head + (size_t)h * UC_LINE_WORDS(w) * 2;
-    if (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) < most + UC_FLOOR + (size_t)w * UC_BAND * 8 ||
+    if (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) < most + (s_talk ? UC_FLOOR_TALK : UC_FLOOR) + (size_t)w * UC_BAND * 8 ||
         !make_room(list, row, (size_t)w * h / 2)) return refuse();
     int64_t t0 = esp_timer_get_time();
     uint32_t *mem = heap_caps_malloc(most, MALLOC_CAP_SPIRAM);
@@ -506,11 +509,11 @@ static bool make(lv_obj_t *list, lv_obj_t *row, lv_obj_t *host, uint32_t sig)
             mem[y0 + y] = (uint32_t)used;
             size_t words = uc_encode_line(s16, al, w, ops + used);
             // the proof: replayed onto a noisy background, the line must be exactly what LVGL
-            // itself drew onto that background. (Two see-through things on top of each other,
-            // say, don't flatten exactly: such a row keeps drawing itself.)
+            // itself drew onto that background, but for a rounding step where two soft edges cross (a
+            // tail under its bubble's corner). More than that, and the row keeps drawing itself
             for (int32_t x = 0; x < w; x++) replay[x] = noise(x, band.y1 + y);
             uc_draw_line(ops + used, replay, 0, w - 1);
-            same = memcmp(replay, bn->data + (size_t)y * bn->header.stride, (size_t)w * 2) == 0;
+            same = uc_same_line(replay, (const uint16_t *)(bn->data + (size_t)y * bn->header.stride), w);
             used += words;
         }
     }
@@ -571,18 +574,27 @@ static bool near_list(lv_obj_t *list, lv_obj_t *row)
     return row->coords.y2 >= list->coords.y1 - vh / 2 && row->coords.y1 <= list->coords.y2 + vh / 2;
 }
 
+static bool list_on(lv_obj_t *list)
+{
+    if (!s_off) return true;
+    for (int i = 0; i < UC_LISTS; i++) if (s_list[i] == list) return s_list_on[i];
+    return false;
+}
+
 static void check(bool in_frame)
 {
     if (s_busy) return;
     int64_t now = esp_timer_get_time() / 1000 + 1;
-    // a voice ask in flight, or a short heap: everything is given back (ui_cache_logic.h)
+    // a talk that begins, or a short heap: everything is given back (ui_cache_logic.h)
+    static int64_t talk_since;
     extern bool talk_busy(void);
     size_t ps_free = heap_caps_get_free_size(MALLOC_CAP_SPIRAM), int_free = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
-    bool yield = uc_must_yield(talk_busy(), ps_free, int_free), off = s_off || yield;
+    s_talk = talk_busy();
+    bool yield = uc_must_yield(uc_talk_begins(s_talk, now, &talk_since), ps_free, int_free), off = yield;
     if (yield != s_yield) {
         s_yield = yield;
         ESP_LOGI("ui_cache", "%s: PSRAM free %u KB (largest %u KB), internal free %u KB (lowest %u KB); %u KB of pictures",
-                 yield ? (talk_busy() ? "giving the pictures back (a voice ask)" : "giving the pictures back (memory short)") : "pictures allowed again",
+                 yield ? (talk_since ? "giving the pictures back (a talk)" : "giving the pictures back (memory short)") : "pictures allowed again",
                  (unsigned)(ps_free / 1024), (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024), (unsigned)(int_free / 1024),
                  (unsigned)(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024), (unsigned)(s_bytes / 1024));
     }
@@ -592,7 +604,7 @@ static void check(bool in_frame)
         uc_row_t *r = &s_row[i];
         if (!r->row) continue;
         uint32_t sig;
-        if (off) { drop(r, true); continue; }
+        if (off || !list_on(r->list)) { drop(r, true); continue; }
         if (!lv_obj_is_visible(r->list)) {
             if (!r->hidden_since) r->hidden_since = now;
             else if (now - r->hidden_since > UC_HIDDEN_MS) drop(r, true);
@@ -607,9 +619,12 @@ static void check(bool in_frame)
     bool made = false, may = !in_frame || now - s_last_make >= UC_GAP_MS;
     for (int li = 0; li < UC_LISTS && !made; li++) {
         lv_obj_t *list = s_list[li];
-        if (!list || !lv_obj_is_visible(list)) continue;
-        bool paged = list->coords.x1 != s_list_x[li];   // being swiped sideways: no pictures made meanwhile
+        if (!list || !list_on(list) || !lv_obj_is_visible(list)) continue;
+        const int32_t at = list->coords.y1 - lv_obj_get_scroll_y(list);
+        if (list->coords.x1 != s_list_x[li] || at != s_list_y[li]) s_list_at[li] = now;
         s_list_x[li] = list->coords.x1;
+        s_list_y[li] = at;
+        const bool paged = now - s_list_at[li] < UC_STILL_MS;   // swiped, scrolled or slid in: no pictures made meanwhile
         lv_area_t v = list->coords;
         uint32_t n = lv_obj_get_child_count(list);
         // on screen first, then just off it; the rest (pass 2) only between frames, nearest first
@@ -738,6 +753,7 @@ void ui_cache_why(void)
 #endif
 
 void ui_cache_enable(bool on) { s_off = !on; }
+void ui_cache_only(lv_obj_t *list, bool on) { for (int i = 0; i < UC_LISTS; i++) if (list && s_list[i] == list) s_list_on[i] = on; }
 
 void ui_cache_stats(uint32_t *rows, uint32_t *kb, uint32_t *made, uint32_t *dropped, uint32_t *refused, uint32_t *make_ms)
 {

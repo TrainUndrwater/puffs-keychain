@@ -1,6 +1,7 @@
 // The shared gradient backdrop (ui_backdrop.h). The tile arithmetic is music_band_tile
 // (music_logic.c, tested on the host): the same bands Music draws.
 #include "ui_backdrop.h"
+#include <string.h>
 #include "ui_drain.h"   // what's under it, drawn first: at most 1 s (27 Dec freezes)
 #include "esp_heap_caps.h"
 #include "misc/cache/instance/lv_image_cache.h"   // lv_image_cache_drop
@@ -102,13 +103,42 @@ void ui_backdrop_free(ui_backdrop_t *b)
         heap_caps_free(b->tile[i]);
         b->tile[i] = NULL;
     }
+    b->partly = false;
+}
+
+static void band_fill(ui_backdrop_t *b, int i, uint32_t tl, uint32_t tr, uint32_t bot)
+{
+    int rows = band_rows(i);
+    lv_image_cache_drop(&b->dsc[i]);
+    music_band_tile(tl, tr, bot, b->tile[i], b->w, rows, band_y(i), i ? UI_BD_BAND_H : rows, UI_BD_H, UI_BD_GLOW_Y);
+}
+
+bool ui_backdrop_fade_part(ui_backdrop_t *b, const uint32_t col[3], int part)
+{
+    if (!b->box || !ui_backdrop_ready(b)) return false;
+    // the plain top, then the glow's bands in two halves: 184, 144 and 138 rows of screen
+    const int first[UI_BD_PARTS + 1] = { 0, 1, 1 + UI_BD_NBANDS / 2, UI_BD_NBANDS };
+    for (int i = first[part]; i < first[part + 1]; i++) band_fill(b, i, col[0], col[1], col[2]);
+    memcpy(b->col, col, sizeof(b->col));
+    b->partly = part < UI_BD_PARTS - 1;
+    int last = first[part + 1] - 1;
+    lv_obj_t *view[] = { b->box, b->more };
+    for (int v = 0; v < 2; v++) {
+        if (!view[v]) continue;
+        lv_area_t a = view[v]->coords;
+        a.y2 = a.y1 + band_y(last) + band_h(last) - 1;
+        a.y1 += band_y(first[part]);
+        lv_obj_invalidate_area(view[v], &a);
+    }
+    return true;
 }
 
 bool ui_backdrop_set(ui_backdrop_t *b, uint32_t tl, uint32_t tr, uint32_t bot, size_t floor)
 {
     if (!b->box) return false;
     // remembered (real use, 19 Dec: Messages worked out ~70k gradient pixels in the first frame of every open)
-    if (ui_backdrop_ready(b) && b->col[0] == tl && b->col[1] == tr && b->col[2] == bot) return true;
+    if (!b->partly)
+        if (ui_backdrop_ready(b) && b->col[0] == tl && b->col[1] == tr && b->col[2] == bot) return true;
     if (!ui_backdrop_ready(b) && !music_bands_fit(heap_caps_get_free_size(MALLOC_CAP_SPIRAM), ui_backdrop_bytes(b->w), floor)) return false;
     for (int i = 0; i < UI_BD_NBANDS; i++)
         if (!b->tile[i] && !(b->tile[i] = heap_caps_malloc((size_t)b->w * band_rows(i) * 2, MALLOC_CAP_SPIRAM))) {
@@ -117,13 +147,13 @@ bool ui_backdrop_set(ui_backdrop_t *b, uint32_t tl, uint32_t tr, uint32_t bot, s
         }
     for (int i = 0; i < UI_BD_NBANDS; i++) {
         int rows = band_rows(i);
-        lv_image_cache_drop(&b->dsc[i]);
-        music_band_tile(tl, tr, bot, b->tile[i], b->w, rows, band_y(i), i ? UI_BD_BAND_H : rows, UI_BD_H, UI_BD_GLOW_Y);
+        band_fill(b, i, tl, tr, bot);
         b->dsc[i] = (lv_image_dsc_t){ .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565, .w = (uint32_t)b->w,
                                                   .h = (uint32_t)rows, .stride = (uint32_t)b->w * 2 },
                                       .data_size = (uint32_t)(b->w * rows * 2), .data = (const uint8_t *)b->tile[i] };
     }
     b->col[0] = tl; b->col[1] = tr; b->col[2] = bot;
+    b->partly = false;
     lv_obj_invalidate(b->box);
     if (b->more) lv_obj_invalidate(b->more);
     return true;

@@ -15,7 +15,7 @@ sys.path.insert(0, str(HERE))
 from test_sonos_find import FW, GROUP, TOOLS, answer, tool  # noqa: E402
 
 COUNT = itertools.count()
-STARTED, NOT_FOUND, NO_SIGNIN, ENDED, FAILED, UNSURE, IN_CALL, NO_MEMORY = range(8)
+STARTED, NOT_FOUND, NO_SIGNIN, ENDED, FAILED, UNSURE, IN_CALL, NO_MEMORY, DROPPED, DIDNT = range(10)
 HEADERS = ("esp_attr esp_crt_bundle esp_heap_caps esp_http_client esp_timer live live_kit mac_status nvs sonos_direct sync talk use_log "
            "sdkconfig freertos/FreeRTOS freertos/idf_additions freertos/semphr freertos/task").split()
 OPENAI, TOKEN = "api.openai.com/v1/responses", "mcp-oauth/token"
@@ -91,6 +91,50 @@ class Whole(unittest.TestCase):
         self.assertEqual(go["input"][-1]["approval_request_id"], "mcpr_0")
         self.assertEqual(self.c.sim_keep(), b"a1\nclient\nturned")       # the new sign-in is in flash
 
+    def test_the_last_look_comes_with_nothing_started_and_can_stop_it(self):
+        for ok, want, asked in ((False, DROPPED, 2), (True, STARTED, 3)):
+            self.setUp()
+            self.boot()
+            self.step(TOKEN, PASS)
+            self.step(OPENAI, answer())
+            self.step(OPENAI, RAN)
+            seen = []
+            gate = ctypes.CFUNCTYPE(ctypes.c_bool)(lambda: seen.append(self.c.sim_nseen()) or ok)
+            self.assertEqual(self.c.sonos_find_if(b"jazz", GROUP.encode(), 20000, gate), want)
+            self.assertEqual((seen, self.c.sim_nseen(), self.c.sim_blocks()), ([2], asked, 0))
+
+    def test_a_mood_gets_a_playlist_not_a_station(self):   # 30 Dec: "relaxing piano" came as a station
+        T = [tool("play_station", "Plays a station."), tool("play_playlist", "Plays a playlist.")]
+        station, playlist = answer("play_station", tools=T), answer("play_playlist", tools=T)
+        for words, picks, asked in (("relaxing piano", (station, playlist), 2), ("KEXP", (station, station), 2), ("a piano station", (station,), 1), ("relaxing piano", (playlist,), 1)):
+            with self.subTest((words, asked)):
+                self.setUp()
+                self.boot()
+                self.step(TOKEN, PASS)
+                for x in picks:
+                    self.step(OPENAI, x, wait=4000)
+                self.step(OPENAI, RAN)
+                self.assertEqual(self.find(words), STARTED)
+                sent = [json.loads(b) for _, b in self.seen()[1:]]
+                self.assertEqual(len(sent), asked + 1)
+                self.assertEqual(["doesn't say station" in d["instructions"] for d in sent], [False] + [asked == 2] * asked)
+                self.assertEqual(sent[-1]["input"][1:-1], picks[-1]["output"])   # what goes is the last pick
+
+    def test_no_time_to_ask_again_takes_the_station(self):
+        self.boot()
+        self.step(TOKEN, PASS)
+        self.step(OPENAI, answer("play_station", tools=[tool("play_station", "Plays a station.")]), wait=9000)
+        self.step(OPENAI, RAN)
+        self.assertEqual(self.find("relaxing piano"), STARTED)
+        self.assertEqual(self.c.sim_nseen(), 3)
+
+    def test_asked_again_and_no_answer_starts_nothing(self):
+        self.boot()
+        self.step(TOKEN, PASS)
+        self.step(OPENAI, answer("play_station", tools=[tool("play_station", "Plays a station.")]))
+        self.step(OPENAI, {}, status=500)
+        self.assertEqual(self.find("relaxing piano"), FAILED)     # (tried again by whoever asked, for a minute)
+
     def test_the_pass_is_used_again_until_it_runs_out(self):
         self.boot()
         self.step(TOKEN, PASS)
@@ -133,7 +177,7 @@ class Whole(unittest.TestCase):
         self.step(TOKEN, PASS)
         self.step(OPENAI, answer())
         self.step(OPENAI, {"output": [{**RAN["output"][0], "status": "failed", "error": "no match"}]})
-        self.assertEqual(self.find(), NOT_FOUND)
+        self.assertEqual(self.find(), DIDNT)             # it was found, and not started
 
     def test_a_slow_answer_ends_in_time_with_nothing_started(self):
         self.boot()

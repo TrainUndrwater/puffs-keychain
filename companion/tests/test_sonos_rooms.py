@@ -81,6 +81,8 @@ class Fake:
             out = {"CurrentURI": f"x-rincon-queue:{self.uuid(n)}#0", "CurrentURIMetaData": ""}
         elif action == "GetVolume":
             out = {"CurrentVolume": str(self.vol[n])}
+        elif action == "GetMute":
+            out = {"CurrentMute": "0"}
         elif action == "SetVolume":
             self.vol[n] = int(args["DesiredVolume"])
         elif action == "GetTransportSettings":
@@ -111,7 +113,7 @@ class Base(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.state = Path(self.tmp.name) / "music.json"
         self.state.write_text(json.dumps({"room": "", "recents": [RECENT], "hosts": [fake.ip("Attic")]}))
-        s = ps.Sonos(cfg or {}, log=lambda *a: None, http=fake, discover=lambda: [], state_path=self.state)
+        s = ps.Sonos({"sonos_ask_first": [], **(cfg or {})}, log=lambda *a: None, http=fake, discover=lambda: [], state_path=self.state)
         s.sleep = lambda t: None
         s.later = lambda secs, fn: None
         s.play_entry = lambda entry, z: self.played.append((entry["title"], s.current(z)["name"]))
@@ -157,15 +159,66 @@ class Started(Base):
 
     def test_a_tv_that_is_on_keeps_its_speaker(self):
         for ht in ("33554434", None):   # a signal, or no answer about it
-            f = Tv(ht)
-            s, t = self.make(f)
-            with self.assertRaisesRegex(puffs_tools.ToolError, "the TV is on in Cinema, so the music didn't start"):
-                t.music_find_room({"room": "cinema"})
-            with self.assertRaisesRegex(puffs_tools.ToolError, "TV is on"):
-                t.t_music("play_recent", query="moonlit otters", room="cinema")
+            for heard in ("", "play moonlit otters", "don't play in the cinema"):   # not heard, or not that room
+                f = Tv(ht)
+                s, t = self.make(f)
+                t.music_heard = heard
+                with self.assertRaisesRegex(puffs_tools.ToolError, "the TV is on in Cinema, so the music didn't start"):
+                    t.music_find_room({"room": "cinema"})
+                self.assertFalse(t.music_take)
+                with self.assertRaisesRegex(puffs_tools.ToolError, "TV is on"):
+                    t.t_music("play_recent", query="moonlit otters", room="cinema")
+                self.assertEqual(([c for c in f.calls if c[1] in CHANGES], self.played), ([], []))
             with self.assertRaisesRegex(ps.SonosError, "TV is on"):
                 s.play_recent(query="moonlit otters", room="cinema")
-            self.assertEqual(([c for c in f.calls if c[1] in CHANGES], self.played), ([], []))
+
+    def test_other_music_takes_a_named_room_from_its_tv(self):   # 27 Dec
+        for heard in (None, "play moonlit otters in the cinema"):   # None: no call, so the room asked for is all there is
+            f = Tv()
+            s, t = self.make(f)
+            t.music_heard = heard
+            self.assertEqual(t.music_find_room({"room": "cinema"})[0], "Cinema")
+            self.assertTrue(t.music_take)
+            t.t_music("play_recent", query="moonlit otters", room="cinema")
+            self.assertEqual(self.played, [("Moonlit Otters", "Cinema")])
+            self.assertEqual(f.changed_volume(), [])
+            for action in ("play", "resume"):   # nothing new to play there: the TV stays
+                with self.assertRaisesRegex(puffs_tools.ToolError, "TV is on"):
+                    t.t_music(action, rooms=["cinema"])
+
+    def test_everywhere_never_takes_a_tv(self):
+        for args, heard in (({"group_name": "everywhere"}, "everywhere, not too loud in the cinema"), ({"except_rooms": ["cinema"]}, "everywhere but the cinema")):
+            f = Tv()
+            s, t = self.make(f)
+            t.music_heard = heard
+            t.t_music("play_recent", query="moonlit otters", **args)
+            self.assertEqual([c for c in f.calls if c[0] == "Cinema" and c[1] in CHANGES], [])
+
+    def test_a_tv_room_leads_only_when_no_other_can(self):
+        for lead in ({}, {"Den": "Cinema"}):
+            f = Tv(lead={**{n: n for n in ROOMS}, **lead})
+            s, t = self.make(f)
+            self.assertEqual(t.music_find_room({"rooms": ["cinema", "den"]})[0], "Den")
+            self.assertEqual(f.groups()["Den"], ["Cinema", "Den"])
+
+    def test_a_late_room_is_asked_again_until_it_was_in(self):
+        f = Tv()
+        s, t = self.make(f)
+        laters, s.forming = [], 1
+        s.later = lambda secs, fn: laters.append(fn)
+        z = lambda n: next(m for m in s.topology(fresh=True) if m["name"] == n)  # noqa: E731
+        two = {z("Den")["uuid"], z("Cinema")["uuid"]}
+        s.join_later([z("Cinema")], z("Den"), two)
+        laters.pop()()
+        self.assertEqual(f.groups()["Cinema"], ["Cinema"])      # not named: its TV keeps it
+        laters.clear()
+        s.join_later([z("Cinema")], z("Den"), two, take=["Cinema"])
+        laters.pop()()
+        self.assertEqual(f.groups()["Den"], ["Cinema", "Den"])
+        f.lead["Cinema"] = "Cinema"                             # the TV is put on again
+        while laters:
+            laters.pop()()
+        self.assertEqual(f.groups()["Cinema"], ["Cinema"])
 
     def test_a_tv_that_is_off_does_not_stand_in_the_way(self):
         for ht in ("0", "21"):
@@ -175,12 +228,12 @@ class Started(Base):
     def test_the_other_rooms_play_and_the_tv_is_said(self):
         f = Tv()
         s, t = self.make(f)
-        said = t.t_music("play_recent", query="moonlit otters", rooms=["attic", "den", "cinema"])
+        said = t.t_music("play_recent", query="moonlit otters", group_name="everywhere", except_rooms=["pantry", "bunk room"])
         self.assertEqual(f.groups()["Attic"], ["Attic", "Den"])
         self.assertEqual([c for c in f.calls if c[0] == "Cinema" and c[1] in CHANGES], [])
         self.assertIn("The TV is on in Cinema, so it was left alone.", said)
 
-    def test_nothing_starts_until_every_speaker_agrees(self):
+    def test_only_the_leader_is_waited_for(self):   # 30 Dec: one of five missed an answer, and nothing was started
         class Slow(Fake):
             slow = 3   # the den's own view is old for this many looks
 
@@ -196,18 +249,53 @@ class Started(Base):
         f = Slow()
         s, t = self.make(f)
         self.assertEqual(t.music_find_room({"rooms": ["attic", "den"]})[0], "Attic")
-        self.assertEqual(f.slow, 0)
         f = Slow()
         f.slow = 10 ** 6
         s, t = self.make(f)
+        self.assertEqual(t.music_find_room({"rooms": ["attic", "den"]})[0], "Attic")
+        self.assertEqual(f.groups()["Attic"], ["Attic", "Den"])
+
+    def late(self, **k):
+        f = Fake(off={"Den"}, **k)
+        s, t = self.make(f)
+        todo = []
+        s.later = lambda secs, fn: todo.append((secs, fn))
+        self.assertEqual(t.music_find_room({"rooms": ["attic", "den", "pantry"]})[0], "Attic")
+        self.assertEqual((f.groups()["Attic"], len(todo)), (["Attic", "Pantry"], 1))
+        return f, s, t, todo
+
+    def test_a_room_that_is_late_joins_while_it_plays(self):
+        f, s, t, todo = self.late()
+        f.off = set()
+        todo.pop()[1]()
+        self.assertEqual(f.groups()["Attic"], ["Attic", "Den", "Pantry"])
+        todo.pop()[1]()                       # looked at once more, and that's all
+        self.assertEqual((todo, f.changed_volume()), ([], []))
+
+    def test_it_is_asked_only_a_few_times_and_not_after_a_pause(self):
+        f, s, t, todo = self.late()
+        for _ in range(9):
+            if todo:
+                todo.pop()[1]()
+        self.assertEqual(todo, [])
+        f, s, t, todo = self.late()
+        t.t_music("pause", room="attic")
+        f.off = set()
+        todo.pop()[1]()
+        self.assertEqual((f.groups()["Attic"], todo), (["Attic", "Pantry"], []))
+
+    def test_a_silent_leader_gives_way_to_the_next(self):
+        f = Fake()
+        s, t = self.make(f)
+        s.topology()
+        f.off = {"Attic"}
+        self.assertEqual(t.music_find_room({"rooms": ["attic", "den", "pantry"]})[0], "Den")
+        f = Fake()
+        s, t = self.make(f)
+        s.topology()
+        f.off = {"Attic", "Den"}
         with self.assertRaisesRegex(puffs_tools.ToolError, "^Not played: the speakers didn't finish regrouping"):
             t.music_find_room({"rooms": ["attic", "den"]})
-        f = Slow()
-        f.slow = 10 ** 6
-        s, t = self.make(f)
-        with self.assertRaises(puffs_tools.ToolError):
-            t.t_music("play_recent", query="moonlit otters", rooms=["attic", "den"])
-        self.assertEqual(self.played, [])
 
 
 class Rooms(Base):
@@ -262,7 +350,7 @@ class Rooms(Base):
         s, t = self.make(f)
         t.t_music("define_group", group_name="loft", rooms=["attic", "den", "bunk room"])
         said = t.t_music("play_recent", query="moonlit otters", group_name="loft")
-        self.assertIn("Den didn't answer, so it was skipped.", said)
+        self.assertIn("Den hasn't joined yet, and is asked again.", said)
         self.assertEqual(f.groups()["Attic"], ["Attic", "Bunk Room"])
         # a speaker gone from the list altogether
         f.off = set()
@@ -311,6 +399,28 @@ class Rooms(Base):
         t.t_music("set_volume", volume=55, rooms=["attic", "cinema"])
         self.assertEqual((f.vol["Attic"], f.vol["Cinema"]), (45, 55))
         self.assertEqual(f.lead, {n: n for n in ROOMS})   # no grouping for a volume
+
+    def test_a_number_said_for_rooms_is_exactly_that(self):
+        f = Fake()
+        s, t = self.make(f)
+        f.vol.update({"Attic": 40, "Den": 5, "Pantry": 0})
+        t.t_music("set_volume", volume=20, rooms=["attic", "den", "pantry"])
+        self.assertEqual([f.vol[r] for r in ("Attic", "Den", "Pantry")], [20, 20, 20])
+        f.vol.update({"Attic": 40, "Den": 5, "Pantry": 0})
+        t.t_music("volume_down", rooms=["attic", "den", "pantry"])
+        self.assertEqual([f.vol[r] for r in ("Attic", "Den", "Pantry")], [24, 3, 0])    # quieter: each its share
+
+    def test_louder_never_turns_a_loud_one_down_and_goes_from_where_it_is(self):   # as Puffs (test_rooms_no_mac)
+        f = Fake()
+        s, t = self.make(f)
+        f.vol.update({"Attic": 53, "Den": 53})
+        t.t_music("volume_up", rooms=["attic", "den"])
+        self.assertEqual((f.vol["Attic"], f.vol["Den"]), (53, 53))
+        f.vol["Attic"] = 10
+        s.vol_rooms([s.zone("Attic")], 35, drag=12, came=30)      # shown at 30 still
+        self.assertEqual(f.vol["Attic"], 15)
+        s.vol_rooms([s.zone("Attic")], 30, drag=12, came=30)
+        self.assertEqual(f.vol["Attic"], 10)
 
     def test_one_room_as_before(self):
         f = Fake()

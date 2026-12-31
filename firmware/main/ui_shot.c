@@ -77,12 +77,18 @@ static void draw_band(lv_obj_t *obj, lv_draw_buf_t *buf, const lv_area_t *area)
 
 bool ui_shot_take(ui_shot_t *s, lv_obj_t *obj, int bands)
 {
-    memset(s, 0, sizeof(*s));
-    if (bands < 1 || bands > UI_SHOT_BANDS) return false;
+    lv_area_t a;
     lv_obj_update_layout(obj);
     int32_t ext = lv_obj_get_ext_draw_size(obj);
-    lv_obj_get_coords(obj, &s->area);
-    lv_area_increase(&s->area, ext, ext);
+    lv_obj_get_coords(obj, &a);
+    lv_area_increase(&a, ext, ext);
+    return ui_shot_take_part(s, obj, &a, bands);
+}
+bool ui_shot_take_part(ui_shot_t *s, lv_obj_t *obj, const lv_area_t *part, int bands)
+{
+    memset(s, 0, sizeof(*s));
+    if (bands < 1 || bands > UI_SHOT_BANDS) return false;
+    s->area = *part;
     int32_t w = lv_area_get_width(&s->area), h = lv_area_get_height(&s->area);
     if (w <= 0 || h <= 0) return false;
     s->band_h = (h + bands - 1) / bands;

@@ -79,6 +79,7 @@ typedef struct {
     // REFR_START's areas); a part due a blur asks for the whole shape at REFR_READY instead (want_whole).
     bool whole;                 // this refresh redraws all of it
     bool want_whole;            // drawn in part from a glass the rest doesn't show: the whole shape next refresh
+    enum { ONCE_NO, ONCE_DUE, ONCE_KEPT } once;   // ui_frost_once
     uint32_t gen, shown_gen;    // blurs so far; the one last drawn over the whole shape (the band's cover needs them equal)
 } slot_t;
 
@@ -166,6 +167,17 @@ void ui_frost_motion(void)
     s_motion = true;
     if (!s_motion_t) s_motion_t = lv_timer_create(motion_cb, 40, NULL);
     else lv_timer_resume(s_motion_t);
+}
+
+void ui_frost_once(lv_obj_t *o, bool on)
+{
+    for (int i = 0; i < UI_FROST_SLOTS; i++) {
+        slot_t *s = &s_slot[i];
+        if (s->obj != o || (!on && s->once == ONCE_NO)) continue;
+        s->once = on ? ONCE_DUE : ONCE_NO;
+        if (s->have) s->g.fresh = true;   // (what it holds is of something else: its first draw blurs at once, the settle redraw whole)
+        lv_obj_invalidate(o);
+    }
 }
 
 static void kick_cb(lv_timer_t *t)
@@ -398,7 +410,7 @@ static void frost_cb(lv_event_t *e)
         bool tint = (UI_FROST_FACE_TINT_ONLY || (bar && UI_FROST_FACE_BAR_TINT_ONLY)) && face;
         // Messages moving (ui_frost_motion): the same as a holed frame, no capture and no blur (a shape never blurred still
         // gets its first); the motion's end draws every glass once more, captured, and blurred at its settle redraw
-        if (s_motion && !g->fresh) holed = true;
+        if ((s_motion || s->once == ONCE_KEPT) && !g->fresh) holed = true;
         bool hold = s_blur_frozen || (bar && face && UI_FROST_FACE_BAR_BLUR_ONCE) || holed;   // the last blur stays
         if (!tint && !hold && first && g->stale && !g->fresh && now - s->blur_ms >= every) {
             if (uf_may_blur(s->whole)) {   // (only where all of the shape is drawn from it, 27 Dec)
@@ -406,6 +418,7 @@ static void frost_cb(lv_event_t *e)
                 s->blur_ms = now;
                 s->gen++;
                 s_blurs++;
+                if (s->once == ONCE_DUE) { s->once = ONCE_KEPT; holed = true; }   // its one whole blur
             } else {
                 s->want_whole = true;
             }

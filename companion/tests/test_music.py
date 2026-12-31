@@ -160,6 +160,8 @@ class FakeSonos:
             me = self.UUID[ip]
             ips = [i for i, u in self.UUID.items() if lead.get(u) == me]
             out = {"CurrentVolume": str(round(sum(self.vol[i] for i in ips) / max(1, len(ips))))}
+        elif action == "GetMute":
+            out = {"CurrentMute": str(int(ip in getattr(self, "mute", ())))}
         elif action == "SetVolume":
             self.vol[ip] = int(args["DesiredVolume"])
         elif action == "Browse" and args.get("ObjectID") != "Q:0":
@@ -192,7 +194,7 @@ class Base(unittest.TestCase):
         self.fake = FakeSonos()
         self.t = [1000.0]
         self.logs = []
-        self.s = ps.Sonos({"sonos_hosts": ["10.9.9.11"]}, self.logs.append, http=self.fake, discover=lambda: [],
+        self.s = ps.Sonos({"sonos_hosts": ["10.9.9.11"], "sonos_ask_first": []}, self.logs.append, http=self.fake, discover=lambda: [],
                           state_path=Path(self.tmp.name) / "music.json", clock=lambda: self.t[0],
                           images=lambda data, size, via: bmp(size, size))
 
@@ -395,6 +397,13 @@ class Recents(Base):
         self.s.select("Kitchen")
         entry, now = self.s.play_recent(rid=r["id"])
         self.assertEqual(now["room"], "Kitchen")
+
+    def test_a_wish_sent_twice_is_the_same(self):   # 30 Dec: "toggle" sent twice undid itself
+        self.s.select("Living Room")
+        for want, lead in ((True, "RINCON_L"), (False, "RINCON_K")):
+            for _ in range(2):
+                self.s.toggle_room("Kitchen", want=want)
+                self.assertEqual(self.fake.lead["RINCON_K"], lead)
 
     def test_recent_keeps_the_whole_group_and_replays_on_it(self):
         # owner, 11 Dec 11:16: it played on Office and several others; Recent said only "Office"
@@ -706,13 +715,36 @@ class Volumes(Base):
         self.assertEqual({m["name"]: m["volume"] for m in now["members"]}, {"Living Room": 30, "Kitchen": 20})
 
     def test_master_moves_every_speaker_so_the_balance_holds(self):
-        # Each speaker by its own SetVolume (each keeps its own limit), by the same amount
+        # Each speaker by its own SetVolume (each keeps its own limit), in proportion; a number they said, by the same amount
         self.s.select("Living Room")
         self.s.toggle_room("Kitchen")
         self.fake.calls.clear()
-        self.s.act("vol", 35)
+        self.s.act("set_volume", 35)
         self.assertNotIn("SetGroupVolume", self.fake.actions())
         self.assertEqual(self.fake.vol, {"10.9.9.11": 30, "10.9.9.12": 40})   # 10 apart, as before
+        self.fake.vol.update({"10.9.9.11": 20, "10.9.9.12": 30})
+        self.s.act("vol", 35, came=25)
+        self.assertEqual(self.fake.vol, {"10.9.9.11": 28, "10.9.9.12": 42})   # 2 to 3
+        self.fake.vol.update({"10.9.9.11": 2, "10.9.9.12": 20})
+        self.s.act("volume_down", 6)
+        self.assertEqual(self.fake.vol, {"10.9.9.11": 1, "10.9.9.12": 9})     # quieter: nobody to 0
+
+    def test_one_drag_keeps_the_balance_it_began_with(self):
+        self.s.select("Living Room")
+        self.s.toggle_room("Kitchen")
+        for v in (7, 3, 1, 0, 2, 25):
+            self.s.act("vol", v, drag=4, came=25)
+        self.assertEqual(self.fake.vol, {"10.9.9.11": 20, "10.9.9.12": 30})
+        self.fake.calls.clear()
+        self.s.act("vol", 12, drag=4, came=25)
+        self.assertEqual([a for _, a, _ in self.fake.calls if a in ("GetVolume", "GetMute")].count("GetMute"), 0)   # read once a drag
+
+    def test_a_muted_room_stays(self):
+        self.s.select("Living Room")
+        self.s.toggle_room("Kitchen")
+        self.fake.mute = {"10.9.9.11"}
+        self.s.act("vol", 35, came=25)
+        self.assertEqual(self.fake.vol, {"10.9.9.11": 20, "10.9.9.12": 42})
 
     def test_one_speaker_alone(self):
         self.s.select("Living Room")
@@ -1201,9 +1233,12 @@ class VolumeCap(Base):
     def test_every_speaker_call_is_clamped(self):
         src = (Path(ps.__file__)).read_text()
         self.assertEqual(src.count('"SetGroupVolume"'), 0)   # never: it scales members past their own limits
-        self.assertEqual(src.count('"SetVolume"'), 3)        # speaker_volume, set_volume (each member, and one room)
+        self.assertEqual(src.count('"SetVolume"'), 4)        # speaker_volume, set_volume (each member, and one room), bring (only down)
+        self.assertIn("low = self.vol_clamp(min(self._level(m) for m in ours), name)", src)
         self.assertEqual(src.count("self.vol_clamp(v, "), 2)
-        self.assertIn("new = vol_plan(had, [self.room_cap(m[\"name\"]) for m in ms], v)", src)
+        self.assertIn("caps = [self.room_cap(m[\"name\"]) for m in ms]", src)
+        self.assertIn("new = vol_group(bal[\"base\"], bal[\"still\"], caps, target, came)", src)
+        self.assertIn("target = top if said else max(top, avg)", src)
 
 
 SPOTIFY_CONNECT = "x-sonos-vli:RINCON_K:2,spotify:e934941535d7b182815bf684e8e1b1e5"
@@ -1283,7 +1318,7 @@ class Resume(Base):
         self.assertIsNone(ps.fast_command("play the dance party playlist"))   # a name: Claude searches
         src = (Path(ps.__file__).parent / "puffs_tools.py").read_text()
         self.assertIn('elif action in ("play", "resume"):', src)
-        self.assertIn("now = sonos.resume(room=room)", src)
+        self.assertIn("now = sonos.resume(room=room, ", src)
         self.assertIn("never picks music", src)
         b = (Path(ps.__file__).parent / "puffs_bridge.py").read_text()
         self.assertIn('sonos.resume() if action == "resume" else sonos.act(action)', b)

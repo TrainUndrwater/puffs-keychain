@@ -3,6 +3,8 @@ picture fills an awake home for 30 s, then slides into the alert stack. No sound
 (owner, 17 Dec night). cam_alert_logic.c is compiled and run here."""
 import ctypes, pathlib, re, subprocess, tempfile, unittest
 
+import lvgl_host as H
+
 FW = pathlib.Path(__file__).resolve().parents[2] / "firmware" / "main"
 
 
@@ -94,15 +96,6 @@ class Presence(unittest.TestCase):
         w = (FW / "watch.c").read_text()
         self.assertIn("/camera/frame?id=%s&f=still", w)
         self.assertIn("cam_alert_offer(", w)
-
-    def test_card_picture_never_freed_under_a_card(self):
-        w = (FW / "watch.c").read_text()
-        self.assertIn("/camera/frame?id=%s&s=thumb", w)
-        self.assertIn("bool thumbs = thumb_take();", w)
-        self.assertIn("fresh |= thumbs;", w)   # copied in on the UI side, under the display lock
-        take = w[w.index("static bool thumb_take(void)"):]
-        take = take[:take.index("\n}\n")]
-        self.assertNotIn("heap_caps_free(s_thumb[", take)   # slots are reused, never freed
 
     def test_silent_and_timed(self):
         src = (FW / "cam_alert.c").read_text()
@@ -217,7 +210,7 @@ class Surfaces(unittest.TestCase):
         main = (FW / "main.c").read_text()
         keep = main[main.index("if (s_screen == SCREEN_AWAKE && camplay_holds_awake())"):]
         self.assertLess(keep.index("s_last_activity = hold;"), keep.index("int64_t idle = now_ms() - s_last_activity;"))
-        self.assertIn("s_cam_dot_activity = hold;", keep[:600])   # a camera wake from the dot still goes back to it
+        self.assertIn("s_cam_off_activity = hold;", keep[:600])   # a camera wake from the dot still goes back to it
 
     # test_full_screen_laid_out_like_the_messages_card: retired 18 Dec evening (no clips: Sharp still + Live on tap, camera-still-live.png)
 
@@ -232,15 +225,6 @@ class Surfaces(unittest.TestCase):
         watch = (FW / "watch.c").read_text()
         self.assertIn("camplay_set_wake(wake_worker);", watch)
         self.assertIn("case J_WAKE:", watch)
-
-    def test_opened_camera_alert_leaves_the_stack(self):
-        # owner, 18 Dec 10:56 AM: "I interacted with the alert ... and the alert was still there"
-        self.assertIn("if (cam) strlcpy(s_cam_seen, id, sizeof(s_cam_seen));", self.watch)
-        tick = self.watch[self.watch.index("static void cam_seen_tick(void)"):]
-        tick = tick[:tick.index("\n}\n")]
-        self.assertIn("nav_chat_open()", tick)   # not while Tell Puffs is asking about it
-        self.assertIn('post_job(J_ACT, s_cam_seen, "done");', tick)
-        self.assertIn("cam_seen_tick();", self.watch)
 
     def test_battery_log_marks_camera_wakes(self):
         c = (pathlib.Path(__file__).resolve().parents[2] / "firmware" / "main" / "main.c").read_text()
@@ -304,7 +288,7 @@ class QuietHours(unittest.TestCase):
                 self.assertEqual(w(False, stage, quiet, False), ON)   # plugged in
         self.assertEqual(w(True, 0, True, False), ON)      # awake: on, even at night
         self.assertEqual(w(True, 1, False, False), ON)     # the Z's
-        self.assertEqual(w(True, 2, False, False), CHECK)  # the green dot
+        self.assertEqual(w(True, 2, False, False), CHECK)  # off
         self.assertEqual(w(True, 1, True, False), NIGHT)   # night: hourly (owner, 20 Dec 10:59 PM), off before that
         self.assertEqual(w(True, 2, True, False), NIGHT)
         self.assertEqual(w(True, 2, True, True), NIGHT)
@@ -313,10 +297,10 @@ class QuietHours(unittest.TestCase):
         self.assertIn("cam_wifi_t rw = cam_rest_wifi(!p.usb, stage, quiet, REST_WIFI_OFF);", m)
         self.assertIn("if (base && (rw == CAM_WIFI_CHECK || night)) {", m)
 
-    def test_back_to_the_dot_after_an_alert(self):
+    def test_back_to_off_after_an_alert(self):
         m = (FW / "main.c").read_text()
-        self.assertIn("s_cam_dot_activity = from_dot ? s_last_activity : -1;", m)
-        self.assertIn("if ((REST_ONLY == 2 || cam_dot) && s_on_battery) {", m)
+        self.assertIn("s_cam_off_activity = from != SCREEN_AWAKE ? s_last_activity : NO_CAM;", m)
+        self.assertIn("if ((cam_off || ours) && s_on_battery) {", m)
 
     def test_one_helper_gates_the_alert_and_the_wifi_check(self):
         a = (FW / "cam_alert.c").read_text()
@@ -375,25 +359,55 @@ class StillFirst(unittest.TestCase):
 
 
 
-class PreloadInMessages(unittest.TestCase):
-    """Owner, 18 Dec 5:15 PM: a camera alert's card goes into Messages when it arrives; 6:19 PM
-    "Preloading must happen". The still is saved to the SD card and decoded ahead of time, so
-    opening the alert needs no Wi-Fi."""
+class LeavesNothingBehind(unittest.TestCase):
+    """30 Dec: no list, no count, no bar, no card in Messages: only Add context makes one."""
     def setUp(self):
         self.watch = (FW / "watch.c").read_text()
         self.nav = (FW / "nav.c").read_text()
         self.play = (FW / "camplay.c").read_text()
 
-    def test_card_added_on_arrival_with_its_still(self):
-        job = self.watch[self.watch.index("static bool camera_job("):]
-        job = job[:job.index("\n}\n")]
-        self.assertIn("s_cam_preload", job)
-        self.assertIn("cam_px_stash(id, card, where);", job)
-        tick = self.watch[self.watch.index("static void cam_preload_tick(void)"):]
-        tick = tick[:tick.index("\n}\n")]
-        self.assertIn("nav_chat_camera(id, title, sub, when, false)", tick)
-        self.assertIn("nav_chat_camera_set(sid, px, sub);", tick)
-        self.assertIn("cam_preload_tick();", self.watch)
+    def test_no_card_on_arrival(self):
+        job = H.func(self.watch, "static bool camera_job(")
+        for gone in ("nav_chat", "cam_px_stash", "s_d.items"):
+            self.assertNotIn(gone, job)
+        for gone in ("cam_preload", "cam_seen", "s_thumb", "s=thumb", "CAM_PINK", "s_visit", "J_NOWSTILL"):
+            self.assertNotIn(gone, self.watch)
+        self.assertEqual(self.watch.count("nav_chat_camera(id,"), 1)   # Add context's
+        self.assertIn("nav_chat_camera(id,", H.func(self.watch, "static void post_alerts(void)"))
+        for f in ("ui_status.c", "ui_status.h", "ui_status_logic.c", "status_bubble.c", "now.c", "home_watch.c"):
+            self.assertNotRegex((FW / f).read_text(), r"(?i)visitor|->cam\b|_CAMERA\b")
+
+    def test_a_camera_is_never_an_item(self):
+        p = H.func(self.watch, "static void parse_summary(const char *buf)\n{")
+        self.assertRegex(p, r"if \(w->cam\) \{[^}]*cams_put\(w\);\s*local_cam_gone\(w->id\);[^}]*\} else if \(s_d\.n < MAX_ITEMS\) s_d\.items\[s_d\.n\+\+\] = \*w;")
+        self.assertIn("if (l->cam) continue;", H.func(self.watch, "static void local_merge(bool from_mac)"))
+
+    def test_words_kept_by_id_for_add_context(self):
+        W = self.watch
+        t = re.search(r"^typedef struct \{ char id\[24\].*witem_t;", W, re.M)[0]
+        a = W.index("#define CAMS_N"); b = W.index("static void local_cam_gone(")
+        with tempfile.TemporaryDirectory() as d:
+            c, x = pathlib.Path(d) / "a.c", pathlib.Path(d) / "a"
+            c.write_text("""
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#define EXT_RAM_BSS_ATTR
+""" + t + "\n" + W[a:b] + r"""
+int main(void) {
+    witem_t w; char l[164], p[164];
+    for (int i = 0; i < 9; i++) { memset(&w, 0, sizeof w); snprintf(w.id, 24, "c%d", i); snprintf(w.title, 48, "line %d", i); strcpy(w.source, "Place"); strcpy(w.question, i & 1 ? "Place - more" : ""); cams_put(&w); }
+    strcpy(w.title, "better"); cams_put(&w);
+    for (int i = 0; i < 9; i++) { snprintf(w.id, 24, "c%d", i); printf("%d", cams_words(w.id, l, 164, p, 164)); }
+    printf(" %s|%s", l, p); cams_words("c7", l, 164, p, 164); printf(" %s|%s %d", l, p, cams_words("", l, 164, p, 164)); return 0; }
+""")
+            subprocess.run(["cc", "-w", "-o", x, c], check=True)
+            out = subprocess.run([x], capture_output=True, text=True, check=True).stdout
+        self.assertEqual(out, "000111111 better|Place line 7|Place - more 0")
+        post = H.func(W, "static void post_alerts(void)")
+        self.assertIn("cams_find(s_open_alert)", post)
+        self.assertLess(post.index("cams_find(s_open_alert)"), post.index("if (!*id) {"))
 
     def test_opening_jumps_to_the_card(self):
         post = self.watch[self.watch.index("static void post_alerts(void)"):]
@@ -553,9 +567,7 @@ class OnePlayer(unittest.TestCase):
         b = src[src.index(head):]
         return b[:b.index("\n}\n")]
 
-    def test_stack_tap_opens_the_player(self):
-        self.assertIn("static void open_alert(const char *id) { if (!open_camera_alert(id)) open_alert_messages(id); }", self.watch)
-        self.assertIn("watch_open_camera(id, line, where);", self.body(self.watch, "static bool open_camera_alert("))
+    def test_the_player_opens(self):
         opener = self.body(self.watch, "void watch_open_camera(")
         self.assertIn("post_job(J_PLAYER, id, \"\");", opener)
         self.assertIn("post_job(J_ACT, id, \"done\");", opener)   # opening it clears it from the stack
@@ -1030,8 +1042,8 @@ class PlayerModeFreesBehindTheClip(unittest.TestCase):
         self.assertIn("playermode_rebuild_fail", reb)
         task = self.spr[self.spr.index("static void player_task(void *arg)"):]
         # first thing in the loop (before a re-size or the switcher touch the buffers); no room: it waits
-        self.assertLess(task.index("if (s_rel_req && !s_rel_gone)"), task.index("if (s_resize_w)"))
-        self.assertIn("if (!s_resize_w && !frames_rebuild()) { vTaskDelay(pdMS_TO_TICKS(250)); continue; }", task)
+        self.assertLess(task.index("if ((s_rel_req || wd_release) && !s_rel_gone)"), task.index("if (s_resize_w)"))
+        self.assertIn("if (!s_resize_w && !frames_rebuild()) { ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(FACE_RETRY_MS)); continue; }", task)
         api = self.body(self.spr, "void sprites_release_frames(bool on)")
         self.assertNotIn("vTaskDelay", api)   # the caller holds the display lock
         self.assertIn("if (s_lend || s_rel_req ||", self.spr)   # no stills loaded while it plays
@@ -1126,7 +1138,7 @@ class OneDecoderOneAtATime(unittest.TestCase):
     def test_every_use_is_locked(self):
         c = (FW / "camplay.c").read_text()
         body = lambda h: (lambda b: b[:b.index("\n}\n")])(c[c.index(h):])
-        d = body("static bool decode_sz(const uint8_t *in, int len, uint16_t *px, int side, int *got_side)\n{")
+        d = body("static bool decode_sz(const uint8_t *in, int len, uint16_t *px, int side, int *got_side, int gen)\n{")
         self.assertLess(d.index("xSemaphoreTake(s_dec_mu, portMAX_DELAY);"), d.index("decode_locked("))
         self.assertLess(d.index("decode_locked("), d.index("xSemaphoreGive(s_dec_mu);"))
         self.assertEqual(c.count("decode_locked("), 3)          # declared, defined, called once: from decode_sz
@@ -1234,8 +1246,8 @@ class CameraPlayerDecodesStraightTo464(unittest.TestCase):
 
     def test_messages_card_gets_its_own_size(self):
         job = self.fn(self.watch, "static bool camera_job(")
-        self.assertIn("uint16_t *card = px && nav_chat_open() ? watch_camera_still(id) : NULL;", job)
-        self.assertNotIn("memcpy(card", job)
+        self.assertNotIn("watch_camera_still(id)", job)   # an arriving alert makes no card (30 Dec)
+        self.assertIn("uint16_t *px = watch_camera_still(j.id);", self.watch)   # Add context's: its own size, from the SD card
 
     def test_which_path_is_logged(self):
         for how in ('"decoded at full size"', '"352 enlarged"', '"352 fallback"'):
@@ -1298,6 +1310,7 @@ class CameraClipsReallyPlay(unittest.TestCase):
 
     def test_says_how_fast_it_played(self):
         self.assertIn('use_log("camera clip: %d frames shown, %.1f fps', self.play)
+        self.assertIn('use_log("camera clip: stood still %d ms: %s", s.stood, s.stood_why);', self.play)   # 29 Dec: 10.7 s, and no word why
         self.assertIn("clip_log();", self.fn("static void release(bool put_back)"))
 
 

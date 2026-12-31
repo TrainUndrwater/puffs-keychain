@@ -1,5 +1,9 @@
 // live_tools.h. Everything here is in PSRAM but a few words; the answers are read in place (forecast_logic.h).
 #include "live_tools.h"
+#include "talk.h"   // talk_busy
+#include "bsp/esp-bsp.h"
+#include "storage.h"
+#include <unistd.h>
 #if CONFIG_PUFFS_LIVE_VOICE
 #include <stdatomic.h>
 #include <stdio.h>
@@ -16,16 +20,23 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/idf_additions.h"
 #include "freertos/task.h"
+#include "house_notes.h"
 #include "live.h"
 #include "live_kit.h"
 #include "live_tools_logic.h"
 #include "place_logic.h"
+#include "mailcal.h"
+#include "mailcal_logic.h"
+#include "mynotes.h"
+#include "mynotes_logic.h"
+#include "remember_logic.h"
 #include "music.h"
 #include "sonos_find.h"
 #include "sonos_parse.h"
 #include "use_log.h"
 #include "watch.h"
 #include "vnotes_app.h"
+#include "sonos_rooms_logic.h"
 
 #define ASKS     4                 // waiting at once; more than GPT sends
 #define NET_MS   6000
@@ -33,12 +44,13 @@
 typedef struct {
     lt_kind_t kind;                // LT_NONE: free
     unsigned call;                 // which call asked
-    char id[LT_CALL_ID_MAX + 1], a[12], b[64], c[80];   // weather: b the place. music: a the action, b the room, c the query
+    char id[LT_CALL_ID_MAX + 1], a[16], b[128], c[80];   // weather: b the place. music: a the action, b the room, c the query
     int v;
     bool taken;
     bool deleg;                    // a lookup meant for the Mac (the Mac lost mid-call): answered as commentary
     bool mac;                      // asked by the Mac in a call through it: the words go back to the Mac
     bool lookup;                   // LT_MAC_ONLY for a lookup none of Puffs' tools fits
+    char *args;                    // LT_FASTMAIL: as GPT sent them (a: which tool). LT_NOTES: what to look for. LT_MEMORY: what to remember or forget. The task's to free once taken
     char *out;                     // its event, once answered
 } ask_t;
 static EXT_RAM_BSS_ATTR ask_t s_ask[ASKS];
@@ -55,15 +67,16 @@ static int64_t now_ms(void) { return esp_timer_get_time() / 1000; }
 
 void live_tools_begin(void)
 {
-    char *old[ASKS] = { 0 };
+    char *old[ASKS] = { 0 }, *args[ASKS] = { 0 };
     portENTER_CRITICAL(&s_mux);
     s_call++;
     for (int i = 0; i < ASKS; i++) {
         old[i] = s_ask[i].out;
+        if (!s_ask[i].taken) args[i] = s_ask[i].args;
         if (old[i] || !s_ask[i].taken) s_ask[i] = (ask_t){ 0 };   // one being answered is let go by the task
     }
     portEXIT_CRITICAL(&s_mux);
-    for (int i = 0; i < ASKS; i++) heap_caps_free(old[i]);
+    for (int i = 0; i < ASKS; i++) { heap_caps_free(old[i]); heap_caps_free(args[i]); }
 }
 
 static void queue(ask_t *a)
@@ -74,18 +87,41 @@ static void queue(ask_t *a)
     for (int i = 0; i < ASKS && !ok; i++)
         if (s_ask[i].kind == LT_NONE) { s_ask[i] = *a; ok = true; }
     portEXIT_CRITICAL(&s_mux);
-    if (!ok) use_log("live tools: too many asks at once, one dropped");
+    if (!ok) { heap_caps_free(a->args); use_log("live tools: too many asks at once, one dropped"); }
+}
+
+static char *kept(const char *s)
+{
+    size_t n = strlen(s) + 1;
+    char *c = heap_caps_malloc(n, MALLOC_CAP_SPIRAM);
+    if (c) memcpy(c, s, n);
+    return c;
 }
 
 bool live_tools_ask(const char *name, const char *call_id, const char *args)
 {
-    lt_kind_t kind = lt_kind(name);
+    lt_kind_t kind = mailcal_ready() && mc_is_tool(name) ? LT_FASTMAIL : mynotes_ready() && name && !strcmp(name, "notes") ? LT_NOTES :
+                     mynotes_ready() && name && !strcmp(name, "memory") ? LT_MEMORY :
+                     house_notes_about() && name && !strcmp(name, HOUSE_TOOL) ? LT_CAMNOTE : lt_kind(name);
     if (kind == LT_NONE || !call_id || strlen(call_id) > LT_CALL_ID_MAX) return false;
     ask_t a = { .kind = kind };
     strlcpy(a.id, call_id, sizeof(a.id));
+    if (kind == LT_FASTMAIL) {
+        strlcpy(a.a, name, sizeof(a.a));
+        a.args = kept(args ? args : "{}");
+        queue(&a);
+        return true;
+    }
     cJSON *j = args ? cJSON_Parse(args) : NULL;
     const char *s;
-    if (kind == LT_WEATHER) {
+    if (kind == LT_NOTES) {
+        a.args = kept((s = cJSON_GetStringValue(cJSON_GetObjectItem(j, "query"))) ? s : "");
+    } else if (kind == LT_MEMORY) {
+        if ((s = cJSON_GetStringValue(cJSON_GetObjectItem(j, "action")))) strlcpy(a.a, s, sizeof(a.a));
+        a.args = kept((s = cJSON_GetStringValue(cJSON_GetObjectItem(j, "text"))) ? s : "");
+    } else if (kind == LT_CAMNOTE) {
+        a.args = kept((s = cJSON_GetStringValue(cJSON_GetObjectItem(j, "words"))) ? s : "");
+    } else if (kind == LT_WEATHER) {
         if ((s = cJSON_GetStringValue(cJSON_GetObjectItem(j, "place")))) strlcpy(a.b, s, sizeof(a.b));
     } else if (kind == LT_VNOTE) {
         vnotes_app_ask();   // starts once the answer's been said
@@ -136,28 +172,70 @@ bool live_tools_delegate(const char *delegation_id, const char *words, bool draw
         strlcpy(r.a, "cancel", sizeof(r.a));
         r.b[0] = r.c[0] = 0;
     }
+    int yes = !draw && music_include_open(60 * 1000) ? lt_yes(words) : 0;   // "Include the Den too?", just asked
+    if (yes) {
+        a.kind = LT_MUSIC;
+        strlcpy(r.a, yes > 0 ? "include" : "leave_out", sizeof(r.a));
+        r.b[0] = r.c[0] = 0;
+    }
+    char keep[RM_TEXT_MAX + 1], op = !draw && mynotes_ready() ? rm_route(words, keep, sizeof(keep)) : 0;   // "remember that..." before a word in it picks a tool
+    if (op) { a.kind = LT_MEMORY; strlcpy(r.a, op == 'R' ? "remember" : "forget", sizeof(r.a)); a.args = kept(keep); }
+    else if ((a.kind == LT_NONE || a.kind == LT_MAC_ONLY) && house_notes_about() && house_told(words)) {   // about the video they just watched
+        a.kind = LT_CAMNOTE;
+        a.args = kept(words);
+    }
     if (a.kind == LT_NONE) a.kind = LT_MAC_ONLY, a.lookup = true;
+    char args[64];
+    bool notes = a.kind == LT_MAC_ONLY && mynotes_ready() && mn_wants(words);   // their notes and lists, from the copy here
+    const char *mail = a.kind == LT_MAC_ONLY && !notes && mailcal_ready() ? mc_route(words, args, sizeof(args)) : NULL;
+    if (mail) { a.kind = LT_FASTMAIL; a.lookup = false; a.args = kept(args); }
+    mn_terms_t q;
+    if (!notes && a.lookup && mynotes_ready()) { mn_terms(&q, words); notes = q.n > 0; }   // anything else: they may have written it down
+    if (notes) { a.kind = LT_NOTES; a.args = kept(words); }
     if (a.kind == LT_VNOTE) vnotes_app_ask();
     if (a.kind == LT_DRAW) strlcpy(a.c, words ? words : "", sizeof(a.c));   // the subject: what they said
     else strlcpy(a.c, r.c, sizeof(a.c));
     strlcpy(a.id, delegation_id, sizeof(a.id));
-    strlcpy(a.a, r.a, sizeof(a.a));
+    strlcpy(a.a, mail ? mail : r.a, sizeof(a.a));
     strlcpy(a.b, r.b, sizeof(a.b));
     queue(&a);
     use_log("live tools: a lookup for the Mac, answered on Puffs (%s)", a.kind == LT_WEATHER ? "weather" : a.kind == LT_MUSIC ?
-            "music" : a.kind == LT_DRAW ? "draw" : a.kind == LT_VNOTE ? "voice note" : a.lookup ? "can't look up" : "needs the Mac");   // never the words
+            "music" : a.kind == LT_DRAW ? "draw" : a.kind == LT_VNOTE ? "voice note" : a.kind == LT_FASTMAIL ? "mail or calendar" : a.kind == LT_NOTES ? "notes" :
+            a.kind == LT_CAMNOTE ? "a camera note" : a.kind == LT_MEMORY ? "remember or forget" : a.lookup ? "can't look up" : "needs the Mac");   // never the words
     return true;
 }
 
-void live_tools_find(const char *id, const char *room, const char *query)
+void live_tools_include(const char *id, bool yes, bool own, const char *said)
+{
+    if (!id || strlen(id) > LT_CALL_ID_MAX) return;
+    ask_t a = { .kind = LT_MUSIC, .mac = true };
+    strlcpy(a.id, id, sizeof(a.id));
+    strlcpy(a.a, yes ? "include" : "leave_out", sizeof(a.a));
+    a.v = own;
+    if (said && *said) a.args = kept(said);      // (no memory: nobody heard them, and it stays out)
+    queue(&a);
+    live_tools_tick();
+}
+
+void live_tools_go_on(const char *id)
+{
+    if (!id || strlen(id) > LT_CALL_ID_MAX) return;
+    ask_t a = { .kind = LT_MUSIC, .mac = true, .a = "go_on" };
+    strlcpy(a.id, id, sizeof(a.id));
+    queue(&a);
+    live_tools_tick();
+}
+
+void live_tools_find(const char *id, const char *room, const char *query, const char *left, bool take)
 {
     if (query && !*query) { music_later_cancel(); return; }   // "never mind", or pause, in a call through the Mac: its pill goes too
     if (!id || !query || strlen(id) > LT_CALL_ID_MAX) return;
     ask_t a = { .kind = LT_MUSIC, .mac = true };
     strlcpy(a.id, id, sizeof(a.id));
     strlcpy(a.a, "play", sizeof(a.a));
-    strlcpy(a.b, room ? room : "", sizeof(a.b));
+    if (room && *room) snprintf(a.b, sizeof(a.b), "%c%s%s", SR_AS_GROUPED, take ? SR_TAKE : "", room);   // the Mac grouped them: its leader, that group as it is
     strlcpy(a.c, query, sizeof(a.c));
+    if (left && *left && !(a.args = kept(left))) return;   // (no memory to know which: nothing is started)
     queue(&a);
     live_tools_tick();
 }
@@ -247,10 +325,116 @@ static void weather(const char *asked, char *text, size_t n)
     heap_caps_free(buf);
 }
 
+// ---- Now's forecast: the answer as it came (~3 KB, PSRAM), read again at each open, so its words fit the hour
+static char *_Atomic s_fc_new;       // the task's, taken in by lt_forecast_now's caller
+static EXT_RAM_BSS_ATTR char *s_fc, s_fc_city[48];
+static int64_t s_fc_ms, s_fc_try;
+static bool s_fc_save;               // it's newer than the card's
+#define FC_PATH STORAGE_ROOT "/puffs/now_forecast.txt"
+#define FC_OK   1735689600            // the clock is set
+static atomic_bool s_fc_on;
+static void forecast_task(void *arg)
+{
+    (void)arg;
+    static EXT_RAM_BSS_ATTR char url[448];
+    wx_place_t at = { 0 };
+    char *buf = live_kit_place(&at) ? heap_caps_malloc(WX_BODY_MAX, MALLOC_CAP_SPIRAM) : NULL;
+    if (buf) {
+        int64_t t0 = now_ms();
+        int st = wx_url(url, sizeof(url), &at) > 0 ? get(url, buf, WX_BODY_MAX) : 0;
+        use_log("now forecast: %d in %d ms", st, (int)(now_ms() - t0));   // never where
+        size_t n = strlen(buf) + 1;
+        char *keep = st == 200 ? heap_caps_malloc(n, MALLOC_CAP_SPIRAM) : NULL;
+        if (keep) { memcpy(keep, buf, n); heap_caps_free(atomic_exchange(&s_fc_new, keep)); }
+        heap_caps_free(buf);
+    }
+    atomic_store(&s_fc_on, false);
+    vTaskDeleteWithCaps(NULL);
+}
+void lt_forecast_ask(void)   // display lock held, as the two below
+{
+    wx_place_t at = { 0 };
+    int64_t now = now_ms();
+    if ((s_fc && now - s_fc_ms < WX_NOW_FRESH_MS) || (s_fc_try && now - s_fc_try < 60000)) return;   // no answer: not at every open
+    if (atomic_load(&s_fc_on) || live_busy() || talk_busy() || !live_kit_place(&at)) return;
+    s_fc_try = now;
+    snprintf(s_fc_city, sizeof(s_fc_city), "%s", at.city);
+    atomic_store(&s_fc_on, true);
+    if (xTaskCreateWithCaps(forecast_task, "forecast", 10240, NULL, 3, NULL, MALLOC_CAP_SPIRAM) != pdPASS) atomic_store(&s_fc_on, false);
+}
+static bool forecast_kept(void)
+{
+    char *in = atomic_exchange(&s_fc_new, NULL);
+    if (in) { heap_caps_free(s_fc); s_fc = in; s_fc_ms = now_ms(); s_fc_save = true; }
+    return s_fc && now_ms() - s_fc_ms < WX_NOW_MAX_MS;
+}
+// Kept on the card, so the first pull after a restart has it (29 Dec): read once, as the clock is set; written when there's a new
+// one. The watch task, on a quiet home, the display lock not held
+void lt_forecast_card_sync(void)
+{
+    static bool read;
+    const time_t t = time(NULL);
+    if (!storage_ready() || t < FC_OK) return;
+    if (!read) {
+        read = true;
+        FILE *f = fopen(FC_PATH, "r");
+        long long at = 0;
+        char city[48] = "", *b = f ? heap_caps_malloc(WX_BODY_MAX, MALLOC_CAP_SPIRAM) : NULL;
+        size_t n = b && fscanf(f, "PFC1 %lld %47[^\n]", &at, city) == 2 && fgetc(f) == '\n' ? fread(b, 1, WX_BODY_MAX - 1, f) : 0;
+        if (f) fclose(f);
+        if (b) b[n] = 0;
+        bsp_display_lock(-1);
+        if (n && !forecast_kept() && t >= at && (t - at) * 1000 < WX_NOW_MAX_MS) {
+            char *less = heap_caps_realloc(b, n + 1, MALLOC_CAP_SPIRAM);
+            s_fc = less ? less : b;
+            b = NULL;
+            s_fc_ms = now_ms() - (t - at) * 1000;
+            snprintf(s_fc_city, sizeof(s_fc_city), "%s", city);
+        }
+        bsp_display_unlock();
+        heap_caps_free(b);
+    }
+    bsp_display_lock(-1);
+    char *b = NULL, city[48];
+    int64_t at = 0;
+    if (forecast_kept() && s_fc_save && (b = heap_caps_malloc(strlen(s_fc) + 1, MALLOC_CAP_SPIRAM))) {
+        strcpy(b, s_fc);
+        snprintf(city, sizeof(city), "%s", *s_fc_city ? s_fc_city : "-");
+        at = t - (now_ms() - s_fc_ms) / 1000;
+        s_fc_save = false;
+    }
+    bsp_display_unlock();
+    if (!b) return;
+    FILE *f = fopen(FC_PATH ".new", "w");
+    bool ok = f && fprintf(f, "PFC1 %lld %s\n%s", (long long)at, city, b) > 0;
+    if (f && fclose(f) != 0) ok = false;
+    if (ok) { unlink(FC_PATH); ok = rename(FC_PATH ".new", FC_PATH) == 0; }
+    heap_caps_free(b);
+}
+bool lt_forecast_now(wx_now_t *out)
+{
+    char at[20];
+    time_t t = time(NULL);
+    struct tm tm;
+    if (!forecast_kept() || t < 1735689600) return false;
+    localtime_r(&t, &tm);
+    strftime(at, sizeof(at), "%Y-%m-%dT%H:%M", &tm);
+    return wx_now(s_fc, at, out);
+}
+bool lt_forecast_card(char *out, size_t n)
+{
+    char words[LT_TEXT_MAX];
+    if (!forecast_kept()) return false;
+    sp_device_text(s_fc_city);
+    return wx_build(s_fc, s_fc_city, out, n, words, sizeof(words));
+}
+
 static void tools_task(void *arg)
 {
     (void)arg;
-    static EXT_RAM_BSS_ATTR char text[LT_TEXT_MAX];
+    static EXT_RAM_BSS_ATTR char text[LT_LONG_MAX];
+    _Static_assert(MC_TEXT_MAX <= LT_LONG_MAX, "mail's answers fit");
+    _Static_assert(MN_TEXT_MAX <= LT_LONG_MAX, "the notes' answers fit");
     for (;;) {
         ask_t a = { 0 };
         int at = -1;
@@ -260,16 +444,39 @@ static void tools_task(void *arg)
         portEXIT_CRITICAL(&s_mux);
         if (at < 0) break;
         text[0] = 0;
-        if (a.kind == LT_WEATHER) weather(a.b, text, sizeof(text));
-        else if (a.kind == LT_MUSIC) music_voice(a.a, a.b, a.c, a.v, text, sizeof(text));
+        if (a.kind == LT_FASTMAIL) { mailcal_do(a.a, a.args, text, sizeof(text)); heap_caps_free(a.args); }
+        else if (a.kind == LT_NOTES) {
+            mailcal_strangers();   // a meeting's notes hold other people's words: after them a picture goes only to the owner
+            bool found = mynotes_find(a.args, text, sizeof(text));
+            if (!found && a.lookup) strlcpy(text, LT_NO_LOOKUP_TEXT, sizeof(text));   // (never asked for by "notes")
+            heap_caps_free(a.args);
+        }
+        else if (a.kind == LT_MEMORY) { mynotes_memory(a.a, a.args, text, sizeof(text)); heap_caps_free(a.args); }
+        else if (a.kind == LT_CAMNOTE) { house_notes_tool(a.args, text, sizeof(text)); heap_caps_free(a.args); }
+        else if (a.kind == LT_WEATHER) weather(a.b, text, sizeof(text));
+        else if (a.kind == LT_MUSIC) {
+            static EXT_RAM_BSS_ATTR char said[512];
+            live_you_said(said, sizeof(said));
+            bool on = (!strcmp(a.a, "go_on") || (!strcmp(a.a, "play") && !*a.c)) && music_play_on(a.b, said, text, sizeof(text));   // "play it": what they asked for before
+            if (!on && !strcmp(a.a, "play")) {
+                music_ask_first(a.mac ? a.args : NULL, a.mac ? NULL : said);
+            }
+            if (!strcmp(a.a, "include") || !strcmp(a.a, "leave_out"))     // only their own words answer that (music.c)
+                music_include(*a.a == 'i', a.mac && a.v, a.mac ? a.args ? a.args : "" : said, text, sizeof(text));
+            else if (!on && strcmp(a.a, "go_on")) music_voice(a.a, a.b, a.c, a.v, text, sizeof(text));
+            heap_caps_free(a.args);
+        }
         else if (a.kind == LT_TEXT) strlcpy(text, LT_SHOWN, sizeof(text));
         else if (a.kind == LT_VNOTE) strlcpy(text, LT_VNOTE_SAID, sizeof(text));
         else if (a.kind == LT_PLACE) strlcpy(text, LT_PLACE_SHOWN, sizeof(text));
         else if (a.kind == LT_DRAW) { draw_start(a.c); strlcpy(text, draw_reply(), sizeof(text)); }   // started, changed, waiting or the same
         else strlcpy(text, a.lookup ? LT_NO_LOOKUP_TEXT : LT_NO_MAC_TEXT, sizeof(text));   // never ends the call
-        if (a.mac) tell_mac(a.id, text);
-        char *out = a.mac ? NULL : heap_caps_malloc(LT_OUT_MAX, MALLOC_CAP_SPIRAM);
-        if (out && !(a.deleg ? lt_commentary(out, LT_OUT_MAX, a.id, text) : lt_output(out, LT_OUT_MAX, a.id, text))) { heap_caps_free(out); out = NULL; }
+        if (a.kind == LT_MAC_ONLY && mailcal_ready()) mc_unsay(text);
+        if (a.kind == LT_MAC_ONLY && mynotes_ready()) mn_unsay(text);
+        if (a.mac) tell_mac(a.id, *text ? text : "none");
+        const size_t most = lt_long(a.kind) ? LT_LONG_OUT_MAX : LT_OUT_MAX;
+        char *out = a.mac ? NULL : heap_caps_malloc(most, MALLOC_CAP_SPIRAM);
+        if (out && !(a.deleg ? lt_commentary(out, most, a.id, text) : lt_output(out, most, a.id, text))) { heap_caps_free(out); out = NULL; }
         portENTER_CRITICAL(&s_mux);
         if (a.call == s_call && out) { s_ask[at].out = out; out = NULL; }
         else s_ask[at] = (ask_t){ 0 };   // its call is over (or it can't be answered): let go

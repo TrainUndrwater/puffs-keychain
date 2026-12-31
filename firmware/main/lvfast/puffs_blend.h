@@ -25,6 +25,47 @@ static inline __attribute__((always_inline)) uint16_t puffs_mix(uint32_t fg, uin
 }
 #define PUFFS_SPREAD(c) ((uint32_t)((c) | ((uint32_t)(c) << 16)) & 0x7E0F81F)
 
+// One opacity along a row, two pixels at a time. What lies under a see-through card is mostly the same pair of colours again
+// and again (a plain ground, or a soft one's dots): the last two pairs are remembered with what they became (30 Dec: the
+// Speakers tiles' white was 16 of a frame's 46 ms). The same pixels as one by one. m: the opacity in 32nds
+typedef struct { uint32_t in[2], out[2]; } puffs_pairs_t;
+typedef uint32_t __attribute__((may_alias)) puffs_two_t;
+static inline __attribute__((always_inline)) uint32_t puffs_mix32(uint32_t fg, uint32_t p, uint32_t m)
+{
+    const uint32_t bg = (p | (p << 16)) & 0x7E0F81F, r = ((((fg - bg) * m) >> 5) + bg) & 0x7E0F81F;
+    return ((r >> 16) | r) & 0xFFFF;
+}
+static inline __attribute__((always_inline)) uint32_t puffs_mix_two(uint32_t fg, uint32_t p, uint32_t m)
+{
+    const uint32_t a = p & 0xFFFF, b = p >> 16, x = puffs_mix32(fg, a, m);
+    return x | (a == b ? x : puffs_mix32(fg, b, m)) << 16;
+}
+static inline void puffs_pairs_init(puffs_pairs_t *k, uint32_t fg, uint32_t m)
+{
+    k->in[0] = 0;
+    k->in[1] = 0xFFFFFFFFu;
+    k->out[0] = puffs_mix_two(fg, 0, m);
+    k->out[1] = puffs_mix_two(fg, 0xFFFFFFFFu, m);
+}
+static inline void puffs_opa_run(uint16_t *d, int32_t w, uint32_t fg, uint32_t m, puffs_pairs_t *k)
+{
+    if (w > 0 && ((uintptr_t)d & 2)) { *d = (uint16_t)puffs_mix32(fg, *d, m); d++; w--; }
+    puffs_two_t *q = (puffs_two_t *)(void *)d;
+    uint32_t i0 = k->in[0], o0 = k->out[0], i1 = k->in[1], o1 = k->out[1];
+    for (; w >= 2; w -= 2, q++) {
+        const uint32_t p = *q;
+        if (p == i0) *q = o0;
+        else if (p == i1) *q = o1;
+        else {   // the older one goes
+            i1 = i0; o1 = o0;
+            i0 = p; o0 = puffs_mix_two(fg, p, m);
+            *q = o0;
+        }
+    }
+    k->in[0] = i0; k->out[0] = o0; k->in[1] = i1; k->out[1] = o1;
+    if (w) { d = (uint16_t *)(void *)q; *d = (uint16_t)puffs_mix32(fg, *d, m); }
+}
+
 // one opacity for the whole area, no mask
 static inline void puffs_fill_opa(uint16_t *d, int32_t w, int32_t h, int32_t stride, uint16_t c, uint8_t opa)
 {
@@ -34,15 +75,9 @@ static inline void puffs_fill_opa(uint16_t *d, int32_t w, int32_t h, int32_t str
         return;
     }
     if (opa == 0) return;
-    for (int32_t y = 0; y < h; y++) {
-        for (int32_t x = 0; x < w; x++) {
-            uint32_t p = d[x];
-            uint32_t bg = (p | (p << 16)) & 0x7E0F81F;
-            uint32_t r = ((((fg - bg) * m) >> 5) + bg) & 0x7E0F81F;
-            d[x] = (uint16_t)((r >> 16) | r);
-        }
-        d = (uint16_t *)((uint8_t *)d + stride);
-    }
+    puffs_pairs_t k;
+    puffs_pairs_init(&k, fg, m);
+    for (int32_t y = 0; y < h; y++, d = (uint16_t *)((uint8_t *)d + stride)) puffs_opa_run(d, w, fg, m, &k);
 }
 
 // a mask (letters, rounded corners), full opacity
@@ -50,6 +85,8 @@ static inline void puffs_fill_mask(uint16_t *d, int32_t w, int32_t h, int32_t st
                                    const uint8_t *mask, int32_t mask_stride)
 {
     const uint32_t fg = PUFFS_SPREAD(c);
+    puffs_pairs_t k2 = { { 0 }, { 0 } };
+    uint32_t same = 0;                 // the opacity k2 is for (never 0 or 255)
     for (int32_t y = 0; y < h; y++) {
         int32_t x = 0;
         for (; x < w && ((uintptr_t)(mask + x) & 3); x++) {
@@ -60,6 +97,17 @@ static inline void puffs_fill_mask(uint16_t *d, int32_t w, int32_t h, int32_t st
             uint32_t a4 = *(const uint32_t *)(const void *)(mask + x);
             if (a4 == 0) continue;
             if (a4 == 0xFFFFFFFFu) { d[x] = c; d[x + 1] = c; d[x + 2] = c; d[x + 3] = c; continue; }
+            if (a4 == (a4 & 0xFF) * 0x01010101u) {   // a see-through card's rounded rows: its own opacity from corner to corner
+                int32_t e = x + 4;
+                while (e <= w - 4 && *(const uint32_t *)(const void *)(mask + e) == a4) e += 4;
+                if (e - x >= 16) {
+                    const uint32_t m = ((a4 & 0xFF) + 4) >> 3;
+                    if (same != (a4 & 0xFF)) { same = a4 & 0xFF; puffs_pairs_init(&k2, fg, m); }
+                    puffs_opa_run(d + x, e - x, fg, m, &k2);
+                    x = e - 4;
+                    continue;
+                }
+            }
             for (int32_t k = 0; k < 4; k++) {
                 uint8_t a = mask[x + k];
                 if (a) d[x + k] = puffs_mix(fg, c, d[x + k], a);

@@ -33,11 +33,11 @@ class MemMarkToBatteryLog(unittest.TestCase):
 
 class PsramTopNoSlack(unittest.TestCase):
     def test_piece_trimmed_to_its_size(self):
-        f = body(rd("psram_top.c"), "void *psram_top_alloc(size_t n)")
-        self.assertIn("if (p && plan.ask > n)", f)
-        self.assertIn("heap_caps_realloc(p, n, MALLOC_CAP_SPIRAM)", f)
+        f = body(rd("psram_top_take.c"), "void *psram_top_take(")
+        self.assertIn("if (p && plan->ask > n)", f)
+        self.assertIn("multi_heap_realloc(h, p, n)", f)
         # after the filler goes back, and a failed trim keeps the (bigger) piece
-        self.assertLess(f.index("heap_caps_free(f);"), f.index("heap_caps_realloc"))
+        self.assertLess(f.index("multi_heap_free(h, f);"), f.index("multi_heap_realloc"))
         self.assertIn("if (q) p = q;", f)
 
 

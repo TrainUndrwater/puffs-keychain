@@ -16,7 +16,7 @@ Every model call goes through `companion/puffs_llm.py`. With GPT chosen, it take
 | The talk button | The Mac listens and speaks, Claude answers | A GPT-Live call |
 
 - GPT can only be chosen when `voice_personal`, `voice_cameras` and `voice_private` are all on, as it then sees the same things as live voice.
-- It uses the live voice API key and the same $15 month. Claude's $5 month doesn't count while GPT is on.
+- It uses the live voice API key and the same $15 month. Claude's own $15 month doesn't count while GPT is on.
 - Not tried with a real OpenAI call yet. The first things to check are how fast the answer starts (Puffs gives up after 5 seconds) and whether it follows the JSON and tone rules as well as Claude does.
 
 ## Next

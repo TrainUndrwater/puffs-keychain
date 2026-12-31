@@ -65,6 +65,13 @@ extern "C" esp_err_t power_init(void)
     return ESP_OK;
 }
 
+extern "C" int power_batt_mv(void) { return s_ok ? s_pmu.getBattVoltage() : 0; }
+extern "C" void power_why(int *on, int *off)
+{
+    *on = s_ok ? s_pmu.readRegister(XPOWERS_AXP2101_PWRON_STATUS) : -1;
+    *off = s_ok ? s_pmu.readRegister(XPOWERS_AXP2101_PWROFF_STATUS) : -1;
+}
+
 // the charger's registers, read back, so what's set can be checked in the log
 extern "C" void power_log_regs(void)
 {

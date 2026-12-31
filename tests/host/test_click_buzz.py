@@ -92,6 +92,27 @@ class BuzzesThatGoWrongAreSaid(unittest.TestCase):
             self.assertEqual(f(2, 3, 40, 20, 0), ord("c"))
             self.assertEqual(f(2, 3, 40, 90, 8), ord("f"))   # the chip's fault says most
 
+    def test_bus_drops_are_counted_as_dropped(self):
+        # 27 Dec 20:04: 8 "buzz dropped ... stop failed" lines, and the minute's summary said 10 cut, 0 dropped
+        with tempfile.TemporaryDirectory() as d:
+            so = Path(d) / "h.so"
+            subprocess.run(["cc", "-shared", "-fPIC", "-o", str(so), str(FW / "haptic_logic.c")], check=True)
+            f = ctypes.CDLL(str(so)).haptic_buzz_kind
+            self.assertEqual(f(0, 3, 40, 40, 0, 1), ord("d"))   # cut at step 0 by the timeout: dropped, not cut
+            self.assertEqual(f(3, 3, 40, 90, 8, 1), ord("d"))
+            self.assertEqual(f(2, 3, 40, 20, 0, 0), ord("c"))   # otherwise as before
+            self.assertEqual(f(3, 3, 40, 45, 0, 0), 0)
+        h = (FW / "haptic.c").read_text()
+        t = h[h.index("static void tally("):]
+        t = t[:t.index("\n}\n")]
+        self.assertIn("haptic_buzz_kind(done, n, want, took, ev & DA_BROKEN_MASK, dropped)", t)
+        self.assertIn("if (odd == 'd') s_tally.dropped++;", t)
+        g = h[h.index("static bool buzz_guard_end("):]
+        g = g[:g.index("\n}\n")]
+        self.assertLess(g.index("if (e != ESP_OK) {"), g.index("TALLY(stuck);"))
+        self.assertIn('%u dropped (%u stuck)', (FW / "main.c").read_text())
+        self.assertIn("|| out->stuck;", h)
+
     def test_the_rated_ceiling_is_no_fault(self):   # 0x20 on 5 of 6 good taps at strength 100, 20 Dec 9:07 PM
         with tempfile.TemporaryDirectory() as d:
             src, so = Path(d) / "m.c", Path(d) / "m.so"
@@ -100,7 +121,7 @@ class BuzzesThatGoWrongAreSaid(unittest.TestCase):
             f = ctypes.CDLL(str(so)).broken
             self.assertEqual([f(e) for e in (0x00, 0x20, 0x10, 0x40, 0x80, 0xA0)], [0, 0, 1, 1, 1, 1])
         h = (FW / "haptic.c").read_text()
-        self.assertIn("haptic_buzz_odd(done, n, want, took, ev & DA_BROKEN_MASK)", h)
+        self.assertIn("haptic_buzz_kind(done, n, want, took, ev & DA_BROKEN_MASK, dropped)", h)
         self.assertIn("if (ev & DA_BROKEN_MASK) s_faults++;", h)
 
     def test_every_player_drop_and_skip_is_counted(self):
@@ -115,7 +136,7 @@ class BuzzesThatGoWrongAreSaid(unittest.TestCase):
     def test_in_the_minute(self):
         m = (FW / "main.c").read_text()
         self.assertIn("if (haptic_tally_take(&b)) {", m)
-        self.assertIn('"buzz: %u named, %u cut, %u slow, %u fault, %u skipped, %u dropped, tap %u-%u ms, str %d"', m)
+        self.assertIn('"buzz: %u named, %u cut, %u slow, %u fault, %u skipped, %u dropped (%u stuck), tap %u-%u ms, str %d, supply %d mV"', m)
 
 
 class OneTapOneBuzz(unittest.TestCase):
@@ -237,7 +258,7 @@ class ClickBuzzPresence(unittest.TestCase):
         p, n, h = ((FW / f).read_text() for f in ("ui_press.c", "nav.c", "haptic.c"))
         self.assertIn("lv_obj_add_event_cb(o, press_cb, LV_EVENT_CLICKED | LV_EVENT_PREPROCESS, NULL);", p)
         self.assertIn("    ui_press_click(o);", p[p.index("void ui_press_add(lv_obj_t *o)"):][:400])
-        self.assertIn('"haptic", 10240, NULL, 11, NULL, 1);', h)
+        self.assertIn('"haptic", 10240, NULL, 11, &s_task, 1, MALLOC_CAP_SPIRAM)', h)
         for f in ("static lv_obj_t *icon_tile(", "static void tile_cb(lv_event_t *e)", "static void tile_open(int which)\n{"):
             b = n[n.index(f):]
             b = b[:b.index("\n}\n")]

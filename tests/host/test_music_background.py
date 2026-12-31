@@ -1,6 +1,6 @@
 """Music asked for in a call that waits for its end outlives Messages and the call (27 Dec: closing
-Messages seemed to cancel it; it ran, and nothing showed it). Home's pill says "Starting music in <room>...", then
-"Playing in <room>" or a plain error; "never mind", pause or a tap on the pill lets it go. The "you can hang up
+Messages seemed to cancel it; it ran, and nothing showed it). Home's pill says "Starting...", then
+"Playing" or a plain error, no room (29 Dec: too wide for the round glass, test_status_fit.py); "never mind", pause or a tap on the pill lets it go. The "you can hang up
 now" line stays (kept on purpose); Puffs never ends the call itself for it."""
 import ctypes
 import json
@@ -45,6 +45,13 @@ class Compiled(unittest.TestCase):
         for w in ("play something cancelled-sounding", "what's the weather", "play the harbor band", ""):
             self.assertFalse(self.c.lt_cancels(w.encode()), w)
 
+    def test_a_plain_yes_or_no(self):   # "Include the Den too?", answered with the Mac lost: nothing else may pass for one
+        for w, want in (("Yes.", 1), ("yes, please", 1), ("Yeah", 1), ("No, thanks.", -1), ("don't", -1), ("Leave it out!", -1), ("", 0), ("...", 0), ("yes but not now", 0),
+                        ("no wait yes", 0), ("yes play some jazz", 0), ("what's the weather", 0), ("yesterday", 0)):
+            self.assertEqual(self.c.lt_yes(w.encode()), want, w)
+        for a in ("include", "leave_out"):
+            self.assertIn(a, self.tool["parameters"]["properties"]["action"]["enum"])
+
     def test_the_tool_has_cancel(self):
         self.assertIn("cancel", self.tool["parameters"]["properties"]["action"]["enum"])
         self.assertIn("never mind", read("live_tools_logic.h"))
@@ -53,10 +60,10 @@ class Compiled(unittest.TestCase):
 class Present(unittest.TestCase):
     def test_pill_on_while_waiting_and_after(self):
         m = read("music.c")
-        self.assertIn("pill_wait(room);", body(m, "static void voice_wait("))
-        self.assertIn("hang up now", body(m, "static void voice_wait("))   # kept on purpose
+        self.assertIn("pill_wait();", body(m, "static void voice_wait("))
+        self.assertIn("Say only: I'll start it.", body(m, "static void voice_wait("))   # (29 Dec: the call ends by itself, live_chat.c)
         t = body(m, "static void pill_tick(")
-        for s in ('"Playing in %s"', "PILL_FAIL_MS", "music_later_cancel()", "PILL_GONE_MS"):
+        for s in ('played_where(at, sizeof(at));', "ma_short(why)", "PILL_FAIL_MS", "music_later_cancel()", "PILL_GONE_MS"):
             self.assertIn(s, t)
         self.assertIn("s_later_played, true", body(m, "static void later_task("))
 
@@ -80,14 +87,14 @@ class Present(unittest.TestCase):
 
     def test_status_pill_music(self):
         u, h = read("ui_status.c"), read("ui_status.h")
-        self.assertIn("void ui_status_music(const char *text, void (*tap)(void));", h)
+        self.assertIn("void ui_status_music(const char *text, bool room, void (*tap)(void));", h)
         a = body(u, "static void pill_apply(")
-        self.assertIn("s_d_music_tap = on && *mu && s_music_tap;", a)   # a tap counts only while music's words show
-        t = body(u, "static void music_touch(")
+        self.assertIn("(what == UI_BAR_MUSIC && s_music_tap)", a)   # a tap counts only while music's words show
+        t = body(u, "static void pill_touch(")
         self.assertIn("s_d_music_tap &&", t)
         self.assertIn("<= MT_SLOP", t)                                  # a drag from the top is never a tap
         self.assertNotIn("lv_obj_add_flag(s_pill, LV_OBJ_FLAG_CLICKABLE", u)   # the pill still takes no touch
-        self.assertIn("*music", body(u, "static bool pill_bake("))
+        self.assertIn("words", body(u, "static bool pill_bake("))
 
 
 if __name__ == "__main__":

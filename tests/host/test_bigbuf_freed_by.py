@@ -39,7 +39,8 @@ class FreedBy(unittest.TestCase):
         # the fixed frame blocks: given back as free, never freed
         for fn in ("bigbuf_put", "bigbuf_drop"):
             body = re.search(r"void %s\(void \*p\) \{.*?\n" % fn, src).group(0)
-            self.assertIn("if (!bigfix_give(&s_fx, p))", body)
+            self.assertRegex(body, r"\{ back\(p, (true|false)\); \}")
+            self.assertIn("bool fixed = bigfix_give(&s_fx, p)", src[src.index("static void back(void *p, bool drop)"):])
         self.assertIn("if (pooled) bigbuf_trim_all();", (FW / "mem_rescue.c").read_text())
         self.assertIn("bigbuf_trim();   // big blocks nobody took in 3 s go back", (FW / "sprites.c").read_text())
 

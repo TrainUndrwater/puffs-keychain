@@ -9,3 +9,5 @@
 void lockwatch_describe(char *buf, size_t n);
 // the holding task's name (empty: none of ours), how long it has held it, where it took it
 void lockwatch_get(char *name, size_t n, uint32_t *held_ms, uintptr_t *pc);
+// how many times the calling task holds it now (0: not)
+int lockwatch_mine(void);

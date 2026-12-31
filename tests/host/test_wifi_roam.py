@@ -73,7 +73,7 @@ class WifiRoam(unittest.TestCase):
         # 27 Dec: Puffs sits still and the signal swings on its own: a steady weak spot never looks more often
         r = Roam()
         t = 120000
-        looks = [s for s in range(0, 1200000, 5000) if self.look(r, -78 - (s // 5000) % 9, t + s)]   # -78..-86
+        looks = [s for s in range(0, 1200000, 5000) if self.look(r, -76 - (s // 5000) % 4, t + s)]   # -76..-79: at -80 and worse it looks every 2 minutes (test_roam_poor)
         self.assertEqual(looks, [60000, 660000])
 
     def upl(self, open_, last, now):

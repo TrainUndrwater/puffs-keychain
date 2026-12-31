@@ -30,10 +30,10 @@ class DocsMatchShipped(unittest.TestCase):
             self.assertNotRegex(current, r"(?i)hey (puff|muse)", name)
             self.assertIn("Experimental", text, name)
 
-    def test_pull_down_on_home_is_notifications(self):
+    def test_pull_down_on_home_is_now(self):
         self.assertIn("pull down for Notifications", self.readme)
         self.assertNotIn("pull down for Messages", self.readme)
-        self.assertIn("| Pull down on home | Notifications |", self.guide)
+        self.assertIn("| Pull down on home | Now: ", self.guide)
 
     def test_flash_5_is_the_shipped_build(self):
         self.assertIn("  5) cfg=shipped ;;", (ROOT / "firmware" / "flash.sh").read_text())

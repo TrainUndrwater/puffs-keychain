@@ -18,6 +18,7 @@
 #include "cam_alert.h"
 #include "draw.h"
 #include "voicechat_face.h"
+#include "home_picker.h"
 #include "storage.h"
 #include <unistd.h>
 #include "freertos/idf_additions.h"
@@ -26,6 +27,7 @@
 #include "audio.h"
 #include "vc_icons.h"
 #include "home_mic.h"
+#include "fail_log.h"
 #include "home_mic_logic.h"   // hm_bar_up
 #include "sprites.h"
 #include "app.h"
@@ -152,6 +154,7 @@ static lv_obj_t *glyph_obj(lv_obj_t *parent, const lv_image_dsc_t *g)
 #define FACE_PROFILES STORAGE_ROOT "/puffs/face-profiles.txt"
 static bool s_have_pal;
 static char s_baked_pal[40];
+static volatile bool s_place_due;   // the face forgot its place: the tick runs till it has been tried once more
 static int64_t s_bake_retry;
 // A new upload under the same name (owner, 23 Dec 10:48 AM: reindeer5 swapped from 466 to 380 px drew
 // shifted left, cut on the right and under the clock: the home face kept the old set's box and scale)
@@ -159,6 +162,9 @@ void voicechat_pal_files_changed(const char *pal)
 {
     if (pal && !strcmp(pal, s_baked_pal)) s_baked_pal[0] = 0;
     if (pal && !strcmp(pal, vcface_placed())) vcface_forget();
+    home_picker_forget();
+    s_place_due = true;
+    voicechat_wake();   // the tick places it again (it may be paused)
 }
 
 // Face profiles from the Mac (owner, 23 Dec 5:57 PM): the check-in carries the file's stamp ("fp"); a new one is
@@ -166,21 +172,30 @@ void voicechat_pal_files_changed(const char *pal)
 // face shown is placed again. The card's copy keeps working with the Mac off.
 static char s_fp[20];
 static volatile bool s_fp_busy;
+static bool fp_same(const char *buf, int n)   // the card's copy already says this: nothing to place again
+{
+    FILE *f = fopen(FACE_PROFILES, "r");
+    if (!f) return false;
+    int i = 0, c;
+    while ((c = fgetc(f)) != EOF && i < n && (char)c == buf[i]) i++;
+    fclose(f);
+    return c == EOF && i == n;
+}
 static void fp_task(void *arg)
 {
     char *buf = heap_caps_malloc(4096, MALLOC_CAP_SPIRAM);
     int n = buf ? watch_request("/face/profiles", false, buf, 4096, 8000) : -1;
-    bool ok = false;
-    if (n >= 0 && storage_ready()) {
+    bool ok = false, same = n >= 0 && storage_ready() && fp_same(buf, n);   // (every restart asks once)
+    if (n >= 0 && !same && storage_ready()) {
         FILE *f = fopen(FACE_PROFILES ".new", "w");
         ok = f && fwrite(buf, 1, n, f) == (size_t)n;
         if (f) ok = fclose(f) == 0 && ok;
         ok = ok && (unlink(FACE_PROFILES), rename(FACE_PROFILES ".new", FACE_PROFILES) == 0);
     }
     heap_caps_free(buf);
-    if (ok) vcface_forget();
-    else s_fp[0] = 0;   // tried again at the next check-in
-    use_log("face profiles: %s (%d bytes)", ok ? "new from the Mac" : "not fetched", n);
+    if (ok) { vcface_forget(); home_picker_forget(); s_place_due = true; voicechat_wake(); }   // (29 Dec: the paused tick never placed it again)
+    else if (!same) s_fp[0] = 0;   // tried again at the next check-in
+    use_log("face profiles: %s (%d bytes)", ok ? "new from the Mac" : same ? "as the card has them" : "not fetched", n);
     s_fp_busy = false;
     vTaskDelete(NULL);
 }
@@ -206,7 +221,8 @@ void voicechat_profiles_offer(const char *stamp)
 }
 
 // the face's profile line from the card's copy (voicechat_logic.h): false when it has none
-static bool profile_for(const char *pal, char *line, size_t n)
+static bool profile_for(const char *pal, char *line, size_t n) { return voicechat_face_profile(pal, line, n); }
+bool voicechat_face_profile(const char *pal, char *line, size_t n)
 {
     FILE *f = fopen(FACE_PROFILES, "r");
     if (!f) return false;
@@ -239,6 +255,16 @@ static void bake(int64_t now)
     if (!sprites_active() || talk_busy()) return;
     const char *pal = sprites_pal();
     if (!pal) return;
+    s_place_due = false;   // (before it: a file changed meanwhile asks again)
+    if (sprites_is_drawing(pal)) {   // a drawing fills home, always the same place: nothing to measure
+        if (strcmp(pal, vcface_placed())) {
+            vcf_look_t l;
+            vcface_drawing_look(&l, pal);
+            vcface_set_look(&l);
+        }
+        strlcpy(s_baked_pal, pal, sizeof(s_baked_pal));
+        return;
+    }
     if (strcmp(pal, vcface_placed())) {   // placed first, from its rows: needs no big block (23 Dec 5:56 PM)
         int w = 0, h = 0, box[4];
         char line[160];
@@ -266,8 +292,11 @@ static int64_t s_m_t0, s_m_log;
 static uint32_t s_m_r0;
 static void render_cb(lv_event_t *e) { (void)e; s_renders++; }
 static void refr_start_cb(lv_event_t *e);   // the strip with the face's frames (below)
+static int s_bar_fps;          // the last bar's (gallery_talk.c's line)
+int voicechat_bar_fps(void) { return s_bar_fps; }
 static void meas_begin(int64_t now)
 {
+    s_bar_fps = 0;
     s_m_t0 = s_m_log = now;
     s_m_r0 = s_renders;
 }
@@ -277,6 +306,7 @@ static void meas_end(const char *what, int64_t now)
     if (ms < 200) return;
     uint32_t n = s_renders - s_m_r0;
     float fps = n * 1000.0f / ms;
+    s_bar_fps = (int)(fps + 0.5f);
     ESP_LOGI(TAG, "%s: %.0f fps (%u frames in %.1f s)", what, fps, (unsigned)n, ms / 1000.0f);
     use_log("%s: %.0f fps (%u frames in %.1f s)", what, fps, (unsigned)n, ms / 1000.0f);   // battery.log
 }
@@ -578,11 +608,11 @@ static void strip_step(int64_t now, bool on_home)
 {
     if (s_wave_frozen) return;
     s_wave_home = on_home;
-    if (!vc_strip_face_sync(on_home, now, s_face_seen)) {   // Messages, a still face: every tick, as before
+    if (!vc_strip_face_sync(on_home, now, s_face_seen)) {   // Messages, a still face: every tick
         s_strip_want = false;
         s_fold_ms = 0;
         s_wave_n[2]++;
-        render_strip(now);
+        render_strip_at(now, true);   // (only the pills' box, as over a playing face: the rest of the band is clear)
         return;
     }
     switch (vc_wave_face_step(now, s_wave_last, s_face_seen, s_fold_ms, sprites_face_frame_waiting(), VC_STRIP_FACE_HZ)) {
@@ -879,11 +909,12 @@ static void chat_build(void)
     s_chat_built = true;
 }
 
+static bool bar_shown(void) { return s_ov && !lv_obj_has_flag(s_ov, LV_OBJ_FLAG_HIDDEN); }
 static void chat_tick(int64_t now, bool chat_open)
 {
     if (!s_chat_built) return;
     bool on = s_on;
-    hide(s_mic, !on || s_phase != VC_IDLE);   // while you talk the bar's end takes its place (27 Dec)
+    hide(s_mic, !on || bar_shown());   // while you talk the bar's end takes its place (27 Dec); never neither (29 Dec)
     // the mic pulses while Messages listens for your next turn by itself (hands-free)
     bool pulse = on && s_hf && chat_open && s_phase == VC_IDLE;
     if (pulse == lv_obj_has_flag(s_mic_ring, LV_OBJ_FLAG_HIDDEN)) {
@@ -953,14 +984,18 @@ static void tick(lv_timer_t *tm)
     vcface_tick(now, true, s_phase != VC_IDLE);   // v2: the playground's home face
     if (s_phase == VC_IDLE) {
         bake(now);
-        if (!talk_busy() && sprites_active()) vcpal_check(sprites_pal());   // the moving pal, made once per pal
+        // (28 Dec: no moving copy made here any more. A new face's first show read its whole file and wrote ~7.5 MB
+        // beside it for ~17 s, home at ~13 fps meanwhile, and nothing has shown that copy since 27 Dec)
     }
     bool chat = nav_chat_open();
     // Messages going down with the strip over it: the strip goes this tick, before the sheet uncovers home (owner,
-    // 21 Dec 2:09 PM: it showed on home for a moment). The rest ends as before, out of sight
-    if (s_in_chat && s_phase != VC_IDLE && s_ov && nav_chat_leaving() && !lv_obj_has_flag(s_ov, LV_OBJ_FLAG_HIDDEN)) {
-        hide(s_ov, true);
-        use_log("vchat: strip hidden as Messages went down");
+    // 21 Dec 2:09 PM: it showed on home for a moment). The rest ends as before, out of sight; Messages springs back up
+    // instead: the strip is back with it (vc_bar_away, 29 Dec)
+    if (s_phase != VC_IDLE && s_ov) {
+        bool was = !bar_shown();
+        bool away = vc_bar_away(was, s_in_chat, nav_chat_leaving(), chat && nav_sheet_covers_home(), s_phase == VC_LEAVE);
+        hide(s_ov, away);
+        if (away != was) use_log(away ? "vchat: strip hidden as Messages went down" : "vchat: strip back, Messages is up again");
     }
     // listening for two ticks running: a tapped answer (talk_start_text) opens and closes the mic
     // in the same breath, and must never flash the record screen
@@ -1001,10 +1036,14 @@ static void tick(lv_timer_t *tm)
     }
     fold_tick(now);
     chat_tick(now, chat);
+    static fail_neither_t neither;   // as it is on the screen, whatever hid them (7:20 AM, 29 Dec)
+    bool up = chat && nav_sheet_covers_home() && !nav_chat_leaving();
+    if (fail_neither(&neither, up, s_ov && lv_obj_is_visible(s_ov), s_mic && lv_obj_is_visible(s_mic), now))
+        use_log("vchat: fault: Messages is up with no talking bar and no microphone (phase %d, call %d)", (int)s_phase, s_call);
     const char *pal = sprites_pal();
-    bool pal_settled = !sprites_active() || !pal || !strcmp(pal, s_baked_pal) || now < s_bake_retry;
+    bool pal_settled = !sprites_active() || !pal || (!s_place_due && (!strcmp(pal, s_baked_pal) || now < s_bake_retry));
     if (vc_can_pause(true, s_phase == VC_IDLE, talk_busy(), raw, s_hf,
-                     nav_talking_hook && nav_talking_hook(), pal_settled))
+                     nav_talking_hook && nav_talking_hook(), pal_settled) && !fail_looking(&neither, now))
         timer_pause();
 }
 

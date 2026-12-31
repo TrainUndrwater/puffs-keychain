@@ -1,5 +1,6 @@
 // sonos_parse.c: see sonos_parse.h. Plain C on purpose: built here and on the host.
 #include "sonos_parse.h"
+#include "sonos_test.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -79,6 +80,10 @@ static const char *find_open(const char *xml, const char *tag, const char **cont
     return NULL;
 }
 
+int sonos_state(const char *st)
+{
+    return !strcmp(st, "PLAYING") ? 1 : !strcmp(st, "TRANSITIONING") ? 2 : !strcmp(st, "STOPPED") || !strcmp(st, "PAUSED_PLAYBACK") || !strcmp(st, "NO_MEDIA_PRESENT") ? 0 : -1;
+}
 bool sp_text(const char *xml, const char *tag, char *out, size_t n)
 {
     if (n) out[0] = 0;
@@ -138,7 +143,7 @@ int sp_topology(const char *xml, sp_zone_t *z, int max)
         sp_attr(g, "ID", gid, sizeof(gid));
         const char *end = strstr(g, "</ZoneGroup>");
         for (const char *m = g; (m = strstr(m + 1, "<ZoneGroupMember ")) && (!end || m < end) && nz < max; ) {
-            char inv[4], loc[96];
+            char inv[4], loc[96], eth[4], air[4];
             sp_attr(m, "Invisible", inv, sizeof(inv));
             if (!strcmp(inv, "1")) continue;   // a sub or a surround: part of its room, not a room
             sp_zone_t *o = &z[nz];
@@ -148,11 +153,25 @@ int sp_topology(const char *xml, sp_zone_t *z, int max)
             host_of(loc, o->ip, sizeof(o->ip));
             snprintf(o->coord, sizeof(o->coord), "%s", coord);
             snprintf(o->group, sizeof(o->group), "%s", gid);
+            sp_attr(m, "EthLink", eth, sizeof(eth));
+            sp_attr(m, "WirelessMode", air, sizeof(air));
+            o->wired = !strcmp(eth, "1") && !strcmp(air, "0");   // (a surround or a sub on a cable to its room isn't)
             if (*o->uuid && *o->name && sp_is_ip(o->ip)) nz++;
         }
         g = end ? end : g + 1;
     }
     return nz;
+}
+
+int sp_pick_lead(const sp_zone_t *z, int n, const bool *want, const bool *plays, const bool *failed)
+{
+    int best = -1, top = -1;
+    for (int i = 0; i < n; i++) {
+        if (!want[i]) continue;
+        int v = plays[i] * 8 + !failed[i] * 4 + z[i].wired * 2 + !strcmp(z[i].uuid, z[i].coord);
+        if (v > top) { top = v; best = i; }
+    }
+    return best;
 }
 
 void sp_didl(const char *didl, char *title, size_t tn, char *creator, size_t cn,
@@ -500,6 +519,51 @@ void sp_vol_plan(const int *cur, const int *caps, int n, int target, int *out)
             out[i] = up ? (out[i] + step > caps[i] ? caps[i] : out[i] + step) : (out[i] - step < 0 ? 0 : out[i] - step);
         }
     }
+}
+void sp_vol_group(const int *base, const bool *still, const int *caps, int n, int target, int from, int *out)
+{
+    int sum = 0, known = 0, moves = 0, zeros = 0, top = -1;
+    for (int i = 0; i < n; i++) {
+        out[i] = base[i];
+        if (base[i] < 0) continue;
+        known++;
+        sum += base[i];
+        moves += base[i] && !still[i];
+        zeros += !base[i] && !still[i];
+    }
+    if (!known) return;
+    if (from < 0) from = (2 * sum + known) / (2 * known);
+    if (target == from) return;                  // back where it began: exactly that
+    int step = target - from, avg = (2 * sum + known) / (2 * known);
+    if (!moves && zeros) {                       // a room at 0 comes back by as much as was asked for, not by what muted ones are at
+        if (step < 0) return;
+        target = step;
+    } else if (step > 0 && from > avg) target -= from - avg;   // it was shown louder than it is by now: up from where it is
+    if (!moves) {                                // nothing to be heard: the ones at 0 come back together (all muted: as they always did)
+        int cur[16], cp[16], at[16], nv[16], k = 0;
+        for (int i = 0; i < n && k < 16; i++)
+            if (base[i] >= 0 && (!zeros || (!base[i] && !still[i]))) { cur[k] = base[i]; cp[k] = caps[i]; at[k++] = i; }
+        sp_vol_plan(cur, cp, k, target, nv);
+        for (int i = 0; i < k; i++) out[at[i]] = nv[i];
+        return;
+    }
+    // no room more than SP_VOL_RISE up, nor twice what the group was asked for (with the others at 0 one room alone would make it up)
+    int rise = step > SP_VOL_RISE ? step : 2 * step < SP_VOL_RISE ? 2 * step : SP_VOL_RISE;
+    bool up = target * known > sum, moved = false;
+    if (up && step < 0) return;                  // turned down, from a number that was too high: never louder for that
+    for (int i = 0; i < n; i++) {
+        if (base[i] <= 0 || still[i]) continue;
+        int v = target <= 0 ? 0 : (2 * base[i] * target * known + sum) / (2 * sum);
+        if (up) {
+            if (v > caps[i]) v = caps[i];
+            if (v > base[i] + rise) v = base[i] + rise;
+            if (v < base[i]) v = base[i];        // at or past its limit (the Sonos app): left alone
+            if (base[i] < caps[i] && (top < 0 || base[i] > base[top])) top = i;
+        } else if (target > 0 && v < 1) v = 1;
+        moved |= v != base[i];
+        out[i] = v;
+    }
+    if (up && !moved && top >= 0) out[top]++;   // the loud ones are at their limit, the quiet ones' share is under a point: never stuck
 }
 int sp_vol_clamp(int v, int cap)
 {

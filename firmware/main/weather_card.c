@@ -34,6 +34,7 @@
 #include <math.h>
 #include <string.h>
 #include <stdio.h>
+#include "bsp/esp-bsp.h"
 #include "lvgl.h"
 #include "cJSON.h"
 #include "esp_heap_caps.h"
@@ -70,7 +71,7 @@ static const char *const ICON_NAME[IC_COUNT] = {
     "sun", "moon", "partly", "partly_night", "cloud", "fog", "drizzle", "rain", "heavy_rain",
     "sleet", "snow", "storm", "wind",
 };
-static lv_image_dsc_t s_icon[IC_COUNT], s_icon_big[IC_COUNT];
+static lv_image_dsc_t s_icon[IC_COUNT], s_icon_big[IC_COUNT], s_icon_now[IC_COUNT];
 
 // ------------------------------------------------------------ icon drawing
 
@@ -192,11 +193,9 @@ static bool icon_px(int kind, float x, float y, uint32_t *c)
 }
 
 // One icon at one size, made the first time it's needed and kept (a few KB each)
-static const lv_image_dsc_t *icon_img(int k, bool big)
+static const lv_image_dsc_t *icon_make(lv_image_dsc_t *d, int k, const int n)
 {
-    lv_image_dsc_t *d = big ? &s_icon_big[k] : &s_icon[k];
     if (d->data) return d;
-    const int n = big ? ICON_BIG : ICON;
     uint8_t *px = heap_caps_malloc(n * n * 4, MALLOC_CAP_SPIRAM);
     if (!px) return NULL;
     for (int y = 0; y < n; y++)
@@ -222,6 +221,7 @@ static const lv_image_dsc_t *icon_img(int k, bool big)
     };
     return d;
 }
+static const lv_image_dsc_t *icon_img(int k, bool big) { return icon_make(big ? &s_icon_big[k] : &s_icon[k], k, big ? ICON_BIG : ICON); }
 
 static int icon_of(const char *kind)
 {
@@ -386,4 +386,28 @@ lv_obj_t *weather_card_create(lv_obj_t *parent, const char *json, int radius)
     ESP_LOGI(TAG, "card: %s %s, %d days", city ? city : "?", cond ? cond : "?", cJSON_GetArraySize(list));
     cJSON_Delete(w);
     return card;
+}
+
+lv_obj_t *weather_icon_white(lv_obj_t *parent, const char *kind)   // Now's: the same shapes, all white
+{
+    int k = icon_of(kind);
+    const lv_image_dsc_t *d = icon_make(&s_icon_now[k], k, 50);
+    if (!d) return NULL;
+    lv_obj_t *im = lv_image_create(parent);
+    lv_image_set_src(im, d);
+    lv_obj_set_size(im, 50, 50);
+    lv_obj_set_style_image_recolor(im, lv_color_white(), 0);
+    lv_obj_set_style_image_recolor_opa(im, LV_OPA_COVER, 0);
+    return im;
+}
+void weather_icon_ready(const char *kind)   // the watch task's, off the display lock: 40,000 samples, made before the pull that shows it
+{
+    int k = icon_of(kind);
+    lv_image_dsc_t d = { 0 };
+    if (s_icon_now[k].data || !icon_make(&d, k, 50)) return;
+    bsp_display_lock(-1);
+    bool mine = !s_icon_now[k].data;
+    if (mine) s_icon_now[k] = d;
+    bsp_display_unlock();
+    if (!mine) heap_caps_free((void *)d.data);
 }

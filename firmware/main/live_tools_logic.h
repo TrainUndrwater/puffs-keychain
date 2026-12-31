@@ -5,12 +5,15 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-typedef enum { LT_NONE, LT_WEATHER, LT_MUSIC, LT_DRAW, LT_MAC_ONLY, LT_TEXT, LT_PLACE, LT_VNOTE } lt_kind_t;
+typedef enum { LT_NONE, LT_WEATHER, LT_MUSIC, LT_DRAW, LT_MAC_ONLY, LT_TEXT, LT_PLACE, LT_VNOTE, LT_FASTMAIL, LT_NOTES, LT_MEMORY, LT_CAMNOTE } lt_kind_t;   // LT_FASTMAIL: mailcal_logic.h's own names, never from lt_kind. LT_NOTES, LT_MEMORY: mynotes.h. LT_CAMNOTE: house_notes.h
 lt_kind_t lt_kind(const char *name);   // a function tool's name: LT_WEATHER, LT_MUSIC, LT_TEXT, LT_PLACE, LT_VNOTE or LT_NONE
 
 #define LT_CALL_ID_MAX 64
 #define LT_TEXT_MAX    1000        // a result's words
 #define LT_OUT_MAX     (2 * LT_TEXT_MAX + 256)
+#define LT_LONG_MAX    2600        // ...of a tool that reads something out (lt_long): mail, the calendar
+#define LT_LONG_OUT_MAX (2 * LT_LONG_MAX + 256)
+#define lt_long(kind)  ((kind) == LT_FASTMAIL || (kind) == LT_NOTES || (kind) == LT_MEMORY)
 // {"type":"response.item.create", ...function_call_output}. text: any words, escaped here. false: a call_id we won't echo
 bool lt_output(char *out, size_t n, const char *call_id, const char *text);
 
@@ -18,15 +21,17 @@ bool lt_output(char *out, size_t n, const char *call_id, const char *text);
 // asks it for lookups ("client delegation": an id and the talk so far, no tool name). With the Mac gone Puffs answers
 // them itself: your last words pick one of its own tools, and anything else gets a short "the Mac isn't reachable".
 // draw: draw_intent(words), from the caller (draw_logic.h)
-typedef struct { lt_kind_t kind; char a[12], b[64], c[80]; int v; } lt_route_t;   // a, b, c, v: as the tools' args
+typedef struct { lt_kind_t kind; char a[12], b[128], c[80]; int v; } lt_route_t;   // a, b, c, v: as the tools' args
 lt_kind_t lt_route(const char *words, bool draw, lt_route_t *r);
 // "never mind", "cancel that", "don't play it": music that waits for the call's end is let go (27 Dec). Only asked
 // while one waits (music_later_waiting), so a plain "never mind" otherwise goes on as before
 bool lt_cancels(const char *words);
+// a plain yes (1) or no (-1) and nothing else, 0: neither. Only asked right after "Include the Den too?"
+int lt_yes(const char *words);
 // {"type":"session.commentary.append", "delegation_id", "content"}: a lookup's answer, as the Mac sends it
 bool lt_commentary(char *out, size_t n, const char *delegation_id, const char *text);
 #define LT_NO_MAC_TEXT \
-    "The Mac isn't reachable right now, so mail, the calendar, notes, lists and the cameras have to wait until it's " \
+    "The Mac isn't reachable right now, so reminders, mail, the calendar, notes, lists and the cameras have to wait until it's " \
     "back. Say that in a few words. Puffs still has the weather, the Sonos speakers and drawing, moving pictures too."
 #define LT_NO_LOOKUP_TEXT \
     "The Mac isn't reachable right now, so that can't be looked up. Say that in a few words. Puffs still has the " \
@@ -41,10 +46,11 @@ bool lt_commentary(char *out, size_t n, const char *delegation_id, const char *t
 
 #define LT_MUSIC_JSON \
     "{\"type\":\"function\",\"name\":\"music\",\"description\":\"The Sonos speakers at home. play with a query starts " \
-    "something they played recently; without one it resumes. cancel: never mind the music that waits for the call's end. volume needs value. now: what is playing, where, how loud.\"," \
+    "something they played recently; without one it resumes. cancel: never mind the music that waits for the call's end. " \
+    "include and leave_out only answer 'Include the ... too?' after a result had you ask it: yes is include, no is leave_out. volume needs value. now: what is playing, where, how loud.\"," \
     "\"parameters\":{\"type\":\"object\",\"properties\":{" \
-    "\"action\":{\"type\":\"string\",\"enum\":[\"now\",\"play\",\"pause\",\"next\",\"previous\",\"louder\",\"quieter\",\"volume\",\"cancel\"]}," \
-    "\"room\":{\"type\":\"string\",\"description\":\"the room they named, else empty\"}," \
+    "\"action\":{\"type\":\"string\",\"enum\":[\"now\",\"play\",\"pause\",\"next\",\"previous\",\"louder\",\"quieter\",\"volume\",\"cancel\",\"include\",\"leave_out\"]}," \
+    "\"room\":{\"type\":\"string\",\"description\":\"the rooms as they said them, one or more: Den; Den and Loft; upstairs; everywhere but the Den. A group by its name, never its rooms one by one. Puffs works out which speakers those are. Else empty\"}," \
     "\"query\":{\"type\":\"string\",\"description\":\"play: the playlist, album, song or station they named, else empty\"}," \
     "\"value\":{\"type\":\"integer\",\"description\":\"volume: 0 to 100; else 0\"}}," \
     "\"required\":[\"action\",\"room\",\"query\",\"value\"],\"additionalProperties\":false},\"strict\":true}"
@@ -56,11 +62,12 @@ bool lt_commentary(char *out, size_t n, const char *delegation_id, const char *t
     "about the music in query, the artist and the music service too if named, and nothing else. Most music starts only once " \
     "the call is over: say so when the result does. cancel ('never mind', 'don't play it') drops music that still waits " \
     "for that, and changes nothing else; pause drops it too. " \
+    "include and leave_out only answer 'Include the ... too?' after a result had you ask it: yes is include, no is leave_out. " \
     "volume needs value. now: what is playing, where, how loud."
 
 // The Mac lost mid-call: the rest of the call uses these (session.update, live.c)
 #define LT_CARRY_HINT \
-    "The Mac isn't reachable now, so notes, lists, mail, the calendar and the cameras have to wait until it's back; " \
+    "The Mac isn't reachable now, so reminders, notes, lists, mail, the calendar and the cameras have to wait until it's back; " \
     "say so in a few words if they ask. Puffs itself has the weather, the Sonos speakers and drawing, moving pictures too: call weather, " \
     "music and draw, and say only what their results say."
 // a list for their screen (owner, 22 Dec 12:23 PM: a recipe's ingredients and steps): the voice can't carry it, so the
@@ -95,7 +102,9 @@ bool lt_commentary(char *out, size_t n, const char *delegation_id, const char *t
 #define LT_VNOTE_SAID "Recording starts as soon as you stop talking. Say exactly: Recording. I'll write it up when you stop. Nothing more."
 
 #define LT_HINT \
-    "The Mac is off, but Puffs itself has the weather and the Sonos speakers: call weather and music for those, and say " \
+    "Reminders, notes, lists, mail, the calendar, contacts and camera videos need the Mac, which can't be reached now. Only if they " \
+    "ask for one of those, name it and say it has to wait until the Mac is back; never say it was saved, added, set or sent. " \
+    "Puffs itself has the weather and the Sonos speakers: call weather and music for those, and say " \
     "only what their results say. Never say something played or changed unless the result says so. Use a short list " \
     "only when the answer is naturally a list or steps (a recipe: ingredients, then numbered steps; directions; a " \
     "checklist): then call show_text with it, and say in a sentence or two that it's on their screen; never read the list " \

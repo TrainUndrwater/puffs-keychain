@@ -77,7 +77,7 @@ class OverTheGradient(unittest.TestCase):
                        "on_gradient(box(parent, 466, 36, 0, 0x000000))"):
             self.assertIn(holder, w, holder)
         lo = w[w.index("static void list_open(int page)\n{"):]
-        self.assertLess(lo.index("stack_backdrop(page == 3 || page == 0);"), lo.index("list_fill();"))   # known before the rows are made
+        self.assertLess(lo.index("stack_backdrop(page != P_NOW);"), lo.index("list_fill();"))   # known before the rows are made
 
     def test_shadow_is_musics(self):
         music = (MAIN / "music.c").read_text()

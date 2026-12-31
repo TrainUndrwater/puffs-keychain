@@ -25,6 +25,16 @@ void ui_micro_squish_switch(lv_obj_t *sw);
 // skip it unless Silent is on (the way the answer buzz works)
 void ui_micro_buzz(const char *preset, bool only_silent);
 bool ui_micro_tap_quiet(void);
+bool ui_micro_hold_card(void);     // THE pop of a push or a hold: the one picked
+enum { UI_POP_DOUBLE, UI_POP_HARD, UI_POP_CLICK, UI_POP_TICK, UI_POPS };
+int ui_micro_pop(void);            // which is picked (Force > Feel)
+void ui_micro_pop_set(int pop);
+void ui_micro_pop_keep(void);      // to flash, if it changed
+void ui_micro_pop_try(int pop);    // picks it and plays it
+void ui_micro_pop_half(void);      // half way to a push: TICK's tick
+void ui_micro_pop_lift(void);      // the finger that popped left: CLICK's second half
+bool ui_micro_pop_quiet(void);     // haptics off, or quiet hours: no pop is felt
+void ui_micro_hold_card_ready(void);   // a moment before: its events read
 bool ui_micro_hold_click(void);   // a hold took (the volume ring): one click, unless haptics are off or it's quiet hours   // a tap buzzed in the last 300 ms: nothing else buzzes on top of it
 bool ui_micro_hold_buzz(void);   // a held control opened its mode: a firm buzz, quiet hours and Silent too; not with haptics off
 void ui_micro_tap(void);      // a control tap: Click's buzz, its sound half as loud
@@ -35,7 +45,7 @@ void ui_micro_ticks(int n);   // n Clicks (buzz and sound), slowing like a prize
 // UI_DETENT_MAX waiting, and nothing more once the finger lifts. Call begin on press, move on every
 // value change, end on release (LVGL task only).
 #define UI_DETENT_GAP_MS 26
-#define UI_DETENT_MAX 2
+#define UI_DETENT_MAX 1   // 27 Dec: no backlog: a tick is for the step just crossed, or not at all
 typedef struct { int last; } ui_detent_t;   // the 1 % step the last click was for
 void ui_detent_begin(ui_detent_t *d, int v, int lo, int hi);
 void ui_detent_move(ui_detent_t *d, int v, int lo, int hi);

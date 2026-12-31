@@ -19,6 +19,8 @@ typedef struct {
 
 // RGB565, in `bands` bands (1..UI_SHOT_BANDS). false: no room for one of them (nothing is kept)
 bool ui_shot_take(ui_shot_t *s, lv_obj_t *obj, int bands);
+// only this part of it (on the screen), e.g. a see-through cell together with the page behind it
+bool ui_shot_take_part(ui_shot_t *s, lv_obj_t *obj, const lv_area_t *part, int bands);
 void ui_shot_free(ui_shot_t *s);
 // row y of the picture (0 = area.y1), from its first pixel (area.x1); NULL past its ends
 const uint8_t *ui_shot_row(const ui_shot_t *s, int32_t y);

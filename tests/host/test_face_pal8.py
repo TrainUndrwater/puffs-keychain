@@ -334,7 +334,7 @@ class Wired(unittest.TestCase):
         self.assertIn("off_t o = sizeof(*h) + s_p8_len;", fn("static off_t frame_at(int fd, const sprite_hdr_t *h, int n, size_t frame_bytes)\n{"))
         self.assertIn("if (h->version == 1) return o + (off_t)n * (off_t)frame_bytes;", SRC)
         self.assertIn("off_t at = sizeof(h) + s_p8_len;", SRC)
-        self.assertIn("src_seek(fd, at, sizeof(h) + s_p8_len, !vid && !s_from_mem);", SRC)
+        self.assertIn("src_seek(fd, at, sizeof(h) + s_p8_len, !vid && !s_from_mem && h.frames > 1);", SRC)
         self.assertIn("lseek(gfd, sizeof(g_h) + s_p8_len, SEEK_SET);", SRC)
 
     def test_player_unpacks_version_3_and_dims_its_palette(self):
@@ -343,7 +343,7 @@ class Wired(unittest.TestCase):
         self.assertIn("unpack8_ring(len, slot, s_w, s_h, s_p8, s_p8_rows)", p)
         self.assertIn("unpack8_stream(src_read, fd, len, slot, s_w, s_h, s_p8, s_p8_rows)", p)
         self.assertIn("if (ok && sleep_dim && !p8) dim_spans(slot, s_w, s_h);", p)
-        self.assertIn("unpack8_stream(read_all_fn, gfd, len, slot, s_w, s_h, s_p8, s_p8_rows)", p)   # the switcher
+        self.assertIn("unpack8_stream(read_all_fn, gfd, len, slot, s_fw, s_fh, s_p8, s_p8_rows)", p)   # the switcher
         st = fn("static uint8_t *load_still_into(const char *path, int *w, int *h, bool player, uint8_t *into, size_t cap)\n{")   # (27 Dec: load_still_file calls it)
         self.assertIn("p8_tables(fd, p8_bands, (uint16_t *)stage) > 0", st)
         self.assertIn("heap_caps_free(stage);", st)

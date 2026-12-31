@@ -33,6 +33,8 @@ power_detail_t power_detail(void);       // the latest, without touching I2C
 
 esp_err_t power_init(void);
 power_status_t power_read(void);
+int power_batt_mv(void);                 // the battery's voltage alone, now (0: none)
+void power_why(int *on, int *off);       // the chip's record of its last switch on and off (power_why_logic.h); read, never written
 void power_log_regs(void);
 void power_off(void);                    // the PMU turns everything off
 

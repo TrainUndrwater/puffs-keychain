@@ -74,7 +74,7 @@ class Stop(unittest.TestCase):
         self.assertIn("atomic_store(&s_flush, true);", stop)
         self.assertIn("if (atomic_load(&s_stop)) return;   // hung up: nothing more plays", live)
         self.assertIn("while (atomic_load(&s_spk_run) && !atomic_load(&s_stop)) {", live)
-        self.assertIn('use_log("live stop: tap to silence %d ms, tap to closed %d ms (%s)"', live)   # and what hung up
+        self.assertIn('use_log_keep("live stop: tap to silence %d ms, tap to closed %d ms (%s)"', live)   # and what hung up
 
     def test_screen_changes_before_the_line_closes(self):
         lc = read("live_chat.c")
@@ -96,7 +96,8 @@ class Collapse(unittest.TestCase):
         self.assertIn("s_chat_falling = v < s_v[which] && v < 1.0f;", body(nav, "static void apply_sheet(int which, float v)"))
         self.assertIn("bool nav_chat_leaving(void) { return s_chat_falling && s_v[SHEET_CHAT] > 0; }", nav)
         vc = read("voicechat.c")
-        self.assertRegex(vc, r"if \(s_in_chat && s_phase != VC_IDLE && s_ov && nav_chat_leaving\(\).*\n\s+hide\(s_ov, true\);")
+        self.assertIn("vc_bar_away(was, s_in_chat, nav_chat_leaving(), chat && nav_sheet_covers_home(), s_phase == VC_LEAVE);", vc)
+        self.assertIn("hide(s_ov, away);", vc)
 
 
 if __name__ == "__main__":

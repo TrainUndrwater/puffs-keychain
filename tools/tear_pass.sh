@@ -1,113 +1,133 @@
 #!/usr/bin/env bash
-# tear_pass.sh: two silent passes over every screen for the tear meter build (CONFIG_PUFFS_TEAR_METER, 27 Dec).
-# Each movement logs "tear: <screen> <movement> N frames, F fps, T% at risk, W% waited, us/row R" to battery.log
-# (with its usual fps line); the summary at the end greps them. Only /api/show commands: no speaker, no mic, no
-# network call of the keychain's own, nothing private shown. Perf strokes start on headers or the screen's middle
-# column as perf_run.py's do, never across a slider or switch (Music's Volume panel: straight up, a scroll only).
+# tear_pass.sh: a silent pass over the main screens for the tear meter (CONFIG_PUFFS_TEAR_METER; 27 Dec, redone 28 Dec).
+# Each movement logs "tear: <screen> <movement> N frames, F fps, T% at risk, W% waited, us/row R, rows K" to battery.log,
+# under its usual fps line; the end prints them. The panel's scan takes ~35.8 us a row: us/row near or over that, on a
+# tall area, can't stay ahead of it.
 #
-#   SHOW="<command that sends one /api/show line>" tools/tear_pass.sh            run it (2 passes)
-#   SHOW=... GUARD="<command, non-zero when the owner is using it>" tools/tear_pass.sh   checked before every step
-#   SHOW=... FACE=<face name> tools/tear_pass.sh                                  also a "face" show (then "face back")
-#   tools/tear_pass.sh --list                                                     the steps only, nothing sent
+#   tools/tear_pass.sh --list          the steps and the time, nothing sent
+#   tools/tear_pass.sh [--rounds 1|2]  run it (SHOW="<sender>" in place of tools/show_one.py, for a test)
 #
-# Needs a real finger (no command moves these): Haptics scroll (its page has sliders), Settings sub-page scrolls,
-# the voice note player's scroll, the Alerts pull from home (and its close by a swipe up), the drawer and Messages
-# dragged by hand (their open/close by command is a spring, not a drag), a Gallery drag-down close and side swipe,
-# Pals glide by finger (palnext/palprev change it at once: "pals change"), a real album art change (a new song).
+# It stops for good at the first step Puffs refuses for the owner (a touch, button, dock or call in the last 2 min:
+# owner_guard) or doesn't answer, and when a real alert came up (alert_guard.py); nothing is sent after that, not even home. A step under way plays out (4.6 s at most;
+# the face, the preview and the camera player just keep playing).
+# Left out on purpose:
+#   Music      no remote touches there (they reach the speakers)
+#   palpick    saves the face it lands on; Faces is closed by a pull down instead
+#   strokes on Voice notes   "fpsswipe up" starts on its red record button (193..273, 362..442)
+#   haptics    its page keeps the speaker awake and holds sliders
+#   "home" as a close   it hides a screen at once: a pull from the top band (y 40) slides it, as a finger does
+# Where the strokes start: x 10, left of everything that takes a tap (the drawer's icons from 49, Settings' cards from
+# 33, bubbles and alert cards from 40, home's Sonos button from 45), so even on the wrong screen none starts on a
+# button. The rest: Gallery's tiles run edge to edge (a scroll never opens one; a tap would only open a drawing), its
+# full view (sideways), and 233,460 (Alerts' bottom strip, the camera player's picture, 58 px under its words).
 set -u
+cd "$(dirname "$0")/.."
 LOG="${LOG:-$HOME/Documents/Puffs/Logs/puffs-battery.log}"
+SHOW="${SHOW:-python3 tools/show_one.py}"
+PULL="stroke 10 40 10 430 300"
+ROUNDS=2
 LIST=0
-[ "${1:-}" = "--list" ] && LIST=1
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --list) LIST=1 ;;
+    --rounds) ROUNDS="${2:-}"; shift ;;
+    *) sed -n '2,28p' "$0"; exit 2 ;;
+  esac
+  shift
+done
+case "$ROUNDS" in 1|2) ;; *) echo "--rounds is 1 or 2"; exit 2 ;; esac
 
 STEPS=(
-  # cmd|seconds to wait after it
-  "home|4"              # settled home: "tear: face loop <pal>" a loop
-  "wait|6"
-  "apps|2"              # drawer sheet open
-  "fpsswipe up|1.5"     # drawer scroll
-  "fpsswipe down|1.5"
-  "home|2"              # drawer sheet close
-  "settings|2.5"        # panel slide Settings open
-  "fpsswipe up|1.5"     # settings scroll (perf_run's: up/down only, sideways moves a slider)
-  "fpsswipe down|1.5"
-  "home|2"              # panel slide close
-  "haptics|2.5"         # panel slide Haptics open (its scroll needs a finger)
+  # cmd|seconds to wait after it|steps to skip if Puffs has nothing to show for it (none given: the pass stops)
+  # First what a pass cut short never reached (28 Dec), then the rest.
+  "awake|0.5"
+  "home|1"
+  "pals|17"                          # pals slide up, then a whole loop of the preview
+  "awake|0.3"                        # counts as a touch, saves nothing: Puffs dozed off in Faces before the 5th glide (28 Dec)
+  "palswipe 1|1.3"                   # pals glide, silent, nothing picked
+  "awake|0.3"
+  "palswipe 1|1.3"
+  "awake|0.3"
+  "palswipe 1|1.3"
+  "awake|0.3"
+  "palswipe -1|1.3"
+  "awake|0.3"
+  "palswipe -1|1.3"
+  "awake|0.3"
+  "palswipe -1|1.3"
+  "awake|0.3"
+  "$PULL|2.2"                        # pals slide down
+  "home|1"
+  "notes|2.5"                        # panel slide Notes open
+  "$PULL|2.2"                        # panel slide Notes close
+  "home|1"
+  "camplayer|9|1"                    # camera player open, camera clip (no clip kept: skipped)
+  "stroke 233 460 233 60 260|2.5"    # camera player close
   "home|2"
-  "chat|2.5"            # messages sheet open
-  "chatscroll|4.6"      # messages chatscroll (4 s)
-  "fpsswipe down|1.5"   # messages scroll
-  "fpsswipe up|2"       # (up last: from the bottom it closes the sheet)
-  "home|2"
-  "alertseed 4|1.2"     # made-up alerts only
-  "alerts|2.5"
-  "alertdrag|4.8"       # alerts card drag (4 s, a made-up card)
-  "fpsswipe up|1.5"     # alerts scroll
-  "fpsswipe down|1.5"
-  "home|2"
-  "alertseed 0|1"
-  "watchdrag|4"         # watch stack
-  "home|2"
-  "camplayer|6"         # camera player open, camera clip (the Nest player, silent, marks nothing)
-  "home|2.5"
-  "music|3"             # panel slide Music open
-  "musicpage 1|1.5"     # music page
-  "musicpage 2|1.5"
-  "fpsswipe up|1.5"     # music recent scroll
-  "fpsswipe down|1.5"
-  "musicpage 0|1.5"
-  "musicsheet 1|1.5"    # speakers sheet open
-  "fpsswipe up|1.5"     # speakers scroll
-  "fpsswipe down|1.5"
-  "musicsheet 0|1.5"
-  "music|2"             # (a swipe at a list's end may have slid Music away)
-  "musicpage 1|1.5"
-  "musicvol 1|1.5"      # music volume page
-  "stroke 233 380 233 160 220|1.5"   # music volume scroll: straight up, never a volume
-  "musicvol 0|1.5"
-  "musicpage 0|1"
-  "home|2.5"
-  "gallery|2.5"         # panel slide Gallery open
-  "gallery open|3"      # gallery grow
+  "chat|2.5"                         # messages sheet open
+  "chatscroll|4.6"                   # messages chatscroll
+  "chatcard|0.5"                     # the newest weather card in view, if there is one
+  "chatscroll|4.6"                   # messages chatscroll over a card
+  "stroke 10 140 10 390 300|2"       # messages scroll
+  "$PULL|2.2"                        # messages sheet close
+  "home|1"
+  "home|13"                          # face loop: this loop ends, the next is measured
+  "awake|13"
+  "apps|2.2"                         # drawer sheet open
+  "stroke 10 380 10 120 300|2"       # drawer scroll
+  "stroke 10 120 10 380 300|2"       # back to its top
+  "$PULL|2.2"                        # drawer close
+  "home|1"
+  "settings|2.5"                     # panel slide Settings open
+  "stroke 10 380 10 100 300|2"       # settings scroll
+  "stroke 10 100 10 380 300|2"
+  "$PULL|2.2"                        # panel slide Settings close
+  "home|1"
+  "stroke 10 8 10 420 320|2.5"       # now pull
+  "stroke 10 300 10 120 260|2"       # alerts scroll
+  "stroke 233 460 233 60 260|2.5"    # alerts close
+  "home|1"
+  "gallery|2.5"                      # panel slide Gallery open
+  "stroke 10 380 10 100 300|2"       # gallery scroll
+  "stroke 10 100 10 380 300|2"
+  "gallery open|5|3"                 # gallery grow (none drawn yet: on to the close)
+  "stroke 380 233 90 233 220|2.5"    # gallery page, to the older one
+  "stroke 90 233 380 233 220|2.5"    # gallery page, back
   "gallery close|1.5"
-  "fpsswipe up|1.5"     # gallery scroll
-  "fpsswipe down|1.5"
-  "home|2.5"
-  "pals|3"              # panel slide Pals open
-  "palnext|1.5"         # pals change
-  "palprev|1.5"         # (back to the face that was picked)
-  "palpick|3"           # picks that same face again: nothing changes
-  "home|3"
-  "notes|2.5"           # panel slide Notes open
-  "fpsswipe up|1.5"     # notes list scroll
-  "fpsswipe down|1.5"
-  "home|2"
-  "talkbar 1|3"         # talk bar over home (made-up voice: no mic, no network)
-  "talkbar 0|2"
-  "talkdemo|12"         # talk bar, its fold into Messages and the talk bar over Messages
-  "talkbar 0|2"
-  "home|4"
+  "$PULL|2.2"                        # panel slide Gallery close
+  "home|1"
 )
 
-send() {   # one /api/show line; stops the pass if the owner is using it
-  if [ -n "${GUARD:-}" ] && ! eval "$GUARD"; then echo "stopped: the owner is using it"; exit 1; fi
-  eval "$SHOW \"\$1\"" >/dev/null || echo "  ($1: not taken)"
-}
-
 if [ "$LIST" = 1 ]; then
-  for s in "${STEPS[@]}"; do echo "${s%%|*}  (wait ${s##*|} s)"; done
-  [ -n "${FACE:-}" ] && echo "face $FACE  (wait 8 s)" && echo "face back"
+  for s in "${STEPS[@]}"; do IFS='|' read -r cmd wait skip <<< "$s"; echo "$cmd  (wait $wait s)"; done
+  printf '%s\n' "${STEPS[@]}" | awk -F'|' -v r="$ROUNDS" '{t += $2} END {printf "%d steps, about %.0f s a round, %d rounds\n", NR, t + NR * 0.3, r}'
   exit 0
 fi
-[ -n "${SHOW:-}" ] || { echo "SHOW is not set (the command that sends one /api/show line); --list shows the steps"; exit 2; }
+
+# never at night: the camera player and the buzzes belong to the day (28 Dec)
+hm="${NOW_HM:-$(date +%H%M)}"
+if [ "$((10#$hm))" -ge 2130 ] || [ "$((10#$hm))" -lt 700 ]; then echo "not between 9:30 PM and 7 AM: nothing sent"; exit 7; fi
+
 start=$(date '+%Y-%m-%d %H:%M:%S')
-for pass in 1 2; do
-  echo "pass $pass"
+for ((round = 1; round <= ROUNDS; round++)); do
+  echo "round $round of $ROUNDS"
+  skip_n=0
   for s in "${STEPS[@]}"; do
-    send "${s%%|*}"
-    sleep "${s##*|}"
+    IFS='|' read -r cmd wait skip <<< "$s"
+    if [ "$skip_n" -gt 0 ]; then skip_n=$((skip_n - 1)); continue; fi
+    rc=0
+    $SHOW "$cmd" >/dev/null || rc=$?
+    case "$rc" in
+      0) sleep "$wait" ;;
+      5) [ -n "$skip" ] || { echo "stopped: \"$cmd\" was refused"; exit 1; }
+         echo "  ($cmd: nothing to show, skipped)"; skip_n=$skip ;;
+      3) echo "stopped: the owner is using Puffs (at \"$cmd\")"; exit 3 ;;
+      6) echo "stopped: a real alert came up; nothing sent, not even home (at \"$cmd\")"; exit 6 ;;
+      *) echo "stopped: no answer, or the sender failed (at \"$cmd\")"; exit 4 ;;
+    esac
   done
-  if [ -n "${FACE:-}" ]; then send "face $FACE"; sleep 8; send "face back"; sleep 3; fi
 done
-echo "tear lines since $start (they arrive with the next battery.log push, <= 2 min):"
+[ -n "${NO_LOG_WAIT:-}" ] && exit 0
+echo "tear lines since $start (they arrive with the next battery.log push, 2 min at most):"
 sleep 130
-awk -v s="$start" '$1" "$2 >= s && /tear: /' "$LOG" | sed 's/^.*tear: /tear: /'
+awk -v s="$start" '$1" "$2 >= s && /tear: |pals (slide|glide)|gallery: (page|grow)|pals: TE/' "$LOG"

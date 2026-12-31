@@ -13,6 +13,13 @@ void camplay_pack565(const uint8_t *rgb, uint16_t *out, int n);
 // so it never spins. worker: the watch worker has this pass (the still, raw frames, or frames from the Mac).
 // ready: a frame still waits for the screen. behind: the next frame isn't on the card yet (it's downloading).
 #define CAMPLAY_STEP_SLEEP (-1)
+// Is reading a frame ahead worth it? In a talk the reader (core 0) comes last, and the player stood waiting for it: 340-400 ms
+// a frame, 1.0-1.4 fps (29 Dec). Two late ones, and the next frames are read by the player itself; then it's tried again.
+#define CAMPLAY_AHEAD_LATE_MS 40     // the player stood this long for it: late
+#define CAMPLAY_AHEAD_SKIP    24     // frames read without it after two late ones
+typedef struct { int late, skip; } camplay_ahead_t;   // zeroed for each clip
+void camplay_ahead_was(camplay_ahead_t *a, int waited_ms);   // a frame that was read ahead: how long the player stood for it
+bool camplay_ahead_ask(camplay_ahead_t *a);                  // once a frame: read the next one ahead?
 int camplay_next_step(bool on, bool worker, bool held, bool ready, bool talk_holds, bool behind, long long due_in_ms);
 
 // The player's own JPEG buffer for a frame of len bytes: rounded up to 16 KB, at least 48 KB (one size for a

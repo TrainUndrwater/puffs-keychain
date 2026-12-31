@@ -34,5 +34,7 @@ static inline void tear_sum_add(tear_sum_t *s, int rows, int d_us, int risk, boo
 }
 // k of n in whole percent, rounded (0 when n is 0)
 static inline int tear_pct(uint32_t k, uint32_t n) { return n ? (int)((k * 100ull + n / 2) / n) : 0; }
+// rows a frame, over the judged frames (0 when none): with us/row, the area drawn against the panel's own pace
+static inline int tear_rows(const tear_sum_t *s) { return s->judged ? (int)((s->rows + s->judged / 2) / s->judged) : 0; }
 // microseconds a row, over the judged frames (0 when none)
 static inline int tear_us_row(const tear_sum_t *s) { return s->rows ? (int)(s->us / s->rows) : 0; }

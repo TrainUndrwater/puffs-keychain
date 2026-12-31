@@ -43,6 +43,20 @@ live_end_t live_check(int64_t now, int64_t began, int64_t last_beat, bool talkin
     return now - last_beat > LIVE_BEAT_LOST_MS ? LIVE_NO_MAC : LIVE_GO;
 }
 
+live_link_t live_link_step(int tries, bool up, bool down, bool stopping, int64_t since_answer, int64_t since_press)
+{
+    if (up || stopping) return LIVE_LINK_GO;   // up, or hung up: nothing to try again
+    bool gone = down || since_answer >= LIVE_LINK_WAIT_MS;
+    if (tries > 0) return gone || since_press >= LIVE_LINK_MOST_MS ? LIVE_LINK_FAIL : LIVE_LINK_GO;
+    if (!gone) return LIVE_LINK_GO;
+    return since_press < LIVE_LINK_AGAIN_BY_MS ? LIVE_LINK_AGAIN : LIVE_LINK_FAIL;
+}
+const char *live_link_stuck(int state)   // (esp_peer.h: 3 gathering, 4 pairing, 5 paired, 6 connecting, 7 connected)
+{
+    return state >= 7 ? "up" : state >= 5 ? "the secure handshake (a path was found)" :
+           state == 4 ? "finding a path (nothing answered)" : state >= 2 ? "its own addresses" : "the start";
+}
+
 void live_level_begin(live_level_t *l, const char *voice)
 {
     float g = l->gain > 0 && !strncmp(l->voice, voice, sizeof(l->voice) - 1) ? l->gain : 1;
@@ -100,15 +114,48 @@ size_t live_ring_put(live_ring_t *q, const int16_t *x, size_t n)
     return n;
 }
 
+static void gap_done(live_ring_t *q, uint32_t n)   // into the worst few, in order of length
+{
+    if (n > LIVE_GAP_MOST) return;
+    q->gaps++;
+    int i = LIVE_GAPS_KEPT;
+    while (i > 0 && q->worst[i - 1].n < n) i--;
+    if (i == LIVE_GAPS_KEPT) return;
+    memmove(&q->worst[i + 1], &q->worst[i], sizeof(q->worst[0]) * (size_t)(LIVE_GAPS_KEPT - 1 - i));
+    q->worst[i].at = q->dry_at;
+    q->worst[i].n = n;
+    q->worst[i].mark = q->marked;
+}
+int live_gaps_line(const live_ring_t *q, char *out, size_t n)
+{
+    size_t k = 0;
+    if (n) out[0] = 0;
+    for (int i = 0; i < LIVE_GAPS_KEPT && i < q->gaps && k < n; i++)
+        k += (size_t)snprintf(out + k, n - k, "%s%u.%u s %u ms%s", i ? ", " : "", (unsigned)(q->worst[i].at / 16000), (unsigned)(q->worst[i].at / 1600 % 10),
+                              (unsigned)(q->worst[i].n / 16), q->worst[i].mark ? " saving a drawing" : "");
+    return q->gaps;
+}
+
 void live_ring_get(live_ring_t *q, int16_t *out, size_t n)
 {
     uint32_t r = q->r, have = __atomic_load_n(&q->w, __ATOMIC_ACQUIRE) - r;
-    if (!q->playing && have >= q->lead) q->playing = true;
+    if (q->mark) q->marked = true;
+    if (!q->playing && have >= q->lead) {
+        q->playing = true;
+        if (q->dry_at) gap_done(q, q->out - q->dry_at);
+        q->dry_at = 0;
+    }
     if (!q->playing) have = 0;
     size_t k = have < n ? have : n;
     for (size_t i = 0; i < k; i++) out[i] = q->buf[(r + i) & (q->cap - 1)];
     memset(out + k, 0, (n - k) * sizeof(int16_t));
-    if (k < n && q->playing) q->dry++;
+    if (k < n && q->playing) {
+        q->dry++;
+        q->dry_at = q->out + (uint32_t)k;
+        if (!q->dry_at) q->dry_at = 1;
+        q->marked = q->mark;
+    }
+    q->out += (uint32_t)n;
     if (k < n) q->playing = false;   // ran dry: gather a little again before going on
     __atomic_store_n(&q->r, r + k, __ATOMIC_RELEASE);
 }
@@ -228,9 +275,13 @@ bool live_repeat_due(bool puffs_replying, bool answered, bool tool_pending, bool
     return !puffs_replying && !answered && !tool_pending && !asked_since_words;
 }
 
-bool live_stop_sends(bool speaking, bool sending, unsigned utt, unsigned you_turns, unsigned puffs_turns)
+bool live_stop_fresh(long long quiet_ms, long long since_puffs_ms, int kept_ms)
 {
-    return !speaking && !sending && (utt > puffs_turns || you_turns > puffs_turns);
+    return kept_ms > 0 || (quiet_ms < LIVE_SEND_FRESH_MS && (since_puffs_ms < 0 || quiet_ms < since_puffs_ms));
+}
+bool live_stop_sends(bool speaking, bool sending, bool fresh, unsigned utt, unsigned you_turns, unsigned puffs_turns)
+{
+    return !speaking && !sending && ((fresh && utt > puffs_turns) || you_turns > puffs_turns);
 }
 bool live_stop_waits(bool sending, bool looking) { return !sending && looking; }
 bool live_stop_once(bool sending, bool finishing) { return sending && finishing; }

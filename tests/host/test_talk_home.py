@@ -180,7 +180,7 @@ class Presence(unittest.TestCase):
         self.assertIn("you_pace(text)", p)
         self.assertNotIn("if (voicechat_on()) return;", p)   # v2 no longer drops your live words
         m = src("main.c")
-        self.assertRegex(m, r"if \(ask_tap && voicechat_on\(\) && !nav_chat_open\(\) && nav_on_home\(\) && !watch_active\(\)\) nav_talk_home_begin\(\);\s*"
+        self.assertRegex(m, r"if \(ask_tap && voicechat_on\(\) && !nav_chat_open\(\) && nav_talk_base\(\) && !watch_active\(\)\) nav_talk_home_begin\(\);\s*"
                             r"else nav_talk_home_cancel\(\);\s*nav_chat_listen\(\);")
         self.assertIn("nav_talk_home_log();", m)
 
@@ -207,14 +207,13 @@ class Presence(unittest.TestCase):
     def test_call_from_home(self):
         c = src("live_chat.c")
         p = func(c, "bool live_chat_press(const char *from)")
-        self.assertIn('bool home = !strcmp(from, "talk") && !talk_about_alert() && !nav_chat_open() && nav_on_home() && !watch_active();', p)
+        self.assertIn('bool home = !strcmp(from, "talk") && !talk_about_alert() && !nav_chat_open() && nav_talk_base() && !watch_active();', p)
         self.assertLess(p.index("voicechat_call_home(true)"), p.index("voicechat_live(true)"))
         t = func(c, "void live_chat_tick(void)")
         # the "Messages put away" rule stays keyed on s_opened; the 3 s opener never runs for a home call
         self.assertIn('else if (s_opened && !s_sending) { s_you_ended = true; live_stop_by("Messages put away"); }', t)
         self.assertLess(t.index("else if (s_home) {"), t.index("else if (live_busy() && now_ms() - s_since < 3000)"))
         self.assertIn('live_stop_by("left home before any words")', t)
-        self.assertIn("!home_hold()) { s_solo_said = true; nav_chat_live_line(SOLO_LINE); }", t)
         self.assertIn("nav_toast(s_why);", t)          # an error on home: a toast over the face
         self.assertIn("nav_talk_home_log();", t)
         w = func(c, "static void words_in(void)")
@@ -239,7 +238,7 @@ class Presence(unittest.TestCase):
         n = src("nav.c")
         self.assertIn('!strcmp(what, "talkbar 1") || !strcmp(what, "talkbar 0") || !strcmp(what, "talkdemo")', n)
         d = func(n, "static bool tdemo_cmd(const char *what)")
-        self.assertIn("if (talk_busy() || live_busy()) return false;", d)
+        self.assertIn("if (talk_busy() || (live_busy() && !s_tdemo_call)) return false;", d)
         self.assertIn("s_tw_quiet = true;", d)
         tick = func(n, "static void tdemo_tick(lv_timer_t *t)")
         for bad in ("talk_start", "audio_", "haptic", "ui_micro_", "http", "app_post"):

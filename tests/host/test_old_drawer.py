@@ -19,6 +19,8 @@ class OldDrawer(unittest.TestCase):
             ("TILE_CAMS", "0", "1"), ("TILE_SETTINGS", "1", "1"), ("TILE_GUIDE", "2", "1"),
             ("TILE_GALLERY", "1", "2"),   # the Gallery, a third row (owner, 22 Dec 5:40 PM), centred alone (23 Dec)
             ("TILE_NOTES", "0", "2"),     # voice notes
+            ("TILE_FORCE", "2", "2"),     # Force (29 Dec)
+            ("TILE_ALERTS", "0", "3"),    # Alerts, an app since Now has the pull down (29 Dec)
         ])
         self.assertIn("#define APPS_COL(c)  (233 + ((c) - 1) * 124)", self.nav)
         for gone in ("TILE_HAPTICS", "TILE_LIVE", "&icon_haptics", "&icon_live"):

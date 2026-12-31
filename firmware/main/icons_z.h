@@ -5,14 +5,9 @@
 
 typedef struct { const uint8_t *z; uint32_t zlen, len; } iz_blob_t;   // raw deflate, inflated size
 
-enum { IZ_CHAT, IZ_PALS, IZ_SETTINGS, IZ_MUSIC, IZ_CAMERAS, IZ_GUIDE, IZ_GALLERY, IZ_NOTES, IZ_ICON_N };
+enum { IZ_CHAT, IZ_PALS, IZ_SETTINGS, IZ_MUSIC, IZ_CAMERAS, IZ_GUIDE, IZ_GALLERY, IZ_NOTES, IZ_FORCE, IZ_ALERTS, IZ_ICON_N };
 #define IZ_ICON_W 100
 #define IZ_ICON_H 100
 #define IZ_ICON_BYTES 30000   // RGB565A8
 extern const iz_blob_t iz_icon[IZ_ICON_N];
 extern const uint32_t iz_icon_tint[IZ_ICON_N];   // mean colour (RGB888): the plain tile without room
-
-#define IZ_ZZZ_N 3
-extern const iz_blob_t iz_zzz[IZ_ZZZ_N];          // ARGB8888, pre-tilted
-extern const uint16_t iz_zzz_w[IZ_ZZZ_N], iz_zzz_h[IZ_ZZZ_N];
-#define IZ_ZZZ_BYTES 78768   // all three, one after another

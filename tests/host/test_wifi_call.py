@@ -87,9 +87,9 @@ class BeforeCall(unittest.TestCase):
         self.assertNotIn("MACSTR", pre)
         self.assertIn("if (s_call_scan) return;", s)
         live = (FW / "live.c").read_text()
-        run = live[live.index("static void run_call"):]
+        run = live[live.index("static void run_call(char *sdp)\n"):]
         self.assertLess(run.index("if (!sync_before_call()) { why(LIVE_WIFI_DROPPED); return; }"),
-                        run.index("live_rtc_open(&ev)"))
+                        run.index("run_link(sdp, began)"))
 
 
 OK_, DROPPED, UNHEARD = 0, 1, 2
@@ -209,7 +209,7 @@ class RtcClosingLine(unittest.TestCase):
     def test_wired(self):
         r = (FW / "live_rtc.c").read_text()
         close = r[r.index("void live_rtc_close(void)"):]
-        self.assertIn('use_log("live rtc: %lu packets sent, %lu send failed, %lu before connected; %lu in, %lu played, '
+        self.assertIn('use_log_keep("live rtc: %lu packets sent, %lu send failed, %lu before connected; %lu in, %lu played, '
                       '%lu bad; weakest %d dBm"', close)
         self.assertIn("sync_rssi_min()", close)
         mic = r[r.index("static void mic_task"):r.index("static bool codecs")]

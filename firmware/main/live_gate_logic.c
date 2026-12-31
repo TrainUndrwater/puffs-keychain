@@ -25,3 +25,10 @@ bool live_keep_due(int64_t ended_ms, int64_t now_ms)
 {
     return ended_ms > 0 && now_ms - ended_ms >= LIVE_KEEP_GRACE_MS;
 }
+
+const uint8_t live_sim_int_kb[LIVE_SIM_INT_N] = { 2, 6, 5, 4, 4, 3, 2 };   // 26 KB: open, TLS x3, connect, talk x2
+
+bool live_sim_int_take(size_t free_now, size_t block, size_t floor)
+{
+    return free_now >= floor && free_now - floor >= block;
+}

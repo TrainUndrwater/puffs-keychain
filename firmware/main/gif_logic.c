@@ -75,7 +75,7 @@ typedef struct {
     uint16_t *canvas;
     const uint8_t *pal;
     int frame, fx, fy, fw, fh, ti;   // ti: the transparent index, -1 none
-    bool interlaced, stream;
+    bool interlaced, stream, idx8;   // idx8: a streamed row as it is, a byte a pixel (io's row8)
     long done;                       // pixels placed
     int x, row;                      // in the frame: the column, and the row count so far (in decode order)
     bool stop;
@@ -98,7 +98,8 @@ static void pixel(frame_t *f, int idx)
     if (f->stop || f->row >= f->fh) return;
     gif_t *g = f->g;
     const uint8_t *c = f->pal + 3 * idx;
-    if (f->stream) {   // the whole canvas, in order: straight into the row
+    if (f->idx8) g->row[f->x] = (uint8_t)idx;
+    else if (f->stream) {   // the whole canvas, in order: straight into the row
         uint8_t *p = g->row + 3 * f->x;
         if (idx == f->ti) { p[0] = (GIF_BG_RGB >> 16) & 0xFF; p[1] = (GIF_BG_RGB >> 8) & 0xFF; p[2] = GIF_BG_RGB & 0xFF; }
         else { p[0] = c[0]; p[1] = c[1]; p[2] = c[2]; }
@@ -109,7 +110,26 @@ static void pixel(frame_t *f, int idx)
     f->done++;
     if (++f->x == f->fw) {
         f->x = 0;
-        if (f->stream && !f->io->row(f->io->ctx, f->frame, f->row, g->row)) f->stop = true;
+        if (f->stream && !(f->idx8 ? f->io->row8 : f->io->row)(f->io->ctx, f->frame, f->row, g->row)) f->stop = true;
+        f->row++;
+    }
+}
+
+// a code's whole string (g->stack, last first) into the rows, a piece of a row at a time
+static void run8(frame_t *f, int sp)
+{
+    gif_t *g = f->g;
+    while (sp > 0 && f->row < f->fh && !f->stop) {
+        int n = f->fw - f->x < sp ? f->fw - f->x : sp;
+        uint8_t *p = g->row + f->x;
+        const uint8_t *s = g->stack + sp;
+        for (int i = 0; i < n; i++) *p++ = *--s;
+        sp -= n;
+        f->done += n;
+        f->x += n;
+        if (f->x < f->fw) return;
+        f->x = 0;
+        if (!f->io->row8(f->io->ctx, f->frame, f->row, g->row)) f->stop = true;
         f->row++;
     }
 }
@@ -153,7 +173,8 @@ static gif_err_t lzw(frame_t *f, int m)
             if (next == (1 << size) && size < 12) size++;
         }
         old = in;
-        while (sp) pixel(f, g->stack[--sp]);
+        if (f->idx8) run8(f, sp);
+        else while (sp) pixel(f, g->stack[--sp]);
         if (f->stop) return GIF_STOPPED;
         if (f->done >= want) break;   // the rest (an eoi, padding) is skipped below
     }
@@ -223,6 +244,13 @@ gif_err_t gif_decode(gif_t *g, const gif_io_t *io, uint16_t *canvas, int max_fra
         int ms = delay < 20 ? 100 : delay;   // (browsers do the same with 0 and 10 ms)
         g->delay_ms[g->frames] = ms;
         if (!io->frame_begin(io->ctx, g->frames, g->w, g->h, ms)) return GIF_STOPPED;
+        f.idx8 = f.stream && io->palette && io->row8;
+        if (f.idx8) {
+            if (f.pal == g->gpal) memcpy(g->lpal, g->gpal, sizeof(g->lpal));   // (the file's own stays as it is)
+            f.pal = g->lpal;
+            if (ti >= 0) { g->lpal[3 * ti] = (GIF_BG_RGB >> 16) & 0xFF; g->lpal[3 * ti + 1] = (GIF_BG_RGB >> 8) & 0xFF; g->lpal[3 * ti + 2] = GIF_BG_RGB & 0xFF; }
+            if (!io->palette(io->ctx, g->frames, g->lpal)) return GIF_STOPPED;
+        }
         gif_err_t r = lzw(&f, m);
         if (r != GIF_OK) return r;
         if (canvas) {   // the whole canvas out, then the frame disposed of (3, back to the one before: as 1, kept)

@@ -126,7 +126,7 @@ class Wired(unittest.TestCase):
     def test_every_clip_says_its_frames_shown(self):
         c = (FW / "camplay.c").read_text()
         log = c[c.index("static void clip_log(void)"):][:500]
-        self.assertIn("if (!s.on || s.still || s.side < CAM_STILL_PX) return;", log)
+        self.assertIn("if ((!s.on && !s.shown) || s.still || s.side < CAM_STILL_PX) return;", log)
         self.assertNotIn("if (!s.img ||", log)   # deleted_cb clears s.img before release
         self.assertLess(c.index("static void clip_log(void)"), c.index("static void deleted_cb"))
         g = (FW / "gallery.c").read_text()

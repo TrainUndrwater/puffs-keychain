@@ -69,6 +69,20 @@ bool place_json_str(const char *json, const char *key, char *out, size_t n)
     return read_str(find_key(json, key), out, n) != NULL;
 }
 
+int place_json_strs(const char *json, const char *key, char *out, size_t each, int most)
+{
+    int k = 0;
+    const char *c = find_key(json, key);
+    if (!c || *c != '[') return 0;
+    c++;
+    while (k < most) {
+        while (*c == ' ' || *c == ',') c++;
+        if (*c != '"' || !(c = read_str(c, out + k * each, each))) break;
+        if (out[k * each]) k++;
+    }
+    return k;
+}
+
 bool place_is_json(const char *json)
 {
     const char *v = find_key(json, "place");
@@ -77,7 +91,7 @@ bool place_is_json(const char *json)
 
 bool place_id_ok(const char *id)
 {
-    if (!id || id[0] != 'p' || strlen(id) != PLACE_ID_MAX) return false;
+    if (!id || (id[0] != 'p' && id[0] != 'm') || strlen(id) != PLACE_ID_MAX) return false;
     for (int i = 1; i < PLACE_ID_MAX; i++)
         if (!((id[i] >= '0' && id[i] <= '9') || (id[i] >= 'a' && id[i] <= 'f'))) return false;
     return true;
@@ -93,17 +107,7 @@ bool place_parse(const char *json, place_t *p)
     place_json_str(json, "hours", p->hours, sizeof(p->hours));
     char id[24];
     if (place_json_str(json, "map", id, sizeof(id)) && place_id_ok(id)) strcpy(p->map, id);
-    const char *c = find_key(json, "chips");
-    if (c && *c == '[') {
-        c++;
-        while (p->nchips < PLACE_CHIPS) {
-            while (*c == ' ' || *c == ',') c++;
-            if (*c != '"') break;
-            c = read_str(c, p->chips[p->nchips], sizeof(p->chips[0]));
-            if (!c) break;
-            if (p->chips[p->nchips][0]) p->nchips++;
-        }
-    }
+    p->nchips = place_json_strs(json, "chips", p->chips[0], sizeof(p->chips[0]), PLACE_CHIPS);
     return p->name[0] || p->addr[0];
 }
 
@@ -197,6 +201,20 @@ void place_put_row(uint8_t *top, uint8_t *body, int r, int y, const uint16_t *li
     if (y < 0 || y >= PLACE_MAP_H || !line) return;
     if (y < r) { if (top) memcpy(top + (size_t)y * PLACE_MAP_W * 2, line, PLACE_MAP_W * 2); }
     else if (body) memcpy(body + (size_t)(y - r) * PLACE_MAP_W * 2, line, PLACE_MAP_W * 2);
+}
+
+void place_foot_alpha(uint8_t *top, int r, int foot)
+{
+    uint8_t *a = top + (size_t)PLACE_MAP_W * r * 2;
+    for (int y = 0; y < r; y++)
+        for (int x = 0; x < PLACE_MAP_W; x++) a[(size_t)y * PLACE_MAP_W + x] = place_corner_a(x, r - 1 - y + foot, r);
+}
+void place_put_foot_row(uint8_t *top, uint8_t *body, int r, int y, const uint16_t *line)
+{
+    if (y < 0 || y >= PLACE_MAP_H || !line) return;
+    const int up = PLACE_MAP_H - r;
+    uint8_t *to = y >= up ? top : body;
+    if (to) memcpy(to + (size_t)(y >= up ? y - up : y) * PLACE_MAP_W * 2, line, PLACE_MAP_W * 2);
 }
 
 size_t place_dir_url(char *out, size_t n, const char *addr)

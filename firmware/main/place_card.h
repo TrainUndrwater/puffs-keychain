@@ -12,4 +12,5 @@
 
 // display lock held. NULL: not a place card. radius: a text bubble's (nav.c s_bubble_r)
 lv_obj_t *place_card_create(lv_obj_t *parent, const char *json, int radius);
+lv_obj_t *event_card_create(lv_obj_t *parent, const char *json);   // the calendar card (event_logic.h); its map the same way. NULL: not one
 void place_cards_release(void);   // display lock held: Messages hid, or the player covers it; the decoded map goes

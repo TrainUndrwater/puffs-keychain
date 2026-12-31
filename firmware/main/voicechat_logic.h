@@ -108,6 +108,12 @@ void vc_pills(uint16_t *rgb, uint8_t *a, int w, int h, const uint8_t *lv, int n,
 // A smaller copy (area average); the pal's stills, made once per pal
 void vc_downscale565(const uint16_t *src, int stride, int sw, int sh, uint16_t *dst, int dw, int dh);   // stride: px
 
+// The talking bar over Messages, looked at every tick: away from the moment Messages starts down (it would show on home,
+// 21 Dec) until Messages is all the way up again, then back. Before 29 Dec it was hidden once and never came back: a
+// pull that sprang back in a call left Messages with neither the bar nor the mic till the call ended.
+// going: the bar is sliding off for good (VC_LEAVE), so once away it stays away.
+bool vc_bar_away(bool away, bool in_chat, bool leaving, bool all_up, bool going);
+
 // The idle pause: may the 60 a second tick stop? Off (all taken down), or on with nothing moving:
 // no record screen or fold, no turn, no mic held or follow-up window, no hands-free pulse, and
 // the pal's stills made (or not makeable now). Anything that starts again calls voicechat_wake().

@@ -31,10 +31,11 @@ class MemSteps(unittest.TestCase):
 
     def test_alerts_and_face_steps(self):
         w = src("watch.c")
-        for where in ("alerts pull begins", "alerts closed, picture kept", "alerts closed"):
+        for where in ("now pull begins",):
             self.assertIn(f'mem_note("{where}")', w)
         # under its if, with the close line
-        self.assertIn('if (s_view == W_LIST && s_list_page == 3) {\n        use_log("alerts close: %s (%p)"', w)
+        self.assertIn('mem_note(now ? "now closed" : "alerts closed");', w)
+        self.assertIn('if (was && s_list_page >= P_ALERTS) use_log("%s close: %s (%p)"', w)
         s = src("sprites.c")
         body = s[s.index("static bool frames_rebuild(void)"):]
         body = body[:body.index("\n}\n")]

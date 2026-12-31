@@ -11,6 +11,7 @@
 #include "vc_icons.h"
 #include "app.h"
 #include "camplay.h"
+#include "gallery.h"
 #include "avatar.h"
 #include "nav.h"
 #include "talk.h"
@@ -24,16 +25,17 @@
 
 static const char *TAG = "homemic";
 static lv_obj_t *s_btn, *s_music, *s_music_on;   // the mic; Sonos as glass, and its tile while it plays
-static bool s_shown;
+static hm_place_t s_shown;   // home (all of them), an open drawing (the mic), or nowhere
 static bool s_playing;   // Sonos shows home_tile_sonos_on, not the glass (22 Dec)
 static int64_t s_play_checked;
 static void talk_pressed(void);
 static int64_t s_talk_until;   // a talk press: the buttons stay away until the strip takes over (3:37 PM)
 
+static bool s_press_drawing;   // this press began over an open drawing (it may be on its way back by the let-go)
 static void tap_cb(lv_event_t *e)
 {
     (void)e;
-    if (nav_last_was_drag()) return;   // a pull that started on it still pulls
+    if (s_press_drawing ? gallery_dragged() : nav_last_was_drag()) return;   // a pull that started on it still pulls
     ESP_LOGI(TAG, "home mic tapped: a talk press");
     talk_pressed();                    // the music icon goes now, not when the mic opens (lock held here)
     app_post(EV_PTT_START, 3);         // exactly the talk button: Voice strip's record screen, or Classic's listening
@@ -94,9 +96,18 @@ static lv_obj_t *tile_button(const lv_image_dsc_t *tile, int cx, int cy, lv_even
     return b;
 }
 
+// over an open drawing a finger that starts on the mic moves the drawing, as one beside it (a tap talks: tap_cb)
+static void drawing_touch_cb(lv_event_t *e)
+{
+    if (lv_event_get_code(e) == LV_EVENT_PRESSED) s_press_drawing = gallery_drawing_up();
+    if (s_press_drawing) gallery_view_touch(e);
+}
+
 static void build(void)
 {
     s_btn = ui_frost_button(lv_layer_top(), HOME_BTN_D, HOME_MIC_CX, HOME_MIC_CY, &vc_icon_mic, &ui_frost_clear);
+    for (int c = LV_EVENT_PRESSED; c <= LV_EVENT_PRESS_LOST; c++) lv_obj_add_event_cb(s_btn, drawing_touch_cb, (lv_event_code_t)c, NULL);
+    lv_obj_add_event_cb(s_btn, drawing_touch_cb, LV_EVENT_RELEASED, NULL);
     touchable(s_btn, tap_cb);
     ui_frost_press_white(s_btn);
     s_music = ui_frost_button(lv_layer_top(), HOME_BTN_D, HOME_MUSIC_CX, HOME_MUSIC_CY, &vc_icon_note, &ui_frost_clear);
@@ -116,7 +127,7 @@ static void show(lv_obj_t *o, bool on)
 void home_mic_hide_now(void)   // display lock held: an app or sheet is coming up, gone this frame (the tick brings them back)
 {
     if (!s_shown) return;
-    s_shown = false;
+    s_shown = HM_NONE;
     show(s_btn, false);
     show(s_music, false);
     show(s_music_on, false);
@@ -136,10 +147,16 @@ void home_mic_tick(void)
     // a sheet, or a panel nav.c still shows (nav_home_settled)
     // the talking bar from home counts as listening (27 Dec): a call's bar is up long after the press's 2.5 s, and the
     // top button's call never set them; back only once the bar has gone and the call is over
-    bool on = hm_shown(nav_home_settled(), talk_listening() || pressed || voicechat_bar_home(), avatar_rest_stage(),
-                       watch_active() || camplay_busy());
+    bool home = nav_home_settled();
+    unsigned drawing = !home && nav_over_drawing() ? gallery_rest_id() : 0;   // full screen and still, not on its way anywhere
+    hm_place_t at = hm_place(home, drawing != 0, talk_listening() || pressed || voicechat_bar_home(), avatar_rest_stage(),
+                             watch_active(), camplay_busy());
+    bool on = at == HM_HOME;
+    static unsigned glass_of;   // the drawing its glass was blurred from: once each, never a frame of a moving one (29 Dec)
+    if (at != HM_DRAWING) drawing = 0;
+    if (at != HM_NONE && drawing != glass_of) ui_frost_once(s_btn, (glass_of = drawing) != 0);
     int64_t ms = esp_timer_get_time() / 1000;
-    if (on && (on != s_shown || ms - s_play_checked >= 500)) {   // Music's own home poll keeps this fresh: no new polls
+    if (on && (at != s_shown || ms - s_play_checked >= 500)) {   // Music's own home poll keeps this fresh: no new polls
         s_play_checked = ms;
         char t[4], r[4];
         bool playing = music_now_playing(t, sizeof(t), r, sizeof(r));
@@ -150,9 +167,9 @@ void home_mic_tick(void)
             ESP_LOGI(TAG, "Sonos button: %s", playing ? "playing (gradient)" : "glass");
         }
     }
-    if (on == s_shown) return;
-    s_shown = on;
-    show(s_btn, on);
+    if (at == s_shown) return;
+    s_shown = at;
+    show(s_btn, at != HM_NONE);
     show(s_music, on && !s_playing);
     show(s_music_on, on && s_playing);
 }

@@ -13,11 +13,13 @@
 // square, so this is how its head covers the digits' feet with no alpha in the frame. Only the rows
 // where the two meet do any work on a pal frame (~40 px of the clock's height).
 #include "voicechat_face.h"
+#include "esp_attr.h"
 #include "ui_drain.h"   // what's under it, drawn first: at most 1 s (27 Dec freezes)
 #include "voicechat_logic.h"
 #include "avatar.h"
 #include "sprites.h"
 #include "wallclock.h"
+#include "rest_logic.h"
 #include "home_watch_logic.h"
 #include "nav.h"
 #include "camplay.h"
@@ -48,6 +50,8 @@ static lv_obj_t *s_face, *s_clock, *s_pal;
 // the clock's picture: RGB565A8, s_cw x s_ch, rewritten once a minute in s_cmem (made once, at build,
 // for the widest time); s_cbuf is set while there is a picture to draw
 static uint8_t *s_cbuf, *s_cmem, *s_ca;
+#define CLOCK_Y (VCF_CLOCK_BASE - (s_lh - CLOCK_FONT.base_line) * VCF_CLOCK_PCT / 100)   // its picture's top on home
+static int s_ink0, s_ink1, s_cgen;   // the ink's rows in it; counts its makings
 static int s_cw, s_ch, s_cmax, s_pmax, s_lh;   // s_ch: the picture's height (the line at VCF_CLOCK_PCT); s_lh: the font's line
 static char s_ctext[8];
 static vc_glyph_t s_glyphs[11];
@@ -62,6 +66,11 @@ static int s_cx = -1, s_y0, s_scale = 256, s_frame_w, s_frame_h;
 static int s_pal_top = VCF_PAL_TOP;
 static int s_dx;   // px right of VCF_PAL_CX (a face profile's dx)
 static char s_placed[40];   // the face these numbers belong to
+// a drawing on home (29 Dec): it fills the glass and the clock stands on top, white, with a soft shadow round its digits
+static bool s_over;
+static EXT_RAM_BSS_ATTR uint8_t s_shade[HP_SHADE_W * HP_SHADE_H], s_shade_tmp[HP_SHADE_W * HP_SHADE_H];
+static int s_shade_gen = -1;   // the clock's making it's from (s_cgen)
+#define OVER_COL 0xFFFFFF
 
 // the gradient's stops: the greys with a touch of the pal's colour (vc_clock_tint), set by vcface_bake
 static uint32_t s_top = CLOCK_TOP_COL, s_bot = CLOCK_BOT_COL;
@@ -110,6 +119,13 @@ static bool clock_mem(void)
     return true;
 }
 
+static void rest_place(void);
+static void clock_box(void)   // where it's drawn: its own picture, or over a drawing home's top, with the shadow
+{
+    if (s_over) { lv_obj_set_size(s_clock, 466, HP_SHADE_H * 4); lv_obj_set_pos(s_clock, 0, 0); return; }
+    lv_obj_set_size(s_clock, s_cw, s_ch);
+    lv_obj_set_pos(s_clock, (466 - s_cw) / 2, CLOCK_Y);
+}
 // The clock's picture for s_ctext: the digits' alpha, then the grey gradient over their ink. False
 // only if its memory was never made (tried again on the next tick).
 static bool clock_bake(void)
@@ -137,10 +153,13 @@ static bool clock_bake(void)
         for (int x = 0; x < w; x++) rgb[y * w + x] = c;
     }
     s_cw = w;
+    s_ink0 = y0;
+    s_ink1 = y1;
+    s_cgen++;
     s_cbuf = s_cmem;
-    lv_obj_set_size(s_clock, s_cw, s_ch);
-    lv_obj_set_pos(s_clock, (466 - s_cw) / 2, VCF_CLOCK_BASE - (s_lh - CLOCK_FONT.base_line) * VCF_CLOCK_PCT / 100);
+    clock_box();
     lv_obj_invalidate(s_clock);
+    rest_place();
     return true;
 }
 
@@ -165,6 +184,64 @@ static int pal_top_at(int x, int y_max)
     return 466;
 }
 
+static void clock_plain(lv_layer_t *layer, const lv_area_t *at)   // the picture as it is
+{
+    static lv_image_dsc_t d;
+    d = (lv_image_dsc_t){ .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565A8, .w = (uint32_t)s_cw,
+                                      .h = (uint32_t)s_ch, .stride = (uint32_t)s_cw * 2 },
+                          .data_size = (uint32_t)(s_cw * s_ch * 3), .data = s_cbuf };
+    lv_draw_image_dsc_t id;
+    lv_draw_image_dsc_init(&id);
+    id.src = &d;
+    lv_draw_image(layer, &id, at);
+}
+
+// The rest screen's clock (rest_logic.h): home's own picture, whole (no face in front of it), on the rest cover. Nothing
+// is made for it; it's drawn again only when the minute changes, and a pixel or three off its place each time (burn-in)
+static lv_obj_t *s_rest_clock;
+static int s_rest_n;           // its minutes since it came (0: exactly home's place)
+static bool s_rest_drawn;
+static void rest_draw_cb(lv_event_t *e)
+{
+    if (!s_cbuf || s_shown_min < 0) return;   // the minute isn't made yet: nothing rather than an old time
+    clock_plain(lv_event_get_layer(e), &((lv_obj_t *)lv_event_get_current_target(e))->coords);
+    s_rest_drawn = true;
+}
+static void rest_place(void)   // the picture was made again
+{
+    if (!s_rest_clock) return;
+    int dx, dy;
+    if (s_rest_drawn) s_rest_n++;   // (its first one, seen: home's place exactly)
+    rest_shift(s_rest_n, &dx, &dy);
+    lv_obj_set_size(s_rest_clock, s_cw, s_ch);
+    lv_obj_set_pos(s_rest_clock, (466 - s_cw) / 2 + dx, CLOCK_Y + dy);
+    lv_obj_invalidate(s_rest_clock);
+}
+lv_obj_t *vcface_obj(void) { return s_face; }
+void vcface_rest(lv_obj_t *cover)
+{
+    if (s_rest_clock) { lv_obj_delete(s_rest_clock); s_rest_clock = NULL; }
+    if (s_clock_t && !lv_obj_has_flag(s_face, LV_OBJ_FLAG_HIDDEN)) lv_timer_ready(s_clock_t);   // the time as it is now (it stood still while off)
+    if (!cover || !s_face) return;
+    s_rest_drawn = false;
+    s_rest_n = 0;
+    s_rest_clock = lv_obj_create(cover);
+    lv_obj_remove_style_all(s_rest_clock);
+    lv_obj_remove_flag(s_rest_clock, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_event_cb(s_rest_clock, rest_draw_cb, LV_EVENT_DRAW_MAIN, NULL);
+    rest_place();
+}
+bool vcface_rest_drawn(void) { return s_rest_drawn; }
+bool vcface_rest_late(void)
+{
+    time_t now = time(NULL);
+    struct tm tm;
+    localtime_r(&now, &tm);
+    return s_rest_clock && s_shown_min != tm.tm_hour * 60 + tm.tm_min;
+}
+void vcface_rest_turn(void) { if (s_clock_t) lv_timer_ready(s_clock_t); }
+bool vcface_clock_ready(void) { return s_face && s_cbuf && wallclock_valid() && !lv_obj_has_flag(s_face, LV_OBJ_FLAG_HIDDEN); }
+
 // The clock onto the screen's own strip, above the pal's outline only
 static void clock_draw_cb(lv_event_t *e)
 {
@@ -175,18 +252,22 @@ static void clock_draw_cb(lv_event_t *e)
     if (!lv_area_intersect(&c, &box->coords, &layer->_clip_area)) return;
     if (!(layer->color_format == LV_COLOR_FORMAT_RGB565 && layer->draw_buf && layer->opa >= LV_OPA_MAX)) {
         // any other layer (a see-through or moving parent's): the picture as it is, no outline
-        static lv_image_dsc_t d;
-        d = (lv_image_dsc_t){ .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565A8, .w = (uint32_t)s_cw,
-                                          .h = (uint32_t)s_ch, .stride = (uint32_t)s_cw * 2 },
-                              .data_size = (uint32_t)(s_cw * s_ch * 3), .data = s_cbuf };
-        lv_draw_image_dsc_t id;
-        lv_draw_image_dsc_init(&id);
-        id.src = &d;
-        lv_draw_image(layer, &id, &box->coords);
+        lv_area_t at = box->coords;
+        if (s_over) { lv_area_set_pos(&at, at.x1 + (466 - s_cw) / 2, at.y1 + CLOCK_Y); lv_area_set_width(&at, s_cw); lv_area_set_height(&at, s_ch); }
+        clock_plain(layer, &at);
         return;
     }
     if (!ui_layer_drain(layer, "voice face")) return;   // what was asked for before (the pal) is drawn first
     if (!lv_area_intersect(&c, &c, &layer->buf_area)) return;
+    if (s_over) {   // (a slide moves the box: home's own rows are counted from it)
+        vcf_look_t l = { .clock_top = OVER_COL, .clock_bot = OVER_COL, .over = true };
+        hp_clock_t k;
+        vcface_clock(&k, &l);
+        int ox = box->coords.x1, oy = box->coords.y1;
+        hp_over((uint16_t *)layer->draw_buf->data, (int)layer->draw_buf->header.stride / 2, layer->buf_area.x1 - ox, layer->buf_area.y1 - oy,
+                (hp_rect_t){ c.x1 - ox, c.y1 - oy, c.x2 - ox, c.y2 - oy }, &k);
+        return;
+    }
     uint32_t stride = layer->draw_buf->header.stride;
     const uint16_t *rgb = (const uint16_t *)s_cbuf;
     const uint8_t *al = s_cbuf + (size_t)s_cw * s_ch * 2;
@@ -210,6 +291,7 @@ static void clock_draw_cb(lv_event_t *e)
 
 static void clock_cb(lv_timer_t *t)
 {
+    if (avatar_rest_stage() == 3) { s_shown_min = -1; lv_timer_set_period(t, 60000); return; }   // the panel is off: made as it comes back (vcface_rest)
     if (!wallclock_valid()) {   // no time yet: nothing rather than a wrong clock
         if (*s_ctext) { s_ctext[0] = 0; clock_bake(); }
         lv_timer_set_period(t, 5000);
@@ -252,6 +334,7 @@ static void bounce_done(lv_anim_t *a) { (void)a; pal_apply(); }   // back to its
 bool vcface_bounce(void)
 {
     if (!s_face || !s_pal || lv_obj_has_flag(s_face, LV_OBJ_FLAG_HIDDEN) || s_cx < 0) return false;
+    if (s_over) return true;   // (a drawing stays as it is)
     lv_image_set_pivot(s_pal, s_cx, s_frame_h ? s_frame_h * 9 / 10 : s_y0);   // squash onto its feet
     lv_anim_t a;
     lv_anim_init(&a);
@@ -378,6 +461,7 @@ void vcface_release(void)
     lv_timer_delete(s_clock_t);
     lv_obj_delete(s_face);
     s_face = s_pal = s_clock = NULL;
+    if (s_rest_clock) { lv_obj_delete(s_rest_clock); s_rest_clock = NULL; }
     s_clock_t = NULL;
     heap_caps_free(s_cmem);
     s_cmem = s_cbuf = s_ca = NULL;
@@ -389,33 +473,114 @@ void vcface_release(void)
 
 static bool lit(uint16_t c) { return (c >> 11) > 3 || ((c >> 5) & 63) > 7 || (c & 31) > 3; }
 
-void vcface_bake(const uint16_t *px, int w, int h)
+// the art's box in a still (every other pixel is enough) and its mean colour, for the clock's tint
+static bool still_look(const uint16_t *px, int w, int h, int box[4], uint32_t *pal)
 {
-    // the pal's box in its frame (every other pixel is enough)
     int x0 = w, x1 = -1, y0 = h, y1 = -1;
-    uint32_t sr = 0, sg = 0, sb = 0, n = 0;   // and its mean colour, for the clock's tint
+    uint32_t sr = 0, sg = 0, sb = 0, n = 0;
     for (int y = 0; y < h; y += 2)
-        for (int x = 0; x < w; x += 2)
-            if (lit(px[(size_t)y * w + x])) {
-                uint16_t c = px[(size_t)y * w + x];
-                sr += (c >> 11) << 3; sg += ((c >> 5) & 63) << 2; sb += (c & 31) << 3; n++;
-                if (x < x0) x0 = x;
-                if (x > x1) x1 = x;
-                if (y < y0) y0 = y;
-                if (y > y1) y1 = y;
-            }
-    if (x1 < 0) return;
-    if (s_cx < 0) {   // not placed from its rows (an unpacked set): from this still, automatic
-        int box[4] = { x0, y0, x1, y1 };
-        vcface_place("", w, h, box, NULL);
-    }
-    // the clock picks up the pal's colour (3:12 PM), from its next picture on: made again now
-    uint32_t pal = ((sr / n) << 16) | ((sg / n) << 8) | (sb / n);
-    s_top = vc_clock_tint(CLOCK_TOP_COL, pal);
-    s_bot = vc_clock_tint(CLOCK_BOT_COL, pal);
+        for (int x = 0; x < w; x += 2) {
+            uint16_t c = px[(size_t)y * w + x];
+            if (!lit(c)) continue;
+            sr += (c >> 11) << 3; sg += ((c >> 5) & 63) << 2; sb += (c & 31) << 3; n++;
+            if (x < x0) x0 = x;
+            if (x > x1) x1 = x;
+            if (y < y0) y0 = y;
+            if (y > y1) y1 = y;
+        }
+    if (x1 < 0) return false;
+    box[0] = x0; box[1] = y0; box[2] = x1; box[3] = y1;
+    *pal = ((sr / n) << 16) | ((sg / n) << 8) | (sb / n);
+    return true;
+}
+static void tint_set(uint32_t top, uint32_t bot)
+{
+    if (top == s_top && bot == s_bot && s_cbuf) return;   // the picker gave it already: the same picture
+    s_top = top;
+    s_bot = bot;
     s_shown_min = -1;
     if (s_clock_t) lv_timer_ready(s_clock_t);
+}
+static vc_place_t place_of(int w, int h, const int box[4], const char *profile)
+{
+    (void)w; (void)h;
+    return vc_place(box[2] - box[0] + 1, box[3] - box[1] + 1, profile, VCF_PAL_W, VCF_PAL_TOP, VCF_SCENE_W, VCF_SCENE_BOTTOM);
+}
+
+void vcface_bake(const uint16_t *px, int w, int h)
+{
+    int box[4];
+    uint32_t pal;
+    if (!still_look(px, w, h, box, &pal)) return;
+    if (s_cx < 0) vcface_place("", w, h, box, NULL);   // not placed from its rows (an unpacked set): from this still, automatic
+    // the clock picks up the pal's colour (3:12 PM), from its next picture on: made again now
+    tint_set(vc_clock_tint(CLOCK_TOP_COL, pal), vc_clock_tint(CLOCK_BOT_COL, pal));
     ESP_LOGI(TAG, "home face: clock tint %06lx -> %06lx / %06lx", (unsigned long)pal, (unsigned long)s_top, (unsigned long)s_bot);
+}
+
+bool vcface_look(vcf_look_t *l, const char *face, int w, int h, const int box[4], const char *profile, const uint16_t *still)
+{
+    int b[4];
+    uint32_t pal;
+    if (!still_look(still, w, h, b, &pal)) return false;
+    vc_place_t p = place_of(w, h, box, profile);
+    *l = (vcf_look_t){ .w = w, .h = h, .cx = (box[0] + box[2]) / 2, .y0 = box[1], .scale = p.scale, .top = p.top, .dx = p.dx,
+                       .clock_top = vc_clock_tint(CLOCK_TOP_COL, pal), .clock_bot = vc_clock_tint(CLOCK_BOT_COL, pal) };
+    strlcpy(l->face, face, sizeof(l->face));
+    return true;
+}
+bool vcface_look_now(vcf_look_t *l)
+{
+    if (!s_face || s_cx < 0 || !s_placed[0]) return false;
+    *l = (vcf_look_t){ .w = s_frame_w, .h = s_frame_h, .cx = s_cx, .y0 = s_y0, .scale = s_scale, .top = s_pal_top, .dx = s_dx,
+                       .clock_top = s_top, .clock_bot = s_bot, .over = s_over };
+    strlcpy(l->face, s_placed, sizeof(l->face));
+    return true;
+}
+static void over_set(bool on)
+{
+    if (on == s_over) return;
+    if (s_clock) lv_obj_invalidate(s_clock);
+    s_over = on;
+    if (s_clock && s_cbuf) { clock_box(); lv_obj_invalidate(s_clock); }
+}
+void vcface_drawing_look(vcf_look_t *l, const char *name)
+{
+    *l = (vcf_look_t){ .w = 464, .h = 464, .cx = 232, .y0 = 0, .scale = 256, .top = 1, .dx = 0,
+                       .clock_top = OVER_COL, .clock_bot = OVER_COL, .over = true };
+    strlcpy(l->face, name, sizeof(l->face));
+}
+void vcface_set_look(const vcf_look_t *l)
+{
+    over_set(l->over);
+    s_frame_w = l->w; s_frame_h = l->h;
+    s_cx = l->cx; s_y0 = l->y0; s_scale = l->scale; s_pal_top = l->top; s_dx = l->dx;
+    strlcpy(s_placed, l->face, sizeof(s_placed));
+    pal_apply();
+    tint_set(l->clock_top, l->clock_bot);
+}
+void vcface_clock(hp_clock_t *c, const vcf_look_t *l)
+{
+    *c = (hp_clock_t){ .a = s_cbuf ? s_cbuf + (size_t)s_cw * s_ch * 2 : NULL, .w = s_cw, .h = s_ch, .x = (466 - s_cw) / 2,
+                       .y = CLOCK_Y, .y0 = s_ink0, .y1 = s_ink1, .top = l->clock_top, .bot = l->clock_bot };
+    if (!l->over || !c->a) return;
+    if (s_shade_gen != s_cgen) { hp_shade_make(c, s_shade, s_shade_tmp); s_shade_gen = s_cgen; }   // once a minute
+    c->shade = s_shade;
+}
+int vcface_clock_gen(void) { return s_cgen; }
+const lv_image_dsc_t *vcface_frame(void)
+{
+    const void *src = s_pal ? lv_image_get_src(s_pal) : NULL;
+    if (!src || lv_image_src_get_type(src) != LV_IMAGE_SRC_VARIABLE) return NULL;
+    const lv_image_dsc_t *d = src;
+    return d->header.cf == LV_COLOR_FORMAT_RGB565 && d->data ? d : NULL;
+}
+void vcface_blank(bool on)
+{
+    if (!s_pal || on == lv_obj_has_flag(s_pal, LV_OBJ_FLAG_HIDDEN)) return;
+    if (on) lv_obj_add_flag(s_pal, LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_remove_flag(s_pal, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_invalidate(s_face);
 }
 
 const char *vcface_placed(void) { return s_placed; }
@@ -427,7 +592,8 @@ void vcface_forget(void) { s_placed[0] = 0; }   // placed again at the next bake
 void vcface_place(const char *face, int w, int h, const int box[4], const char *profile)
 {
     int pw = box[2] - box[0] + 1, ph = box[3] - box[1] + 1;
-    vc_place_t p = vc_place(pw, ph, profile, VCF_PAL_W, VCF_PAL_TOP, VCF_SCENE_W, VCF_SCENE_BOTTOM);
+    vc_place_t p = place_of(w, h, box, profile);
+    over_set(false);
     s_frame_w = w;
     s_frame_h = h;
     s_cx = (box[0] + box[2]) / 2;

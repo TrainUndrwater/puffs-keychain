@@ -62,7 +62,7 @@ Build it with off-the-shelf parts from Amazon.
 * **$85, three parts:** You're the key. No custom boards. No 3D printer. Optional upgrades add touch feedback and clearer sound (see [Hardware](#hardware-parts-and-assembly) below).
 * **Buttons and gestures:** The top button talks and the side button rests. On home, swipe up for the apps and pull down for Notifications. Every app slides up from the bottom, and a pull down takes it home. Swipe right to go back a page. In Sonos, the two buttons set the volume instead.
 * **Home:** Your face, or a Watch-style clock face if you'd rather. A status strip sits at the top of every screen, and the weather card shows hourly and five-day forecasts.
-* **Rest and battery:** An 850 mAh battery fills the back of the case. Put it down and it rests: Z's after a minute. On battery, a small green dot follows three minutes later and naps, with Wi-Fi on lightly by day and off overnight; a pick-up, a touch or a button wakes it. Raise it and it wakes with a wave. On the charger it only shows the Z's and never deep sleeps. Resting on battery below 10%, it sleeps deeply until you charge it.
+* **Rest and battery:** An 850 mAh battery fills the back of the case. Put it down and it rests: only the time after a minute. On battery, the screen goes off after 10 minutes (3 at night) and it naps, with Wi-Fi on lightly by day and off overnight; a pick-up, a touch or a button wakes it. Raise it and it wakes with a wave. On the charger the time stays on and it never deep sleeps. Resting on battery below 10%, it sleeps deeply until you charge it.
 
 More: [the full manual](docs/GUIDE.md).
 
@@ -209,10 +209,10 @@ The puck runs on Mac + Anthropic (Claude through your Mac) or on OpenAI (GPT): o
 <p align="center"><img src="docs/guide-images/readme-mac.jpg" width="760" alt="The menu bar app, next to the puck"></p>
 
 * **The menu bar app:** A dot that tells you how it's doing: green when it's answering, orange while it starts, red if it's stuck, grey when you stopped it. Start, Stop and Restart in one click. More: [mac/README.md](mac/README.md).
-* **Anthropic or OpenAI, one tap:** Pick what the puck runs on, and turn cameras, mail watching, Sonos and away access on or off. Pause cameras for an hour without a restart.
+* **Anthropic or OpenAI, one tap:** Pick what the puck runs on, and turn cameras and away access on or off. Pause cameras for an hour without a restart.
 * **The Mac bridge:** Speech to text with whisper.cpp, answers from Claude, voices made on your Mac, plus mail, calendar, Sonos and cameras. With OpenAI on, it sets up each live call and answers GPT's lookups; your API key stays on the Mac. More: [companion/README.md](companion/README.md).
 * **Away from home:** Reach your Mac from your phone's hotspot, with signed, sealed requests. Off until you set it up: [AWAY.md](docs/AWAY.md).
-* **A monthly budget:** Anthropic and OpenAI each have their own estimated limit, $5 and $15 a month unless you change them, and the puck stops using one when it reaches its limit.
+* **A monthly budget:** Anthropic and OpenAI each have their own estimated limit, $15 a month each unless you change it, and the puck stops using one when it reaches its limit.
 
 ## Syncing and flashing: Wi-Fi or USB
 

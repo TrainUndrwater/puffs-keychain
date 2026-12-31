@@ -22,6 +22,7 @@ static SemaphoreHandle_t s_irq;
 #define REG_WHO_AM_I  0x00   // reads 0x05
 #define REG_CTRL1     0x02   // bit 6 auto-increment, bit 4 INT2 output on
 #define REG_CTRL2     0x03   // accel full scale [6:4], data rate [3:0]
+#define REG_CTRL3     0x04   // gyro full scale [6:4], data rate [3:0]
 #define REG_CTRL7     0x08   // bit 5 keep data-ready off INT2, bit 0 accel on
 #define REG_CTRL8     0x09   // engines: bit 7 STATUSINT handshake, bit 1 any-motion, bit 0 tap
 #define REG_CTRL9     0x0A   // host commands
@@ -36,6 +37,7 @@ static SemaphoreHandle_t s_irq;
 #define CMD_CONFIG_MOTION  0x0E
 
 #define ACC_4G_250HZ  0x15   // +/-4 g, 250 Hz (taps want 200 Hz or more)
+#define GYR_128DPS_224HZ 0x35
 #define LSB_PER_G     8192.0f
 #define PIN_INT2      GPIO_NUM_21
 #define ANY_MOTION_AWAKE   3    // 3/32 g: notices small moves
@@ -105,6 +107,14 @@ int motion_vibe_mg(int ms)
     return var > 0 ? (int)(sqrt(var) + 0.5) : 0;
 }
 
+bool motion_accel_mg(int16_t mg[3])
+{
+    float g[3];
+    if (!s_dev || !read_accel(g)) return false;
+    for (int i = 0; i < 3; i++) mg[i] = (int16_t)(g[i] * 1000.0f);
+    return true;
+}
+
 int motion_trace(int16_t *mg, int n)
 {
     if (!s_dev) return 0;
@@ -126,6 +136,22 @@ bool motion_carried(int64_t *ended_ms)
     if (ended_ms) *ended_ms = s_carry.ended;
     portEXIT_CRITICAL(&s_carry_mux);
     return c;
+}
+
+// Force's Teach: the turn-rate sensor on as well, both 224 times a second (the accelerometer's own 250 goes to that beside it;
+// range and engines as they were). Only while Teach runs. Straight from the chip: 1/8192 g, 1/256 degree a second
+bool motion_six_on(bool on)
+{
+    if (!s_dev) return false;
+    if (on && wr(REG_CTRL3, GYR_128DPS_224HZ) != ESP_OK) return false;
+    return wr(REG_CTRL7, on ? 0x23 : 0x21) == ESP_OK;
+}
+bool motion_six(int16_t v[6])
+{
+    uint8_t reg = REG_AX_L, raw[12];
+    if (!s_dev || i2c_master_transmit_receive(s_dev, &reg, 1, raw, 12, 50) != ESP_OK) return false;
+    for (int i = 0; i < 6; i++) v[i] = (int16_t)(raw[2 * i] | raw[2 * i + 1] << 8);
+    return true;
 }
 
 static float angle_deg(const float a[3], const float b[3])

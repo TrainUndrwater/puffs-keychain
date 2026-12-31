@@ -241,8 +241,9 @@ class MapsApp(unittest.TestCase):
     @unittest.skipUnless(shutil.which("swiftc") and sys.platform == "darwin", "no swiftc here")
     def test_swift_type_checks(self):   # the snapshot helper compiles (MapKit is only run on the Mac itself)
         with tempfile.TemporaryDirectory() as d:
-            r = subprocess.run(["swiftc", "-typecheck", "-suppress-warnings", "-module-cache-path", d,
-                                str(HERE / "maps" / "puffs_maps.swift")], capture_output=True, text=True, timeout=180)
+            # a limit on its own work, not on the clock: a busy Mac only makes it wait (29 Dec: it timed out beside two builds)
+            r = subprocess.run(["/bin/sh", "-c", 'ulimit -t 180 && exec "$@"', "sh", "swiftc", "-typecheck", "-suppress-warnings", "-module-cache-path", d,
+                                str(HERE / "maps" / "puffs_maps.swift")], capture_output=True, text=True, timeout=1800)
         self.assertEqual(r.returncode, 0, r.stderr[-2000:])
 
     def test_swift_never_logs_home(self):

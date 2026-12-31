@@ -12,7 +12,8 @@ class NoWatchingApp(unittest.TestCase):
         nav = (M / "nav.c").read_text()
         self.assertNotIn('"Watching")', nav)
         self.assertNotIn("icon_tile(TILE_WATCH", nav)
-        self.assertNotIn("watch_attach_tile_badge(", nav)
+        self.assertEqual(nav.count("watch_attach_tile_badge(icon_tile(TILE_ALERTS"), 1)   # the count is on Alerts (29 Dec)
+        self.assertEqual(nav.count("watch_attach_tile_badge("), 1)
 
     def test_settings_drop_it(self):
         nav = (M / "nav.c").read_text()
@@ -20,9 +21,9 @@ class NoWatchingApp(unittest.TestCase):
 
     def test_alert_stack_still_opens(self):
         w = (M / "watch.c").read_text()
-        self.assertIn("static void open_alert_stack(void) { close_all(); list_open(3); }", w)
+        self.assertIn("static void open_alert_stack(void) { close_all(); open_from_below(P_ALERTS); }", w)
         self.assertNotIn("badge_cb", w)   # the badge has no tap (owner, 19 Dec 2:29 PM)
-        self.assertIn("void watch_open_alert_id(const char *id) { open_alert(id); }", w)
+        self.assertIn("void watch_open_alert_id(const char *id) { open_alert_messages(id); }", w)
 
 
 if __name__ == "__main__":

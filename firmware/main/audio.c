@@ -614,6 +614,13 @@ bool audio_speaker_quiet(int tail_ms)
 {
     return !s_spk_held && esp_timer_get_time() - s_spk_off_us >= (int64_t)tail_ms * 1000;
 }
+// The voice starts writing after a wait (a chime had the speaker): the canceller lines up with it afresh
+void audio_ref_realign(void)
+{
+#if CONFIG_PUFFS_TALK_OVER || CONFIG_PUFFS_LIVE_VOICE
+    atomic_store(&s_ref_new, true);
+#endif
+}
 static volatile bool s_spk_sample;   // the held speaker is a Settings voice sample: no echo canceller
 void audio_speaker_on(bool on)
 {
@@ -1023,6 +1030,8 @@ static void chime_play_counted(const int16_t *m, int n)
     chime_gap_t g = { 0 };
     int cushion = chime_cushion_samples(n, SAMPLE_RATE, CHIME_CUSHION_MS), done = 0;
     bool told = false;
+    int whole_ms = n / (SAMPLE_RATE / 1000);
+    int64_t t0 = esp_timer_get_time();   // longer than the chime itself: something else was written between its pieces (29 Dec)
     while (n > 0) {
         int k = n > CHIME_PIECE ? CHIME_PIECE : n;
         audio_mono_to_stereo(m, s_chime_st, k);
@@ -1033,8 +1042,8 @@ static void chime_play_counted(const int16_t *m, int n)
         done += k;
         if (!told && done >= cushion) { told = true; s_cushion_at = esp_timer_get_time() / 1000; }
     }
-    use_log("chime: %d pieces, gaps %d, worst %d ms", g.pieces, g.gaps,
-            chime_gap_worst_ms(&g, atomic_load(&s_ovf_buf_bytes), SAMPLE_RATE));
+    use_log("chime: %d pieces, gaps %d, worst %d ms, written in %d of %d ms", g.pieces, g.gaps,
+            chime_gap_worst_ms(&g, atomic_load(&s_ovf_buf_bytes), SAMPLE_RATE), (int)((esp_timer_get_time() - t0) / 1000), whole_ms);
 }
 // a tick at Click volume: its samples scaled as they're copied out (the clack is stored at full size)
 static void chime_play_gain(const int16_t *m, int n, float g)

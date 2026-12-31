@@ -114,7 +114,7 @@ class Firmware(unittest.TestCase):
         self.assertIn("off_t o = frame_at(fd, &h, start_at, frame_bytes);", loop0)
         self.assertIn("if (o > 0) { at = o; frame = start_at; pace_t0 = t0 - pdMS_TO_TICKS(face_due_ms(start_at, h.loop_ms, h.frames)); }", loop0)   # the frame clock as if from frame 0
         self.assertIn("start_at = 0;", loop0)                 # once: the loop comes round to frame 0 as ever
-        self.assertIn("src_seek(fd, at, sizeof(h) + s_p8_len, !vid && !s_from_mem);", loop0)   # 27 Dec: after v3's palettes
+        self.assertIn("src_seek(fd, at, sizeof(h) + s_p8_len, !vid && !s_from_mem && h.frames > 1);", loop0)   # 27 Dec: after v3's palettes
         self.assertIn("s_idle_pos = at;", loop0)
 
     def test_frame_walk_reads_lengths_only(self):

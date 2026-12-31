@@ -23,21 +23,26 @@ def body(src, head):
     return s[:s.index("\n}\n")]
 
 
+class FaceWd(ctypes.Structure):   # face_watch_logic.h face_wd_t
+    _fields_ = [("watching", ctypes.c_bool), ("stopped", ctypes.c_bool), ("since_ms", ctypes.c_int64), ("n", ctypes.c_int),
+                ("fired_ms", ctypes.c_int64 * 3)]
+
+
 class Sequence(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         so = Path(tempfile.mkdtemp()) / "fw.so"
         subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-o", str(so), str(FW / "face_watch_logic.c")], check=True)
         L = cls.L = ctypes.CDLL(str(so))
-        L.face_wd_due.argtypes = [ctypes.c_bool, ctypes.c_int64, ctypes.POINTER(ctypes.c_int64), ctypes.POINTER(ctypes.c_int64)]
-        L.face_wd_due.restype = ctypes.c_bool
+        L.face_wd_step.argtypes = [ctypes.POINTER(FaceWd), ctypes.c_bool, ctypes.c_bool, ctypes.c_int64, ctypes.c_int64]
+        L.face_wd_step.restype = ctypes.c_int
         L.face_wd_reason.restype = ctypes.c_char_p
         L.face_wd_reason.argtypes = [ctypes.c_bool] * 4
 
     def run_day(self, music_open=0, music_close=4000, room_back=24000, end=40000, retry=True):
         """Music opens (the face lends its frames), PSRAM drops; Music closes while short; the room comes back later.
         The face tries every FACE_RETRY_MS (retry) or only when the watchdog kicks it. Returns (shown_at, fires)."""
-        since, fired = ctypes.c_int64(0), ctypes.c_int64(0)
+        w = FaceWd()
         shown_at, fires, kick = None, [], False
         for t in range(0, end, 250):
             settled = t >= music_close            # Music over home: not settled (its frames lent)
@@ -45,8 +50,8 @@ class Sequence(unittest.TestCase):
             if settled and shown_at is None and (retry or kick) and room:
                 shown_at = t                      # the try finds the room: the first frame shows
             kick = False
-            missing = settled and shown_at is None
-            if self.L.face_wd_due(missing, t, ctypes.byref(since), ctypes.byref(fired)):
+            last = t if shown_at is not None else 0   # frames every tick once it's back
+            if self.L.face_wd_step(ctypes.byref(w), settled, False, t, last):
                 fires.append(t)
                 kick = True
         return shown_at, fires
@@ -56,22 +61,22 @@ class Sequence(unittest.TestCase):
         self.assertIsNotNone(shown)
         self.assertLessEqual(shown - 24000, 500)
 
-    def test_watchdog_at_three_seconds_and_then_every_three(self):
-        shown, fires = self.run_day()
+    def test_watch_at_three_seconds_then_every_thirty(self):   # (28 Dec: the face watch, test_face_watch_arena.py)
+        shown, fires = self.run_day(room_back=80000, end=90000)
         self.assertEqual(fires[0], 4000 + 3000)
-        self.assertEqual([b - a for a, b in zip(fires, fires[1:])], [3000] * (len(fires) - 1))
+        self.assertEqual([b - a for a, b in zip(fires, fires[1:])], [30000] * (len(fires) - 1))
         self.assertTrue(all(f < shown for f in fires))   # quiet once it's back
 
-    def test_watchdog_alone_still_brings_it_back(self):
+    def test_watch_alone_still_brings_it_back(self):
         shown, fires = self.run_day(retry=False)          # (a path that never tried again: the 14:42 blank)
         self.assertIsNotNone(shown)
-        self.assertLessEqual(shown - 24000, 3000)
+        self.assertEqual(shown, 37250)                    # the tick after the next fire once the room is back (fires 7 s, 37 s)
 
     def test_not_while_covered_or_shown(self):
-        since, fired = ctypes.c_int64(0), ctypes.c_int64(0)
+        w = FaceWd()
         for t in range(0, 20000, 250):
-            self.assertFalse(self.L.face_wd_due(False, t, ctypes.byref(since), ctypes.byref(fired)))
-        self.assertEqual(since.value, 0)
+            self.assertFalse(self.L.face_wd_step(ctypes.byref(w), False, False, t, 0))
+        self.assertFalse(w.watching)
 
     def test_reasons(self):
         r = lambda *a: self.L.face_wd_reason(*a).decode()   # noqa: E731
@@ -90,7 +95,7 @@ class Firmware(unittest.TestCase):
                      "ui_frost_drop_copies();"):
             self.assertIn(step, fc)
         self.assertIn("now - s_compact_at < FACE_COMPACT_MS * 1000LL", fc)
-        self.assertIn("if (!s_resize_w && !frames_rebuild()) { vTaskDelay(pdMS_TO_TICKS(250)); continue; }", sp)
+        self.assertIn("if (!s_resize_w && !frames_rebuild()) { ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(FACE_RETRY_MS)); continue; }", sp)
         self.assertIn("if (s_rebuilt_show) {   // coming back and its first frame won't read", sp)
         self.assertIn("vTaskDelay(pdMS_TO_TICKS(s_rebuilt_show ? FACE_RETRY_MS : 1000));", sp)
         self.assertIn('#include "face_watch_logic.h"', sp)
@@ -100,13 +105,10 @@ class Firmware(unittest.TestCase):
     def test_watchdog_wired(self):
         sp = rd("sprites.c")
         wd = body(sp, "static void face_wd_tick(lv_timer_t *tm)")
-        self.assertIn("face_wd_due(missing, now, &s_wd_since, &s_wd_fired)", wd)
-        self.assertIn('"face watchdog: no face %d s (%s, last frame %d s); PSRAM %u, largest %u KB: reload"', wd)
-        self.assertLess(len("face watchdog: no face 99 s (no room for frames, last frame 999 s); PSRAM 9999, "
-                            "largest 9999 KB: reload"), 112)
+        self.assertIn("face_wd_step(&s_wd, eligible, closed, now, s_frame_ms)", wd)
         self.assertIn("s_reopen = true;", wd)
         self.assertIn("s_wd_kick = true;", wd)
-        for c in ("!s_paused", "!s_hold", "!s_rel_req", "!s_one_gone", "!pwrsleep_light_on()", "lv_obj_is_visible(s_img)"):
+        for c in ("!s_paused", "!s_hold", "!s_rel_req", "!s_one_req", "!pwrsleep_light_on()", "lv_obj_is_visible(s_img)"):
             self.assertIn(c, wd)   # settled home only: never over an app, a hold or a lend
         self.assertIn("lv_timer_create(face_wd_tick, FACE_RETRY_MS, NULL);", body(sp, "bool sprites_start(lv_obj_t *img)"))
         self.assertIn("s_frame_ms = esp_timer_get_time() / 1000;", body(sp, "static void show_slot(int slot, bool all)"))
@@ -128,7 +130,7 @@ class Firmware(unittest.TestCase):
     def test_music_leaves_room(self):   # 307 -> 30 KB in 4 s: Recent covers (92 px, 16928 B), the JPEG ring (96 KB)
         m = rd("music.c")
         self.assertIn("#define MUSIC_PIC_FLOOR (160 * 1024)", m)
-        fp = body(m, "static bool fetch_pic(const char *id, const char *size, int n, bool card)")
+        fp = body(m, "static uint16_t *fetch_px(const char *id, const char *size, int n, uint8_t *from_where)")
         self.assertIn("if (n != ART_N && heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) < (size_t)bytes + MUSIC_PIC_FLOOR) {", fp)
         self.assertLess(fp.index("MUSIC_PIC_FLOOR"), fp.index("heap_caps_malloc(bytes"))
         jk = body(m, "static void jpg_keep(")

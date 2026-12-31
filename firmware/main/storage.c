@@ -1,6 +1,7 @@
 // storage.c: microSD card: mounting, folders, file names.
 // (the header, storage.h, describes how it is used)
 #include "storage.h"
+#include "use_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/message_buffer.h"
@@ -76,10 +77,15 @@ esp_err_t storage_init(void)
 
     // Leftover .part files mean we lost power mid-recording. Keep the audio:
     // the WAV header will have a zero length, but the companion repairs that.
+    // FAT keeps a deleted file's place in its folder: empty, but thousands once lay in it (23 Dec: 3,766), so each look through it
+    // held the card for up to half a second, the face's frames too (30 Dec, a camera alert at 9.6 fps). Made new, once, while nothing records
     DIR *d = opendir(STORAGE_INBOX);
+    int held = 0;
+    const int64_t look = esp_timer_get_time();
     if (d) {
         struct dirent *e;
         while ((e = readdir(d)) != NULL) {
+            held++;
             size_t n = strlen(e->d_name);
             if (n > 5 && strcmp(e->d_name + n - 5, ".part") == 0) {
                 char from[300], to[300];
@@ -93,6 +99,12 @@ esp_err_t storage_init(void)
             }
         }
         closedir(d);
+        const int ms = (int)((esp_timer_get_time() - look) / 1000);
+        if (!held && ms > 50) {
+            const bool gone = rmdir(STORAGE_INBOX) == 0;   // (FAT refuses one that holds anything)
+            mkdir_p(STORAGE_INBOX);
+            use_log("card: the empty inbox took %d ms to look through: %s", ms, gone ? "made new" : "kept");
+        }
     }
     // One time (owner, 9 Dec: "nuke those old files"): the recordings that were
     // waiting for the Mac are deleted, once. Nothing else on the card is touched.

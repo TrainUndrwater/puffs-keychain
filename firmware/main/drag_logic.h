@@ -7,11 +7,8 @@
 // way; a shorter one goes by where the flick would come to rest (past half: open).
 bool drag_settle_open(float start, float pos, float v_px_ms, float d);
 
-// Messages' swipe-to-home (watch.c): does a touch starting at y take it? Only from the home
-// bar's strip (y >= DRAG_HOME_STRIP_Y, the strip the list never gets touches from), or when a
-// list is already at its end (scroll_bottom <= 2), so an upward drag can't scroll it further.
+// Now's strip at the bottom (watch.c), where a swipe up closes it
 #define DRAG_HOME_STRIP_Y 400
-bool watch_swipe_ours(bool list, int scroll_bottom, int y);
 
 // Lists past their end (owner, 16 Dec 8:25 PM, "quick and rubbery"; card 9:08 PM): past the end the
 // list follows the finger at about half speed, stiffening (drag_rubber: d * (1 - 1/(x*0.55/d + 1)),
@@ -68,3 +65,13 @@ bool close_swipe_ok(int dx, int dy);
 // A pull down that closes an app: one that starts in the top strip, above
 // any list (y0 < band), is always the app's; one that starts on a list is the app's only if the list is at its top.
 bool drag_pull_is_app(int y0, int band, bool on_list, int list_scroll_y);
+
+// A touch that comes down in the top DRAG_TOP_PX is the pull down's from start to end: no volume slider takes it, even
+// when it passes over one (29 Dec: a pull down became the volume, 7 to 45). Music's ring and sliders: music_logic.h.
+#define DRAG_TOP_PX 70
+bool drag_from_top(int y0);
+// A slider moved BY the finger, never TO it: from the value it had, a finger's travel of px is the whole range. Past an
+// end it stays there, and comes back the moment the finger turns.
+typedef struct { float v; int lo, hi, px, p; } drag_val_t;
+void drag_val_begin(drag_val_t *d, int v, int lo, int hi, int px, int p);
+int drag_val_move(drag_val_t *d, int p);

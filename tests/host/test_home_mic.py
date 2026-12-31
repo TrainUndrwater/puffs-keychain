@@ -96,7 +96,7 @@ class Presence(unittest.TestCase):
         self.assertNotIn("lv_obj_invalidate", hm)
         self.assertNotIn("lv_timer_create", hm)
         self.assertEqual(hm.count("lv_image_set_src(b, tile);"), 1)   # one picture per button, made on the Mac
-        self.assertIn("if (on == s_shown) return;", hm)     # nothing changes unless it shows or hides
+        self.assertIn("if (at == s_shown) return;", hm)     # nothing changes unless it shows or hides
         self.assertIn("camplay_busy()", hm)
 
 

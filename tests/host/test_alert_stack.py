@@ -28,11 +28,11 @@ class AlertStackTest(unittest.TestCase):
         self.assertIn("list_open(3)", WATCH)
         page = body(WATCH, "if (s_list_page == 3) {", "} else if (s_list_page == 0) {")
         self.assertIn('page_title(s_list, "Alerts", false);', page)
-        self.assertIn("alert_card(s_list, &s_d.items[i]);", page)
-        self.assertIn("You're all caught up", page)
+        self.assertIn("alert_cards(s_list);", page)
+        self.assertIn('&inter_bold_28, 0xFFFFFF, "You\'re all caught up"', page)   # white and bolder (29 Dec)
 
     def test_cards_look(self):
-        card = body(WATCH, "static void alert_card(", "\n}\n")
+        card = body(WATCH, "static lv_obj_t *alert_slot(", "\n}\n") + body(WATCH, "static void alert_card_in(", "\n}\n")
         self.assertIn("box(slot, CARD_W, LV_SIZE_CONTENT, UI_CARD_RADIUS + 2, AW_FILL)", card)   # Watch style, 18 Dec
         self.assertIn("lv_obj_set_style_margin_bottom(slot, CARD_GAP, 0);", card)   # apart (10 px, the mockup)
         self.assertIn("lv_obj_remove_flag(c, LV_OBJ_FLAG_GESTURE_BUBBLE);", card)  # a drag isn't "close"
@@ -57,7 +57,7 @@ class AlertStackTest(unittest.TestCase):
         cb = body(WATCH, "static void card_cb(", "\nstatic void card_free_cb")
         self.assertIn("code == LV_EVENT_CLICKED && s_cd.c == c && !s_cd.h && !s_cd.v", cb)
         self.assertIn("lv_timer_create(card_open_timer, 150, NULL)", cb)   # after the squeeze (9:36)
-        self.assertIn("open_alert(id);", body(WATCH, "static void card_open_timer(", "\n}\n"))
+        self.assertIn("open_alert_messages(id);", body(WATCH, "static void card_open_timer(", "\n}\n"))
         post = body(WATCH, "static void post_alerts(void)", "\n}\n")
         self.assertIn("if (!*s_open_alert || !nav_chat_settled() || talk_busy()) return;", post)
         self.assertIn('nav_chat_alert3(id, q, no, yes, "Ask")', post)

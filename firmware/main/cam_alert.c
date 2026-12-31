@@ -237,11 +237,27 @@ void cam_alert_make_room(bool on)   // any task but LVGL's
 // 27 Dec: a camera still that only wants its picture's block: the face stops on the frame it shows and lends the other
 // frame block (sprites_lend_one), so home isn't blank for the ~1 s before the player covers it. Held and given back as
 // above (player_mode(false) or the player's own player_mode(true) ends it). false: it can't, the whole room was made
+static bool room_one(size_t need)   // display lock held
+{
+    if (s_root || s_player_mode || !(s_room_one || arena_lend_one(true, need))) return false;
+    s_room_one = s_room_held = true;
+    s_room_at = now_ms();
+    return true;
+}
+// its picture won't be shown: the face's block isn't waited for (ROOM_HOLD_MS), it moves again this tick
+static void room_drop(void) { if (s_room_one) s_room_at = now_ms() - ROOM_HOLD_MS - 1; }   // display lock held
+bool cam_alert_borrow_still(size_t need)   // any task but LVGL's
+{
+    bsp_display_lock(-1);
+    bool one = room_one(need);
+    bsp_display_unlock();
+    return one;
+}
 bool cam_alert_make_room_still(size_t need)   // any task but LVGL's
 {
-    bool one = false;
     bsp_display_lock(-1);
-    if (!s_root && !s_player_mode && (s_room_one || arena_lend_one(true, need))) { s_room_one = one = true; s_room_held = true; s_room_at = now_ms(); }
+    bool one = room_one(need);
+    if (one) ;
     else if (!s_root) { room_one_end(); s_room_held = true; s_room_at = now_ms(); player_mode(true); }
     bsp_display_unlock();
     return one;
@@ -1052,11 +1068,11 @@ void cam_alert_tick(void)
                 s_wait.set = false;
             } else if (now_ms() - s_wait.try_at > CAM_ALERT_WAIT_MS) {
                 ESP_LOGI(TAG, "camera alert %s: card only (%s)", s_wait.id, talking ? "an ask was on" : "a finger stayed down");
-                px = s_wait.px; s_wait.px = NULL; s_wait.set = false;
+                px = s_wait.px; s_wait.px = NULL; s_wait.set = false; room_drop();
             }
         } else if (what == CAM_DROP) {
             use_log("camera alert %s: card only (%s)", s_wait.id, quiet ? "quiet hours" : "screen stayed dark");
-            px = s_wait.px; s_wait.px = NULL; s_wait.set = false;
+            px = s_wait.px; s_wait.px = NULL; s_wait.set = false; room_drop();
         }
     }
     if (s_root && !s_leaving && !s_opening && s_img) {   // growing in: its animation has the scale, the clip waits

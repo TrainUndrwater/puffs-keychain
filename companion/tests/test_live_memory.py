@@ -201,7 +201,8 @@ class Doing(unittest.TestCase):
         self.assertEqual(self.told[1:], [{"watch": "", "show": ""}, {"added": True}])
 
     def test_mail_watches_and_alerts_wait_for_the_yes(self):
-        mail = self.w.propose("Sam", "mail", "a reply from Sam")
+        mail = self.w.propose("Sam", "todo", "a reply from Sam")
+        mail["source"] = "mail"                             # one from before new mail stopped being checked
         self.w.state["items"] = [{"id": "a1", "question": "SECRET", "title": "x", "to_addr": "sam@example.com"}]
         t = self.call()
         self.assertNotIn("Sam", t.ask)

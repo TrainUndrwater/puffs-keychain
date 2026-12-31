@@ -64,10 +64,10 @@ class Decide(unittest.TestCase):
                 self.assertTrue(self.L.music_ring_hit(x, y))
                 for d in ("up", "down"):
                     self.assertEqual(self.stroke(x, y, d), "turn", (clock, r, d))
-            for clock in (270,):            # 12 o'clock: sideways runs along it
+            for clock in (270,):            # 12 o'clock: the top edge is the pull down's, or a page's (29 Dec)
                 x, y = at(clock, r)
                 for d in ("left", "right"):
-                    self.assertEqual(self.stroke(x, y, d), "turn", (clock, r, d))
+                    self.assertEqual(self.stroke(x, y, d), "gesture", (clock, r, d))
 
     def test_pull_down_from_the_top_still_goes_home(self):
         for r in (170, 190, 218, 230):
@@ -112,6 +112,9 @@ class Decide(unittest.TestCase):
         for clock in (0, 90 + 60, 180, 270, 330):
             for r in (170, 200, 228):
                 x, y = at(clock, r)
+                if y < 70:
+                    self.assertEqual(self.L.music_ring_gesture(x, y, 3, -2, 900), MG["MG_WAIT"])   # the top edge: never
+                    continue
                 self.assertEqual(self.L.music_ring_gesture(x, y, 3, -2, 299), MG["MG_WAIT"])
                 self.assertEqual(self.L.music_ring_gesture(x, y, 3, -2, 300), MG["MG_RING"])
 

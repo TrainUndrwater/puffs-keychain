@@ -13,6 +13,14 @@ def body(src, sig):
     return src[i:src.index("\n}\n", i)]
 
 
+class OneWaits(unittest.TestCase):
+    def test_only_the_newest_playing_cover_waits(self):
+        t = (pathlib.Path(__file__).resolve().parents[2] / 'firmware/main/music.c').read_text()
+        t = t[t.index('static bool inbox_put('):]
+        self.assertLess(t.index('if (n == ART_N && !card)'), t.index('slot = i; break;'))
+        self.assertIn('heap_caps_free(s_inbox[i].px); s_inbox[i].px = NULL;', t[:1500])
+
+
 class CoverBlock(unittest.TestCase):
     def test_taken_once_at_boot_never_freed(self):
         self.assertIn("s_cfix = psram_top_alloc(ART_N * ART_N * 2);", body(MUSIC, "void music_init(void)"))
@@ -45,10 +53,10 @@ class CoverBlock(unittest.TestCase):
 
     def test_source_logged(self):
         self.assertIn('p.src == PIC_KEPT ? "kept" : p.src == PIC_CARD ? "card" : "bridge"', MUSIC)
-        f = body(MUSIC, "static bool fetch_pic(")
+        f = body(MUSIC, "static uint16_t *fetch_px(")
         self.assertIn("uint8_t src = ok ? PIC_KEPT : PIC_CARD;", f)
         self.assertIn("src = PIC_BRIDGE;", f)
-        self.assertIn("inbox_put(id, key, n, px, card, src)", f)
+        self.assertIn("inbox_put(id, music_pic_key(id), n, px, card, src)", body(MUSIC, "static bool fetch_pic("))
         # the card copy before the bridge (Recent covers too: the visible ones are asked for first)
         self.assertLess(f.index("cover_kept(key, n, &len)"), f.index("/music/art?"))
 

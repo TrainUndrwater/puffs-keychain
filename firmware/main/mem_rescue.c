@@ -18,13 +18,17 @@ static atomic_uint s_kind_n[MEM_FAIL_KINDS];   // failures per kind since the la
 static atomic_int s_kind_last = -1;
 static atomic_bool s_given;          // the block went for a failure (not for a call)
 static TaskHandle_t s_task;
+static size_t s_internal_all;        // internal memory, used and free
 
 // Any task, just after an allocation failed (outside the heap's lock): no logging here, only the free and the wake
 static void failed_cb(size_t size, uint32_t caps, const char *fn)
 {
     (void)fn;
-    if (size < MEM_RESCUE_MIN_B || psram_top_filling()) return;   // (a top filler's miss: no real ask failed)
+    // light sleep's own buffer (8800 B at every dot, retention memory only): it sleeps without it, and PSRAM can't
+    // stand in, yet each miss gave the block away for 30 s (28 Dec)
+    if (size < MEM_RESCUE_MIN_B || (caps & MALLOC_CAP_RETENTION)) return;
     int k = mem_fail_kind(caps & MALLOC_CAP_DMA, caps & MALLOC_CAP_SPIRAM, caps & MALLOC_CAP_INTERNAL);
+    if (mem_fail_hopeless(k, size, s_internal_all)) return;
     atomic_fetch_add(&s_kind_n[k], 1);
     atomic_store(&s_kind_last, k);
     atomic_fetch_add(&s_fails, 1);
@@ -92,6 +96,7 @@ static void rescue_task(void *arg)
 void mem_rescue_init(void)
 {
     take_block();
+    s_internal_all = heap_caps_get_total_size(MALLOC_CAP_INTERNAL);
     heap_caps_register_failed_alloc_callback(failed_cb);
     if (xTaskCreateWithCaps(rescue_task, "memrescue", 3072, NULL, 2, &s_task, MALLOC_CAP_SPIRAM) != pdPASS) s_task = NULL;
 }

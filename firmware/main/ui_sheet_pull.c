@@ -38,6 +38,7 @@ static void tick(lv_timer_t *t)
     if (s_mode == 1) {
         int dx = p.x - s_p0.x, d = (p.y - s_p0.y) * s_on->dir;
         if (LV_ABS(dx) < 8 && LV_ABS(d) < 8) return;   // still a tap
+        if (d > LV_ABS(dx) && d < s_on->slack) return;   // a finger that rests on something wanders: the sheet stays put
         if (d <= LV_ABS(dx) || !s_on->can(s_p0)) { s_mode = -1; return; }   // sideways, the other way, or it went meanwhile
         s_mode = 2;
         ui_press_cancel();
@@ -47,6 +48,7 @@ static void tick(lv_timer_t *t)
         s_on->begin();
     }
     int32_t y = ui_drag_move(&s_g, p.y);
+    y -= s_on->slack * s_on->dir;
     s_on->move(y * s_on->dir > 0 ? y : 0);
 }
 

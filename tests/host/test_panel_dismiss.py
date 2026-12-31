@@ -130,7 +130,8 @@ class Source(unittest.TestCase):
 
     def test_every_panel_opens_through_go(self):
         for p in self.panels():
-            self.assertTrue(f"go({p}, LV_SCR_LOAD_ANIM_NONE)" in NAV or p == "s_hlab" and "go(s_hlab," in NAV, p)
+            self.assertTrue(f"go({p}, LV_SCR_LOAD_ANIM_NONE)" in NAV or p == "s_hlab" and "go(s_hlab," in NAV
+                            or p == "s_pick" and "pl_go(&s_pl, s_pick)" in NAV, p)   # the picker opens in place, no slide (29 Dec)
 
     def test_books_never_written_by_hand(self):
         self.assertIsNone(re.search(r"\bs_(prev_)?panel\s*=[^=]", NAV))
@@ -180,7 +181,8 @@ class HomeButtons(unittest.TestCase):
     def test_shown_only_on_home_settled(self):
         hm = (FW / "home_mic.c").read_text()
         tick = fn(hm, "void home_mic_tick(void)")
-        self.assertIn("hm_shown(nav_home_settled(),", tick)
+        self.assertIn("bool home = nav_home_settled();", tick)
+        self.assertIn("hm_place(home, drawing != 0,", tick)
         self.assertNotIn("nav_on_home()", tick)
         s = fn(NAV, "bool nav_home_settled(void)")
         for k in ("s_all_panels", "panel_showing(s_apps)", "SHEET_TRAY", "SHEET_CHAT", "lv_screen_active()", "cam_alert_showing()"):

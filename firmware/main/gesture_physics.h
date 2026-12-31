@@ -32,5 +32,10 @@ typedef void (*gp_done_cb)(void *obj);
 // oscillation (~0.4), damping 0..1 (0.85: settles with a hint of overshoot).
 void gp_spring(void *obj, gp_apply_cb apply, gp_done_cb done,
                float from, float to, float v_px_ms, float response, float damping);
+// Right after gp_spring: it's this far along already, so the very next frame moves (what asked for it was felt at once)
+void gp_spring_ahead(int ms);
+// Right after gp_spring: its target is out of sight, so it's done as it gets there. The bounce past it was never seen, and
+// all that waits for the end stood still for it (29 Dec: Alerts gone after ~0.2 s, the pal held for 0.3 s more)
+void gp_spring_leaves(void *obj);
 void gp_spring_stop(void *obj);        // stop where it is (no done callback)
 bool gp_spring_running(void *obj);

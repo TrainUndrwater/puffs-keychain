@@ -7,7 +7,7 @@ for:
   waiting for restart or something that needs you, red not answering, grey stopped by you)
 - Start, Stop and Restart. Stop stays stopped until you press Start, also
   after a login.
-- what needs you: mail or cameras that can't sign in, a voice note that
+- what needs you: cameras that can't sign in, a voice note that
   couldn't be written up (with Try again), a month's limit used up
 - Puffs' battery, when it was last seen, and whether a new version waits
   (hold the pointer over it for the versions)
@@ -15,8 +15,7 @@ for:
 - voice notes: the last one, how many wait on Puffs, and their folder
 - What OpenAI can see: its own page of switches. With notes, mail or cameras
   off, Puffs runs on Mac + Anthropic from the next restart.
-- switches for camera alerts, mail and to-do watching, Sonos music, Mac jobs
-  and away access. They're saved in `~/.config/puffs/config.json` (through
+- switches for camera alerts and away access. They're saved in `~/.config/puffs/config.json` (through
   `tools/puffs_config.py`; the first change keeps `config.json.before-mac-app`)
   and take effect on restart. Pause 1 h for cameras works at once.
 - Free voice memory (at the bottom, while it is loaded): unloads Chatterbox now instead of after 10 idle minutes.

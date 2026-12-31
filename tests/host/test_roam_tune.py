@@ -99,8 +99,8 @@ class RoamTune(unittest.TestCase):
         self.assertEqual(self.pick([0, -70], [0, -71], -1, -80), -1)         # joined one unknown: stay
         self.assertEqual(self.pick([0, -70], [0, -71], 0, 0), -1)            # nothing known about it: stay
 
-    def test_moving_needs_8_after_a_stop_5(self):
-        self.assertEqual(self.pick([-70, -64], [-70, -64], 0, -70), -1)          # 6 dB moving: stay
+    def test_still_needs_8_after_a_stop_5(self):
+        self.assertEqual(self.pick([-70, -64], [-70, -64], 0, -70), -1)          # 6 dB, a routine look: stay
         self.assertEqual(self.pick([-70, -64], [-70, -64], 0, -70, True), 1)     # 6 dB put down: move
         self.assertEqual(self.pick([-70, -66], [-70, -66], 0, -70, True), -1)    # 4 dB: stay
         # after a stop the two scans are averaged: -60 and -70 make -65, 5 over -70
@@ -108,18 +108,17 @@ class RoamTune(unittest.TestCase):
         self.assertEqual(self.pick([-70, -60], [-70, -71], 0, -70, True), -1)
 
     def test_tonight_far_ap_then_stop_switches_once(self):
-        # joined to the far AP A at -64; put down in the room with AP B at -52. 30 s after the stop: a look (-64 was
+        # joined to the far AP A at -64; put down in the room with AP B at -52. 5 s after the stop: a look (-64 was
         # not weak, which used to mean none), two quick scans averaged, 12 dB better: one switch
         L = self.L
         m, a = Mv(), Avg()
         stop = 900 * S
-        for t in range(stop - 20 * S, stop + 30 * S, 5 * S):   # roam_tick: readings every 5 s
+        for t in range(stop - 20 * S, stop + 5 * S, 5 * S):   # roam_tick: readings every 5 s
             avg = L.roam_avg_add(ctypes.byref(a), -64)
             k = L.roam_moving_look(ctypes.byref(m), False, stop, avg, t, True, False)
-            if t < stop + 30 * S:
-                self.assertEqual(k, NONE)
+            self.assertEqual(k, NONE)
         avg = L.roam_avg_add(ctypes.byref(a), -64)
-        self.assertEqual(L.roam_moving_look(ctypes.byref(m), False, stop, avg, stop + 30 * S, True, False), AFTER)
+        self.assertEqual(L.roam_moving_look(ctypes.byref(m), False, stop, avg, stop + 5 * S, True, False), AFTER)
         self.assertEqual(self.pick([-64, -52], [-65, -53], 0, avg, True), 1)   # moves to B
         # on B now (-52; A heard -64): later looks, moving or after the next stops, never go back
         a = Avg()
@@ -159,12 +158,12 @@ class RoamTune(unittest.TestCase):
         done = done[:done.index("esp_wifi_disconnect();   // DISCONNECTED reconnects, to that one")]
         self.assertIn("s_home_chans = roam_chans_learn(s_home_chans, heard_ch, full);", done)
         self.assertIn("if (s_look_stage == 0 && !full && !k) {", done)   # full only when the quick one heard none
-        self.assertIn("bool again = still ? k > 0 : roam_pick2(s_scan1, s_scan1, s_ap_n, ci, avg, false) >= 0;", done)
-        self.assertIn("int best = roam_pick2(s_scan1, s_scan2, s_ap_n, ci, avg, still);", done)
+        self.assertIn("bool again = still ? k > 0 : (mv ? roam_pick_moving(s_scan1, s_scan1, ap_n(), ci, cur.rssi, moved_at, now) : roam_pick2(s_scan1, s_scan1, ap_n(), ci, avg, false)) >= 0;", done)
+        self.assertIn("int best = mv ? roam_pick_moving(s_scan1, s_scan2, ap_n(), ci, cur.rssi, moved_at, now) : roam_pick2(s_scan1, s_scan2, ap_n(), ci, avg, still);", done)
         self.assertNotIn("roam_pick(r,", done)
         self.assertNotIn("MACSTR", done)
         pre = s[s.index("bool sync_before_call(void)"):s.index("static void home_scan_tick")]
-        self.assertIn("int best = roam_pick2(p1, p2, s_ap_n, ci, avg, false);", pre)
+        self.assertIn("int best = roam_pick2(p1, p2, ap_n(), ci, avg, false);", pre)
         got = s[s.index("IP_EVENT_STA_GOT_IP"):]
         self.assertIn("roam_avg_add(&s_avg, 0);", got[:3000])
         self.assertIn("bool sonos_find_busy(void)", (FW / "sonos_find.h").read_text())

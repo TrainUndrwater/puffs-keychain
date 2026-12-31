@@ -1,6 +1,6 @@
 """The TE hold for home-face frames (27 Dec): a face frame's first strip waits until the panel's scan is just
 ahead of it, so the frame lands whole in one scan pass. Pure logic (te_pace_logic.h) with the write as it really
-goes, 48-row strips in bursts, and the 32-row margin; sub-ms waits; and the wiring: only face frames are held."""
+goes, the shipped strips (CONFIG_PUFFS_LCD_BUF_LINES rows) in bursts, and the 32-row margin; sub-ms waits; and the wiring: only face frames are held."""
 import ctypes, pathlib, random, re, subprocess, tempfile, unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -17,11 +17,20 @@ int slow_pct(unsigned a, unsigned b, unsigned c) { return te_pace_slow_pct(a, b,
 int margin(void) { return TE_PACE_MARGIN; }
 '''
 
-STRIP, BURST_US, H = 48, 1100, 466
+H = 466
+# the shipped strip height (40 since 28 Dec; 48 before) and its burst on the bus: 48 rows went in ~1.1 ms
+STRIP = int(re.search(r"^CONFIG_PUFFS_LCD_BUF_LINES=(\d+)$", (ROOT / "firmware" / "config" / "shipped.cfg").read_text(), re.M).group(1))
+BURST_US = 1100 * STRIP // 48
+
+
+def per_strip(us48):
+    """A strip's pace (drawn and sent) given as it was measured for 48-row strips, scaled to the shipped height
+    (drawing costs by the row, so a frame of the same rows takes the same time)."""
+    return us48 * STRIP // 48
 
 
 def whole_in_one_pass(start, y0, y1, strip_us, period):
-    """The face written as LVGL sends it: strip k (48 rows) goes out over BURST_US from start + k * strip_us.
+    """The face written as LVGL sends it: strip k (STRIP rows) goes out over BURST_US from start + k * strip_us.
     True when every row's first scan after its write is in the same pass (the new frame shows whole)."""
     passes = set()
     for y in range(y0, y1 + 1):
@@ -43,8 +52,10 @@ class Logic(unittest.TestCase):
         cls.L = ctypes.CDLL(str(d / "t.so"))
 
     def plan(self, ph, y0, y1, strip_us, m=32, period=16667):
-        rows = y1 - y0 + 1
-        d = -(-rows // STRIP) * strip_us   # what the learned us-a-row gives: the strips' pace
+        rows = y1 - y0 + 1   # strip_us: already the shipped strips' pace (per_strip)
+        # what the learned us-a-row gives (board.c: the frame's time over its rows): the strips' pace by the row.
+        # (Whole strips, rounded up, overstated a 380-row face by half a strip once strips were 40 rows.)
+        d = rows * strip_us // STRIP
         hold = self.L.wait_p(ph, d, y0, y1, m, period)
         if hold == 0 and not self.L.safe_p(ph, d, y0, y1, m, period):
             return None   # too slow to ever be safe: sent at once, not held
@@ -53,9 +64,9 @@ class Logic(unittest.TestCase):
     def test_margin_is_32(self):
         self.assertEqual(self.L.margin(), 32)
 
-    def test_a_380_row_face_in_48_row_bursts_never_tears(self):
+    def test_a_380_row_face_in_strip_bursts_never_tears(self):
         y0, y1 = 86, 465   # a 380 bust's rows on the glass
-        for strip_us in (2000, 2800, 3400):   # 16, 22, 27 ms for its 8 strips: under ~28 ms
+        for strip_us in map(per_strip, (2000, 2800, 3400)):   # 16, 22, 27 ms for the face: under ~28 ms
             planned = 0
             for ph in range(0, 16667, 100):
                 hold = self.plan(ph, y0, y1, strip_us)
@@ -66,25 +77,25 @@ class Logic(unittest.TestCase):
             self.assertEqual(planned, 167)
 
     def test_the_old_12_row_margin_let_a_burst_tear(self):
-        y0, y1, strip_us = 86, 465, 2800
+        y0, y1, strip_us = 86, 465, per_strip(2800)
         torn = [ph for ph in range(0, 16667, 100)
                 if (h := self.plan(ph, y0, y1, strip_us, m=12)) is not None and not whole_in_one_pass(ph + h, y0, y1, strip_us, 16667)]
-        self.assertTrue(torn, "12 rows looked enough for 48-row bursts")
+        self.assertTrue(torn, f"12 rows looked enough for {STRIP}-row bursts")
 
     def test_a_full_screen_face_frame_too_slow_is_never_held(self):
         for ph in range(0, 16667, 500):
-            self.assertIsNone(self.plan(ph, 0, 465, 4000))   # 10 strips, 40 ms: no safe start
+            self.assertIsNone(self.plan(ph, 0, 465, per_strip(4000)))   # the whole glass in ~40 ms: no safe start
             self.assertEqual(self.L.wait_p(ph, 40000, 0, 465, 32, 16667), 0)
 
     def test_hold_is_found_in_fine_steps(self):
-        holds = {self.plan(ph, 86, 465, 2800) for ph in range(0, 16667, 50)}
+        holds = {self.plan(ph, 86, 465, per_strip(2800)) for ph in range(0, 16667, 50)}
         self.assertTrue(any(h % 500 for h in holds if h))   # 250 us steps, not 500
 
     def test_the_learned_period_is_used(self):
         # a 58 Hz panel (17.2 ms): planned on its own period, the frame still lands whole
         for ph in range(0, 17240, 200):
-            h = self.plan(ph, 86, 465, 2800, period=17240)
-            self.assertTrue(whole_in_one_pass(ph + h, 86, 465, 2800, 17240), ph)
+            h = self.plan(ph, 86, 465, per_strip(2800), period=17240)
+            self.assertTrue(whole_in_one_pass(ph + h, 86, 465, per_strip(2800), 17240), ph)
         self.assertEqual(self.L.period(16667, 17240), (16667 * 7 + 17240) // 8)
         self.assertEqual(self.L.period(16667, 33400), 16667)   # a missed pulse: left out
         self.assertEqual(self.L.period(16667, 3000), 16667)

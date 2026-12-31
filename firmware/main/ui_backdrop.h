@@ -32,6 +32,7 @@ typedef struct {
     uint16_t *tile[UI_BD_NBANDS];           // PSRAM, small separate pieces
     lv_image_dsc_t dsc[UI_BD_NBANDS];
     uint32_t col[3];                        // the colours the tiles hold (set again with the same ones: nothing to do)
+    bool partly;                            // a fade is between two parts: only some tiles hold them yet
 } ui_backdrop_t;
 
 // The backdrop's object, made once as a child of parent (w wide, the screen's height), hidden.
@@ -41,6 +42,11 @@ lv_obj_t *ui_backdrop_create(ui_backdrop_t *b, lv_obj_t *parent, int w);
 // bytes free after them. false: no room (nothing shown; the caller keeps its plain colour)
 // The same three colours as the tiles already hold: nothing is redrawn (Messages opens with them).
 bool ui_backdrop_set(ui_backdrop_t *b, uint32_t top_left, uint32_t top_right, uint32_t bottom, size_t floor);
+// The same, a third of the screen at a time (part 0, 1, 2, in order, one a frame): a fade between two songs' colours, with
+// what moves over it (a long title) never waiting for a whole screen. In place: no second set of tiles. Only on tiles that
+// are there; false: they aren't. Neighbouring parts differ by one small step until part 2 is in.
+#define UI_BD_PARTS 3
+bool ui_backdrop_fade_part(ui_backdrop_t *b, const uint32_t col[3], int part);
 // The tiles back to PSRAM (the objects stay, hidden)
 void ui_backdrop_free(ui_backdrop_t *b);
 bool ui_backdrop_ready(const ui_backdrop_t *b);

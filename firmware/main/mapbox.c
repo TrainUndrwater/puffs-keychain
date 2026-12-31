@@ -1,0 +1,373 @@
+#include "mapbox.h"
+#if CONFIG_PUFFS_LIVE_VOICE
+#include <stdatomic.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+#include "app.h"
+#include "esp_attr.h"
+#include "esp_crt_bundle.h"
+#include "esp_heap_caps.h"
+#include "esp_http_client.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/idf_additions.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
+#include "live.h"
+#include "live_kit_logic.h"
+#include "mac_status.h"
+#include "mailcal.h"
+#include "map_demo.h"
+#include "maps_logic.h"
+#include "mycal.h"
+#include "nav.h"
+#include "now.h"
+#include "nvs.h"
+#include "storage.h"
+#include "sync.h"
+#include "talk.h"
+#include "use_log.h"
+
+#define NS         "mapkit"                              // NVS: "kit", the JSON as the Mac sent it
+#define DIR        STORAGE_ROOT "/puffs/"
+#define COUNT_PATH DIR "mapcount"
+#define MAP_PATH   DIR "mapnow"                          // the one picture: its id's 11 letters, then the PNG
+#define ID_N       PLACE_ID_MAX
+#define NET_MS     8000
+#define PNG_MAX    (160 * 1024)
+#define TEXT_MAX   (32 * 1024)
+#define IDLE_MS    5000
+#define RAM_FREE   (40 * 1024)                           // as mycal.c: a handshake never comes near the 20 KB floor
+#define RAM_BLOCK  (16 * 1024)
+#define LOOK_MS    5000
+#define KIT_MS     (60 * 60 * 1000LL)
+#define KIT_NONE_MS (10 * 60 * 1000LL)
+#define AGAIN_S    (5 * 60)
+
+static SemaphoreHandle_t s_mu;
+static EXT_RAM_BSS_ATTR maps_kit_t s_kit;                // s_mu
+static EXT_RAM_BSS_ATTR char s_raw[MAPS_KIT_MAX + 1];    // s_mu: for flash
+static atomic_bool s_have, s_save, s_erase, s_on;
+static int64_t s_kit_at;                                 // the main task's
+static bool s_kit_due;                                   // set before the task starts
+// the one event (s_mu)
+static EXT_RAM_BSS_ATTR struct {
+    int64_t start, end, drove, next;                     // next: nothing asked before this
+    char ask[160], id[12];
+    maps_at_t at;
+    bool map, no;                                        // its picture is on the card; no: it can't be placed, or not surely
+    int drive, tries;
+} s_ev;
+// the task's
+static EXT_RAM_BSS_ATTR maps_at_t s_home;
+static EXT_RAM_BSS_ATTR char s_home_for[MAPS_HOME_MAX];
+static maps_count_t s_count;
+static int32_t s_stop_day;                               // refused or its limit: no more that day
+
+static int64_t now_ms(void) { return esp_timer_get_time() / 1000; }
+static void *ps(size_t n) { return heap_caps_calloc(1, n, MALLOC_CAP_SPIRAM); }
+static void lock(void) { xSemaphoreTake(s_mu, portMAX_DELAY); }
+static void unlock(void) { xSemaphoreGive(s_mu); }
+static void wipe(void *p, size_t n) { if (p) { memset(p, 0, n); heap_caps_free(p); } }
+static bool talking(void) { return live_busy() || talk_busy(); }
+static int32_t today(void)
+{
+    const time_t t = time(NULL);
+    struct tm tm;
+    localtime_r(&t, &tm);
+    return (tm.tm_year + 1900) * 1000 + tm.tm_yday;
+}
+
+void mapbox_init(void)
+{
+    s_mu = xSemaphoreCreateMutex();
+    nvs_handle_t h;
+    if (!s_mu || nvs_open(NS, NVS_READONLY, &h) != ESP_OK) return;
+    size_t n = sizeof(s_raw);
+    if (nvs_get_str(h, "kit", s_raw, &n) == ESP_OK) atomic_store(&s_have, maps_kit_read(&s_kit, s_raw));
+    memset(s_raw, 0, sizeof(s_raw));
+    nvs_close(h);
+}
+static void flash_tick(void)                             // (the task's stack is PSRAM: it never writes flash itself)
+{
+    static int64_t again_at;
+    if (!(atomic_load(&s_save) || atomic_load(&s_erase)) || now_ms() < again_at || xSemaphoreTake(s_mu, 0) != pdTRUE) return;
+    nvs_handle_t h;
+    esp_err_t e = nvs_open(NS, NVS_READWRITE, &h);
+    if (e == ESP_OK) {
+        const bool save = atomic_load(&s_save);
+        if (save) e = nvs_set_str(h, "kit", s_raw);
+        else nvs_erase_key(h, "kit");
+        if (e == ESP_OK) e = nvs_commit(h);
+        nvs_close(h);
+        if (e == ESP_OK) { atomic_store(&s_save, false); atomic_store(&s_erase, false); memset(s_raw, 0, sizeof(s_raw)); }
+        use_log("map kit: %s", e != ESP_OK ? esp_err_to_name(e) : save ? "in flash" : "erased from flash");
+    }
+    unlock();
+    again_at = e == ESP_OK ? 0 : now_ms() + 600000;
+}
+
+// ---------------------------------------------------------------- the task
+static void kit_ask(void)                                // at home, from the Mac, sealed (as mailcal.c). 410: told to forget, so Puffs does too
+{
+    char url[192], have[sizeof(s_kit.v)];
+    lock(); strlcpy(have, s_kit.v, sizeof(have)); unlock();
+    snprintf(url, sizeof(url), "%s/map/kit?have=%s", sync_bridge_url(), have);
+    esp_http_client_config_t cfg = { .url = url, .timeout_ms = 5000, .buffer_size = 2048 };
+    sync_http_tls(&cfg);
+    esp_http_client_handle_t c = esp_http_client_init(&cfg);
+    char *b = ps(MAPS_KIT_MAX + 1);
+    maps_kit_t *got = ps(sizeof(*got));
+    sync_seal_t *seal = NULL;
+    if (c && b && got) {
+        int status = 0, n = 0, k;
+        sync_http_auth(c, HTTP_METHOD_GET, url, false, &seal);
+        bool reached = seal && esp_http_client_open(c, 0) == ESP_OK && esp_http_client_fetch_headers(c) >= 0;
+        if (reached) status = esp_http_client_get_status_code(c);
+        if (reached && (status == 200 || status == 410)) {
+            while (n < MAPS_KIT_MAX && (k = sync_http_read(c, seal, b + n, MAPS_KIT_MAX - n)) > 0) n += k;
+            reached = sync_http_complete(seal);
+        }
+        const bool good = reached && status == 200 && maps_kit_read(got, b);
+        const kit_act_t a = kit_reply(status, reached, good);
+        lock();
+        if (a == KIT_STORE) {
+            s_kit = *got;
+            strlcpy(s_raw, b, sizeof(s_raw));
+            atomic_store(&s_have, true);
+            atomic_store(&s_erase, false);
+            atomic_store(&s_save, true);
+            s_stop_day = 0;                              // another token: tried at once
+            s_ev.tries = 0;
+            s_ev.next = 0;
+        } else if (a == KIT_ERASE) {
+            memset(&s_kit, 0, sizeof(s_kit));
+            memset(s_raw, 0, sizeof(s_raw));
+            atomic_store(&s_save, false);
+            if (atomic_exchange(&s_have, false)) atomic_store(&s_erase, true);
+        }
+        unlock();
+        if (a == KIT_STORE || (reached && status == 200 && !good)) use_log("map kit: %s", a == KIT_STORE ? "from the Mac, kept" : "not one Puffs can use");
+    }
+    wipe(b, MAPS_KIT_MAX + 1);
+    wipe(got, sizeof(*got));
+    if (c) esp_http_client_cleanup(c);
+    sync_http_done(&seal);
+}
+static bool may_ask(void)                                // one more today? The count is kept on the card: a restart doesn't begin again
+{
+    if (talking() || s_stop_day == today()) return false;
+    if (!s_count.day) {
+        FILE *f = fopen(COUNT_PATH, "rb");
+        if (f && fread(&s_count, sizeof(s_count), 1, f) != 1) s_count = (maps_count_t){ 0 };
+        if (f) fclose(f);
+    }
+    if (!maps_count(&s_count, today())) { s_stop_day = today(); use_log("map: %d asked today, no more", MAPS_DAY_MOST); return false; }
+    FILE *f = storage_ready() ? fopen(COUNT_PATH, "wb") : NULL;
+    if (f) { fwrite(&s_count, sizeof(s_count), 1, f); fclose(f); }
+    return true;
+}
+static maps_say_t get(const char *url, char *out, size_t cap, size_t *n)   // whole, into PSRAM; ended by a 0
+{
+    *n = 0;
+    if (!may_ask()) return MAPS_STOP;
+    esp_http_client_config_t cfg = { .url = url, .timeout_ms = NET_MS, .buffer_size = 2048, .buffer_size_tx = 2048,
+                                     .crt_bundle_attach = esp_crt_bundle_attach, .disable_auto_redirect = true, .user_agent = "puffs" };
+    esp_http_client_handle_t c = esp_http_client_init(&cfg);
+    int status = 0, k;
+    bool whole = false;
+    if (c && esp_http_client_open(c, 0) == ESP_OK && esp_http_client_fetch_headers(c) >= 0) {
+        status = esp_http_client_get_status_code(c);
+        while (*n < cap - 1 && !talking() && (k = esp_http_client_read(c, out + *n, (int)(cap - 1 - *n))) > 0) *n += (size_t)k;
+        whole = esp_http_client_is_complete_data_received(c);
+    }
+    out[*n] = 0;
+    if (c) esp_http_client_cleanup(c);
+    const maps_say_t s = maps_say(status);
+    if (s == MAPS_STOP) { s_stop_day = today(); use_log("map: Mapbox said %d, no more today", status); }
+    return s == MAPS_OK && !whole ? MAPS_WAIT : s;
+}
+static bool save(const char *id, const char *png, size_t n)
+{
+    if (n < 100 || memcmp(png, "\x89PNG", 4)) return false;
+    FILE *f = storage_ready() ? fopen(MAP_PATH ".part", "wb") : NULL;
+    if (!f) return false;
+    bool ok = fwrite(id, 1, ID_N, f) == ID_N && fwrite(png, 1, n, f) == n;
+    if (fclose(f) != 0) ok = false;
+    if (ok) { unlink(MAP_PATH); ok = rename(MAP_PATH ".part", MAP_PATH) == 0; }
+    if (!ok) unlink(MAP_PATH ".part");
+    return ok;
+}
+static void look(void)
+{
+    const int64_t t0 = now_ms(), now = time(NULL);
+    maps_kit_t *k = ps(sizeof(*k));
+    char *url = ps(MAPS_URL_MAX), *text = ps(TEXT_MAX), ask[sizeof(s_ev.ask)], id[sizeof(s_ev.id)];
+    if (k && url && text) {
+        size_t n = 0;
+        maps_say_t s = MAPS_OK;
+        lock();
+        *k = s_kit;
+        strlcpy(ask, s_ev.ask, sizeof(ask));
+        strlcpy(id, s_ev.id, sizeof(id));
+        maps_at_t at = s_ev.at;
+        const int64_t start = s_ev.start;
+        const bool map = s_ev.map, drive = k->home[0] && maps_drive_due(now, start, s_ev.drove);
+        unlock();
+        bool no = false, drew = map;
+        int min = 0, bytes = 0;
+        if (strcmp(s_home_for, k->home)) { s_home = (maps_at_t){ 0 }; strlcpy(s_home_for, k->home, sizeof(s_home_for)); }
+        if (!s_home.ok && k->home[0] && maps_url_find(url, MAPS_URL_MAX, k->home, NULL, k->token) && (s = get(url, text, TEXT_MAX, &n)) == MAPS_OK) maps_find_read(text, &s_home);
+        const bool by_name = maps_ask(ask) == MAPS_NAME;
+        if (s == MAPS_OK && !at.ok && by_name) {                // one look by its name, near home; home not known: none
+            if (!s_home.ok) no = true;
+            else if (maps_url_name(url, MAPS_URL_MAX, ask, &s_home, k->token) && (s = get(url, text, TEXT_MAX, &n)) == MAPS_OK) no = !maps_name_read(text, ask, &s_home, &at);
+        }
+        if (s == MAPS_OK && !at.ok && !by_name && maps_url_find(url, MAPS_URL_MAX, ask, &s_home, k->token) && (s = get(url, text, TEXT_MAX, &n)) == MAPS_OK)
+            no = !maps_find_read(text, &at) || (!maps_has_city(ask) && !maps_near(&at, &s_home, MAPS_NEAR_KM));
+        if (no) at.ok = false;
+        if (s == MAPS_OK && at.ok && !map && maps_url_map(url, MAPS_URL_MAX, &at, k->token)) {
+            char *png = heap_caps_malloc(PNG_MAX, MALLOC_CAP_SPIRAM);
+            if (png && (s = get(url, png, PNG_MAX, &n)) == MAPS_OK) { drew = save(id, png, n); bytes = (int)n; }
+            heap_caps_free(png);
+        }
+        bool drove = false;
+        if (s == MAPS_OK && at.ok && s_home.ok && drive && maps_url_drive(url, MAPS_URL_MAX, &s_home, &at, start, k->token) && (s = get(url, text, TEXT_MAX, &n)) == MAPS_OK) {
+            drove = true;
+            min = maps_drive_read(text);
+        }
+        lock();
+        if (s_ev.start == start && !strcmp(s_ev.id, id)) {   // (still the one)
+            s_ev.at = at;
+            s_ev.no = no;
+            s_ev.map = drew;
+            if (drove || (at.ok && !s_home.ok && s == MAPS_OK)) s_ev.drove = now;
+            if (drove) s_ev.drive = min;
+            const bool all = drew && s == MAPS_OK;
+            s_ev.tries = all ? 0 : s_ev.tries + 1;
+            s_ev.next = all ? 0 : now + AGAIN_S;
+        }
+        unlock();
+        use_log("map: by %s, %s%s, %d ms, %d KB, %d asked today, internal RAM %u KB", by_name ? "name" : "address", no ? "not surely one place" : map ? "had it" : drew ? "here" : "none",
+                drove ? min ? ", drive time" : ", no way there" : "", (int)(now_ms() - t0), bytes / 1024, (int)s_count.n,
+                (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024));   // never where
+    }
+    memset(ask, 0, sizeof(ask));
+    wipe(k, sizeof(*k));
+    wipe(url, MAPS_URL_MAX);
+    wipe(text, TEXT_MAX);
+}
+static void task(void *arg)
+{
+    (void)arg;
+    if (s_kit_due) kit_ask();
+    else look();
+    atomic_store(&s_on, false);
+    vTaskDeleteWithCaps(NULL);
+}
+bool mapbox_on(void) { return atomic_load(&s_on); }
+
+// ---------------------------------------------------------------- the main loop
+static bool quiet(void)
+{
+    return sync_connected() && !talking() && !nav_sheet_busy() && !mycal_on() && app_screen_awake() && app_idle_ms() >= IDLE_MS
+        && heap_caps_get_free_size(MALLOC_CAP_INTERNAL) >= RAM_FREE && heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) >= RAM_BLOCK
+        && heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) >= 2 * PNG_MAX;
+}
+static void take_event(int64_t now)                      // the one Now shows; the one before goes, with its picture
+{
+    static EXT_RAM_BSS_ATTR now_event_t ev[NOW_EVENTS];
+    static EXT_RAM_BSS_ATTR char ask[sizeof(s_ev.ask)];
+    const int n = mycal_long(ev, NOW_EVENTS), at = now_event(ev, n, now);
+    ask[0] = 0;
+    if (at >= 0) mycal_ask(&ev[at], ask, sizeof(ask));
+    if (maps_ask(ask) == MAPS_NONE) ask[0] = 0;
+    char id[sizeof(s_ev.id)] = "";
+    static bool began;
+    if (ask[0]) maps_id(id, ev[at].start, ask);
+    lock();
+    const bool other = !began || strcmp(id, s_ev.id) != 0;
+    if (other) {
+        memset(&s_ev, 0, sizeof(s_ev));
+        if (id[0]) {
+            s_ev.start = ev[at].start;
+            s_ev.end = ev[at].end;
+            strlcpy(s_ev.ask, ask, sizeof(s_ev.ask));
+            strlcpy(s_ev.id, id, sizeof(s_ev.id));
+            s_ev.map = mapbox_has(id);                   // from before a restart
+        }
+    }
+    unlock();
+    if (other && !mapbox_has(id)) unlink(MAP_PATH);
+    began = true;
+    memset(ask, 0, sizeof(ask));
+}
+void mapbox_tick(void)
+{
+    static int64_t next;
+    if (!s_mu) return;
+    flash_tick();
+    const int64_t ms = now_ms(), now = time(NULL);
+    if (ms < next || atomic_load(&s_on) || now < 1735689600) return;
+    next = ms + LOOK_MS;
+    if (!quiet()) return;
+    bool due = s_kit_due = ms >= s_kit_at && mac_online() && !sync_away();
+    if (due) s_kit_at = ms + (atomic_load(&s_have) ? KIT_MS : KIT_NONE_MS);
+    else if (atomic_load(&s_have) && storage_ready()) {
+        take_event(now);
+        lock();
+        due = s_ev.id[0] && !s_ev.no && s_ev.tries < MAPS_TRIES && now >= s_ev.next && s_ev.end > now && s_stop_day != today()
+           && (!s_ev.map || (s_kit.home[0] && maps_drive_due(now, s_ev.start, s_ev.drove)));
+        unlock();
+    }
+    if (!due || atomic_exchange(&s_on, true)) return;
+    if (xTaskCreateWithCaps(task, "mapbox", 8192, NULL, 2, NULL, MALLOC_CAP_SPIRAM) != pdPASS) atomic_store(&s_on, false);
+}
+
+// ---------------------------------------------------------------- the card
+void mapbox_more(const now_event_t *e, event_more_t *out)
+{
+    if (!s_mu || xSemaphoreTake(s_mu, pdMS_TO_TICKS(50)) != pdTRUE) return;
+    if (s_ev.id[0] && s_ev.start == e->start && s_ev.end == e->end) {
+        if (s_ev.map) strlcpy(out->map, s_ev.id, sizeof(out->map));
+        out->drive_min = s_ev.drive;
+    }
+    unlock();
+}
+static FILE *open_map(const char *id)                    // past its id: at the PNG. NULL: it's another one's, or none
+{
+    char had[ID_N];
+    FILE *f = place_id_ok(id) && id[0] == 'm' && storage_ready() ? fopen(MAP_PATH, "rb") : NULL;
+    if (f && fread(had, 1, ID_N, f) == ID_N && !memcmp(had, id, ID_N)) return f;
+    if (f) fclose(f);
+    return NULL;
+}
+bool mapbox_has(const char *id)
+{
+    FILE *f = open_map(id);
+    if (f) fclose(f);
+    return f != NULL;
+}
+uint8_t *mapbox_png(const char *id, size_t *n)
+{
+    *n = 0;
+    FILE *f = open_map(id);
+    if (!f) return NULL;
+    uint8_t *b = heap_caps_malloc(PNG_MAX, MALLOC_CAP_SPIRAM);
+    if (b) *n = fread(b, 1, PNG_MAX, f);
+    fclose(f);
+    if (*n) return b;
+    heap_caps_free(b);
+    return NULL;
+}
+const char *mapbox_demo(void)
+{
+    static const char ID[] = "m0000000000";
+    if (!s_mu || atomic_load(&s_on) || !save(ID, (const char *)MAP_DEMO, sizeof(MAP_DEMO))) return "";
+    lock(); s_ev.map = false; unlock();
+    return ID;
+}
+#endif

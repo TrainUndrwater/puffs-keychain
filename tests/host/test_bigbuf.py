@@ -129,13 +129,13 @@ class Wired(unittest.TestCase):
 
     def test_alerts_picture(self):
         s = self.src("watch.c")
-        self.assertNotIn("heap_caps_free(s_pull_px)", s)
-        self.assertIn("if (s_pull_keep) bigbuf_put(s_pull_px); else bigbuf_drop(s_pull_px);", s)   # held only for a taker
-        self.assertIn("s_pull_keep = true;\n    warm_drop();", s)   # the camera player's
-        i = s.index("static void warm_fill(void)")
-        seg = s[i:i + 2500]
-        self.assertLess(seg.index("s_pull_spare = bigbuf_get("), seg.index("list_open(3)"))   # the block before the pieces
-        self.assertNotIn("warm_drop_ex(home_free && !busy)", s)   # 27 Dec: a stale kept picture is freed, not made again
+        # the pool's block never goes to the heap past the pool: only a picture in bands (its own pieces) is freed so
+        self.assertEqual(s.count("heap_caps_free(s_pull_px)"), 2)
+        self.assertIn("if (s_pull_n > 1) heap_caps_free(s_pull_px);", s)
+        take = s[s.index("static bool pull_blocks(void)"):]
+        take = take[:take.index("\n}\n")]
+        self.assertGreater(take.index("heap_caps_free(s_pull_px);"), take.index("if (s_pull_px) return true;"))
+        self.assertIn("    else bigbuf_drop(s_pull_px);", s)   # held only for a taker
         self.assertIn("uint16_t *p = bigbuf_get(STILL_FULL_BYTES, false)", s)   # still_px (alert-pic, 27 Dec; STILL_FULL_BYTES: alert-pic2)
         i = s.index("void watch_warm_free(void)")
         self.assertIn("bigbuf_trim_all();", s[i:i + 300])
@@ -143,7 +143,6 @@ class Wired(unittest.TestCase):
     def test_drawing_takes_a_pooled_block(self):
         d = self.src("draw.c")
         self.assertIn("bigbuf_get_pic((size_t)s * s * 2 + 16, false)", d)   # the kept picture block first (26 Dec)
-        self.assertIn("if (!waited) watch_warm_free_keep();", d)
         self.assertNotIn("heap_caps_free(px)", d)
 
     def test_built(self):

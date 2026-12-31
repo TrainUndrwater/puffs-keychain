@@ -42,6 +42,42 @@ static bool walk_cb(walker_heap_into_t heap, walker_block_info_t b, void *user)
     m->len += (size_t)snprintf(m->s + m->len, m->cap - m->len, " %c%u", b.used ? 'U' : 'F', (unsigned)(b.size / 1024));
     return true;
 }
+// What keeps two big free pieces apart (28 Dec: 1.4 MB free as 565 + 232 + 578 + 102, the largest 576): the used bytes
+// between two free ones of SPLIT_FREE or more, when they're few. The first block's size, and its first word when that
+// points into the program (a class, a callback: the ELF names it), never its contents otherwise
+#define SPLIT_FREE (64 * 1024)
+#define SPLIT_USED (16 * 1024)
+typedef struct { char *s; size_t cap, len; size_t free0, used, first; unsigned n, word, said; } split_t;
+static bool split_cb(walker_heap_into_t heap, walker_block_info_t b, void *user)
+{
+    (void)heap;
+    split_t *m = user;
+    if (b.used) {
+        if (!m->n++) {
+            m->first = b.size;
+            m->word = b.size >= 4 ? *(const unsigned *)b.ptr : 0;
+            if (!((m->word >= 0x3C000000u && m->word < 0x3E000000u) || (m->word >= 0x42000000u && m->word < 0x44000000u))) m->word = 0;
+        }
+        m->used += b.size;
+        return true;
+    }
+    if (b.size < SPLIT_FREE) return true;
+    if (m->free0 && m->n && m->used < SPLIT_USED && m->said < 4 && m->len + 48 < m->cap) {
+        m->said++;
+        m->len += (size_t)snprintf(m->s + m->len, m->cap - m->len, " %u|%u: %u in %u B (%u, %x)", (unsigned)(m->free0 / 1024),
+                                   (unsigned)(b.size / 1024), m->n, (unsigned)m->used, (unsigned)m->first, m->word);
+    }
+    m->free0 = b.size;
+    m->used = m->n = 0;
+    return true;
+}
+static void mem_splits(const char *where)
+{
+    char line[128] = "";
+    split_t m = { .s = line, .cap = sizeof(line) };
+    heap_caps_walk(MALLOC_CAP_SPIRAM, split_cb, &m);
+    if (line[0]) use_log("psram split %s:%s", where ? where : "?", line);
+}
 void mem_map(const char *where)
 {
     static char line[600];
@@ -60,4 +96,5 @@ void mem_map(const char *where)
         use_log("psram map %s %d:%.*s", where ? where : "?", part++, (int)(end - p), p);
         p = end;
     }
+    mem_splits(where);
 }

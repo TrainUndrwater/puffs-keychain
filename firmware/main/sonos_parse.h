@@ -9,7 +9,7 @@
 #include <stddef.h>
 
 #define SP_MAX_ZONES 16
-typedef struct { char uuid[32], coord[32], ip[16], name[40], group[64]; } sp_zone_t;   // group: its group's id, the one Sonos' cloud uses too
+typedef struct { char uuid[32], coord[32], ip[16], name[40], group[64]; bool wired; } sp_zone_t;   // group: its group's id, the one Sonos' cloud uses too. wired: on a network cable
 
 // The SOAP envelope for one action. args = "<InstanceID>0</InstanceID>..." already escaped.
 // Returns the length written, or -1 if it didn't fit.
@@ -30,6 +30,11 @@ bool sp_attr(const char *el, const char *name, char *out, size_t n);
 // GetZoneGroupState's ZoneGroupState (unescaped) -> rooms, hidden members (subs, surrounds)
 // left out. Returns the count.
 int sp_topology(const char *xml, sp_zone_t *z, int max);
+
+// Which of the wanted rooms leads the music (29 Dec: starts hung 9 of 24 times with one Wi-Fi speaker leading, 1 of 31 with
+// others): one that plays already, else not one that lately failed to start music, else a wired one, else one that leads
+// already, else the first. Each rule only decides where it makes a difference. -1: none wanted. The Mac's: puffs_sonos.py pick_lead
+int sp_pick_lead(const sp_zone_t *z, int n, const bool *want, const bool *plays, const bool *failed);
 
 // A DIDL-Lite item -> title, creator, album, art (any may come back "").
 void sp_didl(const char *didl, char *title, size_t tn, char *creator, size_t cn,
@@ -104,3 +109,11 @@ int sp_room_cap(const char *room);       // that room's limit
 // at its own limit (caps), and what one couldn't take goes to the others. Louder never touches one
 // already at or above its limit (the Sonos app may have set it); quieter goes down to 0 at least.
 void sp_vol_plan(const int *cur, const int *caps, int n, int target, int *out);
+// The same in proportion (30 Dec: 37 to 7 by the same amount left the quieter rooms at 0): each keeps its share of the group's
+// volume. base: the volumes the drag began at, so down and up again is the same balance; -1: not known, left alone (out -1).
+// still: muted. A room at 0 or muted stays as it is; quieter ends at 1, 0 only with the whole group. Louder stops at each
+// room's own limit, and no room goes up more than SP_VOL_RISE in one go, nor twice what was asked for (more than that only as far
+// as the group itself, asked for by its number). All of them at 0: by the same amount, or it could never come back.
+// from: the group's volume as shown when the drag began, -1: their average; shown louder than it is: up from where it is
+#define SP_VOL_RISE 15
+void sp_vol_group(const int *base, const bool *still, const int *caps, int n, int target, int from, int *out);

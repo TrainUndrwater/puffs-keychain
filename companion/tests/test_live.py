@@ -552,8 +552,8 @@ class Page(Base):
         self.ask("POST", "/start", self.token, voice="gleam").readline()
         self.assertEqual(self.ai.of("session.start")[0]["session"]["audio"]["output"], {"voice": "gleam"})
         self.assertIn('value="gleam" selected', self.ask("GET", "/").read().decode())
-        self.assertEqual(live.voice("halo"), "gleam")     # not one of the three
-        self.assertEqual(list(live.VOICES), ["marin", "gleam", "meridian"])   # owner, 21 Dec
+        self.assertEqual(live.voice("halo"), "gleam")     # not one of the picks
+        self.assertEqual(list(live.VOICES), ["marin", "gleam", "meridian", "pearl", "cedar"])
 
     def test_sound_both_ways_and_closing_the_page_ends_it(self):
         r = self.ask("POST", "/start", self.token)

@@ -1,15 +1,25 @@
 // ui_meas.c: see ui_meas.h
 #include "ui_meas.h"
 #include <string.h>
+#include "esp_attr.h"
 #include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "esp_freertos_hooks.h"   // after FreeRTOS.h
 #include "lvgl.h"
 #include "use_log.h"
 #include "tear_meter_logic.h"
+#include "core_load.h"
+#include "live.h"
 #include <stdio.h>
 
 static const char *s_name;
+static DRAM_ATTR volatile bool s_looks;   // something is measured (look_tick)
+#define LVGL_CORE 0         // main.c: lv_adapter_cfg.task_core_id
 static int64_t s_t0, s_r0;
 static int s_frames, s_max, s_first = -1;
+static int64_t s_seen;      // the last picture's end; a finger that then holds still moves it along (nothing to draw)
+static int s_gap;           // ms, the longest wait between two pictures (29 Dec): a stop an average hides
 static int64_t s_w0, s_wait_us, s_render_us;   // time LVGL stood waiting for the panel's SPI, and all render time
 
 // Render ms vs flush ms (19 Dec, the Alerts pull: is it drawing, e.g. reading a big PSRAM picture, or the
@@ -27,11 +37,55 @@ static void wait_cb(lv_event_t *e)
 static int64_t s_inv_px;
 static tear_sum_t s_tear;   // the tear meter's counts for the running measurement (board.c)
 static char s_tag[32];      // ui_meas_tag's words
+static core_load_t s_load;  // who had the cores as it began (core_load.h)
+static bool s_loads;        // it is to be said: in a talk, or a Messages scroll
 static bool s_idle;         // the running one is an idle measurement (ui_meas_begin_idle)
 static void inv_cb(lv_event_t *e)
 {
     const lv_area_t *a = lv_event_get_param(e);
     if (s_name && a) s_inv_px += (int64_t)lv_area_get_width(a) * lv_area_get_height(a);
+}
+
+// What had LVGL's core during a stop (29 Dec, Alerts stood still twice as it closed: 251 ms in one picture, 338 ms between
+// two, and nothing said why). While something is measured, who runs there is looked at every 10 ms; the longest stop of
+// STOP_MS or more names them. "lvgl": its own work; IDLE0: it waited for something; another: that one was in its way;
+// "flash": a write or erase had both cores' code stopped. From the tick's interrupt, which sees whom it stopped: a timer's
+// callback runs in the esp_timer task, on this very core, and only ever saw itself ("esp_tim 100%", 29 Dec)
+#define STOP_MS 120
+#define RAN_N   64
+static DRAM_ATTR char s_ran[RAN_N][8];
+static volatile uint32_t s_ran_n;
+static int s_stop;          // the longest one named, ms
+static char s_who[72];
+extern bool spi_flash_cache_enabled(void);   // spi_flash's own (esp_private/cache_utils.h: not among main's includes)
+static void IRAM_ATTR look_tick(void)
+{
+    static DRAM_ATTR int n;
+    static const DRAM_ATTR char FLASH[8] = "flash";
+    if (!s_looks || ++n < 10) return;
+    n = 0;
+    char *to = s_ran[s_ran_n % RAN_N];
+    if (!spi_flash_cache_enabled()) for (int i = 0; i < 8; i++) to[i] = FLASH[i];
+    else {
+        TaskHandle_t t = xTaskGetCurrentTaskHandleForCore(LVGL_CORE);
+        strlcpy(to, t ? pcTaskGetName(t) : "?", sizeof(s_ran[0]));
+    }
+    s_ran_n++;
+}
+static void who_ran(int ms, const char *what)   // over the last ms
+{
+    if (ms < STOP_MS || ms <= s_stop) return;
+    s_stop = ms;
+    uint32_t end = s_ran_n;
+    int n = ms / 10, at = snprintf(s_who, sizeof(s_who), ", longest %s:", what);
+    if (n > RAN_N) n = RAN_N;
+    if ((uint32_t)n > end) n = (int)end;
+    for (int i = 0; i < n; i++) {   // each name once, how often of n
+        const char *a = s_ran[(end - 1 - i) % RAN_N];
+        int k = 0, before = 0;
+        for (int j = 0; j < n; j++) if (!strcmp(a, s_ran[(end - 1 - j) % RAN_N])) { k++; before += j < i; }
+        if (!before && k * 8 >= n && at < (int)sizeof(s_who)) at += snprintf(s_who + at, sizeof(s_who) - at, " %s %d%%", a, k * 100 / n);
+    }
 }
 
 static void render_cb(lv_event_t *e)
@@ -42,9 +96,24 @@ static void render_cb(lv_event_t *e)
     int ms = (int)((now - s_r0) / 1000);
     s_render_us += now - s_r0;
     s_r0 = 0;
+    if (s_frames && (int)((now - s_seen) / 1000) > s_gap) s_gap = (int)((now - s_seen) / 1000);   // not before the first
+    if (ms >= STOP_MS) who_ran(ms, "picture");
+    else if (s_frames) who_ran((int)((now - s_seen) / 1000), "wait");
+    s_seen = now;
     if (s_first < 0) s_first = ms;
     s_frames++;
     if (ms > s_max) s_max = ms;
+}
+
+#define STILL_US 60000      // a slow finger gives the same point twice; longer than this it holds still
+#define STILL_PX 2          // a resting finger's point trembles this much, and a sheet moves by twos: nothing to draw
+void ui_meas_finger(bool down, int x, int y)   // ui_fps.c, each read of the touch (the LVGL task): none come while it's stuck
+{
+    static int lx, ly;
+    static int64_t since;
+    int64_t now = esp_timer_get_time();
+    if (!down || x - lx > STILL_PX || lx - x > STILL_PX || y - ly > STILL_PX || ly - y > STILL_PX) { lx = x; ly = y; since = now; return; }
+    if (now - since > STILL_US) s_seen = now;
 }
 
 void ui_meas_begin(const char *name)
@@ -56,32 +125,46 @@ void ui_meas_begin(const char *name)
         lv_display_add_event_cb(lv_display_get_default(), wait_cb, LV_EVENT_FLUSH_WAIT_START, NULL);
         lv_display_add_event_cb(lv_display_get_default(), wait_cb, LV_EVENT_FLUSH_WAIT_FINISH, NULL);
         lv_display_add_event_cb(lv_display_get_default(), inv_cb, LV_EVENT_INVALIDATE_AREA, NULL);
+        esp_register_freertos_tick_hook_for_cpu(look_tick, LVGL_CORE);
         hooked = true;
     }
+    s_ran_n = 0;
+    s_stop = 0;
+    s_who[0] = 0;
     s_name = name;
+    s_looks = true;
     s_idle = false;
     s_t0 = esp_timer_get_time();
-    s_frames = s_max = 0;
+    s_frames = s_max = s_gap = 0;
     s_wait_us = s_render_us = 0;
     s_inv_px = 0;
     s_first = -1;
     s_tear = (tear_sum_t){ 0 };
     s_tag[0] = 0;
+    s_loads = core_load_due(name, live_busy());
+    if (s_loads) core_load_take(&s_load);
 }
 
 void ui_meas_end(const char *name)
 {
     if (!s_name || strcmp(name, s_name)) return;
     s_name = NULL;
+    s_looks = false;
     int ms = (int)((esp_timer_get_time() - s_t0) / 1000);
     if (ms < 60) return;
     int wait = (int)(s_wait_us / 1000), render = (int)(s_render_us / 1000);
-    use_log("%s: %.1f fps, %d kpx/fr (%d frames in %d ms, max %d ms, first %d ms; render %d ms: draw %d, flush wait %d)", name,
-            s_frames * 1000.0f / ms, s_frames ? (int)(s_inv_px / s_frames / 1000) : 0, s_frames, ms, s_max, s_first, render, render - wait, wait);
+    use_log("%s: %.1f fps, %d kpx/fr (%d frames in %d ms, max %d ms, first %d ms; render %d ms: draw %d, flush wait %d), gap %d ms%s", name,
+            s_frames * 1000.0f / ms, s_frames ? (int)(s_inv_px / s_frames / 1000) : 0, s_frames, ms, s_max, s_first, render, render - wait, wait, s_gap, s_who);
     if (s_tear.frames)   // only a tear meter build has these (board.c)
-        use_log("tear: %s%s%s %u frames, %.1f fps, %d%% at risk, %d%% waited, us/row %d", name, s_tag[0] ? " " : "", s_tag,
+        use_log("tear: %s%s%s %u frames, %.1f fps, %d%% at risk, %d%% waited, us/row %d, rows %d", name, s_tag[0] ? " " : "", s_tag,
                 (unsigned)s_tear.frames, s_tear.frames * 1000.0f / ms, tear_pct(s_tear.risk, s_tear.judged),
-                tear_pct(s_tear.waited, s_tear.frames), tear_us_row(&s_tear));
+                tear_pct(s_tear.waited, s_tear.frames), tear_us_row(&s_tear), tear_rows(&s_tear));
+    if (s_loads) {
+        core_load_t now;
+        char line[150];
+        core_load_take(&now);
+        if (core_load_line(line, sizeof(line), name, ms, &s_load, &now)) use_log("%s", line);
+    }
 }
 
 // board.c's verdict on the frame just sent (LVGL task, display lock held), added to the running measurement
@@ -94,12 +177,15 @@ void ui_meas_tear_frame(int rows, int d_us, int risk, bool waited)
 bool ui_meas_busy(void) { return s_name != NULL && !s_idle; }
 
 // the face's loop on home (tear meter): measured only while nothing else is, and given up to any begin
-void ui_meas_begin_idle(const char *name)
+bool ui_meas_begin_idle(const char *name)
 {
-    if (s_name) return;
+    if (s_name) return false;
     ui_meas_begin(name);
     s_idle = true;
+    return true;
 }
+// what an idle one measured stopped before its loop's end (rest, a swipe): gone, no line. Never another's.
+void ui_meas_drop_idle(void) { if (s_idle) { s_name = NULL; s_looks = s_idle = false; } }
 
 // words after the running measurement's name in its tear line ("open", "Settings open"); a new begin clears them
 void ui_meas_tag(const char *a, const char *b)
@@ -119,6 +205,7 @@ void ui_meas_end_as(const char *name, const char *a, const char *b)
 // a list's scroll, finger and momentum, as one measurement named by the list's user data
 static void scroll_cb(lv_event_t *e)
 {
+    if (lv_event_get_target(e) != lv_event_get_current_target(e)) return;   // a page inside it (Now's) has a measurement of its own
     const char *name = lv_event_get_user_data(e);
     if (lv_event_get_code(e) == LV_EVENT_SCROLL_BEGIN) {
         if (!s_name || strcmp(s_name, name)) ui_meas_begin(name);   // (a second begin in the same scroll: kept going)

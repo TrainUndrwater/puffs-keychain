@@ -62,6 +62,10 @@ class ToolsTest(unittest.TestCase):
         self.assertIn("Dog is named Biscuit", self.tools.context())
         self.assertEqual(self.tools.run("forget", {"what": "that"})[0], "Forgot: Prefers short answers")
         self.assertEqual(self.tools.run("forget", {"what": "the dog's name"})[0], "Forgot: Dog is named Biscuit")
+        self.tools._save_memories(["- Kim's bike is blue", "- Sam's bike is red"])   # two match as well: neither goes
+        self.assertIn("More than one", self.tools.run("forget", {"what": "the bike"})[0])
+        self.assertEqual(len(self.tools._memory_lines()), 2)
+        self.tools._save_memories([])
         self.assertEqual(self.tools.memories(), [])
         self.assertEqual(self.tools.run("forget", {"what": ""})[0], "There was nothing remembered.")
         self.assertIn("Memory", (self.root / "Memory.md").read_text())

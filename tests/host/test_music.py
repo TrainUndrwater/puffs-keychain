@@ -74,7 +74,7 @@ class Finger(unittest.TestCase):
         self.assertIn("ui_carousel_settle(&s_off, strip_apply", MUSIC)
 
     def test_swipe_is_never_a_tap(self):
-        for cb in ("static void play_cb", "static void rec_cb", "static void room_cb", "static void rep_cb"):
+        for cb in ("static void play_cb", "static void rec_cb", "static void rep_cb"):
             self.assertIn("if (s_swiped) return;", body(MUSIC, cb), cb)
 
     def test_a_drag_on_a_slider_is_never_a_page(self):
@@ -89,9 +89,9 @@ class Finger(unittest.TestCase):
         vol = d[d.index("if (mode == D_VOL) {"):d.index("if (mode == D_WAIT) {")]
         self.assertNotIn("strip_apply", vol)
         self.assertNotIn("nav_music_sheet", vol)
-        self.assertIn("music_vol_drag(v_start, dx, lv_obj_get_width(s->pill))", vol)  # from where it was
+        self.assertIn("music_vdrag_move(&vd, (p.x - x_prev) * 100.0f / lv_obj_get_width(s->pill), now_ms())", vol)  # from where it was
         self.assertIn("v_now = pill_now(s);", d)                                       # from where it was, on the curve
-        self.assertIn("v_start = music_vol_to_pos_cap(v_now, slider_cap(s));", d)
+        self.assertIn("music_vdrag_begin(&vd, v_now, slider_cap(s), now_ms());", d)
 
     def test_a_tap_on_the_ring_opens_the_panel(self):
         d = body(MUSIC, "static void drag_tick(lv_timer_t *t)")
@@ -157,7 +157,7 @@ class Screens(unittest.TestCase):
         self.assertIn("build_ctrl(s_page[PG_CTRL]);", b)
         self.assertNotIn('"Speakers"', b)
         self.assertIn('list_page(s_page[PG_RECENT], "Recent", "", &s_rec_sub);', b)
-        self.assertIn('s_spk_list = list_page(s_pick, "Speakers", "Tap a name to control it", NULL);', MUSIC)
+        self.assertIn("speaker_tiles_open(s_panel, ", MUSIC)   # the sheet: test_speaker_tiles.py
 
     def test_now_playing_has_the_transport_only(self):
         # proposed-17 (owner, 12 Dec 10:12 PM): previous / play / next under the title, nothing else
@@ -168,8 +168,8 @@ class Screens(unittest.TestCase):
             self.assertNotIn(c, n)
 
     def test_speakers_toggle_never_navigates(self):
-        r = body(MUSIC, "static void room_cb(lv_event_t *e)")
-        self.assertIn('post_job(J_ROOM, "toggle", s_d->rooms[i].name);', r)
+        r = body(MUSIC, "static bool spk_join(const char *name, bool in)")
+        self.assertIn("post_room(m->name, in);", r)
         self.assertIn("music_untick_allowed(", r)
         self.assertNotIn("go_page", r)
 
@@ -182,9 +182,8 @@ class Text(unittest.TestCase):
     the Apple Music tag. Every label in Music is one line that scrolls round, or fixed text."""
     def test_no_label_wraps(self):
         self.assertNotIn("LV_LABEL_LONG_WRAP", MUSIC)
-        # DOT wraps when the height is free: only the room chip has it, held to one line
-        self.assertEqual(MUSIC.count("LV_LABEL_LONG_DOT"), 1)
-        self.assertIn("lv_obj_set_height(s_chip_l, lv_font_get_line_height(&inter_semibold_17));", MUSIC)
+        # DOT wraps when the height is free: nothing here has it (the bubble cuts its own: test_status_bubble)
+        self.assertNotIn("LV_LABEL_LONG_DOT", MUSIC)
 
     def test_changing_text_is_one_line(self):
         # every label whose text comes from the bridge goes through one_line (or scrolls itself)
@@ -196,9 +195,6 @@ class Text(unittest.TestCase):
         rec = body(MUSIC, "static void rec_fill(void)")   # the card library's lines are one line each (dots)
         self.assertIn("ui_card_set_main(c, m->title);", rec)
         self.assertIn("ui_card_set_sub(c, line);", rec)
-        spk = body(MUSIC, "static lv_obj_t *sheet_row(int r, const mroom_t *m)")
-        self.assertIn("ui_card_set_main(c, m->name);", spk)
-        self.assertIn("LV_LABEL_LONG_DOT", body(MUSIC, "static void build_now(lv_obj_t *pg)"))   # the chip: cut, "+ N" whole
         self.assertIn("LV_LABEL_LONG_SCROLL_CIRCULAR", body(MUSIC, "static lv_obj_t *one_line(lv_obj_t *l, int w)"))
 
     def test_recent_on_the_card_library(self):
@@ -228,7 +224,7 @@ class Pictures(unittest.TestCase):
         # 11 Dec: the playing track's picture failed, was asked for every pass, and the
         # Recent pictures were never asked for
         w = body(MUSIC, "static void worker(void *arg)")
-        self.assertIn('if (!fetch_pic(want, "140", ART_N, false)) {', w)
+        self.assertIn('if (!fetch_pic(want, ART_SIZE, ART_N, false)) {', w)
         self.assertIn("t >= s_art_retry", w)
         self.assertIn("if (!*want || have || t < s_thumb_retry[i]) continue;", w)
 
@@ -237,7 +233,7 @@ class Pictures(unittest.TestCase):
         sizes = dict(re.findall(r'"(\w+)": \((\d+), \d+, [\d.]+\)', sonos))
         self.assertEqual(sizes["140"], "140")   # Now playing, under the volume ring
         self.assertEqual(sizes["92"], "92")
-        self.assertIn("#define ART_N   140", MUSIC)
+        self.assertIn("#define ART_N   128", MUSIC)
         self.assertIn("#define THUMB_N 92", MUSIC)
         self.assertIn('fetch_pic(want, "92", THUMB_N, false)', MUSIC)
         self.assertIn("#define CARD_N  92", MUSIC)   # the chat card's cover (16 Dec)
@@ -351,12 +347,8 @@ class Logic(unittest.TestCase):
         self.assertNotIn("awake", t)                       # opens while dozing too
         self.assertIn("s_home_idle = home && !s_open;", t) # the 15 s check runs while dozing
 
-    def test_speakers_selected_first(self):
-        f = self.lib.music_order_selected
-        B, I = ctypes.c_bool * 5, ctypes.c_int * 5
-        o = I()
-        f(B(False, True, False, True, True), 5, o)
-        self.assertEqual(list(o), [1, 3, 4, 0, 2])
+    def test_recent_playing_index(self):
+        B = ctypes.c_bool * 5
         g = self.lib.music_playing_index
         self.assertEqual(g(B(False, False, True, False, False), 5), 2)
         self.assertEqual(g(B(False, False, False, False, False), 5), -1)
@@ -395,21 +387,8 @@ class Logic(unittest.TestCase):
         self.assertTrue(f(1200 * 1024, pair))
         self.assertNotIn("music_keep_on_close(", body(MUSIC, "void music_hidden(void)"))   # 27 Dec: all go at close
 
-    def test_speaker_card_tap_anywhere(self):
-        # owner, 11 Dec 10:52: a tap on the card (not just the tick) picks the speaker. The card is
-        # the button; what's on it takes no touches; and a refresh no longer deletes the card under
-        # the finger (that's what lost the taps).
-        i = MUSIC.index("static void spk_fill(void)")
-        body = MUSIC[i:MUSIC.index("\n}\n", i)]
-        self.assertIn("s_spk_card[r] = sheet_row(r, m);", body)   # the card library's card, the circle its own target
-        row = MUSIC[MUSIC.index("static lv_obj_t *sheet_row("):]
-        row = row[:row.index("\n}\n")]
-        self.assertIn("pressable(c, room_pick_cb, (void *)(intptr_t)r);", row)   # the name: control it
-        self.assertIn("pressable(hit, room_cb, (void *)(intptr_t)r);", row)      # the circle: in or out
-        fast = body[:body.index("if (s_spk_n >= 0 && (s_finger_down || (!same && scrolled))) return;")]
-        self.assertIn("spk_same_rooms()", fast)
-        self.assertNotIn("lv_obj_delete", fast)          # same rooms: updated in place
-        self.assertIn("if (s_spk_n >= 0 && (s_finger_down || (!same && scrolled))) return;", body)   # new rooms: never under a finger
+    def test_a_card_is_the_button(self):
+        # 11 Dec 10:52: what's on a card takes no touches (the speakers' tiles: test_speaker_tiles.py)
         for helper in ("static lv_obj_t *label(", "static lv_obj_t *box("):
             j = MUSIC.index(helper)
             self.assertIn("LV_OBJ_FLAG_CLICKABLE", MUSIC[j:MUSIC.index("\n}\n", j)])   # removed: taps go to the card
@@ -489,23 +468,6 @@ class Dec11Afternoon(unittest.TestCase):
                 i = src.find("lv_indev_reset(in, NULL);", i + 1)
                 if i < 0: break
                 self.assertIn("ui_press_cancel();", src[i - 120:i])
-
-    def test_speaker_rows_low_in_the_sheet(self):   # 27 Dec: the Speakers sheet's rows, ~66 px
-        self.assertIn("lv_obj_t *c = ui_card_create(s_spk_list, LIST_CARD_W);", self.SRC)   # the card library
-        self.assertIn("ui_card_set_height(c, SHEET_ROW_H);", self.SRC)
-        self.assertIn("#define SHEET_ROW_H   66", self.SRC)
-        self.assertIn("lv_obj_t *c = box(r, 38, 38, LV_RADIUS_CIRCLE, COL_GREEN);", self.SRC)   # the 38 px tick
-
-    def test_speakers_sorted_safely(self):
-        f = self.body("static void spk_fill(void)")
-        self.assertIn("music_order_selected(sel, s_d->nr, ord);", f)
-        self.assertIn("!s_finger_down && now_ms() - s_toggled_at > 2000", f)   # never under a finger
-        self.assertIn("ui_card_set_sub(s_spk_card[r], ln);", f)     # in place otherwise
-        self.assertIn("int i = room_index(s_room_names[row]);", self.body("static void room_cb("))
-
-    def test_group_named_one_way(self):
-        f = self.body("static void spk_line(const mroom_t *m, char *out, size_t n)")
-        self.assertIn("music_sheet_line(m->selected, m->with, m->line, out, n);", f)   # "In this group", not its leader
 
     def test_recent_playing_first(self):
         self.assertIn("int k = music_playing_index(pl, s_d->nrec);", self.SRC)
@@ -735,14 +697,10 @@ class VolumeFinger(unittest.TestCase):
 
     def test_tap_is_no_volume(self):
         self.assertEqual(self.g(4, 5), self.WAIT)
-        self.assertEqual(self.lib.music_vol_drag(37, 0, 210), 37)    # no movement: unchanged (no jump)
 
     def test_sideways_on_a_row_moves_from_the_knob(self):
         self.assertEqual(self.g(-30, 4), self.VOLUME)
         self.assertEqual(self.g(30, 4), self.VOLUME)
-        self.assertEqual(self.lib.music_vol_drag(40, 105, 210), 90)
-        self.assertEqual(self.lib.music_vol_drag(40, -21, 210), 30)
-        self.assertEqual(self.lib.music_vol_drag(95, 300, 210), 100)
 
     def test_swipe_right_from_a_gutter_closes(self):
         self.assertEqual(self.g(40, 5, row=False, x0=80), self.CLOSE)
@@ -763,7 +721,7 @@ class VolumeFinger(unittest.TestCase):
 
 
 class BatteryDark(unittest.TestCase):
-    """Owner, 11 Dec 1:22: on battery the screen goes fully dark with the green dot even while
+    """11 Dec 1:22: on battery the screen goes fully dark even while
     Sonos plays; plugged in it dozes dimmed on Now playing; waking lands on Now playing."""
     MAIN = (FW / "main.c").read_text()
     SRC = (FW / "music.c").read_text()
@@ -772,11 +730,10 @@ class BatteryDark(unittest.TestCase):
         b = src[src.index(sig):]
         return b[:b.index("\n}\n")]
 
-    def test_battery_and_playing_goes_dark_with_the_dot(self):
+    def test_battery_and_playing_goes_dark(self):
         m = self.body(self.MAIN, "static void screen_maybe_sleep(bool busy)")
-        dark = m[m.index("} else if (REST_ONLY == 0 && s_on_battery && s_screen == SCREEN_DOZING"):]
-        self.assertIn("REST_ZZZ_SEC", dark)
-        self.assertIn("rest_dot();", dark)                  # the green dot
+        dark = m[m.index("} else if (s_screen == SCREEN_DOZING && rest_off_due("):]
+        self.assertIn('screen_off("rest: off");', dark)
         self.assertNotIn("music", dark)                         # nothing about Music holds it back
         busy = self.MAIN[self.MAIN.index("screen_maybe_sleep(audio_note_active()"):][:200]
         self.assertNotIn("music", busy)                         # playing music isn't "busy"
@@ -789,7 +746,7 @@ class BatteryDark(unittest.TestCase):
 
     def test_plugged_in_and_playing_dozes_on_now_playing(self):
         m = self.body(self.MAIN, "static void screen_maybe_sleep(bool busy)")
-        doze = m[:m.index("} else if (REST_ONLY == 0 && s_on_battery && s_screen == SCREEN_DOZING")]
+        doze = m[:m.index("} else if (s_screen == SCREEN_DOZING && rest_off_due(")]
         self.assertIn("if (!music_doze() && !nav_chat_open()) nav_home();", doze)
         self.assertNotIn("bsp_display_backlight_off();", m)    # plugged in rests like on battery (17 Dec 4:34 PM)
 
@@ -937,7 +894,7 @@ class SwipeStaysSmooth(unittest.TestCase):
 
     def test_nothing_rebuilt_while_moving(self):
         t = self.body("void music_tick(void)")
-        gate = t.index("if (s_panel && s_open && music_moving()) return;")
+        gate = t.index("if (s_panel && s_open && (music_moving() || nav_music_sliding() || nav_sheet_busy())) return;")
         self.assertLess(gate, t.index("take_pics();"))      # the bands and art
         self.assertLess(gate, t.index("rec_fill();"))       # the Recent cards
         self.assertLess(gate, t.index("now_fill();"))
@@ -1184,7 +1141,7 @@ const char *pct_d_text(void) { return pct_d.text; }
         self.assertIn("LV_SYMBOL_DOWN", self.SRC)
         # the list is the full width (up/down in a gutter scrolls it); only a pill moves a volume
         self.assertIn("lv_obj_set_size(s_vp_list, PAGE_W, 466 - VP_LIST_Y);", self.SRC)
-        self.assertIn("if (hit(s_sl[i].pill, p, 0)) { sl = i; break; }", d)
+        self.assertIn("s_sl[i].vol >= 0 && hit(s_sl[i].pill, p, 0)) { sl = i; break; }", d)
 
     def test_layout(self):
         self.assertIn("pill_make(s, s_vp_list, VP_COL_W, 66, 56, true, &inter_semibold_24, name, true);", self.SRC)
@@ -1232,7 +1189,7 @@ class CoverFallback(unittest.TestCase):
 
     def test_wired_in_once(self):
         w = self.SRC[self.SRC.index("static void worker(void *arg)"):]
-        self.assertIn('if (!fetch_pic(want, "140", ART_N, false)) {', w)
+        self.assertIn('if (!fetch_pic(want, ART_SIZE, ART_N, false)) {', w)
         self.assertNotIn("fetch_pic_scaled", self.SRC)   # 20 Dec: no 97 KB second try on a link too slow for 62
 
 
@@ -1364,8 +1321,7 @@ class VolumeCurve(unittest.TestCase):
 
     def test_wired_in(self):
         m = (FW / "music.c").read_text()
-        self.assertIn("int v = v_now = music_pos_to_vol_cap(pos, slider_cap(s));", m)   # the curve, scaled to its limit
-        self.assertIn("v_start = music_vol_to_pos_cap(v_now, slider_cap(s));", m)
+        self.assertIn("music_vdrag_begin(&vd, v_now, slider_cap(s), now_ms());", m)   # the curve, scaled to its limit
         self.assertIn("lv_obj_set_width(s->fill, lv_obj_get_style_width(s->pill, 0) * music_vol_to_pos_cap(v, slider_cap(s)) / 100);", m)
         self.assertNotIn("audio_volume_floor", m)  # the keychain's 10% floor is not applied to Sonos
 
@@ -1409,8 +1365,8 @@ class ChatMusicCard(unittest.TestCase):
         b = self.SRC[self.SRC.index("static void mc_btn_cb("):]
         b = b[:b.index("\n}\n")]
         self.assertIn('if (room && *room && strncmp(room, s_d->now.room, sizeof(s_d->now.room))) post_job(J_ROOM, "select", room);', b)
-        self.assertIn('post_job(J_ACT, "toggle", NULL);', b)
-        self.assertLess(b.index("J_ROOM"), b.index("J_ACT"))                  # its group first, then Play/Pause
+        self.assertIn("play_send(pause);", b)
+        self.assertLess(b.index("J_ROOM"), b.index("play_send("))                  # its group first, then Play/Pause
 
     def test_tap_opens_now_playing(self):
         b = self.SRC[self.SRC.index("static void card_cb("):]
@@ -1519,7 +1475,7 @@ const char *log_line(void) { return last_log; }
         L.set(1, 0, 0, 2000); L.due()
         self.assertEqual(L.got(), b"")                                      # done: not asked again
         w = self.SRC[self.SRC.index("static void worker(void *arg)"):]
-        w = w[:w.index("if (!s_open) continue;")]                         # before the "Music open" gate
+        w = w[:w.index("if (!s_open || (!app_screen_awake()")]                         # before the "Music open" gate
         self.assertIn("if (!got_job) cc_fetch_due();", w)
         self.assertIn("cc_want(j.v);", w)
 
@@ -1559,7 +1515,7 @@ class MusicTextWhite(unittest.TestCase):
     def test_no_grey_text(self):
         for m in re.finditer(r"label\([^,]+, &inter_\w+, (\w+),", self.SRC):
             self.assertNotIn(m.group(1), ("COL_GREY", "UI_CARD_SUB_COL"), m.group(0))   # every Inter label
-        self.assertEqual(self.SRC.count("lv_obj_set_style_text_color(ui_card_sub_label("), 2)   # Recent, Speakers
+        self.assertEqual(self.SRC.count("lv_obj_set_style_text_color(ui_card_sub_label("), 1)   # Recent
         self.assertIn("lv_obj_set_style_text_color(sub, lv_color_hex(0xFFFFFF), 0);", self.SRC)   # chat card artist
         self.assertIn("#define UI_CARD_SUB_COL  0xB4B4B9", (FW / "ui_card.h").read_text())       # the library's own grey stays
 
@@ -1670,7 +1626,7 @@ int link(const char *didl, char *out) { static char t[96], a[64], b[64], rel[SP_
             self.assertIn(t, self.SRC)
 
     def test_jpeg_asked_kept_and_raw_still_taken(self):
-        f = self.SRC[self.SRC.index("static bool fetch_pic("):]
+        f = self.SRC[self.SRC.index("static uint16_t *fetch_px("):]
         f = f[:f.index("\n}\n")]
         self.assertLess(f.index("jpg_kept(key, n, &len)"), f.index("request(path"))   # kept: no request
         self.assertIn('s_jpg_off ? "" : "&f=jpg"', f)
@@ -1686,7 +1642,7 @@ int link(const char *didl, char *out) { static char t[96], a[64], b[64], rel[SP_
 
     def test_now_playing_before_recent_covers(self):
         w = self.SRC[self.SRC.index("static void worker(void *arg)"):]
-        self.assertLess(w.index('fetch_pic(want, "140", ART_N, false)'), w.index('fetch_pic(want, "92", THUMB_N, false)'))
+        self.assertLess(w.index('fetch_pic(want, ART_SIZE, ART_N, false)'), w.index('fetch_pic(want, "92", THUMB_N, false)'))
 
 
 class FollowFingerKeepsSwipes(unittest.TestCase):
@@ -1725,8 +1681,7 @@ class FollowFingerKeepsSwipes(unittest.TestCase):
         for r in resets:
             self.assertTrue(any(0 < r - st < 300 for st in settles), r)
         s = MUSIC[MUSIC.index("static void list_one_settle("):MUSIC.index("static void drag_tick(")]
-        for n in ("lv_obj_set_style_translate_y(l, 0, 0);", "list_one_settle(s_spk_list);",
-                  "list_one_settle(s_rec_list);", "list_one_settle(s_vp_list);"):
+        for n in ("lv_obj_set_style_translate_y(l, 0, 0);", "list_one_settle(s_rec_list);", "list_one_settle(s_vp_list);"):
             self.assertIn(n, s)
 
     def test_lists_use_the_library(self):
@@ -1754,18 +1709,17 @@ class RecentTapFeelsInstant(unittest.TestCase):
         self.assertLess(cb.index("post_job(J_PLAY"), cb.index("now_fill();"))   # the job's on its way first
         nf = self.b("static void now_fill(void)")
         self.assertIn('if (s_pend.on) {', nf)
-        self.assertIn('snprintf(sub, sizeof(sub), "Starting…");', nf)
+        self.assertIn('snprintf(sub, sizeof(sub), s_pend.ask ? "Finding your music" : "Starting…");', nf)
 
     def test_play_jumps_the_queue(self):
-        self.assertIn("k == J_PLAY ? xQueueSendToFront(s_q, &j, 0) : xQueueSend(s_q, &j, 0)",
+        self.assertIn("k == J_PLAY || k == J_AGAIN ? xQueueSendToFront(s_q, &j, 0) : xQueueSend(s_q, &j, 0)",
                       self.b("static bool post_job("))
 
     def test_failure_reverts_and_says_so(self):
         w = self.b("static void worker(void *arg)")
         play = w[w.index("case J_PLAY:"):w.index("case J_ROOM:")]
-        self.assertIn('refused_line("Couldn\'t play that");', play)
-        self.assertIn("s_play_res = -1;", play)
-        self.assertEqual(play.count("s_play_res = 1;"), 2)   # speakers directly, or the Mac
+        self.assertIn("tap_play(j.v, j.asked, buf);", play)           # what comes of it: test_tap_play.py
+        self.assertIn("s_d->now.ok = false;", self.b("static void tap_failed(const char *why)"))
         tick = self.b("void music_tick(void)")
         self.assertIn("if (s_pend.on && (s_play_res || now_ms() - s_pend.t0 > PEND_MAX_MS))", tick)
         self.assertIn("s_pend.on = false;", tick)
@@ -1778,25 +1732,6 @@ class RecentTapFeelsInstant(unittest.TestCase):
         self.assertIn("s_mac_down_until = now_ms() + MAC_DOWN_MS;", r)
         self.assertIn("answered = esp_http_client_fetch_headers(c) >= 0;", r)   # a 404 is still an answer
         self.assertIn("request_to(path, HTTP_METHOD_POST, buf, MBUF, 8000, true)", self.SRC)   # play's fallback: tried
-
-    def test_mac_first_while_it_answers(self):
-        """Owner, 20 Dec 12:20: still 30 s to a minute. The bridge played it in 2 s once asked; the
-        keychain's own try on weak Wi-Fi ran ~16 s first. The Mac first while it's been answering;
-        the speakers directly when it's away or couldn't; never played twice."""
-        self.assertIn("#define MAC_FRESH_MS 60000", self.SRC)
-        self.assertIn("static bool mac_fresh(void) { return s_mac_ok_at && !mac_down() && now_ms() - s_mac_ok_at < MAC_FRESH_MS; }", self.SRC)
-        r = self.b("static int request_to(const char *path, esp_http_client_method_t m, char *out, int cap, int timeout, bool force)\n{")
-        self.assertIn("s_mac_ok_at = now_ms();", r[r.index("} else {"):])   # only on an answer
-        self.assertIn("if (answered) s_last_status = esp_http_client_get_status_code(c);", r)
-        w = self.b("static void worker(void *arg)")
-        play = w[w.index("case J_PLAY:"):w.index("case J_ROOM:")]
-        mac1, direct, mac2 = play.index("if (mac_fresh())"), play.index("if (!played && !(mac_tried && s_last_status == 0) && sd_ready()"), play.index("if (!played && !mac_tried)")
-        # a Mac try that got no answer at all may have started it: the speakers aren't asked on top (never twice)
-        self.assertLess(mac1, direct)
-        self.assertLess(direct, mac2)                       # the Mac after the speakers only if not asked yet
-        self.assertIn("request_to(path, HTTP_METHOD_POST, buf, MBUF, 8000, false)", play[mac1:direct])   # skipped while down
-        self.assertEqual(play.count("played = n > 0 || s_last_status == 200;"), 2)   # both Mac tries
-        self.assertIn("played = n > 0 || s_last_status == 200;   // a 200 cut short still played", play)
 
     def test_quick_polls_after_a_tap(self):
         self.assertIn("#define FAST_POLL_EVERY 400", self.SRC)
@@ -1871,11 +1806,9 @@ class VolumeRingLogic(unittest.TestCase):
         self.L.music_pick_lines(b"Attic", 1, False, 60, m, 64, s, 48)
         self.assertEqual((m.value.decode(), s.value.decode()), ("Attic", "Idle \u00b7 up to 60%"))
 
-    def test_sheet_lines(self):   # 27 Dec: the Speakers sheet's grey line for each room
+    def test_tile_lines(self):   # 30 Dec: under a room's name on its tile, only when it plays something else
         o = ctypes.create_string_buffer(64)
-        for sel, w, line, want in ((True, b"", "Playing \u00b7 Apple Music".encode(), "Playing \u00b7 Apple Music"),
-                                   (True, b"Den", b"Playing with Den", "In this group"),
-                                   (False, b"Sonos Move", b"Playing with Sonos Move", "With Sonos Move"),
-                                   (False, b"", b"Idle", "Idle"), (False, b"", b"", "Idle")):
-            self.L.music_sheet_line(sel, w, line, o, 64)
+        for tv, w, line, want in ((True, b"", b"Idle", "Playing the TV"), (False, b"Den", b"Playing with Den", "With Den"),
+                                  (False, b"", "Playing \u00b7 Morning Jazz".encode(), "Playing Morning Jazz"), (False, b"", b"", "Playing")):
+            self.L.music_tile_line(tv, w, line, o, 64)
             self.assertEqual(o.value.decode(), want)

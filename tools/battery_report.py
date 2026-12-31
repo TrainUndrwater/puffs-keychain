@@ -94,7 +94,7 @@ def main(argv):
         print("No time on battery in the log yet.")
         return 1
     print(f"{'stage':<11} {'hours':>6} {'%/hour':>7} {'mV/hour':>8} {'full lasts':>11}")
-    for stage in ("awake", "zzz", "dot", "deep sleep"):
+    for stage in ("awake", "time", "off", "zzz", "dot", "deep sleep"):
         if stage not in per:
             continue
         secs, dp, dmv = per[stage]

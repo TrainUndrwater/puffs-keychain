@@ -14,13 +14,15 @@ typedef struct {
     char v[20];
     char client[160], secret[96], refresh[NEST_STR_MAX];   // puffs-allow-secret: fields, filled from the kit at run time
     char sub[200];                                         // projects/.../subscriptions/...
-    struct { char device[200], where[24]; } cam[NEST_CAMS];
+    struct { char device[200], where[24]; bool people_only; int8_t side; } cam[NEST_CAMS];   // side: the part of its picture shown, -1 left, 0 middle, 1 right
     int cams;
     bool person, chime;                                    // which of Google's events make an alert
     bool deliveries_only;
 } nest_kit_t;
 bool nest_kit_read(nest_kit_t *k, const char *json);       // false: something missing, or not what it should be
 const char *nest_where(const nest_kit_t *k, const char *device);   // "Side Gate", or "Camera"
+bool nest_people_only(const nest_kit_t *k, const char *device);     // it alerts only with a person in view
+int nest_crop_x(const nest_kit_t *k, const char *device, int w, int side);   // where its square begins in a picture w wide
 
 // ---- the green dot by day keeps Wi-Fi on while Puffs hears Google, as it does while the Mac answers (main.c). unheard: ms
 // since the Mac did. Not hearing Google yet: one try of a minute, then one every five, so a dead line costs little
@@ -45,12 +47,12 @@ void nest_plain(char *out, size_t n, const char *where, bool chime);   // Google
 
 // ---- limits, as on the Mac
 #define NEST_LIVE_GAP_MS   60000     // one live view per camera a minute
-#define NEST_COOLDOWN_MS   300000    // one look by OpenAI per camera per five minutes (a doorbell always gets one)
+#define NEST_COOLDOWN_MS   300000    // one look by OpenAI per camera per five minutes (a doorbell or a people-only camera always gets one)
 #define NEST_DAILY_LOOKS   150
 typedef struct { int64_t live_at, look_at; } nest_cam_t;   // 0: never
 typedef struct { nest_cam_t cam[NEST_CAMS + 1]; int day, looks; } nest_limits_t;
 bool nest_may_live(nest_limits_t *l, int cam, int64_t now_ms);
-bool nest_may_look(nest_limits_t *l, int cam, int64_t now_ms, int day, bool chime);
+bool nest_may_look(nest_limits_t *l, int cam, int64_t now_ms, int day, bool always);
 
 // ---- the live view: Google's answer as esp_peer reads it. Its candidates have no foundation and some are TCP, and its
 // data channel is written the old way. Returns the length, or -1: no room
@@ -64,10 +66,10 @@ bool nest_offer_ok(const char *sdp);
 void nest_yuyv(const uint8_t *i420, int w, int h, int x0, int y0, int cw, int ch, uint8_t *out);
 
 // ---- what OpenAI said
-typedef struct { char line[81], kind[12]; bool package, ok; } nest_said_t;
+typedef struct { char line[81], kind[12]; bool package, ok, nobody; } nest_said_t;   // nobody: it looked, and no person is in view
 bool nest_said_read(nest_said_t *s, const char *json);
 typedef enum { NEST_SHOW, NEST_GOOGLES_WORDS, NEST_TAKE_BACK } nest_verdict_t;
-nest_verdict_t nest_decide(const nest_said_t *s, bool person, bool chime, bool deliveries_only);
+nest_verdict_t nest_decide(const nest_said_t *s, bool person, bool chime, bool deliveries_only, bool people_only);
 
 #define NEST_ASK \
     "You look at one frame from a home security camera, taken a few seconds after it noticed something, for a tiny " \
@@ -76,7 +78,9 @@ nest_verdict_t nest_decide(const nest_said_t *s, bool person, bool chime, bool d
     "driveway, yard). Name a carrier only from what you can see (uniform, logo, vehicle, label). Never guess who a person " \
     "is, never describe faces, bodies or skin colour. If the person has already left, say what is still there. " \
     "kind: household only for someone clearly at home going about their day; nothing: no person, animal or vehicle. " \
-    "package: a parcel is in view or being carried."
+    "package: a parcel is in view or being carried. " \
+    "people: true when any person is visible, even partly, far away, from behind or inside a vehicle, and when you can't " \
+    "tell; false only when nobody is visible."
 #define NEST_ASK_NOTES \
     " You also get the household's own notes. When one clearly fits what happens (what is done, when, with which vehicle, " \
     "pet or things), you may use the name in it, always as a likelihood: Probably Robin with the recycling. Never from a " \
@@ -84,4 +88,5 @@ nest_verdict_t nest_decide(const nest_said_t *s, bool person, bool chime, bool d
 #define NEST_SCHEMA \
     "{\"type\":\"object\",\"properties\":{\"line\":{\"type\":\"string\"}," \
     "\"kind\":{\"type\":\"string\",\"enum\":[\"delivery\",\"visitor\",\"household\",\"animal\",\"vehicle\",\"nothing\"]}," \
-    "\"package\":{\"type\":\"boolean\"}},\"required\":[\"line\",\"kind\",\"package\"],\"additionalProperties\":false}"
+    "\"package\":{\"type\":\"boolean\"},\"people\":{\"type\":\"boolean\"}}," \
+    "\"required\":[\"line\",\"kind\",\"package\",\"people\"],\"additionalProperties\":false}"

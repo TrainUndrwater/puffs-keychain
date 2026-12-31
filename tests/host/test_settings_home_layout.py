@@ -66,6 +66,7 @@ typedef struct { bool battery, charging; int percent; } power_status_t;
 typedef struct { bool fresh; power_status_t st; } power_detail_t;
 static const char *s_still_path;
 static const char *sprites_pal(void) { return "dog"; }
+static const char *sprites_face(void) { return "dog"; }
 static bool sprites_active(void) { return true; }
 static void pal_display_name(const char *d, char *o, size_t n) { snprintf(o, n, "Dog"); }
 static uint8_t *sprites_load_still(const char *pal, int *w, int *h)   /* the first frame of a PSPR file, or a drawn pal */

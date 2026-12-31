@@ -15,16 +15,16 @@ def body(src, start, end="\n}\n"):
 
 class WatchAlerts(unittest.TestCase):
     def test_tile_over_the_corner(self):
-        card = body(WATCH, "static void alert_card(")
-        self.assertIn("lv_obj_t *tile = box(c, AW_TILE, AW_TILE, AW_TILE_R, tc);", card)
+        card = (body(WATCH, "static lv_obj_t *alert_slot(") + body(WATCH, "static void alert_card_in("))
+        self.assertIn("lv_obj_t *tile = box(c, AW_TILE, AW_TILE, AW_TILE_R, alert_colour(w->type));", card)
         self.assertIn("LV_OBJ_FLAG_FLOATING", card[card.index("*tile ="):])
         self.assertIn("lv_obj_set_pos(tile, AW_TILE_X - AW_PAD_X, -AW_TILE_UP - AW_PAD_TOP);", card)
         self.assertIn("LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_OVERFLOW_VISIBLE", card)   # the tile sticks out
         # the tile is made last so it draws over the card's edge
-        self.assertGreater(card.index("*tile ="), card.index("aw_text(col, &inter_semibold_24"))
+        self.assertGreater(card.index("*tile ="), card.index("aw_text(c, &inter_semibold_24"))
 
     def test_room_for_the_tile(self):
-        card = body(WATCH, "static void alert_card(")
+        card = (body(WATCH, "static lv_obj_t *alert_slot(") + body(WATCH, "static void alert_card_in("))
         self.assertIn("lv_obj_set_style_margin_top(slot, AW_TILE_UP, 0);", card)
         # a swiped-away card's room closes with it, the tile's margin too (no 20 px jump at the end)
         self.assertIn("lv_obj_add_flag(slot, LV_OBJ_FLAG_HIDDEN);", body(WATCH, "static void card_gone("))
@@ -43,7 +43,7 @@ class WatchAlerts(unittest.TestCase):
         # owner photo, 18 Dec 8:59 PM: the tiles were cut at the card's top and left edges. LVGL
         # redraws, and ui_cache pictures, a box's children only within its area plus its draw
         # margin, so the card's draw margin must reach as far as the tile sticks out.
-        card = body(WATCH, "static void alert_card(")
+        card = (body(WATCH, "static lv_obj_t *alert_slot(") + body(WATCH, "static void alert_card_in("))
         self.assertIn("lv_obj_add_event_cb(c, aw_ext_cb, LV_EVENT_REFR_EXT_DRAW_SIZE, NULL);", card)
         self.assertIn("lv_obj_refresh_ext_draw_size(c);", card)
         self.assertIn("lv_event_set_ext_draw_size(e, lv_obj_has_flag(lv_event_get_current_target(e), SLOT_WIDE) ? 466 : AW_OVERHANG);", WATCH)
@@ -62,7 +62,7 @@ class WatchAlerts(unittest.TestCase):
         # photo, 19 Dec 7:24 AM: still cut at the top after the card got its margin. LVGL clips
         # children to the parent's area + ext draw size even with OVERFLOW_VISIBLE, so walk the
         # tile's parents in alert_card (tile -> c -> slot) and require the margin on each box.
-        card = body(WATCH, "static void alert_card(")
+        card = (body(WATCH, "static lv_obj_t *alert_slot(") + body(WATCH, "static void alert_card_in("))
         parent = dict(re.findall(r"lv_obj_t \*(\w+) = box\((\w+),", card))
         self.assertEqual(parent.get("tile"), "c")
         chain, o = [], parent["tile"]
@@ -76,7 +76,7 @@ class WatchAlerts(unittest.TestCase):
         self.assertIn("lv_obj_set_style_margin_top(slot, AW_TILE_UP, 0);", card)
 
     def test_no_corner_clip_on_the_still(self):   # the Mac bakes its corners in the card fill
-        card = body(WATCH, "static void alert_card(")
+        card = (body(WATCH, "static lv_obj_t *alert_slot(") + body(WATCH, "static void alert_card_in("))
         self.assertNotIn("clip_corner", card)
 
 

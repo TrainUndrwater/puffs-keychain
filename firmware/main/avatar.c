@@ -12,15 +12,13 @@
 #include "audio.h"
 #include "sprites.h"
 #include "nav.h"
-#include "watch.h"   // watch_active: the z's hold under Alerts
 #include "esp_random.h"
 #include "esp_heap_caps.h"
 #include "psram_top.h"
 #include "esp_log.h"
 #include "voicechat.h"
 #include "use_log.h"
-#include "big_z_logic.h"
-#include "icons_inflate.h"   // the z's pixels, inflated while they show (zzz_use)
+#include "src/core/lv_obj_private.h"
 #include "misc/cache/instance/lv_image_cache.h"   // lv_image_cache_drop
 LV_FONT_DECLARE(inter_regular_26);   // body text everywhere (owner, 11 Dec)
 LV_FONT_DECLARE(inter_regular_28);   // home replies (owner, 11 Dec 8:00)
@@ -57,11 +55,10 @@ static lv_obj_t *s_scr, *s_critter, *s_body, *s_eye[2], *s_shine[2], *s_mouth, *
 static lv_obj_t *s_talk_bubble, *s_talk_tail[2], *s_heard, *s_heard_tail;
 static bool s_heard_you = true;   // whose words s_heard holds: yours (blue, tail right) or the pal's (white, tail left)   // quick ask on home
 static void build_talk(void);
-static lv_obj_t *s_cheek[2], *s_ring, *s_zz, *s_timer, *s_status, *s_status_icon, *s_status_title, *s_status_sub;
+static lv_obj_t *s_cheek[2], *s_ring, *s_timer, *s_status, *s_status_icon, *s_status_title, *s_status_sub;
 #define CAPSULE_H 60
 #define CAPSULE_Y 362   // the capsule's top (mockup 18)
 static lv_obj_t *s_bubble[3], *s_body_img, *s_sprite;
-static lv_obj_t *s_sleep_z[3];
 static lv_obj_t *s_veil, *s_rec_dot, *s_note_hint;
 static lv_timer_t *s_blink_timer;
 static mood_t s_mood = MOOD_IDLE;
@@ -268,145 +265,11 @@ static lv_obj_t *label(lv_obj_t *parent, const lv_font_t *font, uint32_t color)
 }
 
 
-// --------------------------------------------------------- little effects
-// Sleep z's, dizzy stars and landing dust: a few small objects, so cheap.
-
-// Cartoon Z's (approved mockup, 9 Dec): three chunky Inter Black Z's, white
-// with a purple outline and glow, pre-drawn and pre-tilted (zzz.c). Beside the
-// head on the right, one at a time: each rises and drifts right while it
-// grows in, then fades. v runs 0..1000 over the whole 3.6 s loop.
-// Kept deflated in the image (icons_z.c) and inflated when they start (zzz_use; 27 Dec: 77 KB in PSRAM from boot before)
-#define zzz0_w (iz_zzz_w[0])
-#define zzz0_h (iz_zzz_h[0])
-static lv_image_dsc_t s_zdsc[3];
-static int16_t ZX[3] = { 388, 394, 394 }, ZY[3] = { 222, 175, 130 };   // centres on the screen
-// From the top right of the pal's head: the first Z partly over it, the next
-// two up and to the right (owner, 9 Dec); kept inside the round screen
-static void z_place(void)
-{
-    int hx, hy;
-    if (!sprites_head_corner(&hx, &hy)) return;
-    static const int16_t DX[3] = { -14, 18, 46 }, DY[3] = { 8, -50, -104 };
-    // the second and third z a little lower and to the left, after the rim's clamp (owner, 19 Dec 4:55 PM: "the last
-    // z is kind of janky because there's not much space"; mockups/z-nudge.png)
-    static const int8_t ZNUDGE_X[3] = { 0, -10, -12 }, ZNUDGE_Y[3] = { 0, 10, 12 };
-    for (int i = 0; i < 3; i++) {
-        int x = hx + DX[i], y = hy + DY[i];
-        if (y < 70) y = 70;
-        float dx = x - 233, dy = y - 233, r = sqrtf(dx * dx + dy * dy);
-        if (r > 196) { x = 233 + (int)(dx * 196 / r); y = 233 + (int)(dy * 196 / r); }
-        ZX[i] = x + ZNUDGE_X[i];
-        ZY[i] = y + ZNUDGE_Y[i];
-    }
-}
-// The z's loop: four beats 1.2 s apart (the three small z's, then the big one on the rest screen), each
-// shown for 1.62 s: the small ones keep the timing they had in the 3.6 s loop (0.45 of it, a third apart)
-#define ZZZ_LOOP_MS 4800
-#define ZZZ_BEAT    0.25f
-#define ZZZ_SLICE   0.3375f
-#define ZZZ_STEP    7          // of 1000 a loop: 33.6 ms, ~30 steps a second
-static void big_z_step(int32_t v);
-// "zzz fps N" in battery.log: the steps the first z really took over a loop, every 10th loop (~48 s)
-static void zzz_fps_note(int32_t v)
-{
-    static int32_t prev = -1;
-    static int steps, loops;
-    static int64_t t0;
-    int64_t now = esp_timer_get_time();
-    if (v < prev) {   // a new loop
-        if (++loops % 10 == 1 && t0 && now > t0) use_log("zzz fps %d (%d steps in %d ms)", (int)(steps * 1000000LL / (now - t0)), steps, (int)((now - t0) / 1000));
-        steps = 0;
-        t0 = now;
-    }
-    prev = v;
-    steps++;
-}
-static void fx_z(void *obj, int32_t v)
-{
-    int i = 0;
-    while (i < 2 && obj != s_sleep_z[i]) i++;
-    // ~30 steps a second (owner, 19 Dec 3:38 PM: "their frame rate is pretty rough"; it was 10, then ~7 on the
-    // 4.8 s loop): each step redraws only the z's own boxes. (10 Dec: the anim ticks at 50 a second; every
-    // tick redrew that corner, so the steps stay quantised.)
-    static int32_t last[3] = { -1, -1, -1 };
-    // covered: nothing to draw. Alerts too, from the first frame of its pull (the z's held where they are, as the
-    // pal is): their ~30 steps a second each took a turn of the display between the pull's frames (19 Dec 4:19 PM, 22 fps)
-    if (lv_obj_get_parent(obj) == s_scr && (nav_chat_open() || nav_panel_open() || watch_active())) return;
-    v -= v % ZZZ_STEP;
-    if (v == last[i]) return;
-    last[i] = v;
-    if (i == 0) { big_z_step(v); zzz_fps_note(v); }   // the big Z is the fourth beat, on the same clock (owner, 19 Dec 3:24 PM)
-    // each Z has its own slice of the loop (1.62 s), starting a beat (1.2 s) apart: the three small ones, then the big one
-    float u = (v / 1000.0f - i * ZZZ_BEAT) / ZZZ_SLICE;
-    if (u < 0 || u > 1) { if (lv_obj_get_style_opa(obj, 0) != 0) lv_obj_set_style_opa(obj, 0, 0); return; }
-    float fade = u < 0.3f ? u / 0.3f : (u > 0.7f ? (1 - u) / 0.3f : 1);
-    float grow = u < 0.3f ? 0.7f + u : 1.0f;
-    lv_image_set_scale(obj, (uint32_t)(256 * grow));
-    int w = s_zdsc[i].header.w, h = s_zdsc[i].header.h;
-    lv_obj_set_pos(obj, (ZX[i] - w / 2 + (int)(10 * u)) & ~1, (ZY[i] - h / 2 + 14 - (int)(28 * u)) & ~1);
-    lv_obj_set_style_opa(obj, (lv_opa_t)(255 * fade), 0);
-}
-
-static void fx_anim(lv_obj_t *o, lv_anim_exec_xcb_t cb, int32_t from, int32_t to, uint32_t ms, uint32_t delay, uint32_t repeat)
-{
-    lv_anim_t a;
-    lv_anim_init(&a);
-    lv_anim_set_var(&a, o);
-    lv_anim_set_exec_cb(&a, cb);
-    lv_anim_set_values(&a, from, to);
-    lv_anim_set_duration(&a, ms);
-    lv_anim_set_delay(&a, delay);
-    lv_anim_set_repeat_count(&a, repeat);
-    lv_anim_start(&a);
-}
-
-static void build_fx(void)
-{
-    for (int i = 0; i < 3; i++) {
-        const int w = iz_zzz_w[i], h = iz_zzz_h[i];
-        s_zdsc[i] = (lv_image_dsc_t){
-            .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_ARGB8888, .w = w, .h = h, .stride = w * 4 },
-            .data_size = (uint32_t)(w * h * 4),
-            .data = NULL,   // zzz_on: the pixels while the z's play
-        };
-        s_sleep_z[i] = lv_image_create(s_scr);
-        lv_obj_remove_flag(s_sleep_z[i], LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_set_size(s_sleep_z[i], w, h);   // its box without a source too
-        lv_image_set_pivot(s_sleep_z[i], w / 2, h / 2);
-        lv_obj_add_flag(s_sleep_z[i], LV_OBJ_FLAG_HIDDEN);
-
-    }
-}
-
-static void fx_reset(void)
-{
-    for (int i = 0; i < 3; i++) {
-        lv_anim_delete(s_sleep_z[i], fx_z);
-        lv_obj_add_flag(s_sleep_z[i], LV_OBJ_FLAG_HIDDEN);
-    }
-}
-// The small z's pixels (icons_inflate.h): in as they start, out when they stop. false: no room, so the plain "z Z"
-// shows instead (never a blank doze)
-static bool zzz_on(bool on)
-{
-    const uint8_t *px = zzz_use(ZU_FX, on);
-    for (int i = 0; i < 3; i++) {
-        if (!s_sleep_z[i]) continue;
-        lv_image_cache_drop(&s_zdsc[i]);
-        s_zdsc[i].data = px ? zzz_px(i) : NULL;
-        lv_image_set_src(s_sleep_z[i], px ? (const void *)&s_zdsc[i] : NULL);
-    }
-    return px != NULL;
-}
-
-// Resting on battery (owner, 17 Dec 4:00 PM): after 60 s idle everything goes black but the
-// sleeping z's; 3 minutes later the z's stop too and only a green dot the size of the orange
-// alerts badge (48 px) is lit, so you can see it's on. A black cover on the top layer (over the
-// status strip and the badge) carries the z's and the dot; the fox is hidden and its card reads
-// held meanwhile, so nothing under the cover is decoded or redrawn. 0 = normal, 1 = z's, 2 = dot.
-#define REST_DOT_D 48
+// Resting (rest_logic.h): a black cover on the top layer (over the status strip and the badge). The face is hidden and
+// its card reads held meanwhile, so nothing under it is decoded or redrawn. 0 = normal, 1 = home's clock alone on it
+// (the picture home already has, vcface_rest), 3 = black, the panel about to go off.
 static bool s_covered;   // an app is over home
-static lv_obj_t *s_rest, *s_rest_dot;
+static lv_obj_t *s_rest;
 static int s_rest_stage;
 static bool s_face;   // the Watch face is up (avatar_face)
 static bool s_vcface;   // Voice chat (beta)'s home face is over the pal: hidden, but still playing (its mirror)
@@ -428,84 +291,6 @@ static void pal_cover_apply(void)
     if (off || s_vcface) lv_obj_add_flag(s_sprite, LV_OBJ_FLAG_HIDDEN);
     else lv_obj_remove_flag(s_sprite, LV_OBJ_FLAG_HIDDEN);
 }
-// The big Z (owner, 19 Dec 2:33 PM; 3:14 PM "a larger one and more in the middle"; 3:24 PM "in line with the
-// others"; 3:38 PM "decrease the size by about 25%"): the small z's own picture (the first Z), scaled up once
-// to 1.8x (big_z_logic.c, premultiplied: the same white, purple outline and glow) into ARGB8888 like theirs
-// (~142 KB PSRAM, only while resting),
-// shown as the fourth beat of the z's loop with their fade, grow and drift, at the centre and, loop by loop,
-// just off it. Given back as soon as the rest screen goes or the green dot takes over.
-#define BIG_Z_W (102 * 18 / 10)
-#define BIG_Z_H (110 * 18 / 10)
-static lv_obj_t *s_big_z;
-static uint8_t *s_big_z_px;
-static lv_image_dsc_t s_big_z_dsc;
-// Where the big Z sits (owner, 19 Dec 3:55 PM: "a little lower and a little more to the left", it overlapped
-// the first small z): 25 px left of centre and 30 px down, its nudges kept clear of the small z's column
-// (tests/host/test_big_z.py: BigZNeverOverlapsSmallZ, a 10 px gap at every step)
-#define BIG_Z_CX (233 - 25)
-#define BIG_Z_CY (233 + 30)
-static void big_z_step(int32_t v)   // from the first small z's step: the same clock, the same steps
-{
-    static const int8_t DX[4] = { 0, 6, -20, 4 }, DY[4] = { 0, -16, 14, 20 };   // its spot, then just off it
-    static bool hidden = true;
-    static int spot;
-    if (!s_big_z) return;
-    float t = v / 1000.0f - 3 * ZZZ_BEAT;
-    if (t < 0) t += 1;   // its slice runs over the loop's end
-    float u = t / ZZZ_SLICE;
-    if (u > 1 || (hidden && u > 0.1f)) {   // unseen; never pops in mid-slice (the rest screen's first loop)
-        hidden = true;
-        if (lv_obj_get_style_opa(s_big_z, 0) != 0) lv_obj_set_style_opa(s_big_z, 0, 0);
-        return;
-    }
-    // the next spot only while it's unseen (3:55 PM: "it drops down for a split second": the spot moved at the
-    // loop's end, in the middle of its slice, with the Z still showing)
-    if (hidden) { spot = (spot + 1) & 3; hidden = false; }
-    float fade = u < 0.3f ? u / 0.3f : (u > 0.7f ? (1 - u) / 0.3f : 1);   // the small z's own curve
-    float grow = u < 0.3f ? 0.7f + u : 1.0f;
-    lv_image_set_scale(s_big_z, (uint32_t)(256 * grow));
-    lv_obj_set_pos(s_big_z, (BIG_Z_CX + DX[spot] - BIG_Z_W / 2 + (int)(18 * u)) & ~1,
-                   (BIG_Z_CY + DY[spot] - BIG_Z_H / 2 + 25 - (int)(50 * u)) & ~1);   // their drift, 1.8x
-    lv_obj_set_style_opa(s_big_z, (lv_opa_t)(255 * fade), 0);
-}
-static void big_z(bool on)   // display lock held
-{
-    if (!on) {
-        if (s_big_z) { lv_obj_delete(s_big_z); s_big_z = NULL; }
-        if (s_big_z_px) { lv_image_cache_drop(&s_big_z_dsc); heap_caps_free(s_big_z_px); s_big_z_px = NULL; }
-        return;
-    }
-    if (s_big_z || !s_rest) return;
-    size_t bytes = (size_t)BIG_Z_W * BIG_Z_H * 4;
-    s_big_z_px = psram_top_alloc(bytes);   // from PSRAM's top (27 Dec 3:39 PM: largest 180 KB on the Z's, 544 at the dot)
-    if (!s_big_z_px) {
-        use_log("zzz big: skipped, no room for its picture (%u KB; PSRAM largest %u KB)", (unsigned)(bytes / 1024),
-                (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
-        return;
-    }
-    int64_t t0 = esp_timer_get_time();
-    const uint8_t *z0 = zzz_use(ZU_BIG, true);   // the small z's pixels (inflated for this if they aren't in)
-    if (!z0) {
-        heap_caps_free(s_big_z_px);
-        s_big_z_px = NULL;
-        use_log("zzz big: skipped, no room to inflate the z's");
-        return;
-    }
-    big_z_scale(z0, zzz0_w, zzz0_h, s_big_z_px, BIG_Z_W, BIG_Z_H);
-    zzz_use(ZU_BIG, false);   // (its own copy now)
-    s_big_z_dsc = (lv_image_dsc_t){
-        .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_ARGB8888, .w = BIG_Z_W, .h = BIG_Z_H, .stride = BIG_Z_W * 4 },
-        .data_size = (uint32_t)bytes,
-        .data = s_big_z_px,
-    };
-    s_big_z = lv_image_create(s_rest);
-    lv_obj_remove_flag(s_big_z, LV_OBJ_FLAG_CLICKABLE);
-    lv_image_set_src(s_big_z, &s_big_z_dsc);
-    lv_image_set_pivot(s_big_z, BIG_Z_W / 2, BIG_Z_H / 2);
-    lv_obj_set_style_opa(s_big_z, 0, 0);
-    use_log("zzz big: shown, %dx%d, made in %d ms", BIG_Z_W, BIG_Z_H, (int)((esp_timer_get_time() - t0) / 1000));
-}
-
 int avatar_rest_stage(void) { return s_rest_stage; }
 void avatar_rest(int stage)   // display lock held
 {
@@ -518,27 +303,18 @@ void avatar_rest(int stage)   // display lock held
         lv_obj_set_style_bg_opa(s_rest, LV_OPA_COVER, 0);
         lv_obj_remove_flag(s_rest, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_remove_flag(s_rest, LV_OBJ_FLAG_SCROLLABLE);
-        s_rest_dot = lv_obj_create(s_rest);
-        lv_obj_remove_style_all(s_rest_dot);
-        lv_obj_set_size(s_rest_dot, REST_DOT_D, REST_DOT_D);
-        lv_obj_set_style_radius(s_rest_dot, LV_RADIUS_CIRCLE, 0);
-        lv_obj_set_style_bg_color(s_rest_dot, lv_color_hex(0x34C759), 0);
-        lv_obj_set_style_bg_opa(s_rest_dot, LV_OPA_COVER, 0);
-        lv_obj_center(s_rest_dot);
     }
-    // the z's ride on the cover while it's up, and go back under the pal after
-    for (int i = 0; i < 3; i++)
-        if (s_sleep_z[i]) lv_obj_set_parent(s_sleep_z[i], stage ? s_rest : s_scr);
-    if (s_zz) lv_obj_set_parent(s_zz, stage ? s_rest : s_scr);   // (the plain z's, when theirs had no room)
-    if (stage >= 2) { fx_reset(); zzz_on(false); if (s_zz) lv_obj_add_flag(s_zz, LV_OBJ_FLAG_HIDDEN); }   // the dot alone, or black: the z's stop
     if (s_rest) {
         if (stage) { lv_obj_remove_flag(s_rest, LV_OBJ_FLAG_HIDDEN); lv_obj_move_foreground(s_rest); }
         else lv_obj_add_flag(s_rest, LV_OBJ_FLAG_HIDDEN);
-        if (stage == 2) lv_obj_remove_flag(s_rest_dot, LV_OBJ_FLAG_HIDDEN);
-        else lv_obj_add_flag(s_rest_dot, LV_OBJ_FLAG_HIDDEN);
     }
     s_rest_stage = stage;
-    big_z(stage == 1);
+    // Hidden, not only covered: a layer over the screen doesn't stop LVGL from drawing what moves under it (30 Dec: Music's
+    // scrolling title was drawn all the time the clock showed). Every app; what it moves meanwhile asks for no drawing
+    // (set directly: lv_obj_remove_flag marks the parent's layout, and a screen has none: a crash on each wake)
+    if (stage) s_scr->flags |= LV_OBJ_FLAG_HIDDEN;
+    else s_scr->flags &= ~LV_OBJ_FLAG_HIDDEN;
+    vcface_rest(stage == 1 ? s_rest : NULL);
     pal_cover_apply();
     lv_obj_invalidate(lv_layer_top());
     lv_obj_invalidate(s_scr);
@@ -608,17 +384,12 @@ void avatar_init(void)
         lv_obj_add_flag(s_bubble[i], LV_OBJ_FLAG_HIDDEN);
     }
 
-    s_zz = label(s_scr, &inter_bold_28, 0x9C95B8);
-    lv_label_set_text(s_zz, "z Z");
-    lv_obj_align(s_zz, LV_ALIGN_CENTER, 96, -130);
-    lv_obj_add_flag(s_zz, LV_OBJ_FLAG_HIDDEN);
 
     s_timer = label(s_scr, &inter_semibold_22, COL_REC);
     lv_obj_align(s_timer, LV_ALIGN_TOP_MID, 0, 46);
     lv_obj_add_flag(s_timer, LV_OBJ_FLAG_HIDDEN);
 
     build_notes();
-    build_fx();
     build_talk();
 
     // problems (no Wi-Fi, the Mac, the card, low battery) as one dark capsule near the bottom
@@ -731,7 +502,6 @@ void avatar_set_mood(mood_t mood)
         lv_anim_delete(s_bubble[i], anim_translate_y);
         hide(s_bubble[i], true);
     }
-    hide(s_zz, true);
     hide(s_timer, true);
     hide(s_veil, true);
     hide(s_rec_dot, true);
@@ -742,7 +512,6 @@ void avatar_set_mood(mood_t mood)
     lv_anim_delete(s_critter, anim_rotate);
     lv_anim_delete(s_critter, anim_translate_x);
     lv_obj_set_style_translate_x(s_critter, 0, 0);
-    fx_reset();
     lv_obj_set_style_transform_rotation(s_critter, 0, 0);
     lv_arc_set_rotation(s_ring, 0);
     lv_arc_set_angles(s_ring, 0, 360);
@@ -789,16 +558,8 @@ void avatar_set_mood(mood_t mood)
         break;
     case MOOD_MUTED:   // Recording off is the everyday state now: the pal just idles,
         break;         // no "z Z" (it read as sleeping while awake, owner 9 Dec)
-    case MOOD_SLEEP:   // dozing (the screen is dimmed too): z's drift up and right
+    case MOOD_SLEEP:   // resting: under the cover (avatar_rest)
         set_eyes_closed(true);
-        if (s_rest_stage >= 2) break;   // the green dot alone (PWR): no z's over it
-        if (!zzz_on(true)) { hide(s_zz, false); break; }   // no room for their pixels: the plain z's
-        z_place();
-        for (int i = 0; i < 3; i++) {
-            hide(s_sleep_z[i], false);
-            lv_obj_set_style_opa(s_sleep_z[i], 0, 0);
-            fx_anim(s_sleep_z[i], fx_z, 0, 1000, ZZZ_LOOP_MS, 0, LV_ANIM_REPEAT_INFINITE);
-        }
         break;
     case MOOD_WAKE:    // drawn critter: a quick side-to-side shake (the sprite also waves)
         start_anim(s_critter, anim_translate_x, -10, 10, 110, 110, 3, 850);
@@ -843,7 +604,6 @@ void avatar_set_mood(mood_t mood)
         lv_arc_set_angles(s_mouth, 210, 330);
         break;
     }
-    if (mood != MOOD_SLEEP || s_rest_stage >= 2) zzz_on(false);   // the z's stopped: their pixels go
     if (sprites_active()) {
         sprites_set_state(sprite_for(mood));
         // Over the full-screen pal, an LVGL arc was re-masked under every
@@ -1323,9 +1083,6 @@ void avatar_set_always_on(bool on) { (void)on; }
 
 void avatar_set_low_color(bool on)
 {
-    // 8-color Idle mode: lavender z's would posterize, so draw them white
-    for (int i = 0; i < 3; i++)
-        if (s_sleep_z[i]) lv_obj_set_style_text_color(s_sleep_z[i], lv_color_hex(on ? 0xFFFFFF : 0xF2F2F2), 0);
     if (sprites_active()) sprites_set_low_color(on);
 }
 

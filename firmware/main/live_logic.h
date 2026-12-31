@@ -43,6 +43,8 @@ void live_level(live_level_t *l, int16_t *x, size_t n);   // one 20 ms frame, in
 float live_level_db(const live_level_t *l); // how loud its speech came, dBFS
 
 // ---- sound from OpenAI, waiting for the speaker: one writer, one reader
+#define LIVE_GAPS_KEPT 5
+#define LIVE_GAP_MOST  24000   // 1.5 s at 16 kHz
 typedef struct {
     int16_t *buf;
     uint32_t cap;             // a power of two
@@ -50,9 +52,15 @@ typedef struct {
     uint32_t lead;            // samples to hold before starting (evens out Wi-Fi)
     bool playing;
     uint32_t dry, lost;       // times it ran out (each answer's end counts too); samples dropped, no room
+    // the gaps: it ran out and went on within LIVE_GAP_MOST (longer is an answer's end). The worst few, longest first
+    uint32_t out, dry_at;     // samples given out so far, and when it ran out (0: it hasn't)
+    bool mark, marked;        // set by the reader: a drawing is being saved now; and whether one was in this gap
+    int gaps;
+    struct { uint32_t at, n; bool mark; } worst[LIVE_GAPS_KEPT];
 } live_ring_t;
 size_t live_ring_put(live_ring_t *q, const int16_t *x, size_t n);   // what didn't fit is dropped; returns what did
 void live_ring_get(live_ring_t *q, int16_t *out, size_t n);         // always fills out: silence when there's nothing
+int live_gaps_line(const live_ring_t *q, char *out, size_t n);      // "12.3 s 240 ms saving a drawing, ..."; returns how many gaps
 
 // ---- what you say while the call connects (owner's 21 Dec calls: the first words were lost). Everything from
 // the press is kept, and once the call is up it goes out at the normal pace: as much leaves as arrives. The
@@ -76,6 +84,18 @@ size_t live_early(live_early_t *e, const int16_t *x, size_t n, bool up, int16_t 
 #define LIVE_EARLY_BIG_SPARE  (512 * 1024)   // PSRAM still free with it taken (a call needs ~300 KB of its own)
 bool live_early_big_ok(size_t psram_free, size_t psram_largest);
 bool live_early_drained(const live_early_t *e, bool up);   // the call is up and nothing waits: the buffer can go
+
+// ---- the sound's own link to OpenAI (WebRTC). 28 Dec 8:51: OpenAI answered 0.7 s after the press and the link never came
+// up, 20 s of nothing. A good one is up ~1 s after the answer (21 calls: median 1.0, slowest 2.0). Not up in
+// LIVE_LINK_WAIT_MS, or failed sooner: that link alone is closed and made once more (a new offer, so a new session; the
+// first is ended), what you said kept. The second gets the same wait, and nothing outlasts LIVE_LINK_MOST_MS
+#define LIVE_LINK_WAIT_MS     5000
+#define LIVE_LINK_AGAIN_BY_MS 9000     // after the press: later than this there's no time left for a second try
+#define LIVE_LINK_MOST_MS     14000    // after the press: a second try still not up ends here
+typedef enum { LIVE_LINK_GO, LIVE_LINK_AGAIN, LIVE_LINK_FAIL } live_link_t;
+// tries: links closed before this one (0 or 1). since_answer: ms, -1 before OpenAI's answer. since_press: ms
+live_link_t live_link_step(int tries, bool up, bool down, bool stopping, int64_t since_answer, int64_t since_press);
+const char *live_link_stuck(int state);   // the furthest esp_peer state it got to, in words for the log
 
 // ---- a press while Puffs speaks: that answer is silent from now on, the call goes on. OpenAI still sends the
 // rest until it hears you, so its sound is dropped until a gap: a short one once you have spoken (it stopped
@@ -130,12 +150,16 @@ live_wave_act_t live_wave_step(live_wave_t *w, long long now, bool turn_words, i
 bool live_repeat_due(bool puffs_replying, bool answered, bool tool_pending, bool asked_since_words);
 
 // ---- Stop means "I'm done"
-// A Stop sends instead of hanging up while your words are unanswered: an utterance or a turn of yours
-// past Puffs' answers, Puffs not speaking, not already sending. A second Stop hangs up.
+// A Stop sends instead of hanging up while your words are unanswered: a turn of yours past Puffs' answers, or an
+// utterance past them that is fresh; Puffs not speaking, not already sending. A second Stop hangs up.
+// Fresh: heard after Puffs' last words and at most LIVE_SEND_FRESH_MS ago, or not all sent yet. Six noises on a walk counted
+// as words nobody had answered, and the line stayed open 11 s for an answer that wasn't coming (30 Dec 8:41 AM)
+#define LIVE_SEND_FRESH_MS 5000
+bool live_stop_fresh(long long quiet_ms, long long since_puffs_ms, int kept_ms);   // since_puffs_ms: -1, no words of Puffs' yet
 #define LIVE_SEND_MAX_MS   10000   // the most the line waits for the answer to START after Stop
 #define LIVE_SEND_TALK_MS  30000   // once it has started: it finishes, but no call outlasts this after Stop
 #define LIVE_SEND_QUIET_MS 800     // Puffs' answer over, and quiet this long: the call ends
-bool live_stop_sends(bool speaking, bool sending, unsigned utt, unsigned you_turns, unsigned puffs_turns);
+bool live_stop_sends(bool speaking, bool sending, bool fresh, unsigned utt, unsigned you_turns, unsigned puffs_turns);
 // Stop while Puffs is looking something up ("one sec", then a slower helper: a Tell Puffs note, a search) waits for
 // that answer too: the wait starts again from when the lookup ends, and no call outlasts LIVE_SEND_LOOK_MS after Stop.
 #define LIVE_SEND_LOOK_MS  60000

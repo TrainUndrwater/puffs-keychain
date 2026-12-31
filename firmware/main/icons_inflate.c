@@ -5,6 +5,8 @@
 #include "esp_timer.h"
 #include "miniz.h"   // the ROM's tinfl (esp32s3.rom.ld: tinfl_decompress)
 #include "misc/cache/instance/lv_image_cache.h"   // lv_image_cache_drop
+#include "src/draw/lv_draw_private.h"
+#include "src/misc/lv_area_private.h"
 #include "bigbuf.h"
 #include "bigbuf_logic.h"   // BB_MIN
 #include "psram_top.h"
@@ -26,12 +28,13 @@ bool iz_inflate(const iz_blob_t *b, uint8_t *out)
 
 // ------------------------------------------------------------------ the drawer's icons
 // zeroed, in PSRAM (extram.lf: this file's statics), not initialised data in internal RAM: headers made at the first begin
-lv_image_dsc_t icon_chat, icon_pals, icon_settings, icon_music, icon_cameras, icon_guide, icon_gallery, icon_notes;
+lv_image_dsc_t icon_chat, icon_pals, icon_settings, icon_music, icon_cameras, icon_guide, icon_gallery, icon_notes, icon_force, icon_alerts;
 static lv_image_dsc_t *const s_dsc[IZ_ICON_N] = {   // icons_z.h's order
     [IZ_CHAT] = &icon_chat, [IZ_PALS] = &icon_pals, [IZ_SETTINGS] = &icon_settings, [IZ_MUSIC] = &icon_music,
     [IZ_CAMERAS] = &icon_cameras, [IZ_GUIDE] = &icon_guide, [IZ_GALLERY] = &icon_gallery, [IZ_NOTES] = &icon_notes,
+    [IZ_FORCE] = &icon_force, [IZ_ALERTS] = &icon_alerts,
 };
-#define DI_BYTES ((size_t)IZ_ICON_N * IZ_ICON_BYTES)   // 240 KB
+#define DI_BYTES ((size_t)IZ_ICON_N * IZ_ICON_BYTES)   // 300 KB
 enum { DI_NONE, DI_FRAME, DI_PSRAM, DI_PAL };          // where the buffer came from
 static const char *const DI_WHERE[] = { "nothing", "a free frame block", "PSRAM", "the pal's frame block" };
 static uint8_t *s_buf;
@@ -49,6 +52,87 @@ bool drawer_icon_ready(const lv_image_dsc_t *d) { return d && d->data; }
 uint32_t drawer_icon_tint(const lv_image_dsc_t *d) { int i = idx(d); return i < 0 ? 0x48484A : iz_icon_tint[i]; }
 bool drawer_icons_held(void) { return s_on; }
 int drawer_icon_index(const lv_image_dsc_t *d) { return idx(d); }
+
+// ---- drawn by rows (28 Dec). Each is a solid disc with a soft edge, 8 of them on the glass in every frame of the
+// drawer's slide and scroll. LVGL blended all 10,000 pixels of each one by one; here a row's solid middle is one copy and
+// only its edge is blended, with LVGL's own mix: the same pixels (test_drawer_icon_rows.py).
+typedef struct { uint8_t a, b, c, d; } span_t;   // a row: clear before a, solid b .. c-1, clear from d
+static span_t s_span[IZ_ICON_N][IZ_ICON_H];
+static lv_draw_unit_t *s_unit;
+static void spans_make(int i, const uint8_t *px)   // once, as it is inflated
+{
+    const uint8_t *al = px + IZ_ICON_W * IZ_ICON_H * 2;
+    for (int y = 0; y < IZ_ICON_H; y++, al += IZ_ICON_W) {
+        int a = 0, b, c, d = IZ_ICON_W;
+        while (a < d && !al[a]) a++;
+        while (d > a && !al[d - 1]) d--;
+        for (b = a; b < d && al[b] != 255; b++) { }
+        for (c = b; c < d && al[c] == 255; c++) { }
+        s_span[i][y] = (span_t){ (uint8_t)a, (uint8_t)b, (uint8_t)c, (uint8_t)d };
+    }
+}
+// Only an icon as it is: its own size, opaque, not turned, tinted or masked, on the strip. Pressed, wiggling, see-through: LVGL's
+static int icon_task(const lv_draw_task_t *t)
+{
+    if (t->type != LV_DRAW_TASK_TYPE_IMAGE) return -1;
+    const lv_draw_image_dsc_t *d = t->draw_dsc;
+    int i = d->header.cf == LV_COLOR_FORMAT_RGB565A8 ? idx(d->src) : -1;
+    if (i < 0 || !s_dsc[i]->data || t->target_layer->color_format != LV_COLOR_FORMAT_RGB565) return -1;
+    if (d->opa < LV_OPA_MAX || d->scale_x != LV_SCALE_NONE || d->scale_y != LV_SCALE_NONE || d->rotation || d->skew_x ||
+        d->skew_y || d->clip_radius || d->tile || d->recolor_opa > LV_OPA_MIN || d->colorkey || d->bitmap_mask_src ||
+        d->blend_mode != LV_BLEND_MODE_NORMAL) return -1;
+    return lv_area_get_width(&t->area) == IZ_ICON_W && lv_area_get_height(&t->area) == IZ_ICON_H ? i : -1;
+}
+static int32_t icon_evaluate(lv_draw_unit_t *u, lv_draw_task_t *t)
+{
+    if (icon_task(t) < 0) return 0;
+    t->preferred_draw_unit_id = (uint8_t)u->idx;
+    t->preference_score = 0;
+    return 0;
+}
+static void icon_run(const lv_draw_task_t *t, int i)
+{
+    lv_layer_t *l = t->target_layer;
+    lv_area_t c;
+    if (!l->draw_buf || !lv_area_intersect(&c, &t->area, &t->clip_area) || !lv_area_intersect(&c, &c, &l->buf_area)) return;
+    int x0 = c.x1 - t->area.x1, x1 = c.x2 - t->area.x1 + 1;
+    for (int32_t y = c.y1; y <= c.y2; y++) {
+        int r = y - t->area.y1;
+        const uint16_t *src = (const uint16_t *)s_dsc[i]->data + r * IZ_ICON_W;
+        const uint8_t *al = s_dsc[i]->data + IZ_ICON_W * IZ_ICON_H * 2 + r * IZ_ICON_W;
+        uint16_t *dst = (uint16_t *)(l->draw_buf->data + (size_t)(y - l->buf_area.y1) * l->draw_buf->header.stride) + (t->area.x1 - l->buf_area.x1);
+        const span_t *s = &s_span[i][r];
+        int b = LV_CLAMP(x0, s->b, x1), e = LV_CLAMP(x0, s->c, x1);
+        for (int x = LV_MAX(x0, s->a); x < b; x++) dst[x] = lv_color_16_16_mix(src[x], dst[x], al[x]);
+        if (e > b) lv_memcpy(dst + b, src + b, (size_t)(e - b) * 2);
+        for (int x = LV_MAX(e, b); x < LV_MIN(x1, s->d); x++) dst[x] = lv_color_16_16_mix(src[x], dst[x], al[x]);
+    }
+}
+static int32_t icon_dispatch(lv_draw_unit_t *u, lv_layer_t *layer)   // the LVGL task, once what is under it is drawn
+{
+    int32_t n = 0;
+    lv_draw_task_t *t = NULL;
+    while ((t = lv_draw_get_next_available_task(layer, t, (uint8_t)u->idx))) {
+        int i = icon_task(t);
+        if (i < 0) continue;
+        t->state = LV_DRAW_TASK_STATE_IN_PROGRESS;
+        t->draw_unit = u;
+        icon_run(t, i);
+        t->state = LV_DRAW_TASK_STATE_FINISHED;
+        n++;
+    }
+    if (!n) return LV_DRAW_UNIT_IDLE;
+    lv_draw_dispatch_request();
+    return n;
+}
+static void icon_unit_init(void)
+{
+    if (s_unit) return;
+    s_unit = lv_draw_create_unit(sizeof(lv_draw_unit_t));
+    s_unit->name = "ICONS";
+    s_unit->evaluate_cb = icon_evaluate;
+    s_unit->dispatch_cb = icon_dispatch;
+}
 
 // A frame block if one is free (BB_MIN asks take one first), else PSRAM with its spare kept: never a failed ask
 static uint8_t *take(int *from)
@@ -68,6 +152,7 @@ bool drawer_icons_begin(void)
     for (int i = 0; i < IZ_ICON_N && !s_dsc[i]->header.magic; i++)
         *s_dsc[i] = (lv_image_dsc_t){ .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565A8, .w = IZ_ICON_W,
                                                   .h = IZ_ICON_H, .stride = IZ_ICON_W * 2 }, .data_size = IZ_ICON_BYTES };
+    icon_unit_init();
     s_on = true;
     s_n = s_ms = 0;
     s_bad = false;
@@ -109,6 +194,7 @@ bool drawer_icons_step(const int16_t *icon_top, int page_px, int budget_us)
             s_bad = true;
             break;
         }
+        spans_make(pick, out);
         lv_image_cache_drop(s_dsc[pick]);
         s_dsc[pick]->data = out;
         s_n++;
@@ -132,39 +218,4 @@ void drawer_icons_end(void)
     s_n = 0;
     s_from = DI_NONE;
     if (s_lent) { s_lent = false; arena_lend(SPR_LEND_ICONS, false); }   // after its block is back
-}
-
-// ------------------------------------------------------------------ the sleep z's
-static uint8_t *s_zpx;
-static unsigned s_zwho;
-const uint8_t *zzz_px(int i)
-{
-    if (!s_zpx || i < 0 || i >= IZ_ZZZ_N) return NULL;
-    size_t off = 0;
-    for (int k = 0; k < i; k++) off += iz_zzz[k].len;
-    return s_zpx + off;
-}
-const uint8_t *zzz_use(unsigned who, bool on)
-{
-    if (!on) {
-        s_zwho &= ~who;
-        if (!s_zwho && s_zpx) { heap_caps_free(s_zpx); s_zpx = NULL; }
-        return NULL;
-    }
-    if (!s_zpx) {
-        int64_t t0 = esp_timer_get_time();
-        uint8_t *p = psram_malloc_if_room(IZ_ZZZ_BYTES, PSRAM_ROOM_SPARE);
-        bool ok = p != NULL;
-        for (int i = 0, off = 0; ok && i < IZ_ZZZ_N; off += iz_zzz[i].len, i++) ok = iz_inflate(&iz_zzz[i], p + off);
-        if (!ok) {
-            heap_caps_free(p);
-            use_log("zzz: no room to inflate (%u KB; PSRAM largest %u KB): plain z's", (unsigned)(IZ_ZZZ_BYTES / 1024),
-                    (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
-            return NULL;
-        }
-        s_zpx = p;
-        use_log("zzz: inflated in %d ms", (int)((esp_timer_get_time() - t0) / 1000));
-    }
-    s_zwho |= who;
-    return s_zpx;
 }

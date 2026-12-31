@@ -14,6 +14,7 @@ PROG = '''#include "lvgl.h"
 #include <stdint.h>
 #include "ui_motion.h"
 static uint32_t T; static uint32_t tick(void) { return T; }
+void ui_frost_motion(void) {}
 void ui_meas_begin(const char *n) { printf("begin %s\\n", n); }
 void ui_meas_end(const char *n) { printf("end %s\\n", n); }
 static uint8_t fb[466 * 466 * 2];

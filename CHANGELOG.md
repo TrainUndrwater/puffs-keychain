@@ -2,6 +2,48 @@
 
 Each GitHub release in plain words, newest first. The test build on the keychain is always ahead of this list; see the branch diagram for what's coming next.
 
+## 30 Dec 2026 (v2026.12.30): Now, force press, drawings you change by talking, more without the Mac
+
+- **Now:** pull down on home for what matters now: a long event or a fresh alert, the weather and what's coming, the music, and brightness when you scroll up. Alerts is now an app in the drawer, with Clear all and a 6-second Undo.
+- **Force press:** press harder to open more: choose a face from home, get Delete on a drawing in the Gallery, take over a speaker. The thing gives under your finger, then pops. Resting a finger never opens anything. "Push to switch" in Settings > Display brings back a plain hold.
+- **Choose a face from home:** press home and it shrinks to a card. Swipe through faces and your own drawings, moving ones included, and tap one to use it.
+- **Change a drawing by talking:** open a drawing, press the mic and say what to change. The picture itself is changed, turn by turn, and a moving drawing stays moving. You can email the newest one. The first one stays in the Gallery.
+- **More without the Mac (with OpenAI):** calendar, reading mail, drafts and pictures by email with Fastmail, your Puffs notes, "remember that...", camera notes and rooms by name all work in a call while the Mac is asleep. Notes on the memory card are encrypted.
+- **Calendar card:** tap an event on Now for its place, notes, map and drive time. The map needs your own Mapbox token.
+- **Speakers:** a tile for each room. Tap to join or leave. Group volume moves in proportion, so each room keeps its share. Next and Previous never skip twice.
+- **Music by voice:** a request is tried for up to a minute instead of failing at the first silent speaker, and a small card in Messages shows how it's going. Rooms you choose can be asked about before a group starts them.
+- **Sleep screen:** after a minute only the clock stays, dim. On battery the screen goes fully off after 10 minutes, or 3 at night.
+- **Cameras:** an alert plays full screen and goes; it no longer fills the list. A camera can always show one side of its picture. The ten-an-hour cap on motion alerts is gone.
+- **Mail:** the Mac no longer checks for new mail by itself. Ask "any new email?" when you want to know.
+- **Budget:** Claude's monthly limit is now $15 by default (it was $5), the same as OpenAI's.
+- **Wi-Fi:** carried around, Puffs moves to a stronger access point sooner.
+- **Fixed:** a freeze when tapping a drawing in the Gallery; restarts from a garbled touch-chip answer and from an update check; the mic button going missing in Messages; a call whose sound link didn't come up is now tried once more.
+- **Known problems, being fixed:** after you change a drawing by talking, its bubble in Messages can be black for a few seconds, and it can take the place of the picture it was made from.
+
+### Performance, compared with v2026.12.27
+
+Medians from one Puffs' own log: 27-28 Dec (evening to noon) against 30 Dec, everyday use and test runs together. How many times each was measured is in brackets. Small counts are only a hint.
+
+| | 27-28 Dec | 30 Dec | Change |
+|---|---|---|---|
+| Apps opening and closing | 32 fps (96) | 41 fps (93) | +27% |
+| Gallery opening | 34 fps (7) | 39 fps (14) | +15% |
+| A drawing growing to full screen | 30 fps (14) | 32 fps (9) | +7% |
+| Messages scrolling | 20.5 fps (38) | 21.2 fps (26) | about the same |
+| Messages opening | 36.5 fps (19) | 36.2 fps (7) | about the same |
+| App drawer opening | 27.8 fps (67) | 28.4 fps (8) | about the same |
+| Screen during a live call | 25 fps (5) | 37 fps (3) | +48%, few calls |
+| Camera clip on screen | 29.5 fps (38) | 27.4 fps (58) | -7% |
+| Album art in Music | 46 fps (2) | 44 fps (117) | about the same |
+| Music page opening | 44 fps (1) | 35 fps (7) | slower, few samples |
+| Joining Wi-Fi after a start | 4.9 s (13) | 6.4 s (35) | slower |
+| Large memory free after a start | 2.47 MB (13) | 1.91 MB (35) | -23% |
+| Fast memory free after a start | 128 KB (13) | 118 KB (35) | -8% |
+
+New screens on 30 Dec: Now's pull 38 fps (47), Now scrolling 27 fps (31), the Speakers sheet 35 fps (17).
+
+Not compared, because one side has no samples: the Faces switcher, and scrolling in the Gallery and Settings.
+
 ## 27 Dec 2026 (v2026.12.27): music in several rooms, one-tap Stop, more free memory, steadier calls
 
 - **Music by voice, in several rooms:** ask for a playlist, album, song or artist and name one room, a few rooms, or "everywhere but" one. A group you name is kept for next time. Music asked for in a call keeps going after you close Messages, and home shows where it's starting.

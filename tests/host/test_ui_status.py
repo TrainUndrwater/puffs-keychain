@@ -104,7 +104,7 @@ class OneStatusRow(unittest.TestCase):
 
 class RecordingDotGone(unittest.TestCase):
     """Owner, 17 Dec 4:10 PM: nothing listens on its own any more, so the recording dot is gone:
-    no dot in the strip, no Settings > Appearance > Recording dot row. The battery rest's green dot stays."""
+    no dot in the strip, no Settings > Appearance > Recording dot row."""
     def test(self):
         import os
         M = os.path.join(os.path.dirname(__file__), '..', '..', 'firmware', 'main')
@@ -115,7 +115,6 @@ class RecordingDotGone(unittest.TestCase):
             src = open(os.path.join(M, f)).read()
             self.assertNotIn('s_rec', src)
             self.assertNotIn('ui_status_rec', src)
-        self.assertIn('#define REST_DOT_D 48', open(os.path.join(M, 'avatar.c')).read())
 
 
 class PluggedInIsWhite(unittest.TestCase):
@@ -135,15 +134,12 @@ class ClassicStatusBarUnchanged(unittest.TestCase):
 
     def test_strip_hides_only_in_pill_mode(self):
         self.assertIn("show(s_strip, hold == 0 && !pm);", SRC)
-        self.assertIn("bool on = pm && hold == 0 && s_pill_buf && (n > 0 || b.known || sil || dr || *mu)", SRC)   # music's words (27 Dec)
+        self.assertIn("bool on = pm && hold == 0 && s_pill_buf && any && s_d_look == look;", SRC)   # music's words (27 Dec)
         self.assertIn("show(s_pill, on);", SRC)
 
     def test_pill_is_made_only_in_pill_mode(self):
-        self.assertIn("if (pm && (n != s_d_alerts", SRC)
-        self.assertEqual(SRC.count("pill_bake(n, b, sil, dr, mu)"), 1)
-
-    def test_alert_count_kicks_only_in_pill_mode(self):
-        self.assertIn("if (s_w_alerts != n) { s_w_alerts = n; if (s_w_pillmode) kick(); }", SRC)
+        self.assertIn("if (pm && any && (look != s_d_look", SRC)
+        self.assertEqual(SRC.count("pill_bake(what, b, sil, mu)"), 1)
 
     def test_pill_sits_on_the_top_layer(self):
         self.assertIn("s_pill = lv_image_create(lv_layer_top());", SRC)
@@ -179,7 +175,7 @@ class PillOpensNothing(unittest.TestCase):
     def test_display_only(self):
         # the only finger watched is music's tap (27 Dec), never taken: it ends in the music tap, never in Alerts
         self.assertEqual(len(re.findall(r"lv_indev_add_event_cb\(in, (\w+)", SRC)), 2)
-        self.assertEqual(set(re.findall(r"lv_indev_add_event_cb\(in, (\w+)", SRC)), {"music_touch"})
+        self.assertEqual(set(re.findall(r"lv_indev_add_event_cb\(in, (\w+)", SRC)), {"pill_touch"})
         self.assertNotIn("s_open_alerts()", SRC)
         self.assertNotIn("open();", SRC)
         nav = (FW / "nav.c").read_text()

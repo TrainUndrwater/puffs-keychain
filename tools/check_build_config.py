@@ -14,9 +14,10 @@ KEPT = {
     "CONFIG_PUFFS_ROTATION": ("0", "upright panel: a turned panel (MADCTL MV) leaves the stale bottom band"),
     "CONFIG_PUFFS_ROTATE_START": ("0", "picture in the panel's own direction, nothing turned (owner 16 Dec 7:31 PM, USB on the side)"),
     "CONFIG_LV_DRAW_SW_DRAW_UNIT_CNT": ("1", "two draw units measured slower (64 vs 52 ms chat)"),
-    "CONFIG_PUFFS_LCD_BUF_LINES": ("48", "48-line strips (36: chat 52 -> 41 ms; 48 from 19 Dec, screen pass)"),
+    "CONFIG_PUFFS_LCD_BUF_LINES": ("40", "40-line strips (36: chat 52 -> 41 ms; 48 from 19 Dec; 40 from 28 Dec, ~15 KB internal back)"),
     "CONFIG_PUFFS_WAKE_WORD": (None, "wake word off (owner's card, 16 Dec): its RAM pays for the strips"),
     "CONFIG_PUFFS_LCD_PCLK_MHZ": ("80", "panel link 80 MHz"),
+    # row pictures again on 19 Dec with that fixed (44fd21f, build f19fde0): no gain, Messages scroll 20.9-21.6 -> 21.6 fps, open 21-30 -> 14-19 (off, 80a9086)
     "CONFIG_PUFFS_ROW_PICTURES": (None, "row pictures off: doubled bubble text (16 Dec 11:33)"),
     "CONFIG_PUFFS_S3_SIMD": (None, "vector blend measured slower"),
     "CONFIG_LV_DEF_REFR_PERIOD": ("20", "refresh every 20 ms"),

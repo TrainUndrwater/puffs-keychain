@@ -76,7 +76,8 @@ class GlyphCache(unittest.TestCase):
         g = (FW / "glyph_cache.c").read_text()
         self.assertIn("__wrap_lv_font_get_bitmap_fmt_txt", g)
         self.assertIn("if (res != draw_buf) return res;", g)           # only LVGL's own filled buffer is copied
-        self.assertIn("MALLOC_CAP_SPIRAM", g)                           # never internal RAM
+        self.assertIn("return psram_top_alloc(n);", g)                  # never internal RAM: every ask in it is PSRAM
+        self.assertNotIn("MALLOC_CAP_INTERNAL", (FW / "psram_top.c").read_text())
         self.assertIn('"-Wl,--wrap=lv_font_get_bitmap_fmt_txt"', (FW / "CMakeLists.txt").read_text())
 
 

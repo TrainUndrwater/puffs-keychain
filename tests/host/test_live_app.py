@@ -8,7 +8,7 @@ rd = lambda f: (M / f).read_text()
 
 
 class LiveApp(unittest.TestCase):
-    def test_in_the_build_with_the_three_voices(self):
+    def test_in_the_build_with_its_voices(self):
         c, a = rd("CMakeLists.txt"), rd("live_app.c")
         for f in ("live.c", "live_logic.c", "live_rtc.c", "live_app.c"):
             self.assertIn(f'"{f}"', c)
@@ -16,15 +16,22 @@ class LiveApp(unittest.TestCase):
         # no Live tile (owner, 21 Dec 12:53 PM): its icon stays on disk, out of the build
         self.assertTrue((M / "icon_live.c").exists())
         self.assertNotIn('"icon_live.c"', c)
-        for v in ("marin", "gleam", "meridian"):
-            self.assertIn(f'{{ "{v}", ', a)
+        # one list on each side, same voices, same order; it fits Settings' rows, and live.c has no list of its own
+        ids = re.findall(r'\{ "(\w+)", "\w+" \}', a[a.index("VOICES[] = {"):a.index("#define VOICES_N")])
+        self.assertEqual(ids, ["marin", "gleam", "meridian", "pearl", "cedar"])   # saved by place: only ever add at the end
+        mac = (M.parents[1] / "companion" / "puffs_live.py").read_text().split("\nVOICES = {")[1].split("}")[0]
+        self.assertEqual(re.findall(r'"(\w+)": "', mac), ids)
+        self.assertLessEqual(len(ids), int(re.search(r"#define VOICE_ROWS (\d+)", rd("nav.c")).group(1)))
+        self.assertLess(max(map(len, ids)), int(re.search(r"s_voice\[(\d+)\]", rd("live.c")).group(1)))
+        for v in ids[1:]:
+            self.assertNotIn(f'"{v}"', rd("live.c"))
         self.assertIn("default y", rd("Kconfig.projbuild").split("config PUFFS_LIVE_VOICE")[1].split("help")[0])
 
     def test_no_live_app_panel(self):   # owner, 21 Dec 12:53 PM: Live is the AI page's OpenAI side, not a drawer app
         nav = rd("nav.c")
         for gone in ("live_open_panel", "s_livep", "icon_live", "TILE_LIVE", "liveapp_"):
             self.assertNotIn(gone, nav)
-        show = nav[nav.index("bool nav_show(const char *what)"):]
+        show = nav[nav.index("static bool show_do(const char *what)"):]
         self.assertNotIn('"live"', show[:show.index("\n}\n")])   # the "live" show command went with the app
         hid = rd("live_app.c").split("void liveapp_hidden(void)")[1]
         self.assertIn("live_stop();", hid)
@@ -64,13 +71,13 @@ class LiveApp(unittest.TestCase):
         task = t[t.index("static void live_task("):t.index("bool live_start(")]
         self.assertLess(task.index("mem_begin();"), task.index("psram_top_alloc("))
         self.assertLess(task.index("s_ring = (live_ring_t){ 0 };"), task.index("mem_end(in0);"))
-        call = t[t.index("static void run_call("):t.index("static void live_task(")]
-        at = [call.index(f'mem_stage("{s}")') for s in ("open", "connect", "talk")]
+        call = t[t.index("static bool run_link("):t.index("static void live_task(")]
+        at = [call.index(s) for s in ('mem_stage("open")', 'mem_stage("connect")', 'mem_stage(again ? "again" : "talk")')]
         self.assertEqual(at, sorted(at))
         self.assertIn("heap_caps_malloc_extmem_enable(SMALL_IN_CALL);", t)
         end = t[t.index("static void mem_end("):]
         end = end[:end.index("\n}\n")]
-        for need in ("minimum_free_size_stop();", "extmem_enable(CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL);", 'use_log("live mem:'):
+        for need in ("minimum_free_size_stop();", "extmem_enable(CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL);", 'use_log_keep("live mem:'):
             self.assertIn(need, end)
 
     def test_no_update_or_clip_fetch_starts_in_a_call(self):
@@ -321,7 +328,7 @@ class GptVoice(unittest.TestCase):
 
     def test_the_log_has_times_and_no_words(self):
         t = rd("live.c")
-        for n in ('use_log("live call: from %s, offer', 'use_log("live end: gaps', "psram low %u"):
+        for n in ('use_log_keep("live call: from %s, offer', 'use_log_keep("live end: gaps', "psram low %u"):
             self.assertIn(n, t)
         for ln in t.splitlines():
             if "use_log(" in ln:

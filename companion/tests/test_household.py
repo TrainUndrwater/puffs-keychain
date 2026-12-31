@@ -56,12 +56,18 @@ class Household(unittest.TestCase):
         self.take(["a", "b"], new=True)
         self.assertIn("a", self.take([], new=True)["lines"])
 
+    def test_a_one_off_stays_one_when_it_comes_back(self):
+        self.take(["Kim: waters the plants", "~ Robin: left a parcel"], new=True)
+        self.assertEqual(hh.lines()[:2], ["Kim: waters the plants", "Robin: left a parcel"])   # the clips' words: no mark
+        self.assertIn("~ Robin: left a parcel", self.take(["kim: waters the plants"], new=True)["lines"])
+        self.assertNotIn("lines", self.take(["Robin: left a parcel"] + hh.lines(), new=True))   # there already
+
     def test_bad_bodies(self):
         for b in (b"", b"[]", b"{}", b'{"lines": 3}', b"\xff"):
             self.assertEqual(hh.take(b, self.notes)[0], 400, b)
         self.assertFalse(hh.FILE.exists())
         self.take([" x  y ", "", "é" * 100] + [str(i) for i in range(40)])
-        self.assertEqual((hh.lines()[0], len(hh.lines()[1]), len(hh.lines())), ("x y", 60, 24))
+        self.assertEqual((hh.lines()[0], len(hh.lines()[1]), len(hh.lines())), ("x y", 60, 30))
 
     def test_in_a_call_only_when_allowed(self):
         self.assertEqual(hh.for_call(ON), "")

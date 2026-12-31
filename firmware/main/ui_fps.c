@@ -4,6 +4,10 @@
 #include "esp_log.h"
 #include "lvgl.h"
 #include "ui_touch_tick.h"
+#include "ui_meas.h"
+#include "touch_note.h"
+#include "touch_sig.h"
+#include "use_log.h"
 
 static const char *TAG = "fps";
 typedef struct { int16_t x0, y0, x1, y1; int32_t ms; } fps_stroke_t;
@@ -24,12 +28,26 @@ static void note_down(const lv_indev_data_t *d)
     bool down = d->state == LV_INDEV_STATE_PRESSED;
     if (down && !s_was_down) s_down = d->point;
     s_was_down = down;
+    ui_meas_finger(down, d->point.x, d->point.y);
+    touch_note_read(down, d->point.x, d->point.y, s_at != 0);
 }
 static void read_cb(lv_indev_t *in, lv_indev_data_t *d)
 {
     int64_t t0 = s_at;
     if (!t0) {
-        s_real(in, d);
+        static tg_t there;
+        if (tsig_on()) { d->state = LV_INDEV_STATE_RELEASED; tg_down(&there, 0, true, false, 0, 0, NULL); }   // the chip shows its signal: it isn't asked for a touch
+        else {
+            s_real(in, d);
+            const bool was = there.gone;
+            if (!tg_down(&there, esp_timer_get_time(), false, d->state == LV_INDEV_STATE_PRESSED, d->point.x, d->point.y, tsig_ask_glass)) d->state = LV_INDEV_STATE_RELEASED;
+            if (there.gone && !was) use_log("glass: a finger that had left was still said to be down, at %d,%d", (int)d->point.x, (int)d->point.y);
+        }
+        int px, py;
+        if (tsig_press_says(d->state == LV_INDEV_STATE_PRESSED, &px, &py) == 1) {   // a resting finger it's being asked about
+            d->state = LV_INDEV_STATE_PRESSED;
+            d->point = (lv_point_t){ px, py };
+        }
         if (d->state == LV_INDEV_STATE_PRESSED) s_real_press = esp_timer_get_time();   // a finger (screen_pass.c)
         note_down(d);
         return;
@@ -86,6 +104,7 @@ bool ui_fps_down_point(lv_point_t *p)
     return true;
 }
 void ui_fps_watch_real(void) { hook(); }
+bool ui_fps_made_up(void) { return s_at != 0; }
 int64_t ui_fps_real_press_at(void) { return s_real_press; }
 
 static bool stroke_start(const char *name, fps_stroke_t st)

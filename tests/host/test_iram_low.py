@@ -73,8 +73,13 @@ class UseLogQueue(unittest.TestCase):
             #define portEXIT_CRITICAL(m) (void)(m)
         """))
         (d / "esp_attr.h").write_text("#define EXT_RAM_BSS_ATTR\n")
+        (d / "esp_timer.h").write_text("#include <stdint.h>\nextern int64_t t_now;\nstatic inline int64_t esp_timer_get_time(void) { return t_now; }\n")
+        (d / "ui_fps.h").write_text("#include <stdint.h>\nint64_t ui_fps_real_press_at(void);\n")
+        (d / "t.c").write_text('#include "use_log.h"\n#include "ui_fps.h"\nint64_t t_now, t_press;\nint64_t ui_fps_real_press_at(void) { return t_press; }\n')
+        (d / "use_log.c").write_text(rd("use_log.c"))   # (its own folder first: the stubs, not the real headers)
+        (d / "use_log.h").write_text(rd("use_log.h"))
         so = d / "u.so"
-        subprocess.run(["cc", "-shared", "-fPIC", "-I", str(d), "-I", str(FW), "-o", str(so), str(FW / "use_log.c")], check=True)
+        subprocess.run(["cc", "-shared", "-fPIC", "-I", str(d), "-o", str(so), str(d / "use_log.c"), str(d / "t.c")], check=True)
         cls.lib = ctypes.CDLL(str(so))
         cls.lib.use_log_take.restype = ctypes.c_bool
 
@@ -82,17 +87,57 @@ class UseLogQueue(unittest.TestCase):
         b = ctypes.create_string_buffer(128)
         return b.value.decode() if self.lib.use_log_take(b, 128) else None
 
-    def test_a_burst_of_30(self):
-        for i in range(30):
+    def test_a_burst_of_46(self):
+        for i in range(46):
             self.lib.use_log(b"line %d" % i)   # (no % in it: ctypes can't pass variadic arguments everywhere)
-        got = [self.take() for _ in range(24)]
-        self.assertEqual(got, ["line %d" % i for i in range(24)])
+        got = [self.take() for _ in range(40)]
+        self.assertEqual(got, ["line %d" % i for i in range(40)])
         self.assertEqual(self.take(), "use log: 6 lines dropped (full)")
         self.assertIsNone(self.take())
 
+    def test_a_remote_tests_lines_say_so(self):
+        """29 Dec: real use told apart from ours. A minute after the last remote command, or until a real finger"""
+        now, press = (ctypes.c_int64.in_dll(self.lib, n) for n in ("t_now", "t_press"))
+        said = lambda what: (self.lib.use_log(what), self.take())[1]
+        now.value = 5000000
+        self.lib.use_log_test()
+        self.assertEqual(said(b"sheet: 40 fps"), "sheet: 40 fps #t")
+        self.assertEqual(self.take(), None)
+        self.lib.use_log(b"x" * 200)
+        b = ctypes.create_string_buffer(200)
+        self.assertTrue(self.lib.use_log_take(b, 200) and b.value.endswith(b"x #t") and len(b.value) == 159)
+        now.value += 59000000
+        self.assertEqual(said(b"a"), "a #t")
+        press.value = now.value
+        self.assertEqual(said(b"a"), "a")
+        now.value += 1
+        self.lib.use_log_test()
+        self.assertEqual(said(b"a"), "a #t")
+        now.value += 60000000
+        self.assertEqual(said(b"a"), "a")
+        s = rd("sync.c")
+        self.assertLess(s.index("owner_guard_refuse(what)"), s.index('if (strncmp(what, "camera ", 7)) use_log_test();'))
+
+    def test_a_calls_lines_have_their_own_places(self):
+        """28 Dec 8:44: a call ended as a clip opened over it, 7 lines lost: the call's own never are"""
+        for i in range(46):
+            self.lib.use_log(b"line %d" % i)
+        for i in range(17):
+            self.lib.use_log_keep(b"live %d" % i)
+        self.lib.use_log(b"late")
+        got = [self.take() for _ in range(56)]
+        self.assertEqual(got, ["line %d" % i for i in range(40)] + ["live %d" % i for i in range(16)])
+        self.assertEqual(self.take(), "use log: 8 lines dropped (full)")
+        self.assertIsNone(self.take())
+        for f, lines in (("live.c", ("live call: from", "live end:", "live early:", "live stop: tap to silence", "live offer:",
+                                     "live: Mac lost mid-call")), ("live_rtc.c", ("live rtc: %lu",)),
+                         ("live_chat.c", ("tell puffs: from %s, spoke", "live chime:", "live words: your turns"))):
+            for l in lines:
+                self.assertIn('use_log_keep("' + l, rd(f))
+
     def test_lines_in_psram(self):
-        self.assertIn("static EXT_RAM_BSS_ATTR char s_line[N][W];", rd("use_log.c"))
-        self.assertIn("#define N 24", rd("use_log.c"))
+        self.assertIn("static EXT_RAM_BSS_ATTR char s_line[ALL][W];", rd("use_log.c"))
+        self.assertIn("#define N 40", rd("use_log.c"))
 
 
 class JpegTables(unittest.TestCase):
@@ -164,9 +209,9 @@ class LogLines(unittest.TestCase):
     def test_live_mem_for_every_call(self):
         lv = rd("live.c")
         end = body(lv, "static void mem_end(size_t before)")
-        self.assertIn('use_log("live mem: psram low %u largest after %u; internal from %u, after %u KB"', end)
-        self.assertIn('use_log("live mem %s, internal low/blk KB:%s", atomic_load(&s_solo) ? "by itself" : "via Mac", s_mem);', end)
-        self.assertIn('mem_stage("oai");', body(lv, "static void run_solo(const char *offer, int64_t began)"))
+        self.assertIn('use_log_keep("live mem: psram low %u largest after %u; internal from %u, after %u KB"', end)
+        self.assertIn('use_log_keep("live mem %s, internal low/blk KB:%s", atomic_load(&s_solo) ? "by itself" : "via Mac", s_mem);', end)
+        self.assertIn('mem_stage("oai");', body(lv, "static bool run_solo(const char *offer, int64_t began)"))
         self.assertLess(body(lv, "static void mem_stage(const char *name)").index("iram_trip_poll();"),
                         body(lv, "static void mem_stage(const char *name)").index("heap_caps_monitor_local_minimum_free_size_start();"))
         stages = " open 65/65 oai 65/65 connect 65/65 talk 65/65 close 65/65"   # every stage, two-digit KB

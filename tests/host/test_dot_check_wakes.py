@@ -33,8 +33,10 @@ static cJSON *cJSON_GetObjectItem(cJSON *j, const char *k) { return j; }
 static bool cJSON_IsString(const cJSON *j) { return j && *j->valuestring > 32; }
 static void cJSON_Delete(cJSON *j) { }
 static bool cam_alert_id_ok(const char *id) { return strlen(id) > 3; }
+#define RTC_NOINIT_ATTR
 '''
 JOB = r'''
+__attribute__((constructor)) static void power_on(void) { memset(s_cam_got, 0xA5, sizeof(s_cam_got)); s_cam_got_n = 0xA5A5A5A5; s_cam_got_set = 0xA5A5A5A5; }   // noise
 static bool camera_job(const char *id, char *buf, int cap)
 {
     bool again = !strcmp(s_cam_last, id);
@@ -62,7 +64,7 @@ class DotCheck(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         d = pathlib.Path(tempfile.mkdtemp())
-        seen = cut("static char s_cam_got[8][24];", "static bool camera_job(")
+        seen = cut("#define CAM_GOT_SET", "static bool camera_job(")
         ask = cut("#define CAM_CHECK_TRIES", "// counted when a check is over")
         (d / "t.c").write_text(HEAD + seen + JOB + ask + MAIN)
         subprocess.run(["cc", "-w", "-o", str(d / "t"), str(d / "t.c")], check=True)
@@ -71,6 +73,11 @@ class DotCheck(unittest.TestCase):
     def go(self, waiting="cabc12", fails=0, picture=1, gone=0, last="", times=1):
         return subprocess.run([self.exe, waiting, str(fails), str(picture), str(gone), last, str(times)],
                               capture_output=True, text=True, check=True).stdout
+
+    def test_what_was_shown_is_known_after_a_restart(self):   # 30 Dec: the last one played again after each install
+        c = pathlib.Path(__file__).resolve().parents[2].joinpath("firmware/main/watch.c").read_text()
+        for line in ("static RTC_NOINIT_ATTR char s_cam_got[8][24];", "static RTC_NOINIT_ATTR uint32_t s_cam_got_n, s_cam_got_set;"):
+            self.assertIn(line, c)
 
     def test_a_fresh_alert_goes_to_the_screen(self):
         self.assertEqual(self.go(), "1 jobs, 0 ms, camera check: cabc12 waiting, picture in, to the screen after 1 tries")
@@ -89,7 +96,7 @@ class DotCheck(unittest.TestCase):
 
     def test_no_picture_taken_back_and_no_answer(self):
         out = self.go(picture=0)
-        self.assertIn("no picture: only its card", out)
+        self.assertIn("no picture after", out)
         window = int(re.search(r"#define CAM_WINDOW_MS (\d+)", (FW / "main.c").read_text())[1])
         self.assertLess(int(re.search(r"(\d+) ms", out)[1]), window - 8000)   # the time to join Wi-Fi too
         self.assertIn("1 jobs, 0 ms, camera check: cabc12 waiting, taken back", self.go(gone=1))
@@ -122,7 +129,7 @@ class CheckInAlert(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         d = pathlib.Path(tempfile.mkdtemp())
-        seen = cut("static char s_cam_got[8][24];", "static bool camera_job(")
+        seen = cut("#define CAM_GOT_SET", "static bool camera_job(")
         ask = cut("#define CAM_CHECK_TRIES", "// counted when a check is over")
         (d / "t.c").write_text(HEAD + seen + JOB + ask + NEW_MAIN)
         subprocess.run(["cc", "-w", "-o", str(d / "t"), str(d / "t.c")], check=True)

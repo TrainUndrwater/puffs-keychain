@@ -32,3 +32,11 @@ bool wx_town_pick(const char *json, const char *region, wx_place_t *out);
 
 // ---- the answer: the chat's weather card (JSON) and the words for GPT. false: not a forecast
 bool wx_build(const char *json, const char *city, char *card, size_t cn, char *words, size_t wn);
+
+// ---- Now's weather line (29 Dec): what's coming, not what the window shows. at: Puffs' own local time, "2026-12-29T14:05"
+// (the answer may be up to WX_NOW_MAX_MS old). false: nothing to say
+#define WX_NOW_FRESH_MS (30 * 60 * 1000)        // Now asks again only when it's older
+#define WX_NOW_MAX_MS   (3 * 60 * 60 * 1000)    // no newer answer: the line goes
+typedef struct { char kind[16], title[40], sub[40]; int code, is_day; char mid[40]; } wx_now_t;   // code, is_day: the sky right now (-1: not said); mid: the day's high and low (""
+    // not known), today's, or tomorrow's under a title about tomorrow; sub never says that low again
+bool wx_now(const char *json, const char *at, wx_now_t *out);

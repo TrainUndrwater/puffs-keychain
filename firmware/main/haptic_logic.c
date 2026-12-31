@@ -150,6 +150,10 @@ int haptic_buzz_odd(int done, int n, int want_ms, int took_ms, int fault)
 {
     return fault ? 'f' : done < n ? 'c' : took_ms > want_ms + 20 ? 's' : 0;
 }
+int haptic_buzz_kind(int done, int n, int want_ms, int took_ms, int fault, int dropped)
+{
+    return dropped ? 'd' : haptic_buzz_odd(done, n, want_ms, took_ms, fault);
+}
 
 int haptic_quiet_after_tap(long long now_us, long long tap_us)
 {

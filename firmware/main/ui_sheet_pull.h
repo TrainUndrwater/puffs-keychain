@@ -17,5 +17,6 @@ typedef struct {
     void (*begin)(void);                // it's ours: no press, no click, no scroll under it from here
     void (*move)(int32_t y);            // the sheet's offset, px: never past its resting place
     void (*end)(bool gone, float v);    // let go. v: px/ms, + = down
+    int slack;                          // px a finger may wander before it's a drag, 8 at least; the sheet moves from there on
 } ui_sheet_pull_t;
 void ui_sheet_pull_add(const ui_sheet_pull_t *s);   // once per sheet, display lock held; s stays

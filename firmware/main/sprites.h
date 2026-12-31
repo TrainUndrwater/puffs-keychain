@@ -7,6 +7,7 @@
 #pragma once
 #include <stdbool.h>
 #include "lvgl.h"
+#include "face_pace_logic.h"
 
 typedef enum {
     // the six rows a pal has (owner, 9 Dec). Older 12-row sets still play:
@@ -49,7 +50,6 @@ void sprites_set_light(bool on);
 // Stamp an edge ring (ring_px wide) and a black bottom band (band_px tall)
 // into every frame. Cheaper than LVGL objects over the animating image.
 // Pals: folders under /sdcard/puffs/sprites/. The choice is saved in NVS.
-bool sprites_head_corner(int *x, int *y);   // top right of the pal's head on the screen (the Z's)
 bool sprites_pal_present(const char *pal);   // its idle row is on the card, same size
 const char *sprites_pal(void);
 bool sprites_pal_fits(const char *pal);      // room to switch to it now (another size needs new frames)
@@ -57,6 +57,10 @@ bool sprites_set_pal(const char *pal);       // switch now and remember
 void sprites_log_loops_for(int ms);   // a "face" command: loops, late frames, restart read logged this long
 bool sprites_preview_pal(const char *pal);      // switch now, not remembered (no NVS write): nav.c "face <name>"
 const char *sprites_saved_pal(void);         // the owner's saved face (the one shown when none was shown unsaved)
+// A drawing on home (home_drawing.h, 29 Dec) is a face to the player: a folder with a leading dot, so no list of faces has
+// it. NVS "pal" stays the last real face (what a missing drawing falls back to), "draw" has the drawing
+static inline bool sprites_is_drawing(const char *pal) { return pal && pal[0] == '.'; }
+const char *sprites_face(void);              // the last real face chosen, also while a drawing is on home
 bool sprites_fallback_pal(char *out, size_t n);   // Ollie, else the first face on the card by name; false: none
 uint8_t *sprites_load_still(const char *pal, int *w, int *h);   // first idle frame, PSRAM; heap_caps_free it
 bool sprites_measure(const char *pal, int *w, int *h, int box[4]);   // the art's box (x0, y0, x1, y1) in its frame, no big buffer
@@ -141,3 +145,8 @@ unsigned sprites_bounce_internal(void);   // bytes of internal RAM its card-read
 // LVGL thread; NULL stops it, and the player then puts home's own frame back. A pal of another frame
 // size isn't played (its still stays).
 void sprites_guest(const char *pal, lv_obj_t *img, void (*first)(const lv_image_dsc_t *d));   // the Pals picker borrows the quick-ask stills' PSRAM
+// The picker on home (home_picker.c, 29 Dec): the same player, but img draws the frames itself (its source is the frame
+// on now), so a face of any size plays; box: the part of the frame that changed (NULL: all). Display lock held for all
+void sprites_guest_drawn(const char *pal, lv_obj_t *img, void (*box)(const face_box_t *b));
+void sprites_guest_freeze(bool on);   // held on the frame it shows (a finger on the card); off, or another guest: on again
+bool sprites_guest_over(void);        // no guest, home's own frame back in its buffers, a chosen face's first one shown

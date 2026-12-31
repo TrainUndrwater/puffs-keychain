@@ -7,13 +7,13 @@ on the Wi-Fi could run the bill up. This counts them per calendar day in
 the cameras' 150 looks a day already work. The hard stop for money is still the monthly
 spend limit in the Anthropic Console; this is the seat belt on the Mac.
 
-config.json:  "daily_limits": {"asks": 400, "jobs": 2, "web_checks": 8}    (0 = no limit)
-              "monthly_usd": 5                                              (0 = no limit)
+config.json:  "daily_limits": {"asks": 400, "web_checks": 8}    (0 = no limit)
+              "monthly_usd": 15                                             (0 = no limit)
 
-The month in dollars (owner, 18 Dec: "I don't want to spend more than $5 a month"): every
+The month in dollars (21 Dec: $15 for Claude and for OpenAI each; it was $5): every
 answer from Claude reports the tokens it used; note() turns that into dollars with the
-price list below and adds it to the month. At the limit, asks stop until the 1st. Mac jobs
-and web watches stop earlier (SHARE_FOR_EXTRAS of it), so talking keeps the rest. It is an
+price list below and adds it to the month. At the limit, asks stop until the 1st. Web
+watches stop earlier (SHARE_FOR_EXTRAS of it), so talking keeps the rest. It is an
 estimate from a price list in this file, so the Console limit stays the real stop.
 """
 from __future__ import annotations
@@ -24,9 +24,9 @@ import threading
 import time
 from pathlib import Path
 
-DEFAULT_LIMITS = {"asks": 400, "jobs": 2, "web_checks": 8}
-DEFAULT_MONTHLY_USD = 5.0
-SHARE_FOR_EXTRAS = 0.6   # Mac jobs and web watches stop at 60% of the month's money
+DEFAULT_LIMITS = {"asks": 400, "web_checks": 8}
+DEFAULT_MONTHLY_USD = 15.0
+SHARE_FOR_EXTRAS = 0.6   # web watches and mail sorting stop at 60% of the month's money
 # Dollars per million tokens: (input, output, cache read). Writing to the cache is billed at
 # 1.25x input. Checked 18 Dec 2026; a model not listed is billed here as the dearest one.
 PRICES = {"claude-opus-5-5": (4.0, 20.0, 0.20), "claude-sonnet-5-5": (2.0, 10.0, 0.10),

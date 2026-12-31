@@ -77,7 +77,7 @@ class HidingTheFaceShowing(unittest.TestCase):
 
     def body(self):
         s = (FW / "sync.c").read_text()
-        a = s.index('bool current = !strcmp(name, sprites_pal());')
+        a = s.index('bool current = !strcmp(name, sprites_pal()) || ')
         return s[a:s.index("\n}\n", a)]
 
     def test_uses_the_boot_fallback(self):

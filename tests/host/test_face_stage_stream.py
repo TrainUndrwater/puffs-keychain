@@ -105,7 +105,7 @@ class Wired(unittest.TestCase):
         self.assertNotIn("src_read(fd, s_stage, len) == len", SRC)
         self.assertNotIn("read_all(gfd, s_stage, len) == len", SRC)
         self.assertIn("unpack_stream(src_read, fd, len, slot, s_w, s_h)", SRC)
-        self.assertIn("unpack_stream(read_all_fn, gfd, len, slot, s_w, s_h)", SRC)
+        self.assertIn("unpack_stream(read_all_fn, gfd, len, slot, s_fw, s_fh)", SRC)
         self.assertNotIn("heap_caps_malloc((size_t)s_w * s_h * 2 + s_h * 4", SRC)
         sm = fn("static uint8_t *stage_make(void)\n{")
         self.assertIn("size_t n = STAGE_BYTES;", sm)

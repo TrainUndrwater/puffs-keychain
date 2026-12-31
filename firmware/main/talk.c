@@ -1,5 +1,6 @@
 // talk.c: Milestone 5: quick asks to Claude, out loud.
 // (the header, talk.h, describes how it is used)
+#include "music.h"
 #include "saved_tick.h"
 #include "talk.h"
 #include "draw.h"
@@ -104,6 +105,7 @@ static int64_t s_t_start, s_t_sent, s_t_headers;
 // check instead of "took too long" when the ask went nowhere. "Took too long" stays for a Mac that
 // took the question and didn't answer in time.
 #define MAC_OFFLINE_MSG "Your Mac is asleep or offline."
+#define MAC_UNSENT_MSG  "Not sent: your Mac is asleep or offline."   // nothing of the ask reached it (29 Dec)
 #define CONNECT_MS      2500
 static void fail_why(const char *code, const char *msg)
 {
@@ -293,6 +295,8 @@ static bool play_reply(esp_http_client_handle_t c)
             text[keep] = 0;
             if (type == 'P') {   // Claude is using a tool, not talking: laptop pose
                 s_working = strcmp(text, "working") == 0;
+                if (!strcmp(text, "music")) music_ask_go_on();   // "play", with music asked for that hasn't started
+                if (!strcmp(text, "musicoff")) music_later_cancel();   // "pause", done by the Mac: one that failed or waits is over too
                 if (!strcmp(text, "vnote")) vnotes_app_ask();   // Claude was asked for a voice note: once this answer's said
             } else if (type == 'J') {   // a long job's label: read and ignored (no long-job chip: owner, 19 Dec 12:57 PM)
             } else if (type == 'W') {   // "<ms>\t<sentence>": type it out while its audio plays
@@ -378,7 +382,7 @@ static void talk_task(void *arg)
     bool caption_up = false;
     if (sync_connected() && mac_known_offline() && !mac_probe(CONNECT_MS)) {   // no recording wait, no long timeout
         s_typed[0] = 0;
-        fail_why("mac-offline", MAC_OFFLINE_MSG);
+        fail_why("mac-offline", MAC_UNSENT_MSG);
         goto done;
     }
     // the radio stays awake for the whole ask: in power save the keychain lost
@@ -399,12 +403,13 @@ static void talk_task(void *arg)
         esp_http_client_set_header(c, "X-Puffs-Session", s_session);
         esp_http_client_set_header(c, "X-Puffs-Text", s_typed);
         if (*s_typed_alert) esp_http_client_set_header(c, "X-Puffs-Alert", s_typed_alert);
+        if (music_ask_lately()) esp_http_client_set_header(c, "X-Puffs-Music", "1");   // "play" is that request then, not the old queue
         if (audio_incognito()) esp_http_client_set_header(c, "X-Puffs-Silent", "1");
         ESP_LOGI(TAG, "ask: tapped \"%s\" on %s", s_typed, *s_typed_alert ? s_typed_alert : "-");
         s_typed[0] = 0;
         esp_http_client_set_timeout_ms(c, CONNECT_MS);
         if (!sync_connected() || esp_http_client_open(c, -1) != ESP_OK) {
-            fail_why(sync_connected() ? "mac-offline" : "wifi", sync_connected() ? MAC_OFFLINE_MSG : "Not on Wi-Fi. Try again in a moment.");
+            fail_why(sync_connected() ? "mac-offline" : "wifi", sync_connected() ? MAC_UNSENT_MSG : "Not on Wi-Fi. Try again in a moment.");
         } else if (esp_http_client_set_timeout_ms(c, REPLY_WAIT_MS) != ESP_OK || !send_chunk(c, NULL, 0)) {
             fail_why("upload", "Couldn't send that to your Mac. Try again.");
         } else {
@@ -436,6 +441,7 @@ static void talk_task(void *arg)
         sync_http_auth(c, HTTP_METHOD_POST, url, true, &s_ask_seal);   // a fresh signature for every try (single use when away)
         esp_http_client_set_header(c, "X-Puffs-Session", s_session);
         if (*s_ask_alert) esp_http_client_set_header(c, "X-Puffs-Alert", s_ask_alert);   // about that alert
+        if (music_ask_lately()) esp_http_client_set_header(c, "X-Puffs-Music", "1");   // "play" is that request then, not the old queue
         if (audio_incognito()) esp_http_client_set_header(c, "X-Puffs-Silent", "1");   // no voice made on the Mac
 
         esp_http_client_set_timeout_ms(c, CONNECT_MS);   // a short connect: a closed Mac is said fast
@@ -447,7 +453,7 @@ static void talk_task(void *arg)
             // move), and say what went wrong only when you let go
             for (int t = 0; t < 30000 && !s_released; t += 50) vTaskDelay(pdMS_TO_TICKS(50));
             if (!sync_connected()) fail_why("wifi", "Not on Wi-Fi. Try again in a moment.");
-            else fail_why("mac-offline", MAC_OFFLINE_MSG);
+            else fail_why("mac-offline", MAC_UNSENT_MSG);
             break;
         }
         // WAV header with an open-ended length, then audio as it's captured

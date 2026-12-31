@@ -46,8 +46,10 @@ talks and the **side button** rests.
 | Press the top button while the puck talks | Cut in: the voice stops and it listens to you |
 | Swipe up on home | The apps |
 | Swipe up on home while the puck talks | Stops it with two falling notes; the apps don't open |
-| Pull down on home | Notifications |
-| Push Notifications back up | Home |
+| Pull down on home | Now: events, a fresh alert, weather, music, brightness |
+| Push Now back up | Home |
+| Press harder on home | Choose a face, or one of your drawings, as home |
+| Press harder on a drawing in the Gallery | Delete, with a few seconds to undo |
 | Pull down on any app | Home. Each app slides up from the bottom, and a pull down takes it back |
 | Swipe right on a page | Back one page, following your finger |
 | Press the side button | Rest the screen |
@@ -69,10 +71,9 @@ talks and the **side button** rests.
 * **The pill at the top:** Shows how many notifications wait on you, and the
   battery. Pull down to open them.
 * **The weather card:** Hourly and five-day forecasts.
-* **Resting:** After about a minute of nothing, the screen goes dark except
-  for the Z's drifting up. See [Battery and sleep](#battery-and-sleep).
-  * Tap the screen, press a button or pick it up to wake it. It shakes off
-    the Z's and waves.
+* **Resting:** After about a minute of nothing, the screen shows only
+  the time, dim. See [Battery and sleep](#battery-and-sleep).
+  * Tap the screen, press a button or pick it up to wake it.
 
 ## The app drawer
 
@@ -184,21 +185,18 @@ See [Settings](#settings) below.
 
 ![Notifications](guide-images/shots/v2-alerts.webp) ![Changing a draft](guide-images/draft-talk.jpg)
 
-* **Open them:** Pull down on home. The list comes down with your finger.
-  Push it back up to close it.
-* **What it watches:** The Mac looks at your new mail and your to-do list
-  (`Lists/To-Do.md` in the vault) every 15 minutes.
-  * Claude picks out what needs you: a real person asking something, or a
-    to-do an email would move along. Newsletters, receipts and
-    notifications are skipped.
-  * Camera alerts and calendar invites join the same list.
+* **Open them:** Swipe up on home and tap Alerts. A fresh alert also shows on
+  Now (pull down on home).
+* **Clear all:** Clears the list at once, with 6 seconds to undo.
+* **What it watches:** The Mac looks at your to-do list (`Lists/To-Do.md` in
+  the vault) every 15 minutes, and Claude picks out what needs you. It
+  doesn't check for new mail. Ask "any new email?" when you want to know.
+  * Camera alerts play full screen, then go. They aren't kept in the list.
 * **A card:** Tap it. The puck asks its question out loud.
   * Answer with the buttons (No is red, Yes is green), or press the top
     button and answer out loud.
-  * You can also say things like "I already replied", "remind me
-    tomorrow" or "stop flagging these".
+  * You can also say things like "that's done" or "remind me tomorrow".
   * Swipe a card sideways to clear it.
-  * Invites: Accept or Decline with a tap.
 * **Yes makes a draft:** The draft is saved to your mail's drafts folder.
 * **Changing a draft by voice:** Tap Change, or press the top button, and
   ask ("make it shorter"). The draft updates. Ask a question and the puck just
@@ -206,17 +204,13 @@ See [Settings](#settings) below.
 * **Looks good:** Marks it done. The draft waits in your drafts folder.
 * **Nothing is ever sent:** The puck only makes drafts. You send them yourself,
   from your mail app.
-* **Your own watches:** Ask the puck to keep an eye on something, like "tell
-  me if I get an email from Dana" or "watch for concert tickets in
-  Seattle".
+* **Your own watches:** Ask the puck to keep an eye on something, like
+  "watch for concert tickets in Seattle". It can't watch for new email.
   * It says its plan and asks first. Say yes, no or a change ("check it
     hourly").
-  * Mail and to-do watches are checked every 15 minutes, web watches daily
+  * To-do watches are checked every 15 minutes, web watches daily
     (or hourly). A one-off watch ends once it finds what you asked for.
   * Up to 10 at a time. A hit joins your notifications.
-* **What it needs:** A mail account it can read: Gmail with an app password,
-  or Fastmail with a token that has mail access. A drafts-only Gmail
-  sign-in can't read mail, so it's skipped.
 
 ## Talking to your pal
 
@@ -333,17 +327,14 @@ python3 tools/puffs_upload_pals.py --src ~/Puffs/pals zip
   of 5, with 4.1 V as 100%.
   * The charger chip's fuel gauge learns a new battery over its first full
     charge. Until then the percentage is estimated from the voltage.
-* **Resting:** After a minute idle, everything goes dark except the Z's
-  floating up. Press the side button to rest it straight away.
-  * **On battery:** Three minutes later only a small green dot is left. The
-    chip naps and keeps Wi-Fi on lightly, so a camera alert still arrives
+* **Resting:** After a minute idle, only the time stays, dim. Press the side button to rest it straight away.
+  * **On battery:** After 10 minutes the screen goes off (3 minutes from
+    10:30 PM to 7 AM). The chip naps and keeps Wi-Fi on lightly, so a camera alert still arrives
     in seconds. If your Mac can't be reached, Wi-Fi goes off and the puck
     checks every 5 minutes. Overnight (9:30 PM to 7 AM) it checks in once an
     hour instead, only to send its battery log and pick up an update:
-    no alerts, no sound. From 10:30 PM to 7 AM the green dot goes out
-    too: the screen is off. A pick-up, a touch or the side button wakes it at once.
-  * **On the charger:** Just the Z's. It never goes to the green dot or deep
-    sleep.
+    no alerts, no sound. A pick-up, a touch or the side button wakes it at once.
+  * **On the charger:** The time stays on. It never goes to deep sleep.
 * **Low battery:** Resting on battery at 10% or below, it sleeps deeply
   until you charge it or pick it up. Below 3.3 V it finishes what it's doing
   and turns itself off cleanly.
@@ -478,7 +469,7 @@ ant auth login                    # or set ANTHROPIC_API_KEY
     accounts under `"mail_accounts"`. The setup for each is in
     [companion/README.md](https://github.com/TrainUndrwater/puffs-keychain/blob/main/companion/README.md).
   * With several accounts, say which: "from my work email".
-  * Notifications also need to read your mail: a Gmail app password or a
+  * Asking about your mail needs an account the Mac can read: a Gmail app password or a
     Fastmail token with mail access.
 * **Calendar:** Ask "what's on tomorrow?". The puck reads the Calendar app,
   never changes it.
@@ -519,8 +510,7 @@ ant auth login                    # or set ANTHROPIC_API_KEY
   * The card must be 32 GB or smaller and FAT32.
   * The pal's files must be in `puffs/sprites/<name>/` on the card.
 * **Notifications stay empty:**
-  * They need a mail account the Mac can read (see Notifications).
-  * Is mail watching switched on in the Puffs menu?
+  * New mail never lands there. To-dos, web watches and camera alerts do.
 * **"Gmail sign-in expired":** Run `python3 puffs_mail.py login <account>`
   in `companion/` again.
 * **Calendar questions fail:** Allow Puffs Calendar in System Settings,

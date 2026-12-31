@@ -30,7 +30,7 @@ class FaceNeverMissing(unittest.TestCase):
             self.assertLess(b.index("if (s_buf[1] == s_buf[0]) s_buf[1] = NULL;"), b.index("bigbuf_put(s_buf[i])"), head)
 
     def test_a_new_pal_chosen_while_away_is_made_at_its_own_size(self):
-        self.assertIn("if (!s_resize_w && !frames_rebuild()) { vTaskDelay(pdMS_TO_TICKS(250)); continue; }", self.spr)
+        self.assertIn("if (!s_resize_w && !frames_rebuild()) { ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(FACE_RETRY_MS)); continue; }", self.spr)
         # the rebuild wait comes before the re-size, so it must step aside for it
         self.assertLess(self.spr.index("if (!s_resize_w && !frames_rebuild())"), self.spr.index("if (s_resize_w) {   // a pal of another size"))
 

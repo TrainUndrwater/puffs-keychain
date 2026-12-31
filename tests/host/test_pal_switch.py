@@ -241,7 +241,7 @@ class MiddlePalMoves(unittest.TestCase):
         self.assertIn("pal_live_stop();", closed)
         guest = spr.split("// ---- the switcher's middle pal")[1].split("// listening on home")[0]
         self.assertNotIn("malloc((size_t)s_w * s_h * 2, ", guest)   # no new frame buffers
-        for n in ("g_h.w != s_w || g_h.h != s_h", "if (s_guest_gen == g_gen && s_guest_img) {", "guest_show(slot, first);",   # (27 Dec: its changed box, TE-paced)
+        for n in ("((g_h.w != s_w || g_h.h != s_h) && !(any && guest_fits(&g_h)))", "if (s_guest_gen == g_gen && s_guest_img && !still) {", "guest_show(slot, first);",   # (27 Dec: its changed box, TE-paced)
                   "g_own_back = true;"):
             self.assertIn(n, guest, n)
         self.assertIn("if ((s_paused || held()) && !listen_anim && !g_own_back && !s_rebuilt_show && !s_face_new && !face_pending) {", spr)

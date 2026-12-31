@@ -165,7 +165,7 @@ static void esc(sb_t *b, const char *s)   // inside a JSON string
 }
 
 // What both requests start with. Only what they asked to hear and the group's id: never the talk, a note or an address
-static void start(sb_t *b, const char *query, const char *group, const char *token)
+static void start(sb_t *b, const char *query, const char *group, const char *token, bool no_station)
 {
     raw(b, "{\"model\":\"" SF_MODEL "\",\"store\":false,\"reasoning\":{\"effort\":\"none\"},\"max_output_tokens\":400,"
            "\"parallel_tool_calls\":false,\"include\":[\"reasoning.encrypted_content\"],\"instructions\":\"Start the music in the "
@@ -177,7 +177,10 @@ static void start(sb_t *b, const char *query, const char *group, const char *tok
     esc(b, group);
     raw(b, ". A song, an album or an artist you surely know is that. Any other title is the name of a playlist, and so is a "
            "mood, a genre or an occasion: a station only if the user says station or radio. Name a music service only if "
-           "the user did. Never change the volume, the speakers or anything else.\",\"tools\":[{\"type\":\"mcp\","
+           "the user did. Never change the volume, the speakers or anything else.");
+    if (no_station) raw(b, " This message doesn't say station or radio: call no tool that plays a station, unless the message is itself the "
+                           "name of a radio station you know. A mood, a genre or an occasion is a playlist.");
+    raw(b, "\",\"tools\":[{\"type\":\"mcp\","
            "\"server_label\":\"sonos\",\"server_url\":\"" SF_SERVER "\",\"require_approval\":\"always\",\"authorization\":\"");
     esc(b, token);
     raw(b, "\"}],\"input\":[{\"role\":\"user\",\"content\":\"");
@@ -185,19 +188,19 @@ static void start(sb_t *b, const char *query, const char *group, const char *tok
     raw(b, "\"}");
 }
 
-bool sf_ask_body(char *out, size_t n, const char *query, const char *group, const char *token)
+bool sf_ask_body(char *out, size_t n, const char *query, const char *group, const char *token, bool no_station)
 {
     sb_t b = { out, n, 0, false };
     if (!*query || !*group || !*token) return false;
-    start(&b, query, group, token);
+    start(&b, query, group, token, no_station);
     raw(&b, "],\"tool_choice\":\"auto\"}");   // free to call nothing: made to, it started a station called "turn it up" (24 Dec)
     return !b.full;
 }
 
-bool sf_go_body(char *head, size_t hn, char *tail, size_t tn, const char *query, const char *group, const char *token, const char *approval)
+bool sf_go_body(char *head, size_t hn, char *tail, size_t tn, const char *query, const char *group, const char *token, bool no_station, const char *approval)
 {
     sb_t b = { head, hn, 0, false }, t = { tail, tn, 0, false };
-    start(&b, query, group, token);
+    start(&b, query, group, token, no_station);
     raw(&b, ",");
     raw(&t, ",{\"type\":\"mcp_approval_response\",\"approve\":true,\"approval_request_id\":\"");
     esc(&t, approval);
@@ -218,6 +221,26 @@ static bool has(js_t v, const char *word)   // anywhere in its text, any case
 }
 
 static js_t output_of(const char *answer, size_t n) { return js_get(js_of(answer, n), "output"); }
+
+static bool a_word(const char *s, const char *word)   // whole, any case
+{
+    size_t n = strlen(word);
+    for (const char *p = s; *p; p++) {
+        if (p > s && isalnum((unsigned char)p[-1])) continue;
+        size_t i = 0;
+        while (i < n && tolower((unsigned char)p[i]) == word[i]) i++;
+        if (i == n && !isalnum((unsigned char)p[n])) return true;
+    }
+    return false;
+}
+bool sf_station_unasked(const char *answer, size_t n, const char *query)
+{
+    static const char *const SAID[] = { "station", "stations", "radio", "fm" };
+    for (int i = 0; i < 4; i++) if (a_word(query, SAID[i])) return false;
+    js_t all = output_of(answer, n), it = { NULL, NULL };
+    while (js_next(all, &it)) if (js_is(js_get(it, "type"), "mcp_approval_request")) return has(js_get(it, "name"), "station") || has(js_get(it, "name"), "radio");
+    return false;
+}
 
 // Does Sonos itself, right now, say this tool starts music and has nothing to do with loudness?
 static bool starts_music(js_t tool)
@@ -326,6 +349,113 @@ int sf_said(const char *answer, size_t n, const char *approval, char *tool, size
         return (int)(said.e - said.p) - 2;
     }
     return -1;
+}
+
+static void put(char *out, size_t on, size_t *k, const char *s, size_t l)
+{
+    for (size_t i = 0; i < l && *k + 1 < on; i++) out[(*k)++] = s[i];
+    if (on) out[*k] = 0;
+}
+void sf_shape(const char *answer, size_t n, const char *approval, char *out, size_t on)
+{
+    js_t all = output_of(answer, n), it = { NULL, NULL };
+    char id[SF_APPROVAL_MAX], args[1024], said[400];
+    size_t k = 0;
+    if (on) out[0] = 0;
+    while (js_next(all, &it)) {
+        if (!js_is(js_get(it, "type"), "mcp_call")) continue;
+        if (js_str(js_get(it, "approval_request_id"), id, sizeof(id)) && strcmp(id, approval)) continue;
+        js_t a = { NULL, NULL };
+        if (js_str(js_get(it, "arguments"), args, sizeof(args))) a = js_of(args, strlen(args));
+        if (a.p && *a.p == '{') for (const char *p = ws(a.p + 1, a.e); p < a.e && *p == '"';) {
+            const char *q = skip_str(p, a.e), *v = q ? ws(q, a.e) : NULL;
+            if (!v || v >= a.e || *v != ':') break;
+            v = ws(v + 1, a.e);
+            const char *e = skip(v, a.e);
+            if (!e) break;
+            bool plain = q - p <= 34;                  // a name of theirs, not text
+            for (const char *c = p + 1; c < q - 1; c++) plain &= isalnum((unsigned char)*c) || *c == '_';
+            if (k) put(out, on, &k, ", ", 2);
+            if (plain) put(out, on, &k, p + 1, (size_t)(q - p) - 2); else put(out, on, &k, "?", 1);
+            if (*v == 't') put(out, on, &k, "=true", 5);
+            if (*v == 'f') put(out, on, &k, "=false", 6);
+            p = ws(e, a.e);
+            if (p < a.e && *p == ',') p = ws(p + 1, a.e);
+        }
+        if (!k) put(out, on, &k, "no arguments seen", 17);
+        // ... "Title" on Service: only what stands after the last quote, and only if it is a plain short name
+        char *b = NULL, *e = NULL;
+        if (js_str(js_get(it, "output"), said, sizeof(said)) && (e = strrchr(said, '"')) && (b = strchr(said, '"')) != e && !strncmp(e, "\" on ", 5)) {
+            size_t l = strlen(e + 5);
+            bool plain = l && l <= 24;
+            for (size_t i = 0; i < l; i++) plain &= isalpha((unsigned char)e[5 + i]) || e[5 + i] == ' ';
+            if (plain) { put(out, on, &k, "; on ", 5); put(out, on, &k, e + 5, l); }
+            char t[32];
+            int tl = snprintf(t, sizeof(t), "%s a title of %d B", plain ? "," : ";", (int)(e - b) - 1);
+            put(out, on, &k, t, (size_t)tl);
+        }
+        return;
+    }
+}
+
+unsigned sf_name(const char *s, size_t n)
+{
+    unsigned h = 2166136261u, any = 0;
+    for (size_t i = 0; i < n && s[i]; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (c < 0x80 && !isalnum(c)) continue;
+        h = (h ^ (unsigned)(c < 0x80 ? tolower(c) : c)) * 16777619u;
+        any = 1;
+    }
+    return !any ? 0 : h ? h : 1;
+}
+unsigned sf_title(const char *answer, size_t n, const char *approval)
+{
+    js_t all = output_of(answer, n), it = { NULL, NULL };
+    char id[SF_APPROVAL_MAX], said[400], *b, *e;
+    while (js_next(all, &it)) {
+        if (!js_is(js_get(it, "type"), "mcp_call")) continue;
+        if (js_str(js_get(it, "approval_request_id"), id, sizeof(id)) && strcmp(id, approval)) continue;
+        if (js_str(js_get(it, "output"), said, sizeof(said)) && (e = strrchr(said, '"')) && (b = strchr(said, '"')) != e && !strncmp(e, "\" on ", 5)) return sf_name(b + 1, (size_t)(e - b - 1));
+        return 0;
+    }
+    return 0;
+}
+
+static bool loaded(const sf_mark_t *was, const sf_mark_t *is) { return was->update != is->update || was->songs != is->songs || strcmp(was->uri, is->uri); }
+static bool a_station(const char *uri)   // loaded by its address, not in the queue; not another room, a TV or a line-in
+{
+    return *uri && strncmp(uri, "x-rincon", 8) && strncmp(uri, "x-sonos-htastream:", 18) && strncmp(uri, "x-sonos-vli:", 12);
+}
+bool sf_new_music(const sf_mark_t *was, const sf_mark_t *is)
+{
+    if (!was->ok || !is->ok || strcmp(is->state, "PLAYING")) return false;
+    if (loaded(was, is)) return true;
+    return a_station(is->uri) && (!strcmp(was->state, "STOPPED") || !strcmp(was->state, "PAUSED_PLAYBACK"));   // the same station again, that stood still: nothing else shows it
+}
+bool sf_failed(const sf_mark_t *was, const sf_mark_t *is) { return was->ok && is->ok && is->error && !was->error && !strcmp(is->state, "STOPPED"); }
+const char *sf_again_no(const sf_mark_t *was, const sf_mark_t *is, bool started, bool other, long long age_ms)
+{
+    if (!started && age_ms < SF_UNSURE_MS) return "Sonos never said it started";
+    if (other) return "something else was asked for since";
+    if (age_ms < 0 || age_ms > SF_AGAIN_MS) return "too late for it";
+    if (!was->ok || !is->ok) return "a reading is missing";
+    bool paused = !strcmp(is->state, "PAUSED_PLAYBACK");
+    if (paused && strcmp(was->state, "PAUSED_PLAYBACK")) return "it was paused since";   // by someone: left so
+    if (!paused && strcmp(is->state, "STOPPED")) return "the leader isn't stopped";
+    if (strcmp(was->lead, is->lead)) return "another room leads now";   // (its number may change as rooms join)
+    if (loaded(was, is) && !sf_failed(was, is)) return "something was loaded";
+    if (paused && (was->track != is->track || strcmp(was->pos, is->pos))) return "it played since";   // paused before too, but elsewhere
+    return NULL;
+}
+
+bool sf_press_play(const sf_mark_t *was, const sf_mark_t *seen, const sf_mark_t *is, long long age_ms)
+{
+    if (!was->ok || !seen->ok || !is->ok || age_ms < SF_PRESS_MS || strcmp(was->lead, is->lead) || !loaded(was, is)) return false;
+    if (strcmp(is->state, "STOPPED") && strcmp(is->state, "PAUSED_PLAYBACK")) return false;
+    if (strcmp(seen->state, is->state) || seen->update != is->update || seen->songs != is->songs || strcmp(seen->uri, is->uri)) return false;   // still going in
+    if (!strncmp(is->uri, "x-rincon-queue:", 15)) return is->songs > 0;
+    return *is->uri && strcmp(was->uri, is->uri);                      // a station: set anew, not the one from before
 }
 
 // ---------------------------------------------------------------- the sign-in

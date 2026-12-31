@@ -16,11 +16,14 @@
 #include "bigbuf.h"
 #include "draw.h"
 #include "gallery.h"
+#include "gallery_logic.h"   // GALLERY_SAMPLE_*: the practice's drawings
+#include "gallery_talk.h"
 #if CONFIG_PUFFS_LIVE_VOICE
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -38,6 +41,7 @@
 #include "camplay.h"
 #include "draw_anim.h"
 #include "draw_logic.h"
+#include "draw_wait_logic.h"   // dw_step_t
 #include "live.h"
 #include "live_kit.h"
 #include "live_kit_logic.h"
@@ -67,6 +71,10 @@ typedef struct {
     bool test;                           // the screen test's: its GIF from the Mac (draw_test_gif), never OpenAI
     bool drop;                           // replaced by a newer ask after its waiting bubble was made: draw_tick takes it out
     int64_t t0;                          // asked at (the ring's estimate counts from here)
+    uint32_t from;                       // a change: the Gallery drawing it's made from (0: a new drawing)
+    char change[DRAW_CHANGE_MAX + 1];    // ...and what's different
+    bool fell;                           // ...that couldn't be made from it: drawn from its words
+    uint32_t talk;                       // the drawing the talk was about when it was asked (0: none): once here, it's that talk's "this"
     char line[DRAW_RING_LINE_MAX];       // under the ring: "Drawing <subject>" or "Adding <change>"
 } drawing_t;
 // the last drawings' times, stills and animated ones apart, for the ring's estimate (draw_est_ms); reset at a restart
@@ -74,7 +82,7 @@ static int s_took[2][DRAW_TOOK_KEEP], s_took_n[2];
 static EXT_RAM_BSS_ATTR drawing_t s_d[DRAWS];
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 static uint32_t s_seq;
-static atomic_uint s_job_draw, s_job_open, s_job_show, s_bind;   // a drawing's seq, 0: none
+static atomic_uint s_job_draw, s_job_open, s_job_show, s_bind, s_job_gid;   // a drawing's seq, 0: none
 static atomic_uint s_reveal;             // the open job is that drawing's big reveal (nav_chat_drawing_state)
 static atomic_bool s_task_on, s_drawing;
 // One drawing at a time, the newest wins (owner, 22 Dec 12:24 PM: "make it hazier, like a Glimmer Glass filter" while it
@@ -84,6 +92,8 @@ static atomic_uint s_now;                // the drawing being asked of OpenAI, 0
 static atomic_uint s_cancel;             // the one being replaced
 static int s_sock = -1;                  // s_mux: its connection's socket while it is open
 static bool s_sock_held;
+#define DRAW_STACK 12288                 // PSRAM. An animated one nests: the reply's TLS, the frame maker and the reveal (29 Dec)
+static atomic_int s_step;                // the one being asked: what the waiting bubble says it's on (dw_step_t)
 
 // no SD card: the last drawing's JPEG, its own size, freed when the next one comes (the draw task's only)
 static uint8_t *s_ram;
@@ -125,7 +135,7 @@ static media_pic_t card_pic_take(void)
 #define NOROOM_MAX_MS    8000
 #define NOROOM_GIVEUP_MS 20000
 static struct { uint32_t seq; int64_t since, next; int wait; bool logged, gave_up, told; } s_nr;
-static EXT_RAM_BSS_ATTR char s_chunk[CHUNK + 1], s_body[DRAW_ANIM_BODY_MAX], s_key[KIT_KEY_MAX + 1];
+static EXT_RAM_BSS_ATTR char s_chunk[CHUNK + 1], s_body[DRAW_EDIT_BODY_MAX], s_key[KIT_KEY_MAX + 1];
 
 static int64_t now_ms(void) { return esp_timer_get_time() / 1000; }
 static bool cancelled(uint32_t seq) { return seq && atomic_load(&s_cancel) == seq; }
@@ -173,7 +183,13 @@ static void replaced(uint32_t seq)       // gone without a trace: its slot freed
 }
 
 // ---- the SD card: the JPEG kept for drawing it again (DRAW_KEEP of them, by number)
-static void path_of(uint32_t seq, char *p, size_t n) { snprintf(p, n, DRAWDIR "/%u.jpg", (unsigned)(seq % DRAW_KEEP)); }
+static uint32_t s_prac_lo, s_prac_hi;     // the talk practice's drawings, by number: files of their own, never over a real one's
+#define PRACDIR STORAGE_ROOT "/puffs/practice"   // its own folder: nothing real is ever in it
+static void path_of(uint32_t seq, char *p, size_t n)
+{
+    if (s_prac_lo && seq >= s_prac_lo && seq <= s_prac_hi) snprintf(p, n, PRACDIR "/practice%u.jpg", (unsigned)(seq % DRAWS));
+    else snprintf(p, n, DRAWDIR "/%u.jpg", (unsigned)(seq % DRAW_KEEP));
+}
 // an animated one's GIF while its frames are made (one at a time: the draw task's), and where they're made before
 // they move in beside the drawing in the Gallery (gallery/a<number>, camplay_gallery_clip)
 #define ANIM_GIF DRAWDIR "/anim.gif"
@@ -228,67 +244,191 @@ static uint8_t *jpeg_get(uint32_t seq, int *n)
 }
 static void jpeg_drop(uint8_t *b) { if (b != s_ram) heap_caps_free(b); }
 
+static int s_first_r = -2;   // the first look at an animated one (reveal_now); -2: not shown yet
+// ---- the answer coming in: a piece read, its base64 decoded into the sink (a file, and for a GIF the frame maker too)
+typedef struct {
+    esp_http_client_handle_t c;
+    uint32_t seq;
+    draw_scan_t sc;
+    draw_fmt_t fmt;
+    sink_t sk;
+    long long clen, rx, left;   // the answer's length (-1: chunked), bytes read; left unread at the picture's end
+    int k;                      // the last read's result
+    bool call, over;
+    uint8_t *gif;               // a GIF's bytes on their way to the frame maker (GIF_PEND), n of them, at the next
+    size_t n, at;
+    draw_usage_t *use;          // a change: what it used, after the picture (tail_read)
+} dl_t;
+#define GIF_PEND (DRAW_OUT_BUF + 1024)   // the scan hands over DRAW_OUT_BUF at a time, at most once a piece read
+static void while_it_comes(void);
+static bool dl_more(dl_t *d)   // the next piece; false: the picture's end, a cut, or it was replaced
+{
+    if (d->over) return false;
+    d->k = cancelled(d->seq) ? 0 : esp_http_client_read(d->c, s_chunk, draw_read_chunk(d->call, CHUNK));
+    if (d->k <= 0) { d->over = true; return false; }
+    if (d->call && (d->call = live_busy())) vTaskDelay(pdMS_TO_TICKS(draw_read_gap_ms(true)));   // paced: the call first
+    draw_scan_feed(&d->sc, s_chunk, d->k);
+    draw_fmt_feed(&d->fmt, s_chunk, d->k);
+    if (d->use) draw_usage_feed(d->use, s_chunk, d->k);
+    d->rx += d->k;
+    // stop at the picture's end: the answer goes on for megabytes after it (22 Dec 8:20 AM: Content-Length
+    // 1.9 MB for a 98 KB JPEG, 3.0 MB for 166 KB; about 100 KB/s here, so most of each drawing's wait)
+    if (draw_scan_complete(&d->sc)) { d->left = d->clen > 0 ? d->clen - d->rx : -1; d->over = true; }
+    if (d->sc.bad) d->over = true;
+    if (!d->over && s_first_r != -2) while_it_comes();   // shown already: a tap on it, or its bubble's picture, doesn't wait for the rest
+    return true;
+}
+static bool dl_sink(void *ctx, const uint8_t *p, size_t n)   // a GIF: to its file, and kept for gif_in till it asks
+{
+    dl_t *d = ctx;
+    if (!sink_write(&d->sk, p, n)) return false;
+    if (d->gif && n <= GIF_PEND) {
+        if (d->at) { memmove(d->gif, d->gif + d->at, d->n - d->at); d->n -= d->at; d->at = 0; }
+        if (d->n + n > GIF_PEND) { heap_caps_free(d->gif); d->gif = NULL; d->n = 0; return true; }   // (never expected; the file has it all)
+        memcpy(d->gif + d->n, p, n);
+        d->n += n;
+    }
+    return true;
+}
+static size_t gif_in(void *ctx, uint8_t *b, size_t n)   // the frame maker's next bytes, waiting for them (draw_anim_stream)
+{
+    dl_t *d = ctx;
+    while (d->gif && d->at == d->n) {
+        if (dl_more(d)) continue;
+        if (!draw_scan_complete(&d->sc) || !d->sc.k || !draw_scan_done(&d->sc)) return 0;   // the last piece, under DRAW_OUT_BUF
+    }
+    if (!d->gif) return 0;
+    if (n > d->n - d->at) n = d->n - d->at;
+    memcpy(b, d->gif + d->at, n);
+    d->at += n;
+    return n;
+}
+static void anim_first(void *arg);
+static bool s_anim_made;     // its frames were made as the GIF came in: s_anim has their numbers
+static draw_anim_t s_anim;
+
 // ---- asking OpenAI: one try. Its status (0: no reply headers); unsent: the request never went out whole (no
 // connection, or the write failed), so nothing can have been made or paid for. A picture is on the SD card (or in
-// s_ram with no card) when got; bytes: its size
+// s_ram with no card) when got; bytes: its size. An animated one's frames are made as it comes in and it's shown at its
+// first (29 Dec): cut off after that, it's kept as far as it came, never asked for again
 static const char *s_why = "";   // ask(): why an answer brought no picture
-static int ask(uint32_t seq, const char *key, int body_n, bool anim, bool *unsent, bool *got, int *bytes)
+// A change's request: s_body's head, the picture off the SD card as base64 a piece at a time, the tail. Never whole in RAM
+typedef struct { uint32_t from; const char *name, *change; } edit_t;
+static esp_http_client_handle_t s_tail;   // a change's answer, its picture here, what it used still to come (tail_read)
+static EXT_RAM_BSS_ATTR draw_usage_t s_use;
+static long s_tail_rx;
+static FILE *edit_open(const edit_t *e, long *bytes)
+{
+    char p[64];
+    FILE *f = gallery_file(e->from, false, p, sizeof(p)) ? fopen(p, "rb") : NULL;   // (a moving one's is its first frame)
+    *bytes = f && fseek(f, 0, SEEK_END) == 0 ? ftell(f) : -1;
+    if (f && (*bytes <= 4 || *bytes > DRAW_RAM_MAX || fseek(f, 0, SEEK_SET) != 0)) { fclose(f); f = NULL; }
+    return f;
+}
+static bool put_all(esp_http_client_handle_t c, const char *b, int n)
+{
+    for (int k; n > 0; b += k, n -= k) if ((k = esp_http_client_write(c, b, n)) <= 0) return false;
+    return true;
+}
+static bool edit_send(esp_http_client_handle_t c, uint32_t seq, int head_n, FILE *f, long bytes, const char *tail)
+{
+    uint8_t *raw = heap_caps_malloc(DRAW_EDIT_RAW, MALLOC_CAP_SPIRAM);
+    char *b64 = raw ? heap_caps_malloc(DRAW_EDIT_RAW / 3 * 4, MALLOC_CAP_SPIRAM) : NULL;
+    bool ok = b64 && put_all(c, s_body, head_n);
+    for (long left = bytes; ok && left > 0 && !cancelled(seq);) {
+        size_t n = left < DRAW_EDIT_RAW ? (size_t)left : DRAW_EDIT_RAW;
+        ok = fread(raw, 1, n, f) == n && put_all(c, b64, (int)draw_b64(b64, raw, n));
+        left -= n;
+        if (live_busy()) vTaskDelay(pdMS_TO_TICKS(DRAW_EDIT_GAP_MS));   // paced: the call first
+    }
+    ok = ok && !cancelled(seq) && put_all(c, tail, strlen(tail));
+    heap_caps_free(raw);
+    heap_caps_free(b64);
+    return ok;
+}
+static int ask(uint32_t seq, const char *key, int body_n, bool anim, const edit_t *ed, bool *unsent, bool *got, int *bytes)
 {
     *unsent = true;
     *got = false;
     *bytes = 0;
     s_why = "";
     s_chunk[0] = 0;
-    esp_http_client_handle_t c = live_openai_post(DRAW_URL, key, DRAW_READ_MS);
-    if (!c) return 0;
-    int status = 0, sent = 0, k = 0;
-    if (esp_http_client_open(c, body_n) == ESP_OK) {
+    s_anim_made = false;
+    int64_t t_ask = now_ms();
+    atomic_store(&s_step, DW_SENDING);
+    char etail[256] = "";
+    long src_n = 0;
+    FILE *src = NULL;
+    if (ed) {
+        src = edit_open(ed, &src_n);   // before anything is connected: gone, and it's drawn from its words
+        if (!src || draw_edit_tail(etail, sizeof(etail), anim) < 0) { if (src) fclose(src); s_why = ", its picture isn't on the SD card"; return 0; }
+        draw_usage_init(&s_use);
+        s_tail_rx = 0;
+    }
+    esp_http_client_handle_t c = live_openai_post(ed ? DRAW_EDIT_URL : DRAW_URL, key, DRAW_READ_MS);
+    if (!c) { if (src) fclose(src); return 0; }
+    int status = 0, sent = 0, k = 0, whole = ed ? body_n + (int)draw_b64_len(src_n) + (int)strlen(etail) : body_n;
+    if (esp_http_client_open(c, whole) == ESP_OK) {
         sock_set(esp_http_client_get_socket(c));
         if (cancelled(seq)) sock_set(-1);   // replaced while it connected: nothing is sent
+        else if (ed) sent = edit_send(c, seq, body_n, src, src_n, etail) ? body_n : 0;
         else while (sent < body_n && (k = esp_http_client_write(c, s_body + sent, body_n - sent)) > 0) sent += k;
         *unsent = sent < body_n;
+        if (sent == body_n) atomic_store(&s_step, DW_DRAWING);
         if (sent == body_n && esp_http_client_fetch_headers(c) >= 0) status = esp_http_client_get_status_code(c);
     }
+    if (src) fclose(src);
+    int64_t t_answer = now_ms();   // OpenAI's own time is up to here, the download after it
     if (status == 200) {
-        long long clen = esp_http_client_get_content_length(c);   // (-1: chunked)
-        draw_fmt_t fmt = { 0 };   // the picture, base64 in the JSON, decoded to its file as it comes (never whole in RAM)
+        atomic_store(&s_step, DW_BRINGING);
         char p[64], tmp[72];
-        sink_t sk = { 0 };
-        if (anim) strlcpy(p, ANIM_GIF, sizeof(p));   // (its frames made from it after: draw_one)
+        dl_t *d = heap_caps_calloc(1, sizeof(*d), MALLOC_CAP_SPIRAM);
+        uint8_t *out = heap_caps_malloc(DRAW_OUT_BUF, MALLOC_CAP_SPIRAM);
+        if (anim) strlcpy(p, ANIM_GIF, sizeof(p));   // (its frames made from it as it comes; kept for an email)
         else path_of(seq, p, sizeof(p));
         snprintf(tmp, sizeof(tmp), "%s.part", p);
+        if (!d || !out) {
+            heap_caps_free(d);
+            heap_caps_free(out);
+            s_why = ", no room for its out buffer";
+            use_log("drawing answer: not read%s", s_why);
+            sock_set(-1);
+            esp_http_client_cleanup(c);
+            return status;
+        }
         if (storage_ready()) {
             mkdir(STORAGE_ROOT "/puffs", 0775);
             mkdir(DRAWDIR, 0775);
-            sk.f = fopen(tmp, "wb");
+            d->sk.f = fopen(tmp, "wb");
         }
-        uint8_t *out = heap_caps_malloc(DRAW_OUT_BUF, MALLOC_CAP_SPIRAM);
-        bool have_out = out != NULL;
-        draw_scan_t sc = { 0 };
-        long long rx = 0, left = -1;   // bytes read; left unread at the picture's end
-        if (have_out) {
-            draw_scan_init(&sc, out, DRAW_OUT_BUF, sink_write, &sk);
-            sc.gif = anim;
-            // stop at the picture's end: the answer goes on for megabytes after it (22 Dec 8:20 AM: Content-Length
-            // 1.9 MB for a 98 KB JPEG, 3.0 MB for 166 KB; about 100 KB/s here, so most of each drawing's wait)
-            bool call = live_busy();
-            while (!cancelled(seq) && (k = esp_http_client_read(c, s_chunk, draw_read_chunk(call, CHUNK))) > 0 && !sc.bad) {
-                if (call && (call = live_busy())) vTaskDelay(pdMS_TO_TICKS(draw_read_gap_ms(true)));   // paced: the call first
-                draw_scan_feed(&sc, s_chunk, k);
-                draw_fmt_feed(&fmt, s_chunk, k);
-                rx += k;
-                if (draw_scan_complete(&sc)) { left = clen > 0 ? clen - rx : -1; break; }
-            }
-            *got = draw_scan_done(&sc);
-            heap_caps_free(out);
+        d->c = c;
+        d->seq = seq;
+        d->clen = esp_http_client_get_content_length(c);
+        d->left = -1;
+        d->call = live_busy();
+        d->use = ed ? &s_use : NULL;
+        // the picture, base64 in the JSON, decoded to its file as it comes (never whole in RAM)
+        draw_scan_init(&d->sc, out, DRAW_OUT_BUF, dl_sink, d);
+        d->sc.gif = anim;
+        if (anim && d->sk.f && s_first_r == -2 && (d->gif = heap_caps_malloc(GIF_PEND, MALLOC_CAP_SPIRAM))) {
+            char still[64];
+            path_of(seq, still, sizeof(still));
+            s_anim_made = draw_anim_stream(gif_in, d, ANIM_DIR, still, &s_anim, anim_first, (void *)(uintptr_t)seq);
+            if (s_anim.canvas) s_anim_made = false;   // from its file, once it's all here (anim_frames)
+            heap_caps_free(d->gif);
+            d->gif = NULL;
         }
-        if (sk.f && fclose(sk.f) != 0 && *got) { *got = false; sk.why = ", couldn't write it to the SD card"; }
-        if (*got && sk.f) {   // over the old one of that number (FAT won't rename onto a file)
+        while (dl_more(d)) {}   // a still; or what's left of a GIF
+        k = d->k;
+        *got = draw_scan_done(&d->sc);
+        heap_caps_free(out);
+        if (d->sk.f && fclose(d->sk.f) != 0 && *got) { *got = false; d->sk.why = ", couldn't write it to the SD card"; }
+        if (*got && d->sk.f) {   // over the old one of that number (FAT won't rename onto a file)
             unlink(p);
-            if (rename(tmp, p) != 0) { *got = false; sk.why = ", couldn't write it to the SD card"; }
+            if (rename(tmp, p) != 0) { *got = false; d->sk.why = ", couldn't write it to the SD card"; }
         }
-        if (sk.f && !*got) unlink(tmp);
-        if (*got && sk.f && !anim) {   // kept in the Gallery too, its thumbnail made once (owner, 22 Dec 5:40 PM)
+        if (d->sk.f && !*got) unlink(tmp);
+        if (*got && d->sk.f && !anim) {   // kept in the Gallery too, its thumbnail made once (22 Dec)
             char name[DRAW_SUBJECT_MAX + 1] = "";
             portENTER_CRITICAL(&s_mux);
             drawing_t *dd = find(seq);
@@ -305,27 +445,66 @@ static int ask(uint32_t seq, const char *key, int body_n, bool anim, bool *unsen
             s_ram = NULL;
             s_ram_seq = 0;
         }
-        if (*got && !sk.f) {   // no SD card: held, its own size, till the next drawing
-            s_ram = heap_caps_realloc(sk.ram, sc.n, MALLOC_CAP_SPIRAM);
-            if (!s_ram) s_ram = sk.ram;
-            s_ram_n = sc.n;
+        if (*got && !d->sk.f) {   // no SD card: held, its own size, till the next drawing
+            s_ram = heap_caps_realloc(d->sk.ram, d->sc.n, MALLOC_CAP_SPIRAM);
+            if (!s_ram) s_ram = d->sk.ram;
+            s_ram_n = d->sc.n;
             s_ram_seq = seq;
-        } else heap_caps_free(sk.ram);
-        if (*got) *bytes = (int)sc.n;
+        } else heap_caps_free(d->sk.ram);
+        if (*got) *bytes = (int)d->sc.n;
         // why a 200 brought no picture, in the use log (22 Dec 6:49 AM: two "failed, 200 ... 0 KB" with no reason)
-        s_why = *got ? "" : !have_out ? ", no room for its out buffer" : sk.why ? sk.why : draw_scan_why(&sc, k < 0);
-        if (!*got) ESP_LOGW(TAG, "the answer brought no picture%s (%u bytes in)", s_why, (unsigned)sc.n);
+        s_why = *got ? "" : d->sk.why ? d->sk.why : draw_scan_why(&d->sc, k < 0);
+        if (!*got) ESP_LOGW(TAG, "the answer brought no picture%s (%u bytes in)", s_why, (unsigned)d->sc.n);
         // what came, per drawing (22 Dec 7:50 AM drawn at 78 KB, 7:51 one past 192 KB): does OpenAI skip jpeg sometimes?
         use_log("drawing answer: %lld KB long, read %lld KB (%lld left), %u B decoded, %02X%02X%02X%02X %s, format %s",
-                clen / 1024, rx / 1024, left / 1024, (unsigned)sc.n, sc.head[0], sc.head[1], sc.head[2], sc.head[3], draw_magic(&sc), fmt.v[0] ? fmt.v : "not seen");
+                d->clen / 1024, d->rx / 1024, d->left / 1024, (unsigned)d->sc.n, d->sc.head[0], d->sc.head[1], d->sc.head[2], d->sc.head[3],
+                draw_magic(&d->sc), d->fmt.v[0] ? d->fmt.v : "not seen");
+        // which part of the wait is whose (29 Dec: a moving one took 50-107 s, OpenAI and the download in one number)
+        use_log("drawing time: OpenAI %.1f s, download %.1f s%s; its stack left %u of %d", (t_answer - t_ask) / 1000.0, (now_ms() - t_answer) / 1000.0,
+                d->call ? " (paced for the call)" : "", (unsigned)uxTaskGetStackHighWaterMark(NULL), DRAW_STACK);
+        // cut off once it was shown: what came of it stays (another ask would be paid for, for a drawing already here)
+        if (!*got && s_first_r != -2 && !cancelled(seq)) { *got = true; *bytes = (int)d->sc.n; }
+        if (ed && *got && !d->sc.bad && draw_scan_complete(&d->sc) && d->k > 0) { s_tail = c; s_tail_rx = d->rx; }   // read on once it's shown
+        heap_caps_free(d);
     } else if (status > 0) {   // an error's JSON (its code says whether it was refused); never logged whole
         int n = 0;
         while (n < CHUNK && (k = esp_http_client_read(c, s_chunk + n, CHUNK - n)) > 0) n += k;
         s_chunk[n] = 0;
     }
     sock_set(-1);
-    esp_http_client_cleanup(c);
+    if (s_tail != c) esp_http_client_cleanup(c);
     return status;
+}
+// What a change used, for the month's $15 count: OpenAI says so at the very end of its answer, past megabytes nobody
+// needs. Read only once the picture is shown, in a call at the call's own pace, and dropped the moment anything else is
+// asked of this task (the bridge then counts its estimate). One "drawing paid" line per change that may have been paid
+static void paid(bool anim)
+{
+    if (s_use.done) use_log("drawing paid: %s change, text %ld image %ld out %ld", anim ? "moving" : "still", s_use.text_in, s_use.image_in, s_use.out);
+    else use_log("drawing paid: %s change, not read", anim ? "moving" : "still");
+}
+static bool s_tail_anim;
+static void tail_read(void)
+{
+    esp_http_client_handle_t c = s_tail;
+    if (!c) return;
+    int64_t t0 = now_ms();
+    bool in_call = live_busy();
+    esp_http_client_set_timeout_ms(c, 3000);
+    while (!s_use.done && s_tail_rx < DRAW_USAGE_MOST && now_ms() - t0 < DRAW_USAGE_MS && !atomic_load(&s_job_draw) && !atomic_load(&s_job_open) &&
+           !atomic_load(&s_job_show) && !atomic_load(&s_job_gid)) {
+        bool call = live_busy();
+        if (call && !in_call) break;     // a call starting: its memory first
+        int k = esp_http_client_read(c, s_chunk, draw_read_chunk(call, CHUNK));
+        if (k <= 0) break;
+        s_tail_rx += k;
+        draw_usage_feed(&s_use, s_chunk, k);
+        if (call) vTaskDelay(pdMS_TO_TICKS(draw_read_gap_ms(true)));
+    }
+    s_tail = NULL;
+    esp_http_client_cleanup(c);
+    paid(s_tail_anim);
+    ESP_LOGI(TAG, "a change's usage: %s after %ld KB more", s_use.done ? "read" : "not read", s_tail_rx / 1024);
 }
 
 // Room for the bubble's parts: what can be rebuilt goes first (the Alerts picture and words made ahead, other cards'
@@ -419,8 +598,7 @@ static bool test_gif(void)
 // goes. false: not even frame 0 came out. A short clip (it stopped part way) plays what it has
 static int full_show(uint32_t, bool);   // (below: full screen through the player)
 // Frame 0 on the card: the drawing shown now, as any drawing (its card, full screen), the rest made behind it; it moves
-// once they're all there (cam_alert_anim_late). -2: not shown this way
-static int s_first_r = -2;
+// once they're all there (cam_alert_anim_late). s_first_r -2: not shown this way
 static void reveal_now(uint32_t seq)
 {
     portENTER_CRITICAL(&s_mux);
@@ -430,14 +608,27 @@ static void reveal_now(uint32_t seq)
     event(seq, DE_PICTURE, DRAW_OK);   // its JPEG is on the SD card already (ask, or frame 0)
     s_first_r = full_show(seq, true);  // full screen first; its card goes in under it (draw_tick)
 }
-static void anim_first(void *arg) { reveal_now((uint32_t)(uintptr_t)arg); }
+static void shown(uint32_t seq, int r);
+static int64_t s_first_at;                // when it was: the wait ends there (the next one's estimate)
+static void anim_first(void *arg)
+{
+    uint32_t seq = (uint32_t)(uintptr_t)arg;
+    atomic_store(&s_now, 0);             // shown: a change asked for now waits its turn, it doesn't replace this one
+    if (cancelled(seq)) return;          // replaced just before: never shown
+    s_first_at = now_ms();
+    reveal_now(seq);
+    shown(seq, s_first_r);
+}
+static bool s_nokeep;                     // the practice's: never into the real Gallery
 static bool anim_frames(uint32_t seq, const char *said)
 {
     char still[64], name[DRAW_SUBJECT_MAX + 1] = "";
     path_of(seq, still, sizeof(still));
     draw_anim_t a;
-    s_first_r = -2;
-    bool ok = draw_anim_convert(ANIM_GIF, ANIM_DIR, still, &a, anim_first, (void *)(uintptr_t)seq);
+    bool live = s_anim_made, ok = live;   // made as it came in; else from its file (the screen test's, one that needs a canvas)
+    if (live) a = s_anim;
+    else ok = draw_anim_convert(ANIM_GIF, ANIM_DIR, still, &a, s_first_r == -2 ? anim_first : NULL, (void *)(uintptr_t)seq);
+    s_anim_made = false;
     if (ok) rename(ANIM_GIF, ANIM_DIR "/" DRAW_ANIM_GIF);   // kept with its frames, never made again: an email carries it (25 Dec)
     unlink(ANIM_GIF);   // (still here only when it wasn't moved)
     portENTER_CRITICAL(&s_mux);
@@ -448,7 +639,7 @@ static bool anim_frames(uint32_t seq, const char *said)
     char dir[64] = "";
     if (ok) {
         if (name[0] >= 'a' && name[0] <= 'z') name[0] -= 32;
-        gid = gallery_add(still, name);
+        gid = s_nokeep ? 0 : gallery_add(still, name);
         if (gid) {
             snprintf(dir, sizeof(dir), STORAGE_ROOT "/puffs/gallery/a%08u", (unsigned)gid);
             draw_anim_remove(dir);   // (a stale one by that number)
@@ -458,7 +649,7 @@ static bool anim_frames(uint32_t seq, const char *said)
         if (!gid) draw_anim_remove(ANIM_DIR);   // no Gallery: the still alone
     }
     portENTER_CRITICAL(&s_mux);
-    if ((d = find(seq))) { d->gid = gid; d->anim = gid != 0; }
+    if ((d = find(seq))) { d->gid = gid; d->anim = gid != 0; if (gid && d->card) d->dirty = true; }   // (its play mark: draw_tick)
     portEXIT_CRITICAL(&s_mux);
     if (gid && s_first_r > 0) {   // shown as its still at frame 0: the player showing it starts its frames now
         char id[16], clip[12];
@@ -467,29 +658,67 @@ static bool anim_frames(uint32_t seq, const char *said)
         cam_alert_anim_late(id, clip);
     }
     // the first real one's numbers (the coordinator's ask): the wait is in the drawing line after this
-    use_log("drawing \"%s\": %d of its frames made in %d ms (frame 0 shown at %d ms), %dx%d, %d ms a frame%s%s (PSRAM low %u KB)%s", said, a.frames, a.ms,
-            a.first_ms, a.w, a.h, a.gap_ms, *a.why ? ", stopped: " : "", a.why, a.psram_low_kb, ok && !gid ? "; not in the Gallery, so a still" : "");
-    use_log("drawing frames: card read %d ms, JPEG encode %d ms, card write %d ms, yields %d ms, GIF decode and the rest %d ms",
-            a.read_ms, a.enc_ms, a.write_ms, a.yield_ms, a.ms - a.read_ms - a.enc_ms - a.write_ms - a.yield_ms);
-    return ok;
+    use_log("drawing \"%s\": %d of its frames made in %d ms (frame 0 shown at %d ms), %dx%d, %d ms a frame%s%s (PSRAM low %u KB)%s%s", said, a.frames, a.ms,
+            a.first_ms, a.w, a.h, a.gap_ms, *a.why ? ", stopped: " : "", a.why, a.psram_low_kb, live ? "; as it came in" : "", ok && !gid ? "; not in the Gallery, so a still" : "");
+    use_log("drawing frames: %s %d ms, JPEG encode %d ms, card write %d ms, yields %d ms, GIF decode and the rest %d ms",
+            live ? "waiting for it" : "card read", a.read_ms, a.enc_ms, a.write_ms, a.yield_ms, a.ms - a.read_ms - a.enc_ms - a.write_ms - a.yield_ms);
+    return ok || s_first_r != -2;   // (shown at its frame 0 already: it stays, as a still, never "couldn't draw that")
 }
 
+static bool file_copy(const char *from, const char *to)
+{
+    char *b = heap_caps_malloc(4096, MALLOC_CAP_SPIRAM);
+    FILE *in = b ? fopen(from, "rb") : NULL, *out = in ? fopen(to, "wb") : NULL;
+    size_t n = 0, all = 0;
+    bool ok = in && out;
+    while (ok && (n = fread(b, 1, 4096, in)) > 0) { ok = fwrite(b, 1, n, out) == n; all += n; }
+    if (in) fclose(in);
+    if (out) ok = fclose(out) == 0 && ok;
+    heap_caps_free(b);
+    return ok && all > 0;
+}
+// The practice's change: the picture it's made from, once more, as if OpenAI had sent it back (a moving one: test_gif)
+static bool test_change(uint32_t seq, uint32_t from)
+{
+    char p[64], to[64];
+    path_of(seq, to, sizeof(to));
+    atomic_store(&s_step, DW_DRAWING);
+    vTaskDelay(pdMS_TO_TICKS(2500));
+    atomic_store(&s_step, DW_BRINGING);
+    mkdir(DRAWDIR, 0775);
+    return gallery_file(from, false, p, sizeof(p)) && file_copy(p, to);
+}
 static void draw_one(uint32_t seq)
 {
-    char subject[DRAW_SUBJECT_MAX + 1] = "", said[DRAW_LOG_CHARS * 4 + 4];
+    char subject[DRAW_SUBJECT_MAX + 1] = "", said[DRAW_LOG_CHARS * 4 + 4], change[DRAW_CHANGE_MAX + 1] = "", was[DRAW_SUBJECT_MAX + 1] = "";
+    uint32_t from = 0;
     portENTER_CRITICAL(&s_mux);
     drawing_t *d = find(seq);
     if (d) memcpy(subject, d->subject, sizeof(subject));
     bool anim = d && d->anim && storage_ready();   // (frames need the SD card: with none, a still)
     bool test = d && d->test;
+    uint32_t talk = d ? d->talk : 0;
+    if (d) { from = d->from; memcpy(change, d->change, sizeof(change)); d->fell = false; }
     portEXIT_CRITICAL(&s_mux);
     if (!*subject) return;
     draw_log_subject(said, sizeof(said), subject);
     int64_t t0 = now_ms();
-    int body_n = anim ? draw_body_anim(s_body, sizeof(s_body), subject) : draw_body(s_body, sizeof(s_body), subject);
+    s_first_r = -2;
+    s_anim_made = false;
+    s_first_at = 0;
+    s_nokeep = test && from;
+    s_tail_anim = anim;
+    const edit_t e = { from, was, change };
+    const edit_t *ed = from && !test ? &e : NULL;
+    if (ed) gallery_name(from, was, sizeof(was), NULL);
+    bool fell = false;
+words:;
+    int body_n = ed ? draw_edit_head(s_body, sizeof(s_body), was, change, anim)
+               : anim ? draw_body_anim(s_body, sizeof(s_body), subject) : draw_body(s_body, sizeof(s_body), subject);
     draw_outcome_t o = DRAW_FAIL;
     int status = 0, tries = 0, bytes = 0;
-    if (test) { o = anim && test_gif() ? DRAW_OK : DRAW_FAIL; status = o == DRAW_OK ? 200 : 0; tries = 1; }
+    if (test && from && !anim) { o = test_change(seq, from) ? DRAW_OK : DRAW_FAIL; status = o == DRAW_OK ? 200 : 0; tries = 1; }
+    else if (test) { o = anim && test_gif() ? DRAW_OK : DRAW_FAIL; status = o == DRAW_OK ? 200 : 0; tries = 1; }
     else if (body_n < 0) o = DRAW_FAIL;
     else if (!live_kit_key(s_key, sizeof(s_key))) o = DRAW_NOKEY;   // the Mac hasn't handed over its key yet
     else if (!sync_connected()) o = DRAW_FAIL;
@@ -497,16 +726,31 @@ static void draw_one(uint32_t seq)
         for (int attempt = 0; attempt < 2 && !cancelled(seq); attempt++) {
             bool unsent, got;
             tries++;
+            s_use.done = false;
             atomic_store(&s_now, seq);
             esp_wifi_set_ps(WIFI_PS_NONE);   // full speed while ~1 MB comes in, as an update (a call ending mid-download put
                                              // power save back on; Wi-Fi dropped 11 s later)
-            status = ask(seq, s_key, body_n, anim, &unsent, &got, &bytes);
+            status = ask(seq, s_key, body_n, anim, ed, &unsent, &got, &bytes);
             if (!live_busy() && !talk_busy()) esp_wifi_set_ps(WIFI_PS_MIN_MODEM);   // (a call or ask keeps its own)
             atomic_store(&s_now, 0);
             o = draw_outcome(status, unsent, got, attempt, s_chunk);
+            if (ed) {   // the picture itself couldn't be changed: from its words instead, once, unless it may be paid for already
+                if (!s_tail && (status == 200 || (status == 0 && !unsent))) paid(anim);
+                if (o == DRAW_RETRY && !cancelled(seq)) { vTaskDelay(pdMS_TO_TICKS(1500)); continue; }
+                if (o != DRAW_OK && !cancelled(seq) && draw_edit_from_words(status, unsent, o == DRAW_REFUSED, o == DRAW_NOKEY)) {
+                    use_log("drawing %u: its picture couldn't be changed (%d%s), drawn from its words", (unsigned)seq, status, s_why);
+                    ed = NULL;
+                    fell = true;
+                    portENTER_CRITICAL(&s_mux);
+                    if ((d = find(seq))) d->fell = true;
+                    portEXIT_CRITICAL(&s_mux);
+                    goto words;
+                }
+                break;
+            }
             // cut off on the way in (Wi-Fi dropped): no picture came, so one more ask (a new drawing, paid as one) once
             // Wi-Fi has been back 3 s; never after a refusal, an error code, or a picture that landed
-            if (draw_cut_retry(o == DRAW_FAIL, status, got, s_why, attempt) && !cancelled(seq)) {
+            if (!fell && draw_cut_retry(o == DRAW_FAIL, status, got, s_why, attempt) && !cancelled(seq)) {   // (a change: one that may be paid, never two)
                 int up = 0;
                 for (int w = 0; w < 300 && up < 30 && !cancelled(seq); w++) {   // 30 s at most
                     up = sync_connected() ? up + 1 : 0;
@@ -524,27 +768,34 @@ static void draw_one(uint32_t seq)
     memset(s_body, 0, sizeof(s_body));
     if (o == DRAW_NOKEY && status == 401) live_kit_nudge();   // a new key on the Mac: fetched once it answers
     if (cancelled(seq)) {                // a newer ask took its place: no card, no picture
-        unsigned e = seq;
-        atomic_compare_exchange_strong(&s_cancel, &e, 0);
+        unsigned c = seq;
+        atomic_compare_exchange_strong(&s_cancel, &c, 0);
         replaced(seq);
         return;
     }
     int wait_ms = (int)(now_ms() - t0);
     if (o == DRAW_OK && anim && !anim_frames(seq, said)) { o = DRAW_FAIL; s_why = ", its GIF didn't convert"; }
-    use_log("drawing%s \"%s\": %s, %d in %d ms, %d %s, %u KB%s", anim ? " (animated)" : "", said, o == DRAW_OK ? "drawn" : o == DRAW_REFUSED ? "refused" : "failed",
+    use_log("drawing%s \"%s\": %s, %d in %d ms, %d %s, %u KB%s", s_nokeep ? " (practice)" : ed ? (anim ? " (changed, animated)" : " (changed)") : anim ? " (animated)" : "", said, o == DRAW_OK ? "drawn" : o == DRAW_REFUSED ? "refused" : "failed",
             status, wait_ms, tries, tries == 1 ? "try" : "tries", (unsigned)(o == DRAW_OK ? bytes / 1024 : 0), o == DRAW_OK ? "" : s_why);
     if (o != DRAW_OK) {
         event(seq, o == DRAW_REFUSED ? DE_REFUSED : DE_FAIL, o);   // its own bubble says why, in place (draw_fail_text)
-        live_draw_landed(said, false);   // (after its one retry: failed for good) the voice never guesses either way
+        if (from) gallery_talk_count(GT_FAILED);
+        live_draw_landed(said, false, false);   // (after its one retry: failed for good) the voice never guesses either way
         return;
     }
+    uint32_t gid = 0;
     portENTER_CRITICAL(&s_mux);
-    s_took[anim][s_took_n[anim]++ % DRAW_TOOK_KEEP] = wait_ms;   // the ring's next estimate
+    if ((d = find(seq))) gid = d->gid;
+    s_took[anim][s_took_n[anim]++ % DRAW_TOOK_KEEP] = s_first_at ? (int)(s_first_at - t0) : wait_ms;   // the next one's estimate
     portEXIT_CRITICAL(&s_mux);
-    int r;
-    if (anim && s_first_r != -2) r = s_first_r;   // shown already, at its frame 0
-    else { reveal_now(seq); r = s_first_r; }
+    if (talk && gid && gallery_call_drawing() == talk) gallery_call_becomes(gid);   // "this" from here on: the next change and the next email are about it
+    if (from) gallery_talk_count(fell ? GT_WORDS : GT_LANDED);
+    if (fell) nav_chat_note(DRAW_FROM_WORDS_NOTE, false);
+    if (s_first_r == -2) { reveal_now(seq); shown(seq, s_first_r); }   // (an animated one: shown already, at its frame 0)
     s_first_r = -2;
+}
+static void shown(uint32_t seq, int r)   // full screen was asked for: what its bubble does now (r: full_show's answer)
+{
     if (r > 0) { atomic_store(&s_full, seq); return; }
     if (r == 0) atomic_store(&s_nofull, seq);   // (its reveal: once the call or ask is over)
     show_card_picture(seq);   // the bubble first after all
@@ -572,7 +823,6 @@ static uint16_t *full_px(int *side)
         int s = camplay_fits(free_now, largest, CAM_ALERT_PX, 1) ? CAM_ALERT_PX : CAM_STILL_PX;   // as a camera still's
         uint16_t *px = bigbuf_get_pic((size_t)s * s * 2 + 16, false);
         if (px) { *side = s; return px; }
-        if (!waited) watch_warm_free_keep();   // the Alerts picture's block: this picture takes it as it is
         if (waited >= FULL_WAIT_MS) return NULL;
         vTaskDelay(pdMS_TO_TICKS(50));
     }
@@ -643,6 +893,37 @@ static void open_one(uint32_t seq)   // a tap, or a reveal put off (no room in a
     }
 }
 
+static void open_gid(uint32_t gid)   // the drawing they talk about, tapped in Messages: from the Gallery's own file
+{
+    char p[64], id[16], clip[12], name[DRAW_SUBJECT_MAX + 1] = "";
+    bool anim = false;
+    int side = 0;
+    FILE *f = gallery_name(gid, name, sizeof(name), &anim) && gallery_file(gid, false, p, sizeof(p)) ? fopen(p, "rb") : NULL;
+    long len = f && fseek(f, 0, SEEK_END) == 0 ? ftell(f) : -1;
+    if (len <= 4 || len > DRAW_RAM_MAX || fseek(f, 0, SEEK_SET) != 0) { if (f) fclose(f); use_log("drawing: nothing to open (not on the SD card)"); return; }
+    uint16_t *px = full_px_now(&side);
+    if (!px) nav_chat_drawing_drop_all();
+    cam_alert_make_room(true);
+    if (!px) px = full_px(&side);
+    uint8_t *jpg = px ? heap_caps_malloc(len, MALLOC_CAP_SPIRAM) : NULL;
+    bool ok = jpg && fread(jpg, 1, len, f) == (size_t)len && camplay_decode_scaled(jpg, (int)len, px, side);
+    fclose(f);
+    heap_caps_free(jpg);
+    if (!ok) { if (px) bigbuf_put(px); cam_alert_make_room(false); use_log("drawing: %s", px ? "its JPEG didn't open" : "no room to open it"); return; }
+    snprintf(id, sizeof(id), "mine%u", (unsigned)gid);
+    clip_of(gid, clip, sizeof(clip));
+    cam_alert_set_anim(id, anim ? clip : NULL);
+    cam_alert_picture(id, name, px, side);
+}
+void draw_open_gallery(uint32_t gid) { atomic_store(&s_job_gid, gid); }
+
+static void while_it_comes(void)   // the draw task, between two pieces of a drawing that's already shown
+{
+    uint32_t seq;
+    if ((seq = atomic_exchange(&s_job_open, 0))) open_one(seq);
+    else if ((seq = atomic_exchange(&s_job_show, 0))) show_card_picture(seq);
+}
+
 static void draw_task(void *arg)
 {
     (void)arg;
@@ -652,11 +933,13 @@ static void draw_task(void *arg)
         if ((seq = atomic_exchange(&s_job_draw, 0))) {
             draw_one(seq);
             atomic_store(&s_drawing, false);
+            tail_read();
             continue;
         }
         atomic_store(&s_drawing, false);
         if ((seq = atomic_exchange(&s_job_open, 0))) open_one(seq);
         else if ((seq = atomic_exchange(&s_job_show, 0))) show_card_picture(seq);
+        else if ((seq = atomic_exchange(&s_job_gid, 0))) open_gid(seq);
         else break;
     }
     atomic_store(&s_task_on, false);   // a job posted meanwhile: draw_tick starts the task again
@@ -665,10 +948,11 @@ static void draw_task(void *arg)
 
 // ---- any task
 static bool start(const char *subject, bool animated, bool test);
+static bool begin(const char *s, bool anim, bool test, const char *added, bool again, uint32_t from, const char *change);
 static bool start_as(const char *subject, bool animated, bool test, const char *added);
 // what the voice is told about its last draw call (draw_reply_text), and the one drawing waiting its turn (s_mux)
 static EXT_RAM_BSS_ATTR char s_reply[360];
-static EXT_RAM_BSS_ATTR struct { bool on; bool anim; char subject[DRAW_SUBJECT_MAX + 1]; char added[48]; } s_q;
+static EXT_RAM_BSS_ATTR struct { bool on; bool anim; char subject[DRAW_SUBJECT_MAX + 1]; char added[48]; char change[DRAW_CHANGE_MAX + 1]; } s_q;
 const char *draw_reply(void) { return s_reply; }
 bool draw_start(const char *subject) { return start(subject, false, false); }
 bool draw_start_anim(const char *subject, bool animated) { return start(subject, animated, false); }
@@ -696,10 +980,17 @@ static bool start_as(const char *subject, bool animated, bool test, const char *
                 kind == DK_CHANGE ? (can ? "a change, drawn again" : "a change, after it lands") : "a different one, waits its turn", "");
         if (kind == DK_SAME) { draw_reply_text(s_reply, sizeof(s_reply), DR_SAME, s); return true; }
         if (kind == DK_NEW || !can) {
+            char qs[DRAW_SUBJECT_MAX + 1] = "", qa[48] = "";
             portENTER_CRITICAL(&s_mux);
-            bool full = s_q.on;
+            if (s_q.on) memcpy(qs, s_q.subject, sizeof(qs));
+            portEXIT_CRITICAL(&s_mux);
+            // a change to the one waiting takes its place (29 Dec: the third change in a row was turned away)
+            bool newer = qs[0] && draw_kind(qs, s, qa, sizeof(qa)) != DK_NEW;
+            portENTER_CRITICAL(&s_mux);
+            bool full = s_q.on && !newer;
             if (!full) {
                 s_q.on = true;
+                s_q.change[0] = 0;
                 s_q.anim = animated || draw_anim_intent(s);
                 memcpy(s_q.subject, s, sizeof(s));
                 snprintf(s_q.added, sizeof(s_q.added), "%s", kind == DK_CHANGE ? added : "");
@@ -709,6 +1000,11 @@ static bool start_as(const char *subject, bool animated, bool test, const char *
             return !full;
         }
     }
+    return begin(s, animated || draw_anim_intent(s), test, added, cur != 0, 0, "");
+}
+// The drawing begins, in place of one waiting or being asked. from, change: made from that Gallery drawing
+static bool begin(const char *s, bool anim, bool test, const char *added, bool again, uint32_t from, const char *change)
+{
     uint32_t waiting = atomic_exchange(&s_job_draw, 0), asking = atomic_load(&s_now);
     if (!waiting && !asking && draw_busy()) { draw_reply_text(s_reply, sizeof(s_reply), DR_NOT, s); return false; }   // landing
     if (waiting) replaced(waiting);      // not begun: simply dropped
@@ -730,19 +1026,133 @@ static bool start_as(const char *subject, bool animated, bool test, const char *
     drawing_t *d = &s_d[0];
     for (int i = 1; i < DRAWS; i++) if (s_d[i].seq < d->seq) d = &s_d[i];   // a free one, else the oldest
     seq = ++s_seq;
-    *d = (drawing_t){ .seq = seq, .st = DC_NONE, .anim = animated || draw_anim_intent(s), .test = test, .t0 = now_ms() };
-    memcpy(d->subject, s, sizeof(s));
-    if (added[0]) draw_ring_line(d->line, sizeof(d->line), "Adding", added);
+    *d = (drawing_t){ .seq = seq, .st = DC_NONE, .anim = anim, .test = test, .t0 = now_ms(), .from = from,
+                       .talk = test ? 0 : gallery_call_drawing() };
+    strlcpy(d->subject, s, sizeof(d->subject));
+    strlcpy(d->change, change, sizeof(d->change));
+    if (from) draw_ring_line(d->line, sizeof(d->line), "Your change:", change);
+    else if (added[0]) draw_ring_line(d->line, sizeof(d->line), "Adding", added);
     else draw_ring_line(d->line, sizeof(d->line), "Drawing", s);
     portEXIT_CRITICAL(&s_mux);
     event(seq, DE_START, DRAW_OK);
-    draw_reply_text(s_reply, sizeof(s_reply), added[0] && cur ? DR_CHANGED : DR_STARTED, s);
+    draw_reply_text(s_reply, sizeof(s_reply), from ? DR_EDIT : added[0] && again ? DR_CHANGED : DR_STARTED, s);
     char said[DRAW_LOG_CHARS * 4 + 4];
     draw_log_subject(said, sizeof(said), s);
     ESP_LOGI(TAG, "drawing %u: \"%s\"", (unsigned)seq, said);
     return true;
 }
 
+// A change in a talk that began over a drawing. One still being made takes the new one too (both, from the same picture);
+// one just landing is changed next. Asked twice in the same words: left alone
+typedef struct { char c[DRAW_CHANGE_MAX + 1], all[DRAW_CHANGE_MAX + 1], before[DRAW_CHANGE_MAX + 1], name[DRAW_SUBJECT_MAX + 1], s[DRAW_SUBJECT_MAX + 1]; } change_t;
+static bool start_change(change_t *b, const char *subject, bool animated, const char *change);
+bool draw_start_change(const char *subject, bool animated, const char *change)
+{
+    change_t *b = heap_caps_calloc(1, sizeof(*b), MALLOC_CAP_SPIRAM);   // 1.1 KB: the main task asks too, 1,032 bytes were left of its stack (29 Dec)
+    if (!b) { draw_reply_text(s_reply, sizeof(s_reply), DR_FULL, ""); return false; }
+    bool ok = start_change(b, subject, animated, change);
+    heap_caps_free(b);
+    return ok;
+}
+static bool start_change(change_t *b, const char *subject, bool animated, const char *change)
+{
+    char *c = b->c, *all = b->all, *name = b->name, *s = b->s, *before = b->before;
+    const size_t csz = sizeof(b->c), nsz = sizeof(b->name);
+    draw_change_join(c, csz, "", change);
+    uint32_t from = gallery_call_drawing(), cur = draw_busy() ? s_seq : 0;
+    bool moving = false;
+    if (!c[0] || !from) return start(subject, animated, false);
+    drawing_t *d;
+    uint32_t cfrom = 0;
+    portENTER_CRITICAL(&s_mux);
+    if (cur && (d = find(cur))) { cfrom = d->from; moving = d->anim; memcpy(before, d->change, csz); }
+    portEXIT_CRITICAL(&s_mux);
+    bool can = cur && (cur == atomic_load(&s_now) || cur == atomic_load(&s_job_draw));   // still being asked: it can start over
+    if (can && !cfrom) return start(subject, animated, false);   // a new drawing on its way: the change is to that one
+    if (can && !strcasecmp(before, c)) { draw_reply_text(s_reply, sizeof(s_reply), DR_SAME, ""); return true; }
+    gallery_talk_count(GT_CHANGE);
+    if (cur && !can) {
+        portENTER_CRITICAL(&s_mux);
+        bool other = s_q.on && !s_q.change[0], again = s_q.on && !strcasecmp(s_q.change, c);
+        memcpy(before, s_q.on ? s_q.change : "", s_q.on ? csz : 1);
+        portEXIT_CRITICAL(&s_mux);
+        if (again) { gallery_talk_count(GT_AGAIN); draw_reply_text(s_reply, sizeof(s_reply), DR_SAME, ""); return true; }
+        if (other) { gallery_talk_count(GT_FAILED); draw_reply_text(s_reply, sizeof(s_reply), DR_FULL, ""); return false; }
+        draw_change_join(all, csz, before, c);
+        if (before[0]) gallery_talk_count(GT_JOINED);
+        portENTER_CRITICAL(&s_mux);
+        s_q.on = true;
+        s_q.anim = animated;
+        s_q.subject[0] = s_q.added[0] = 0;
+        memcpy(s_q.change, all, csz);
+        portEXIT_CRITICAL(&s_mux);
+        draw_reply_text(s_reply, sizeof(s_reply), DR_EDIT_NEXT, "");
+        return true;
+    }
+    strlcpy(all, c, csz);
+    if (cur) { from = cfrom; draw_change_join(all, csz, before, c); gallery_talk_count(GT_JOINED); }
+    bool was = false;
+    if (!gallery_name(from, name, nsz, &was)) name[0] = 0;
+    if (!cur) moving = was;
+    draw_change_name(s, nsz, name[0] ? name : subject, all);
+    use_log("drawing: a change to drawing %u (%s)%s", (unsigned)from, was ? "moving" : "still", cur ? ", with the one being made" : "");
+    return begin(s, draw_change_moves(moving, animated, c), false, "", cur != 0, from, all);
+}
+bool draw_test_change(void)
+{
+    uint32_t from = gallery_call_drawing();
+    char name[DRAW_SUBJECT_MAX + 1] = "Practice";
+    bool was = false;
+    if (!from || draw_busy() || !gallery_name(from, name, sizeof(name), &was)) return false;
+    gallery_talk_count(GT_CHANGE);
+    return begin(name, was, true, "", false, from, "practice");
+}
+
+// The practice's own drawings, still and moving, from the drawing test's sample (test_gif), made once a practice as an
+// answer's are; and Messages' real drawings put aside meanwhile, so its own never take their places (s_d). off: back
+bool draw_practice(bool on)
+{
+    static drawing_t *keep;
+    static uint32_t seq0;
+    if (!on) {
+        uint32_t now = 0;
+        if (!keep) return false;
+        portENTER_CRITICAL(&s_mux);
+        for (int i = 0; i < DRAWS; i++) if (s_d[i].seq >= s_prac_lo && atomic_load(&s_drawing)) now = s_d[i].seq > now ? s_d[i].seq : now;
+        memcpy(s_d, keep, sizeof(s_d));
+        if (atomic_load(&s_pending) >= s_prac_lo) atomic_store(&s_pending, 0);
+        s_prac_hi = s_seq;
+        s_seq = seq0 + (s_seq - seq0 + DRAW_KEEP - 1) / DRAW_KEEP * DRAW_KEEP;   // the next one's file is the one that was next
+        portEXIT_CRITICAL(&s_mux);
+        if (now) atomic_store(&s_cancel, now);   // one still being made: dropped when it's done
+        heap_caps_free(keep);
+        keep = NULL;
+        for (int w = 0; w < 60000 && atomic_load(&s_drawing); w += 100) vTaskDelay(pdMS_TO_TICKS(100));
+        for (int i = 0; i < DRAWS; i++) { char p[64]; snprintf(p, sizeof(p), PRACDIR "/practice%d.jpg", i); unlink(p); }
+        return true;
+    }
+    if (keep || draw_busy() || !storage_ready() || !(keep = heap_caps_malloc(sizeof(s_d), MALLOC_CAP_SPIRAM))) return false;
+    char still[64], other[64], dir[64], gif[80];
+    snprintf(still, sizeof(still), PRACDIR "/%08u.jpg", (unsigned)GALLERY_SAMPLE_STILL);
+    snprintf(other, sizeof(other), PRACDIR "/%08u.jpg", (unsigned)GALLERY_SAMPLE_MOVING);
+    snprintf(dir, sizeof(dir), PRACDIR "/a%08u", (unsigned)GALLERY_SAMPLE_MOVING);
+    snprintf(gif, sizeof(gif), "%s/" DRAW_ANIM_GIF, dir);
+    mkdir(PRACDIR, 0775);
+    draw_anim_t a;
+    bool ok = test_gif() && draw_anim_convert(ANIM_GIF, dir, other, &a, NULL, NULL) && rename(ANIM_GIF, gif) == 0 && file_copy(other, still);
+    unlink(ANIM_GIF);
+    if (!ok) { heap_caps_free(keep); keep = NULL; return false; }
+    portENTER_CRITICAL(&s_mux);
+    memcpy(keep, s_d, sizeof(s_d));
+    memset(s_d, 0, sizeof(s_d));
+    seq0 = s_seq;
+    s_prac_lo = s_seq + 1;
+    s_prac_hi = UINT32_MAX;
+    portEXIT_CRITICAL(&s_mux);
+    return true;
+}
+
+bool draw_saving(void) { return atomic_load(&s_drawing) && atomic_load(&s_step) == DW_BRINGING; }
 bool draw_busy(void)
 {
     return atomic_load(&s_drawing) || atomic_load(&s_job_draw) != 0 || atomic_load(&s_pending) != 0;
@@ -808,33 +1218,38 @@ static void landed(uint32_t seq, const char *how)
     if (!atomic_compare_exchange_strong(&s_pending, &e, 0)) return;
     use_log("drawing %u: in the chat %d ms after it was drawn%s, %s", (unsigned)seq, ms, how, nav_chat_scroll_why());
     char subj[DRAW_SUBJECT_MAX + 1] = "";
+    bool fell = false;
     portENTER_CRITICAL(&s_mux);
     drawing_t *d = find(seq);
-    if (d) memcpy(subj, d->subject, sizeof(subj));
+    if (d) { memcpy(subj, d->subject, sizeof(subj)); fell = d->fell; }
     portEXIT_CRITICAL(&s_mux);
-    live_draw_landed(subj, true);   // the voice says it's done if asked, not "didn't finish"
+    live_draw_landed(subj, true, fell);   // the voice says it's done if asked, not "didn't finish"
 }
+static int wait_step(uint32_t seq) { return atomic_load(&s_now) == seq ? atomic_load(&s_step) : DW_SENDING; }   // (not begun, or between two tries)
 void draw_tick(void)
 {
     bool busy = draw_busy();   // a picture on its way: the pill, through talking, a call ending, any screen (the only
                                // progress signal: the glow went, owner 22 Dec 11:23 AM)
     ui_status_drawing(busy);
     if (!busy) {   // the one waiting its turn, once the last has landed (or failed)
-        char qs[DRAW_SUBJECT_MAX + 1], qa[48];
+        static EXT_RAM_BSS_ATTR char qs[DRAW_SUBJECT_MAX + 1], qa[48], qc[DRAW_CHANGE_MAX + 1];   // (the main task's alone, and its stack is small)
+        qc[0] = 0;
         bool qanim = false, go = false;
         portENTER_CRITICAL(&s_mux);
-        if (s_q.on) { go = true; qanim = s_q.anim; memcpy(qs, s_q.subject, sizeof(qs)); memcpy(qa, s_q.added, sizeof(qa)); s_q.on = false; }
+        if (s_q.on) { go = true; qanim = s_q.anim; memcpy(qs, s_q.subject, sizeof(qs)); memcpy(qa, s_q.added, sizeof(qa)); memcpy(qc, s_q.change, sizeof(qc)); s_q.on = false; s_q.change[0] = 0; }
         portEXIT_CRITICAL(&s_mux);
-        if (go) start_as(qs, qanim, false, qa[0] ? qa : NULL);
+        if (go && qc[0]) { gallery_talk_count(GT_AGAIN); draw_start_change(qs, qanim, qc); }   // (counted once, as it was asked)
+        else if (go) start_as(qs, qanim, false, qa[0] ? qa : NULL);
     }
-    // the waiting bubbles: a replaced one's taken out; the one drawing has its ring moved on about once a second (nav
-    // only redraws it with Messages on the glass)
+    // the waiting bubbles: a replaced one's taken out; the one drawing is told how far it is about once a second (its
+    // tiles and pencil move by themselves in between, draw_wait.c)
     static int64_t ring_at;
     bool ring_due = now_ms() - ring_at >= 1000;
     if (ring_due) ring_at = now_ms();
+    static EXT_RAM_BSS_ATTR drawing_t d;
     for (int i = 0; i < DRAWS; i++) {
         portENTER_CRITICAL(&s_mux);
-        drawing_t d = s_d[i];
+        d = s_d[i];
         int took[DRAW_TOOK_KEEP];
         memcpy(took, s_took[d.anim], sizeof(took));
         int tn = s_took_n[d.anim] < DRAW_TOOK_KEEP ? s_took_n[d.anim] : DRAW_TOOK_KEEP;
@@ -845,11 +1260,11 @@ void draw_tick(void)
         id_of(d.seq, id, sizeof(id));
         if (d.drop) nav_chat_drawing_forget(id);
         else if (ring_due && d.st == DC_LOADING)
-            nav_chat_drawing_ring(id, draw_ring_permille((int)(now_ms() - d.t0), draw_est_ms(took, tn, d.anim)), d.line);
+            nav_chat_drawing_wait(id, draw_ring_permille((int)(now_ms() - d.t0), draw_est_ms(took, tn, d.anim)), d.line, wait_step(d.seq));
     }
     for (int i = 0; i < DRAWS; i++) {   // the cards: made when Messages takes them, then each change of state
         portENTER_CRITICAL(&s_mux);
-        drawing_t d = s_d[i];
+        d = s_d[i];
         portEXIT_CRITICAL(&s_mux);
         if (!d.seq || !d.dirty) continue;
         char id[16], when[16];
@@ -860,7 +1275,7 @@ void draw_tick(void)
             if (d.st == DC_PICTURE && !card_ready(d.seq)) continue;
             when_now(when, sizeof(when));
             if (!nav_chat_drawing(id, d.subject, when)) continue;   // a turn on screen: next time round
-            if (d.st == DC_LOADING) nav_chat_drawing_ring(id, 0, d.line);   // its line at once, not at the next ring tick
+            if (d.st == DC_LOADING) nav_chat_drawing_wait(id, 0, d.line, wait_step(d.seq));   // its line at once, not at the next tick
             if (d.anim && d.gid) nav_chat_drawing_anim(id);   // (frames made before its picture event: final by now)
         }
         nav_chat_drawing_state(id, d.st, d.st == DC_FAILED || d.st == DC_REFUSED ? draw_fail_text(d.why) : NULL);
@@ -953,10 +1368,11 @@ void draw_tick(void)
             if (w != nr) atomic_store(&s_job_show, w);   // (no room for that one: only its calm tries, above)
         }
     }
-    bool jobs = atomic_load(&s_job_draw) || atomic_load(&s_job_open) || atomic_load(&s_job_show);
+    gallery_talk_look();   // your own drawings' bubbles
+    bool jobs = atomic_load(&s_job_draw) || atomic_load(&s_job_open) || atomic_load(&s_job_show) || atomic_load(&s_job_gid);
     if (jobs && !atomic_load(&s_task_on)) {
         atomic_store(&s_task_on, true);
-        if (xTaskCreatePinnedToCoreWithCaps(draw_task, "draw", 8192, NULL, DRAW_TASK_PRIO, NULL, DRAW_TASK_CORE, MALLOC_CAP_SPIRAM) != pdPASS) {
+        if (xTaskCreatePinnedToCoreWithCaps(draw_task, "draw", DRAW_STACK, NULL, DRAW_TASK_PRIO, NULL, DRAW_TASK_CORE, MALLOC_CAP_SPIRAM) != pdPASS) {
             atomic_store(&s_task_on, false);   // tried again next time round
             static int64_t said;
             if (now_ms() - said > 10000) { said = now_ms(); use_log("drawing: no task (PSRAM largest %u KB)", (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024)); }

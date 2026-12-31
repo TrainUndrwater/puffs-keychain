@@ -51,26 +51,15 @@ class NowPlayingInsideTheRing(unittest.TestCase):
         cover_bottom = d(LOGIC, "NP_ART_Y") + d(MUSIC, "ART_N") // 2
         self.assertGreaterEqual(d(LOGIC, "NP_TITLE_Y") - LINE["title"] // 2, cover_bottom)
 
-    def test_room_chip_at_its_widest(self):
-        # above the cover since 27 Dec (under the artist it was too easy to hit instead of play)
-        y, h, w = d(LOGIC, "NP_CHIP_Y"), d(LOGIC, "NP_CHIP_H"), d(LOGIC, "NP_CHIP_MAX_W")
-        self.assertEqual(w, 220)
-        self.inside("room chip, 220 px (its round ends)", box_far(233, y, w, h, h // 2))
-        self.assertIn("lv_obj_set_style_max_width(s_chip, NP_CHIP_MAX_W, 0);", MUSIC)
-        self.assertIn("at(s_chip, 233, NP_CHIP_Y);", MUSIC)
-        # over the cover, 8 px or more apart
-        self.assertGreaterEqual(d(LOGIC, "NP_ART_Y") - d(MUSIC, "ART_N") // 2 - (y + h // 2), 8)
+    def test_button_clear_of_the_held_ring(self):   # its widest, alone and with two lines; its words: test_status_bubble.py
+        logic = (FW / "status_bubble_logic.c").read_text()
+        for name in ("SB_ALONE", "SB_SAID"):
+            h, rnd, _, _, most = map(int, re.search(name + r" = \{ (\d+), (\d+), (\d+), (\d+), (\d+) \}", logic).groups())
+            self.assertLessEqual(box_far(233, 102 - h / 2, most, h, rnd), R - W_HELD / 2, name)
 
     def test_artist_clear_of_the_transport(self):
         self.assertGreaterEqual(d(LOGIC, "NP_CTRL_Y") - d(LOGIC, "NP_PLAY_D") // 2 - (d(LOGIC, "NP_SUB_Y") + LINE["sub"] // 2), 4)
         self.assertLess(d(LOGIC, "NP_CTRL_Y") + d(LOGIC, "NP_PLAY_D") // 2, d(PAGER, "UI_DOTS_Y") - 30)   # over the dots
-
-    def test_long_names_keep_the_count(self):
-        self.assertIn("lv_label_set_long_mode(s_chip_l, LV_LABEL_LONG_DOT);", MUSIC)
-        self.assertIn('if (nmem > 1) snprintf(n, sizeof(n), "+ %d", nmem - 1);', MUSIC)
-        self.assertIn("lv_obj_set_style_max_width(s_chip_l, *n ? CHIP_NAME_W - CHIP_PLUS_W : CHIP_NAME_W, 0);", MUSIC)
-        # the name's room plus the rest of the chip never passes the chip's own limit
-        self.assertIn("#define CHIP_NAME_W  (NP_CHIP_MAX_W - 26 - 20 - 16 - 3 * 7)", MUSIC)
 
     def test_transport(self):
         y, play, side, dx = (d(LOGIC, k) for k in ("NP_CTRL_Y", "NP_PLAY_D", "NP_SIDE_D", "NP_SIDE_DX"))

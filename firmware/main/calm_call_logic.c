@@ -13,3 +13,9 @@ bool calm_fold_settling(int64_t started_ms, int64_t ended_ms, int64_t now_ms)
 }
 bool calm_iram_take_ok(bool call_live) { return !call_live; }
 bool calm_connecting(int live_state) { return live_state == 1; }
+bool calm_rows_held(bool call_live, int above_px) { return call_live && above_px > CALM_ROWS_NEAR_PX; }
+bool calm_back_waits(int64_t back_ms, int64_t moved_ms, int64_t now_ms)
+{
+    if (now_ms - back_ms >= CALM_BACK_MAX_MS) return false;
+    return now_ms - (moved_ms > back_ms ? moved_ms : back_ms) < CALM_BACK_STILL_MS;
+}

@@ -1,6 +1,7 @@
 // mac_status.c: What the Mac is up to (milestone 5+).
 // (the header, mac_status.h, describes how it is used)
 #include "mac_status.h"
+#include "mynotes.h"
 #include "voicechat.h"
 #include "storage.h"
 #include <string.h>
@@ -100,7 +101,7 @@ static void apply(const char *body)
     const char *dsub = cJSON_IsObject(dr) ? cJSON_GetStringValue(cJSON_GetObjectItem(dr, "subject")) : NULL;
     if (cJSON_IsNumber(dseq) && dsub && *dsub && dseq->valuedouble != s_draw_seq) {
         s_draw_seq = dseq->valuedouble;
-        bool started = draw_start_anim(dsub, cJSON_IsTrue(cJSON_GetObjectItem(dr, "animated")));
+        bool started = draw_start_change(dsub, cJSON_IsTrue(cJSON_GetObjectItem(dr, "animated")), cJSON_GetStringValue(cJSON_GetObjectItem(dr, "change")));
         use_log("drawing: asked as a call closed, handed over on the check-in (%s)", started ? "started" : "not started");
     }
     const cJSON *ota = cJSON_GetObjectItem(root, "ota");
@@ -116,6 +117,9 @@ static void apply(const char *body)
     if (cJSON_IsString(fp) && strlen(fp->valuestring) < 20) voicechat_profiles_offer(fp->valuestring);
     const cJSON *cam = cJSON_GetObjectItem(root, "camera");
     if (cJSON_IsString(cam)) watch_camera_seen(cam->valuestring);
+#if CONFIG_PUFFS_LIVE_VOICE
+    mynotes_offer(cJSON_GetStringValue(cJSON_GetObjectItem(root, "mn")));   // the notes' copy: the Mac's stamp, or "off"
+#endif
     const cJSON *v = cJSON_GetObjectItem(root, "v");
     bool v_ok = cJSON_IsString(v) && strlen(v->valuestring) < sizeof(s_v) && strspn(v->valuestring, "0123456789abcdef") == strlen(v->valuestring);
     snprintf(s_v, sizeof(s_v), "%s", v_ok ? v->valuestring : "");

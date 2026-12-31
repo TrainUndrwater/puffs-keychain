@@ -39,12 +39,12 @@ class Tool(unittest.TestCase):
         self.assertEqual(d["description"], "Draw a quick, simple picture of something on Puffs' screen. Use it for any "
                                            "ask to draw, sketch, paint, illustrate or make a picture or image of something, "
                                            "the weather included: then draw only, with no weather report. If they change or "
-                                           "refine a picture still being drawn, call draw again with the whole new description: "
-                                           "the keychain drops the old one and draws the newest. It can also make a short moving "
+                                           "refine a picture, still being drawn or already drawn, call draw again each time with the whole new "
+                                           "description, every earlier change kept, the newest change first, under 300 characters. It can also make a short moving "
                                            "picture, a looping animation like a GIF: set animated true when they ask for it to move, "
                                            "dance, wave or be animated. It can't make a picture already drawn move: offer to draw it "
                                            "again, moving.")   # (22 Dec 12:24 PM: refine while drawing; 23 Dec: moving pictures)
-        self.assertEqual(d["input_schema"]["properties"], {"subject": {"type": "string"}, "animated": puffs_tools.DRAW_ANIMATED})
+        self.assertEqual(d["input_schema"]["properties"], {"subject": {"type": "string"}, "animated": puffs_tools.DRAW_ANIMATED, "change": puffs_tools.DRAW_CHANGE})
         self.assertEqual(d["input_schema"]["required"], ["subject"])
 
     def test_it_is_in_every_call_personal_or_not(self):
@@ -59,7 +59,7 @@ class Tool(unittest.TestCase):
         self.assertEqual((out, bad), (puffs_tools.DRAW_SAID, False))
         self.assertEqual(self.tools.last_draw, "a cat in a hat")
         self.tools.run("draw", {"subject": "x" * 500})
-        self.assertEqual(len(self.tools.last_draw), 160)          # the keychain's DRAW_SUBJECT_MAX
+        self.assertEqual(len(self.tools.last_draw), 320)          # the keychain's DRAW_SUBJECT_MAX
         self.assertTrue(self.tools.run("draw", {"subject": " "})[1])
 
 

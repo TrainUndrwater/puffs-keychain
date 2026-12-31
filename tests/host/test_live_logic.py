@@ -110,6 +110,24 @@ int main(void) {
     }
     live_ring_get(&q, o, 16); assert(o[3] == want + 3 && o[4] == 0 && o[15] == 0 && !q.playing);
     assert(live_ring_put(&q, v, 100) == 64); assert(q.lost == 36 && q.dry >= 1);
+    {   /* the gaps: went on within 1.5 s; an answer's end isn't one; the worst first, with a drawing saved or not */
+        static int16_t b[1024], o2[1600], sp[1600];
+        live_ring_t g = { .buf = b, .cap = 1024, .lead = 160 };
+        char line[200];
+        assert(live_gaps_line(&g, line, sizeof line) == 0 && !line[0]);
+        int quiet[] = { 3, 20, 200, 8, 40, 5, 60, 7 };           /* tenths of a second... of 160 samples (10 ms) each */
+        for (int k = 0; k < 8; k++) {
+            for (int j = 0; j < 100; j++) { assert(live_ring_put(&g, sp, 160) == 160); live_ring_get(&g, o2, 160); }
+            for (int j = 0; j < quiet[k]; j++) { g.mark = k == 4 && j == 7; live_ring_get(&g, o2, 160); }
+            g.mark = false;
+        }
+        assert(live_ring_put(&g, sp, 160) == 160); live_ring_get(&g, o2, 160);
+        int n = live_gaps_line(&g, line, sizeof line);
+        assert(n == 7);                                          /* 2 s isn't a gap */
+        assert(strstr(line, " 600 ms, ") && strstr(line, " 400 ms saving a drawing, "));
+        assert(strstr(line, " 600 ms") < strstr(line, " 400 ms") && strstr(line, " 200 ms") && strstr(line, " 80 ms") && !strstr(line, " 30 ms"));
+        assert(!strncmp(line, "9.7 s 600 ms", 12));
+    }
     /* words said while it connects: kept, sent at the normal pace, caught up in the pauses */
     enum { FR = 512 };
     static int16_t eb[LIVE_EARLY_CAP], fr[FR], got_[FR]; static int heard[400]; int nh = 0;

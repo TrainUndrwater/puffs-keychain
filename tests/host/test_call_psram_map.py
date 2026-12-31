@@ -8,7 +8,8 @@ FW = Path(__file__).resolve().parents[2] / "firmware" / "main"
 class CallPsramMap(unittest.TestCase):
     def test_once_a_call_when_short(self):
         s = (FW / "live.c").read_text()
-        look = s[s.index("static void mem_look(void)"):][:700]
+        look = s[s.index("static void mem_look(void)"):]
+        look = look[:look.index("\n}\n")]
         self.assertIn("if (!s_ps_mapped && ps < CALL_PSRAM_MAP_KB * 1024) {", look)
         self.assertIn('mem_map("call low");', look)
         self.assertIn("#define CALL_PSRAM_MAP_KB 200", s)
@@ -23,7 +24,7 @@ class CallPsramMap(unittest.TestCase):
         self.assertGreater(start.index("watch_warm_free();"), busy)   # only once the call is really starting
         self.assertIn('#include "watch.h"', s)
         w = (FW / "watch.c").read_text()
-        self.assertIn("static bool warm_busy(void) { return talk_busy() || live_busy() ||", w)
+        self.assertNotIn("warm_keep", w)   # nothing of Alerts is kept or made ahead any more (29 Dec)
 
 
 if __name__ == "__main__":

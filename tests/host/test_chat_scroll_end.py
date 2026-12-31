@@ -12,7 +12,7 @@ class ScrollEnd(unittest.TestCase):
         self.assertIn("lv_area_t strip = { 0, 466 - CHAT_END_STRIP, 465, 465 };", cb)
         self.assertIn("lv_obj_invalidate_area(lv_screen_active(), &strip);", cb)
         self.assertNotIn("lv_obj_invalidate(lv_screen_active());", cb)
-        self.assertIn("#define CHAT_END_STRIP 96", NAV)
+        self.assertIn("#define CHAT_END_STRIP (2 * CONFIG_PUFFS_LCD_BUF_LINES)", NAV)   # two draw strips
 
 
 if __name__ == "__main__":

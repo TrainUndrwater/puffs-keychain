@@ -9,7 +9,7 @@ import unittest
 import lvgl_host as H
 
 NAV = (H.FW / "nav.c").read_text()
-FILES = ("app_icons.c", "icon_music.c", "icon_cameras.c", "icon_guide.c", "icon_gallery.c", "icon_bell.c", "inter_regular_28.c",
+FILES = ("app_icons.c", "icon_music.c", "icon_cameras.c", "icon_guide.c", "icon_gallery.c", "icon_force.c", "icon_alerts.c", "icon_bell.c", "inter_regular_28.c",
          "inter_regular_26.c", "inter_regular_23.c")
 DRAG = (H.FW / "ui_drag.c").read_text()
 
@@ -40,7 +40,7 @@ static lv_obj_t *s_tile_img[TILES_N], *s_tile_lbl[TILES_N]; static const lv_imag
 static void tile_edit_hook(lv_obj_t *t, int i) {} static void drawer_order_load(void) {}   // (the order: test_drawer_edit.py)
 static bool drawer_icon_ready(const lv_image_dsc_t *d) { return d && d->data; }   // (here the makers' arrays: always in)
 static uint32_t drawer_icon_tint(const lv_image_dsc_t *d) { return 0x808080; }   // (inflate and fallback: test_icons_deflate.py)
-static lv_obj_t *s_apps_bg; static void ui_backdrop_text_shadow(lv_obj_t *l) {} static void *nav_chat_bands(void) { return 0; } static void nav_chat_bands_view(lv_obj_t *o) { (void)o; }
+static void watch_attach_tile_badge(lv_obj_t *t) {} static lv_obj_t *s_apps_bg; static void ui_backdrop_text_shadow(lv_obj_t *l) {} static void *nav_chat_bands(void) { return 0; } static void nav_chat_bands_view(lv_obj_t *o) { (void)o; }
 static lv_obj_t *ui_backdrop_create(void *b, lv_obj_t *p, int w) { return 0; }   // (the gradient: test_drawer_backdrop.py)
 static void ui_meas_scroll(lv_obj_t *o, const char *n) {}   // the tear meter (27 Dec): not measured here
 ''', f("static lv_obj_t *label(lv_obj_t *parent"), f("static lv_obj_t *box(lv_obj_t *parent"), f("static void at(lv_obj_t *o"),
@@ -115,10 +115,10 @@ class DrawerLayout(unittest.TestCase):
 
     def test_last_nights_grid(self):   # owner, 21 Dec 2:14 PM: "revert the app ui to last night" (742b71f)
         icons = [r for r in self.full if r[0] == "icon"]
-        self.assertEqual([r[2] - r[1] for r in icons], [100] * 7)
-        self.assertEqual([r[4] - r[3] for r in icons], [100] * 7)
-        self.assertEqual([r[1] for r in icons], [146] * 3 + [312] * 3 + [478])      # one y per row, rows 166 apart; the Gallery a third (22 Dec)
-        self.assertEqual([(r[3] + r[4]) // 2 for r in icons], [109, 233, 357] * 2 + [233])   # (a lone last icon centred, 23 Dec)
+        self.assertEqual([r[2] - r[1] for r in icons], [100] * 9)
+        self.assertEqual([r[4] - r[3] for r in icons], [100] * 9)
+        self.assertEqual([r[1] for r in icons], [146] * 3 + [312] * 3 + [478] * 2 + [644])   # one y per row, rows 166 apart; the Gallery and Force a third
+        self.assertEqual([(r[3] + r[4]) // 2 for r in icons], [109, 233, 357] * 2 + [233, 357] + [109])   # (before the owner's order is laid out; Notes is left out here)
         self.assertEqual(self.at["pill"], (72, 128))
         for n in ("Chat", "Faces", "Sonos", "Cameras", "Settings", "Guide"):   # name boxes as last night's
             self.assertIn(self.box[n][0], (246, 248, 412, 414), n)

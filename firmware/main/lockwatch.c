@@ -48,6 +48,8 @@ void __wrap_bsp_display_unlock(void)
     __real_bsp_display_unlock();
 }
 
+int lockwatch_mine(void) { return s_holder == xTaskGetCurrentTaskHandle() ? s_depth : 0; }   // only the holder changes it
+
 void lockwatch_get(char *name, size_t n, uint32_t *held_ms, uintptr_t *pc)
 {
     TaskHandle_t h = s_holder;

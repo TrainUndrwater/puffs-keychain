@@ -50,6 +50,7 @@ SERVICES = {
                               "urn:schemas-upnp-org:service:GroupRenderingControl:1"),
     "ZoneGroupTopology": ("/ZoneGroupTopology/Control", "urn:schemas-upnp-org:service:ZoneGroupTopology:1"),
     "ContentDirectory": ("/MediaServer/ContentDirectory/Control", "urn:schemas-upnp-org:service:ContentDirectory:1"),
+    "AlarmClock": ("/AlarmClock/Control", "urn:schemas-upnp-org:service:AlarmClock:1"),
     "DeviceProperties": ("/DeviceProperties/Control", "urn:schemas-upnp-org:service:DeviceProperties:1"),
 }
 AVT_EVENTS = "/MediaRenderer/AVTransport/Event"
@@ -73,6 +74,16 @@ PLAY_STATES = {"PLAYING": "playing", "TRANSITIONING": "playing", "PAUSED_PLAYBAC
 
 class SonosError(Exception):
     pass
+
+
+class AskRooms(SonosError):
+    """Nothing starts before they say which rooms. The words are for a model; said: the question itself."""
+    def __init__(self, text: str, said: str):
+        super().__init__(text)
+        self.said = said
+
+
+OFFER_S = 600          # "Include the Den too?" can be answered this long
 
 
 class NotGrouped(SonosError):
@@ -420,6 +431,47 @@ def vol_plan(cur: list[int], caps: list[int], target: int) -> list[int]:
     return new
 
 
+VOL_RISE = 15
+
+
+def vol_group(base: list, still: list[bool], caps: list[int], target: int, came: int = -1) -> list:
+    """Each speaker's new volume for a group's volume of target, in proportion: each keeps its share (firmware sp_vol_group, which
+    says the rules). base: the volumes the drag began at, None: not known, left alone. still: muted. came: the group's volume as
+    the drag began, -1: their average."""
+    known = [b for b in base if b is not None]
+    total, n, new = sum(known), len(known), list(base)
+    if not known:
+        return new
+    if came < 0:
+        came = (2 * total + n) // (2 * n)
+    if target == came:
+        return new
+    moves = [i for i, b in enumerate(base) if b and not still[i]]
+    step, avg = target - came, (2 * total + n) // (2 * n)
+    zeros = [i for i, b in enumerate(base) if b == 0 and not still[i]]
+    if not moves and zeros:                  # by as much as was asked for, not by what muted ones are at
+        if step < 0:
+            return new
+        target = step
+    elif step > 0 and came > avg:            # it was shown louder than it is by now: up from where it is
+        target -= came - avg
+    if not moves:                            # nothing to be heard: the ones at 0 come back together
+        zeros = zeros or [i for i, b in enumerate(base) if b is not None]
+        for i, v in zip(zeros, vol_plan([base[i] for i in zeros], [caps[i] for i in zeros], target)):
+            new[i] = v
+        return new
+    rise, up = step if step > VOL_RISE else min(VOL_RISE, 2 * step), target * n > total
+    if up and step < 0:                      # turned down, from a number that was too high: never louder for that
+        return new
+    for i in moves:
+        v = 0 if target <= 0 else (2 * base[i] * target * n + total) // (2 * total)
+        new[i] = max(base[i], min(v, caps[i], base[i] + rise)) if up else max(1, v) if target > 0 else v
+    room = [i for i in moves if base[i] < caps[i]]
+    if up and new == list(base) and room:   # never stuck
+        new[max(room, key=lambda i: base[i])] += 1
+    return new
+
+
 def vol_from(v: int, cur: int, cap: int) -> int:
     """One room's new volume when v is past its limit: a room already above it (the Sonos app) goes down from
     where it is, never up; otherwise the limit (firmware sp_vol_from)."""
@@ -444,7 +496,7 @@ ART_TIMEOUT = 10.0   # the speaker may fetch a streaming service's picture first
 ART_ASK_S, ART_ASK_EVERY = 3.0, 5.0   # the keychain waits 6 s for a picture
 ART_JPEG_Q = 80      # 176 px: ~14 KB instead of 62; 92 px: ~6 instead of 17 (24 covers, 20 Dec)
 ART_RETRY = 60.0     # a picture that failed isn't asked for again for a minute
-ART_SIZES = {"220": (220, 0, 1.0), "176": (176, 0, 1.0), "140": (140, 0, 1.0), "92": (92, 0, 1.0), "80": (80, 0, 1.0), "64": (64, 0, 1.0), "bg": (156, 8, 0.42)}   # bg: blurred (shrunk to 8, then BG_BLUR), dimmed, made screen-sized on the keychain
+ART_SIZES = {"220": (220, 0, 1.0), "176": (176, 0, 1.0), "140": (140, 0, 1.0), "128": (128, 0, 1.0), "92": (92, 0, 1.0), "80": (80, 0, 1.0), "64": (64, 0, 1.0), "bg": (156, 8, 0.42)}   # bg: blurred (shrunk to 8, then BG_BLUR), dimmed, made screen-sized on the keychain
 # Sonos volume is capped from the keychain and the bridge (owner, 15 Dec: "cap the volume at 25%",
 # after a guest turned it all the way up). Every volume sent goes through room_cap right before the
 # speaker call. Each room has its own limit: the config's sonos_volume_max for every room (else SONOS_VOL_MAX), and
@@ -480,6 +532,8 @@ class Sonos:
         self.subs: dict[str, tuple[str, float]] = {}   # coordinator uuid -> (SID, renew at)
         self.event_url = ""
         self.state = {"room": "", "recents": []}
+        self.first_said = ""                 # their words with the request that left a room out
+        self.offer = None                    # "Include the Den too?", asked and not answered yet (offer_rooms)
         self.last_error = ""
         self._load()
 
@@ -608,7 +662,8 @@ class Sonos:
                     continue
                 ip = urllib.parse.urlparse(m.get("Location", "")).hostname or ""
                 if ip and m.get("ZoneName"):
-                    zones.append({"name": m.get("ZoneName"), "uuid": m.get("UUID", ""), "ip": ip, "coord": coord})
+                    zones.append({"name": m.get("ZoneName"), "uuid": m.get("UUID", ""), "ip": ip, "coord": coord,
+                                  "wired": m.get("EthLink") == "1" and m.get("WirelessMode") == "0"})
         zones.sort(key=lambda z: z["name"].lower())
         return zones
 
@@ -672,7 +727,7 @@ class Sonos:
         moved = []
         for g in group:
             m = zones.get(g.get("uuid", "")) or names.get(g.get("name", "").lower())
-            if not m or m["coord"] == lead["uuid"]:
+            if not m or m["coord"] == lead["uuid"] or self.is_ask_first(m["name"]):   # one to ask about first never comes along by itself
                 continue
             try:
                 self.join(m, lead)
@@ -708,7 +763,7 @@ class Sonos:
                                 or service_name(mi.get("CurrentURI", ""), mi.get("CurrentURIMetaData", "")),
                          "pos": hms(pi.get("RelTime", "")), "dur": hms(pi.get("TrackDuration", "")),
                          "mode": ts.get("PlayMode", "NORMAL"), "at": self.clock()})
-            if live["state"] == "playing":   # which group played last: a bare "play music" resumes it
+            if live["state"] == "playing" and not self.testing():   # which group played last: a bare "play music" resumes it
                 live["played_at"] = self.clock()
                 if self.state.get("last_group") != c["coord"]:
                     self.state["last_group"] = c["coord"]
@@ -786,6 +841,313 @@ class Sonos:
         return ";".join([str(self.vol_default())] + [f"{k}={v}" for k, v in self.room_limits().items()
                                                        if ";" not in k and "=" not in k])
 
+    def groups_line(self) -> str:
+        """The named groups for Puffs, which keeps them for when the Mac is off (firmware sonos_rooms_logic.h), one a
+        line: "upstairs!Den" (every room but), "work=Loft|Den". One with a name or room Puffs can't hold is left out."""
+        out = []
+        for g in list((self.state.get("groups") or {}).values()):
+            name, but = str(g.get("name") or "").strip().lower(), not g.get("rooms")
+            rooms = [str(r) for r in (g.get("except") if but else g.get("rooms")) or []]
+            if not name or not rooms or len(name.encode()) > 47 or re.search(r"[=!|\n]", name) or any(re.search(r"[|\n]", r) or not r for r in rooms):
+                continue
+            line = name + ("!" if but else "=") + "|".join(rooms)
+            if len("\n".join(out + [line]).encode()) < 1024:
+                out.append(line)
+        return "\n".join(out)
+
+    # ---- rooms to ask about first (29 Dec: a group asks before it includes one; someone sleeps there). A group or
+    # "everywhere" starts without them, and "Include the Den too?" is asked; only a yes brings one in, once the music
+    # plays. The same rule as the keychain's (firmware music.c want_rooms, sonos_direct.c sd_leave_out, sd_bring)
+    def ask_first(self) -> list[str] | None:
+        """The config's sonos_ask_first, a list of room names; [] none. None: not set (or not readable): then a group
+        starts nothing, and they are asked which rooms."""
+        got = self.cfg.get("sonos_ask_first")
+        if not isinstance(got, list) or not all(isinstance(n, str) and n.strip() and not re.search(r"[|\n]", n) for n in got):
+            return None
+        return [n.strip() for n in got]
+
+    def ask_first_line(self) -> str | None:
+        """For Puffs, which keeps it for when the Mac is off: "Den|Loft"; None: not set, so nothing is sent."""
+        got = self.ask_first()
+        return None if got is None else "|".join(got)
+
+    def is_ask_first(self, name: str) -> bool:
+        """Not known counts as yes: such a room is never brought along by itself."""
+        got = self.ask_first()
+        return got is None or name.strip().lower() in {n.lower() for n in got}
+
+    def split_first(self, res: dict, heard: str | None = None) -> dict:
+        """resolve's answer without the rooms to ask about first, unless they were named; they're in "asks" then.
+        heard: their own words in a call. A model may spell a group out room by room: then only a room in those words
+        counts as named."""
+        want, named = list(res["zones"]), {n.lower() for n in res.get("named") or []}
+        many = len(want) > 1
+        for z in self.zones if many and heard else []:   # "upstairs, including the Den", "but not the Den": answered already, whatever the model passed on
+            said = heard, [m["name"] for m in self.zones], z["name"], list(self.state.get("groups") or {})
+            v = where_said(*said) if self.is_ask_first(z["name"]) else 0
+            if not v and self.is_ask_first(z["name"]) and only_said(*said) < 0:   # "upstairs, and leave the Den out"
+                v = -1
+            if v:
+                want = [m for m in want if m["uuid"] != z["uuid"]] + ([z] if v > 0 else [])
+                named = named | {z["name"].lower()} if v > 0 else named - {z["name"].lower()}
+        if not want:
+            raise SonosError("that leaves no rooms")
+        res = {**res, "zones": want, "out": []}
+        if len(want) > 1 and heard is not None:
+            named = {n for n in named if room_heard(heard, n)}
+        loose = [z for z in want if z["name"].lower() not in named]
+        self.offer, self.first_said = None, heard or ""   # another request: the last question is over
+        first = self.ask_first()
+        if many and first:   # out as surely as one that is asked about: quiet, before anything starts (leave_out)
+            res["out"] = [m["name"] for m in self.zones if self.is_ask_first(m["name"]) and m not in want]
+        if not loose or first == []:
+            return {**res, "asks": []}
+        there = {m["name"].lower() for m in self.zones}
+        if first is None or any(n.lower() not in there for n in first):
+            self.log("music: ask first: nothing started, " + ("the list isn't set (sonos_ask_first)" if first is None else "one of those rooms isn't there now"))
+            raise AskRooms(("the list of rooms to ask about first isn't set up on the Mac" if first is None else
+                              "one of the rooms to ask about first can't be seen right now")
+                             + ", so no group is started by itself. Ask in one short question which rooms they mean, by name", "Which rooms should I play in?")
+        asks = [z for z in loose if self.is_ask_first(z["name"])]
+        stay = [z for z in want if z not in asks]
+        if not stay:
+            them = the_rooms([z["name"] for z in asks])
+            if len(asks) == 1:
+                self.only_asked = (asks[0]["name"], self.clock())
+            raise AskRooms(f"that is only {them}. Ask in one short question whether they mean it, and then name it in room", f"Should I play in {them}?")
+        return {**res, "zones": stay, "asks": [z["name"] for z in asks]}
+
+    def only_room(self, room="", rooms=None, except_rooms=None, group_name="", heard: str | None = None, playing_ok=False) -> tuple:
+        """The same four, checked before anything starts: when they are one room to ask about first and no other, it
+        starts there only if they named it themselves (heard), or said yes to just that. A no to it with a group beside
+        it is that group without it. Otherwise raises AskRooms. playing_ok: what plays there may go on."""
+        same = room, rooms, except_rooms, group_name
+        one = [x for x in rooms or [] if isinstance(x, str) and x.strip()] or [room]
+        if group_name or len(one) != 1 or not isinstance(one[0], str) or not one[0].strip() or self.ask_first() == []:
+            return same
+        if self.phrase(room, rooms, except_rooms) or (self.group_named(one[0]) and not any(m["name"].lower() == one[0].strip().lower() for m in self.topology())):
+            return same
+        z = self.match_room(one[0])
+        if not z or not self.is_ask_first(z["name"]) or (playing_ok and self._state(self.coordinator(self.current(z))) == "PLAYING"):
+            return same
+        name, asked = z["name"], getattr(self, "only_asked", None)
+        if asked and asked[0] == name and self.clock() - asked[1] < 120 and said_yes(heard or ""):
+            return same
+        names, groups = [m["name"] for m in self.zones], list(self.state.get("groups") or {})
+        v = only_said(heard or "", names, name, groups)
+        if v > 0:
+            return same
+        g = group_heard(heard or "", names, groups) if v < 0 else ""
+        if g:
+            self.log("music: ask first: a no to the one room passed on, the group without it")
+            return ("everywhere", [], [name], "") if g == "everywhere" else ("", [], [name], g)
+        self.log("music: ask first: nothing started, " + ("they said no to that room" if v < 0 else "that room wasn't clearly named"))
+        if v < 0:
+            raise AskRooms(f"they said no to {the_rooms([name])}. Ask in one short question which rooms they mean", "Which rooms should I play in?")
+        self.only_asked = (name, self.clock())
+        raise AskRooms(f"that is only {the_rooms([name])}, and they didn't clearly name it. Ask in one short question whether they mean it, and then name it in room",
+                       f"Should I play in {the_rooms([name])}?")
+
+    def spare_here(self, z: dict, named=(), heard: str | None = None) -> tuple[dict, list[str]]:
+        """No room was said, or one (named) for what is loaded there: z's group as it is. While it plays, whoever is in it is in on purpose; quiet, the rooms to
+        ask about first leave it. (a room of what is left, those that left). Raises when nothing may start."""
+        self.topology(fresh=True)
+        z = self.current(z)
+        c = self.coordinator(z)
+        if self._state(c) == "PLAYING":
+            return z, []
+        res = self.split_first({"zones": [m for m in self.zones if m["coord"] == c["uuid"]], "named": list(named)}, heard)
+        if {m["uuid"] for m in res["zones"]} == {m["uuid"] for m in self.zones if m["coord"] == c["uuid"]}:
+            return z, []
+        self.leave_out(res["asks"], res["zones"], res["out"])
+        for m in res["zones"]:                   # one they added themselves ("everywhere, even the Den")
+            if m["coord"] != c["uuid"]:
+                self.join(m, self.coordinator(self.zone(next(x["name"] for x in res["zones"] if x["coord"] == c["uuid"]))))
+                self.zones_at = 0
+        self.topology(fresh=True)
+        stay = [m for m in self.zones if m["uuid"] in {x["uuid"] for x in res["zones"]}]
+        return next((m for m in stay if m["uuid"] == z["uuid"]), None) or stay[0], res["asks"]
+
+    def leave_out(self, names: list[str], want: list[dict], out=()) -> None:
+        """Each of these rooms that sits in a group with a wanted one leaves it (the lead handed on first), and stands
+        still. One apart is left alone. No volume. out: those they said no to themselves. Raises NotGrouped when that isn't sure: nothing may start."""
+        try:
+            for n in [*names, *out]:
+                self._leave_out(n, {z["uuid"] for z in want})
+        except SonosError as e:
+            self.log("music: ask first: couldn't be taken out, nothing started")
+            raise NotGrouped(f"the speakers didn't confirm that {the_rooms([*names, *out])} is out of the group, so nothing was started") from e
+        finally:
+            self.zones_at = 0
+        if names:
+            self.topology(fresh=True)
+            self.log("music: ask first: left out")
+
+    def keep_apart(self, names: list[str], want: list[dict], out=()) -> list[str]:
+        """leave_out for new music, which another room can lead: the rooms that couldn't be confirmed out, for form_group. It never fails."""
+        try:
+            self.leave_out(names, want, out)
+            return []
+        except NotGrouped:
+            self.log("music: ask first: the others play apart from it")
+            return [*names, *out]
+
+    def _leave_out(self, name: str, want: set) -> None:
+        zones = {m["uuid"]: m for m in self._ask([m["ip"] for m in self.zones])}   # as they say now, never as remembered
+        z = next((m for m in zones.values() if m["name"] == name), None)
+        if not z:
+            raise SonosError("not there")
+        ours = [m for m in zones.values() if m["coord"] == z["coord"]]
+        stay = [m for m in ours if m["uuid"] in want and m["uuid"] != z["uuid"]]
+        if not stay:
+            return
+        lead = z["coord"]
+        if lead == z["uuid"]:
+            lead = self.pick_lead(stay)["uuid"]
+            try:
+                self.soap(z["ip"], "AVTransport", "DelegateGroupCoordinationTo",
+                          [("InstanceID", 0), ("NewCoordinator", lead), ("RejoinGroup", 1)], timeout=6.0)
+            except SonosError:
+                pass                          # looked at next
+            if not self._leads(zones[lead], 5.0):
+                raise SonosError("the lead wasn't handed on")
+        for act in ("BecomeCoordinatorOfStandaloneGroup", "Pause"):   # paused at once: it may go on with its own old queue
+            try:
+                self.soap(z["ip"], "AVTransport", act, [("InstanceID", 0)])
+            except SonosError:
+                pass                          # refused when nothing plays
+        for _ in range(20):                   # the leader's own list is without it (the sound goes where that says), and it says so itself
+            of = self._ask([zones[lead]["ip"]])
+            if any(m["uuid"] == lead == m["coord"] for m in of) and not any(m["uuid"] == z["uuid"] and m["coord"] == lead for m in of) \
+                    and [m["uuid"] for m in self._ask([z["ip"]]) if m["coord"] == z["uuid"]] == [z["uuid"]]:
+                break
+            self.sleep(0.25)
+        else:
+            raise SonosError("it didn't leave")
+        self._hush(z)
+
+    def _leads(self, z: dict, secs: float) -> bool:
+        """It says itself that it leads."""
+        for _ in range(int(secs / 0.25)):
+            if any(m["uuid"] == z["uuid"] == m["coord"] for m in self._ask([z["ip"]])):
+                return True
+            self.sleep(0.25)
+        return False
+
+    def _agree(self, ask: list[dict], members: set, lead: str) -> None:
+        """Every speaker of ask says that exactly members follow lead."""
+        for _ in range(20):
+            if all({m["uuid"] for m in self._ask([z["ip"]]) if m["coord"] == lead} == members for z in ask):
+                return
+            self.sleep(0.25)
+        raise SonosError("they don't agree")
+
+    def _state(self, z: dict) -> str:
+        return self.soap(z["ip"], "AVTransport", "GetTransportInfo", [("InstanceID", 0)]).get("CurrentTransportState") or ""
+
+    def _hush(self, z: dict) -> None:
+        still = 0
+        for _ in range(12):
+            st = self._state(z)
+            quiet = st in ("STOPPED", "PAUSED_PLAYBACK", "NO_MEDIA_PRESENT")
+            still = still + 1 if quiet else 0
+            if still == 2:
+                return
+            if st and not quiet:
+                for act in ("Pause", "Stop"):
+                    try:
+                        self.soap(z["ip"], "AVTransport", act, [("InstanceID", 0)])
+                        break
+                    except SonosError:
+                        continue              # (a stream can't be paused)
+            self.sleep(0.5)
+        raise SonosError("it still plays")
+
+    def offer_rooms(self, names: list[str], by: str, room: str = "") -> None:
+        """The question is asked: by "puffs" (the keychain starts the music and brings them in) or "mac"; room: one that plays."""
+        self.offer = {"rooms": list(names), "by": by, "room": room, "at": self.clock(), "said": self.first_said} if names else None
+
+    def ask_include(self, asks: list[str], now: dict) -> str:
+        """The question to say after what plays; the offer is open from here."""
+        them = the_rooms(asks)
+        self.offer_rooms(asks, "mac", ((now.get("formed") or {}).get("lead") or self.room() or {}).get("name", ""))
+        self.log("music: ask first: asked")
+        return f" I left out {them}. Include {them} too?"
+
+    def offer_open(self) -> dict | None:
+        o = getattr(self, "offer", None)
+        if o and self.clock() - o["at"] > OFFER_S:
+            self.log("music: ask first: no answer, left out")
+            o = self.offer = None
+        return o
+
+    def clear_answer(self, yes: bool, heard: str) -> str:
+        """Their yes or no to that question, by their own words only: "" clear, else what to say. Anything less than a clear yes keeps the
+        room out (30 Dec: a yes only the model heard let it in); asked once more, then it is over. A no nobody heard changes nothing."""
+        o = self.offer_open()
+        if not o:
+            return ""                        # said by who answers it
+        same = yes and heard.strip() == (o.get("said") or "").strip()   # the request itself, said before the question
+        own = not same and lets_in(heard, o["rooms"]) if yes else said_no(heard)
+        self.log(f"music: ask first: {'yes' if yes else 'no'}, " + ("in their own words" if own else "only from the model, so it stays out" if heard else
+                                                                 "their words weren't heard, so it stays out"))
+        if own or (not yes and not heard):
+            return ""
+        them = the_rooms(o["rooms"])
+        if yes and not o.get("again"):
+            o["again"] = True
+            return f"Not added: that wasn't a clear yes in their own words. The music goes on without {them}. Ask once more, exactly: Include {them} too?"
+        if yes:
+            self.offer = None
+        return f"That wasn't a clear answer, so {them} stays out and the music goes on. Say only: OK."
+
+    def answer_first(self, yes: bool) -> str:
+        """Their yes or no to "Include the Den too?", for music the Mac started."""
+        o, self.offer = self.offer_open(), None
+        if not o:
+            return "No room waits for an answer now. Nothing changed."
+        self.log(f"music: ask first: {'yes' if yes else 'no'}")
+        return " ".join(self.bring(n, o["room"]) for n in o["rooms"]) if yes else "OK, it stays out."
+
+    def _level(self, z: dict) -> int:
+        """Its volume; raises when it doesn't tell (never 0 for that)."""
+        v = self.soap(z["ip"], "RenderingControl", "GetVolume", [("InstanceID", 0), ("Channel", "Master")]).get("CurrentVolume")
+        if v is None or not str(v).strip().isdigit():
+            raise SonosError("it doesn't tell its volume")
+        return int(v)
+
+    def bring(self, name: str, room: str) -> str:
+        """name joins the music in room, if that still plays: turned down to its quietest room first when it is louder,
+        and read back. Never up, never unmuted."""
+        said = lambda log, text: (self.log(f"music: ask first: {log}"), text)[1]  # noqa: E731
+        try:
+            self.topology(fresh=True)
+            z, w = self.zone(name), self.zone(room)
+            if not z or not w:
+                raise SonosError("not there")
+            c = self.coordinator(w)
+            if self._state(c) != "PLAYING":
+                return said("not added, the music has stopped", f"That music has stopped, so nothing changed in {name}.")
+            ours = [m for m in self.zones if m["coord"] == c["uuid"]]
+            if z["coord"] != c["uuid"]:
+                if self.tv_on(z):
+                    return said("not added, its TV is on", f"The TV is on in {name}, so it was left alone.")
+                try:
+                    low = self.vol_clamp(min(self._level(m) for m in ours), name)   # within its own limit too
+                    if self._level(z) > low:
+                        self.soap(z["ip"], "RenderingControl", "SetVolume", [("InstanceID", 0), ("Channel", "Master"), ("DesiredVolume", low)])
+                        if self._level(z) > low:
+                            raise SonosError("not down")
+                except SonosError:
+                    return said("not added, its volume wasn't confirmed", f"Not added: the volume in {name} couldn't be checked.")
+                self.join(z, c)
+                self._agree(ours + [z], {m["uuid"] for m in ours} | {z["uuid"]}, c["uuid"])
+            return said("it joined", f"{name} plays along now, no louder than the others.")
+        except SonosError:
+            return said("it didn't join", f"{name} didn't join: the speakers didn't confirm it.")
+        finally:
+            self.zones_at = 0
+
     def vol_clamp(self, v, name: str = "") -> int:
         return max(0, min(self.room_cap(name), int(v)))
 
@@ -849,15 +1211,18 @@ class Sonos:
         self.soap(m["ip"], "RenderingControl", "SetVolume", [("InstanceID", 0), ("Channel", "Master"), ("DesiredVolume", v)])
         return v
 
-    def toggle_room(self, name: str) -> dict:
+    def toggle_room(self, name: str, want: bool | None = None) -> dict:
         """Speakers page (multi-select): a room joins the music, or leaves it. The last room
-        never leaves; it pauses instead. Returns now_playing after."""
+        never leaves; it pauses instead. want: in (True) or out, exactly; it is so already: nothing is sent.
+        Returns now_playing after."""
         z = self.zone(name)
         if not z:
             raise SonosError(f"no room called {name}")
         cur = self.room() or z
         group = [m for m in self.zones if m["coord"] == cur["coord"]]
         joining, music = z["coord"] != cur["coord"], cur["coord"]
+        if want is not None and want != joining:
+            return self.now_playing(self.room())
         if joining:
             self.join(z, cur)
         elif len(group) == 1:
@@ -910,8 +1275,13 @@ class Sonos:
     def plays_music(live: dict) -> bool:
         return live.get("state") == "playing" and is_music(live.get("uri", ""), live.get("track_uri", ""))
 
+    silent_test = None   # puffs_sonos_test.Keeper, set by the bridge
+
+    def testing(self) -> bool:
+        return self.silent_test is not None and self.silent_test.busy()
+
     def any_playing(self) -> bool:
-        return any(self.plays_music(v) and self.clock() - v.get("at", 0) < 60 for v in self.live.values())
+        return not self.testing() and any(self.plays_music(v) and self.clock() - v.get("at", 0) < 60 for v in self.live.values())
 
     def everywhere(self) -> bool:
         return bool(self.zones) and len({z["coord"] for z in self.zones}) == 1 and len(self.zones) > 1
@@ -920,6 +1290,9 @@ class Sonos:
     def note_enqueued(self, c: dict, live: dict):
         """A new playlist or album on a speaker: put it first in recents."""
         uri, meta = live.get("enq_uri", ""), live.get("enq_meta", "")
+        if self.testing() or parse_didl(meta).get("title", "").startswith("Restored queue "):   # the silent test's: nobody's music
+            self.enqueued[c["coord"]] = uri
+            return
         if not uri or self.enqueued.get(c["coord"]) == uri:
             return
         self.enqueued[c["coord"]] = uri
@@ -1079,6 +1452,10 @@ class Sonos:
             try:
                 first = add(uri, meta)
             except SonosError as e:
+                # no answer is no refusal: that list may still go in, and another form on top would be a second order, late
+                # (30 Dec 7:09 AM: a silent speaker was asked four times, 40 s, long after Puffs had given up)
+                if "didn't answer" in str(e):
+                    raise
                 first, last = 0, e
                 for k, alt in enumerate(queue_alts(uri, meta, self.accounts.get("204"))):
                     self.log(f"music: replay: {e}; trying the queueable form {k + 1} of that link")
@@ -1086,6 +1463,8 @@ class Sonos:
                         first = add(*alt)
                         break
                     except SonosError as e2:
+                        if "didn't answer" in str(e2):
+                            raise
                         last = e2
                 if not first and entry.get("tracks"):   # its songs, one by one
                     self.log(f"music: replay: {last}; queueing its {len(entry['tracks'])} songs instead")
@@ -1154,6 +1533,26 @@ class Sonos:
                        ("StartingIndex", 0), ("RequestedCount", 1), ("SortCriteria", "")])
         return int(r.get("TotalMatches") or 0)
 
+    def sure_plays(self, z: dict) -> None:
+        """Play was taken: if the speaker still stands there with it loaded, one more. (30 Dec: loaded, and it never started.)"""
+        still = 0
+        for _ in range(10):
+            try:
+                st = self._state(self.coordinator(self.current(z)))
+            except SonosError:
+                st = ""
+            if st == "PLAYING":
+                return
+            still = still + 1 if st in ("STOPPED", "PAUSED_PLAYBACK") else 0
+            if still == 3:
+                self.log("music: loaded and standing still: Play once more")
+                try:
+                    self._avt(z, "Play", [("Speed", 1)])
+                except SonosError:
+                    pass
+                return
+            self.sleep(0.4)
+
     def play_group(self, z: dict):
         """Play (on the group's coordinator, as it is now). If the speaker has nothing loaded (UPnP 701; 11 Dec 9:37 every Play said 500 after
         a replay emptied the queue): back to its queue if that has songs, else the newest Recent."""
@@ -1187,13 +1586,14 @@ class Sonos:
                 return False
         return True
 
-    def resume(self, room: str = "") -> dict:
+    def resume(self, room: str = "", formed: bool = False, heard: str | None = None) -> dict:
         """A bare "play some music" or "resume" (owner, 16 Dec: it started Spotify in the Bedroom when
         they only wanted Play on what the Spotify app had going). Play goes to the coordinator of the
         group that has something loaded, as that group is: the named room's group, else the one
         playing or that played last, else the selected room's. Nothing is queued, replaced or
         regrouped. Only when nothing is loaded anywhere does it fall back to play_group (the queue,
-        then the newest Recent). now["resumed"] says which happened."""
+        then the newest Recent). now["resumed"] says which happened.
+        formed: that group was just made for this. heard: their own words (split_first)."""
         self.topology(fresh=True)
         if room:
             z = self.zone(room)
@@ -1218,35 +1618,34 @@ class Sonos:
             z = self.zone(room) if room else sel
             if not z:
                 raise SonosError("No Sonos speakers found")
+            z, asks = (z, []) if formed else self.spare_here(z, [z["name"]] if room else [], heard)
             self.log("music: resume: nothing loaded anywhere; playing as before")
             self.play_group(z)
             now = self.now_playing(z)
-            now["resumed"] = False
+            now["resumed"], now["asks"] = False, asks
             return now
         z = sel if sel and sel["coord"] == c["coord"] else c
-        if z is not sel:
+        asks = []
+        if not formed:
+            z, asks = self.spare_here(z, [self.zone(room)["name"]] if room else [], heard)
+            c = self.coordinator(z)
+        if not sel or z["uuid"] != sel["uuid"]:
             self.select(z["name"])   # the keychain follows it (its chip and controls); no regroup
         self._avt(c, "Play", [("Speed", 1)])
+        self.sure_plays(c)
         self.log(f"music: resume: Play on {rooms_label(self.group_of(c))}")
         now = self.now_playing(z)
-        now["resumed"] = True
+        now["resumed"], now["asks"] = True, asks
         return now
 
-    def set_volume(self, z: dict, v: int):
-        """The group's volume (or one room's). A group: each speaker by its own SetVolume, moved as the
-        group moves and stopped at its own limit (SetGroupVolume scales every member, so one could pass
-        its limit)."""
-        c = self.coordinator(z)
+    def set_volume(self, z: dict, v: int, drag: int = 0, came: int = -1):
+        """The group's volume (or one room's). drag, came: the keychain's drag it belongs to, and the group's volume as that began."""
         if len(self.group_names(z)) > 1:
-            v = max(0, min(self.vol_max(z), int(v)))
-            ms = [m for m in self.zones if m["coord"] == z["coord"]]
-            had = [int(self.soap(m["ip"], "RenderingControl", "GetVolume",
-                                 [("InstanceID", 0), ("Channel", "Master")]).get("CurrentVolume") or 0) for m in ms]
-            new = vol_plan(had, [self.room_cap(m["name"]) for m in ms], v)
-            for m, a, b in zip(ms, had, new):
-                if a != b:
-                    self.soap(m["ip"], "RenderingControl", "SetVolume",
-                              [("InstanceID", 0), ("Channel", "Master"), ("DesiredVolume", b)])
+            v = max(0, int(v) if came >= 0 else min(self.vol_max(z), int(v)))
+            self.vol_rooms([m for m in self.zones if m["coord"] == z["coord"]], v, drag=drag, came=came)
+            return v
+        if came >= 0:                            # one room, moved: up from where it is, not from an old number
+            self.vol_rooms([z], max(0, int(v)), drag=drag, came=came)
             return v
         cap = self.room_cap(z["name"])
         # the room's limit, right before the speaker call; past it, a room set higher in the Sonos app goes down from
@@ -1255,6 +1654,50 @@ class Sonos:
         self.soap(z["ip"], "RenderingControl", "SetVolume",
                   [("InstanceID", 0), ("Channel", "Master"), ("DesiredVolume", v)])
         return v
+
+    BALANCE_S = 60
+
+    def vol_rooms(self, ms: list[dict], target: int = 0, by: int = 0, drag: int = 0, came: int = -1) -> list[str]:
+        """Several rooms' volume in proportion (vol_group), each by its own SetVolume and within its own limit (SetGroupVolume scales
+        every member, so one could pass its limit). by: louder or quieter by so much, else to target.
+        came: the group's volume before, for the ring, the buttons, the slider, louder and quieter. -1: a number they said, which goes as
+        it always did, by the same amount (vol_plan). drag: its first levels are
+        kept, so down and up again is the same balance. Returns who didn't answer; raises when nobody did."""
+        said = came < 0 and not by
+        ids, bal = [m["uuid"] for m in ms], getattr(self, "balance", None)
+        if not (drag and bal and bal["drag"] == drag and bal["ids"] == ids and self.clock() - bal["at"] < self.BALANCE_S):
+            bal = {"drag": drag, "ids": ids, "base": [None] * len(ms), "now": [None] * len(ms), "still": [False] * len(ms)}
+        for i, m in enumerate(ms):
+            if bal["base"][i] is None:
+                try:                         # no answer isn't 0: left alone
+                    v = self._level(m)
+                    if v and not said:
+                        bal["still"][i] = str(self.soap(m["ip"], "RenderingControl", "GetMute", [("InstanceID", 0), ("Channel", "Master")])["CurrentMute"]) == "1"
+                    bal["base"][i] = bal["now"][i] = v
+                except (SonosError, KeyError):
+                    pass
+        known = [b for b in bal["base"] if b is not None]
+        if not known:
+            raise SonosError("the speakers don't tell their volume")
+        caps = [self.room_cap(m["name"]) for m in ms]
+        avg, top = (2 * sum(known) + len(known)) // (2 * len(known)), max(caps)
+        if by:
+            target = avg + by
+        target = max(0, int(target))
+        if target > top and (said or target >= avg):   # at or past their limits (the Sonos app): louder never turns them down
+            target = top if said else max(top, avg)
+        if said:
+            plan = iter(vol_plan(known, [c for c, b in zip(caps, bal["base"]) if b is not None], target))
+            new = [None if b is None else next(plan) for b in bal["base"]]
+        else:
+            new = vol_group(bal["base"], bal["still"], caps, target, came)
+        bal["at"], self.balance = self.clock(), bal
+        for i, m in enumerate(ms):
+            if new[i] is not None and new[i] != bal["now"][i]:
+                bal["now"][i] = None         # not taken: sent again with the next
+                self.soap(m["ip"], "RenderingControl", "SetVolume", [("InstanceID", 0), ("Channel", "Master"), ("DesiredVolume", new[i])])
+                bal["now"][i] = new[i]
+        return [m["name"] for m, b in zip(ms, bal["base"]) if b is None]
 
     def set_mode(self, z: dict, shuffle: bool | None = None, repeat: str | None = None):
         cur = self._avt(z, "GetTransportSettings").get("PlayMode", "NORMAL")
@@ -1272,8 +1715,8 @@ class Sonos:
         self.soap(z["ip"], "AVTransport", "SetAVTransportURI",
                   [("InstanceID", 0), ("CurrentURI", f"x-rincon:{c['uuid']}"), ("CurrentURIMetaData", "")])
 
-    def act(self, action: str, value=None, room: str = "") -> dict:
-        """One control from the keychain or Claude. Returns now_playing after it."""
+    def act(self, action: str, value=None, room: str = "", only=None, drag: int = 0, came: int = -1) -> dict:
+        """One control from the keychain or Claude. Returns now_playing after it. only: "everywhere" is these rooms."""
         z = self.zone(room) if room else self.room()
         if room and not z:
             raise SonosError(f"no room called {room}")
@@ -1282,6 +1725,8 @@ class Sonos:
         if room:
             self.select(z["name"])
         a = action.lower()
+        if a in ("pause", "toggle", "join", "leave"):
+            self.forming = getattr(self, "forming", 0) + 1   # nobody is asked in any more
         if a in ("play", "resume"):
             self.play_group(z)
         elif a == "pause":
@@ -1297,13 +1742,14 @@ class Sonos:
         elif a in ("prev", "previous"):
             self._avt(z, "Previous")
         elif a in ("vol", "volume", "set_volume"):
-            self.set_volume(z, int(value))
+            self.set_volume(z, int(value), drag, came)
         elif a in ("volup", "volume_up", "louder"):
             cur = self.volume(z)
             if cur < self.vol_max(z):   # louder stops at the limit; above it (the Sonos app) it's left alone
-                self.set_volume(z, cur + int(value or 6))
+                self.set_volume(z, cur + int(value or 6), came=cur)
         elif a in ("voldown", "volume_down", "quieter"):
-            self.set_volume(z, self.volume(z) - int(value or 6))
+            cur = self.volume(z)
+            self.set_volume(z, cur - int(value or 6), came=cur)
         elif a in ("shuffle", "shuffle_on", "shuffle_off"):
             self.set_mode(z, shuffle=(a == "shuffle_on") if a != "shuffle" else str(value) in ("1", "true", "on"))
         elif a in ("repeat", "repeat_off", "repeat_all", "repeat_one"):
@@ -1313,7 +1759,7 @@ class Sonos:
             self.set_mode(z, repeat=r)
         elif a == "everywhere":
             for other in self.topology():
-                if other["coord"] != z["coord"]:
+                if other["coord"] != z["coord"] and (not self.is_ask_first(other["name"]) if only is None else other["name"] in only):
                     self.join(other, z)
             self.zones_at = 0
         elif a == "leave":
@@ -1325,6 +1771,16 @@ class Sonos:
             self.topology(fresh=True)
             z = self.zone(z["name"]) or z
         return self.now_playing(z)
+
+    def skip(self, action: str, room: str = "", named=(), heard: str | None = None) -> dict:
+        """Next or previous, asked by voice. In a quiet group that may start it, so it counts as a start (spare_here)."""
+        z = self.zone(room) if room else self.room()
+        if not z:
+            raise SonosError(f"no room called {room}" if room else "No Sonos speakers found")
+        z, asks = self.spare_here(z, named, heard)
+        now = self.act(action, room=z["name"] if room or asks else "")
+        now["asks"] = asks
+        return now
 
     def move_to(self, room: str) -> dict:
         """Music playing elsewhere goes to this room (it joins, the old room leaves)."""
@@ -1342,14 +1798,15 @@ class Sonos:
         self.select(z["name"])
         return self.now_playing(z)
 
-    def play_recent(self, rid: str = "", query: str = "", room: str = "", want: list | None = None) -> tuple[dict, dict]:
+    def play_recent(self, rid: str = "", query: str = "", room: str = "", want: list | None = None, apart=(), take=()) -> tuple[dict, dict]:
         """want: the rooms it plays on, grouped first (form_group) once it is found; now["formed"] says how."""
         entry = next((r for r in self.recents() if r.get("id") == rid), None) if rid else self.find(query)
         if not entry:
             raise SonosError("couldn't find that in your recent music")
         if want:
-            formed = self.form_group(want)
+            formed = self.form_group(want, apart, take)
             self.play_entry(entry, formed["lead"])
+            self.sure_plays(formed["lead"])
             now = self.now_playing(formed["lead"])
             now["container"] = now.get("container") or entry["title"]
             now["formed"] = formed
@@ -1359,16 +1816,22 @@ class Sonos:
         else:   # where it last played (owner, 11 Dec 10:18); that room gone: the selected one
             z = next((x for x in self.topology() if entry.get("room_uuid") and x["uuid"] == entry["room_uuid"]), None) \
                 or (self.zone(entry["room"]) if entry.get("room") else None) or self.room()
+            if z and self.is_ask_first(z["name"]):   # nobody named it: where Music is now
+                z = self.room()
         if not z:
             raise SonosError(f"no room called {room}" if room else "No Sonos speakers found")
         if not rid and self.tv_on(self.coordinator(z)):   # by voice; a tap in Music is that room's own choice
             raise SonosError(f"the TV is on in {self.coordinator(z)['name']}, so the music didn't start")
+        asks = []
+        if not room:
+            z, asks = self.spare_here(z)
         self.select(z["name"])   # the keychain follows it: the chip, the controls and any error name this room
         if not room and len(entry.get("group") or []) > 1:   # every room it played on (owner, 11 Dec 11:16)
             self.regroup(z, entry["group"])
         self.play_entry(entry, z)
         now = self.now_playing(z)
         now["container"] = now.get("container") or entry["title"]
+        now["asks"] = asks
         return entry, now
 
     # ---- several rooms by voice (27 Dec: a request for a named group of rooms, all but one
@@ -1395,6 +1858,47 @@ class Sonos:
             return gs[key]
         close = difflib.get_close_matches(key, list(gs), n=1, cutoff=0.8)
         return gs[close[0]] if close else None
+
+    def phrase(self, room: str = "", rooms=(), except_rooms=(), group_name: str = "") -> dict | None:
+        """Several rooms in one field, as a model may pass them on: "upstairs but not the den", "everywhere", or a group
+        among rooms. {"every", "groups", "rooms", "except"}, or None: plain names, as they are. (29 Dec: "upstairs but not
+        the den" in room was taken for the den alone. The firmware reads the same words in sr_pick.)"""
+        key = lambda s: re.sub(r"^(the|my)\s+", "", s.strip().lower())  # noqa: E731
+        there, gs = {m["name"].lower() for m in self.topology()}, self.state.get("groups") or {}
+        if group_name and (rooms or except_rooms or self.group_named(group_name)):
+            return None                          # a group by its name, or a new one described
+        said = [group_name] if group_name else [x for x in rooms or [] if isinstance(x, str) and x.strip()]
+        if isinstance(room, str) and room.strip() and not group_name and room.strip().lower() not in there and (
+                not said or key(room) in gs or key(room) in ALL_ROOMS or PHRASE.search(room)):
+            said = [room] + said
+        got = {"every": False, "groups": [], "rooms": [], "except": list(except_rooms or [])}
+        special = False
+        for s in said:
+            if s.strip().lower() in there:
+                got["rooms"].append(s)
+                continue
+            s = re.sub(r"\s+but\s+(including|also|with|even)\s+", ", ", " " + s.strip(" .!?").lower() + " ")
+            yes, cut, no = (PHRASE_OUT.split(s, maxsplit=1) + ["", ""])[:3]
+            special = special or bool(cut) or bool(PHRASE_IN.search(yes))
+            if cut and not yes.strip():
+                got["every"] = True              # "except the den": of all of them
+            for part, to in ((yes, "rooms"), (no, "except")):
+                for x in PHRASE_IN.split(part):
+                    x = re.sub(r"\s+(too|as well|also)$", "", re.sub(r"^((and|including|with|even|also|in|on|at|my|the)\s+)+", "", x.strip(" ,.")))
+                    x = re.sub(r"^(everywhere|all of|all)\s+(the\s+)?(?=\S)", "", x) if x not in ALL_ROOMS else x
+                    x = x if x in ALL_ROOMS or x in there else re.sub(r"\s+speakers$", "", x)
+                    if not x or x in ("the", "not"):
+                        continue
+                    if to == "rooms" and x in ALL_ROOMS:
+                        got["every"] = special = True
+                    elif to == "rooms" and x not in there and x in gs:
+                        got["groups"].append(x)
+                        special = special or x != key(room if isinstance(room, str) else "")
+                    elif to == "except" and not self.match_room(x):   # or it would play where they said not to
+                        raise SonosError(f"no room called {x}. The rooms are {', '.join(m['name'] for m in self.zones)}")
+                    else:
+                        got[to].append(x)
+        return got if special or (got["groups"] and (except_rooms or got["rooms"])) else None
 
     def _names(self, said) -> tuple[list[str], list[str]]:
         """Room names as the speakers have them, and the ones said that match no room."""
@@ -1437,8 +1941,18 @@ class Sonos:
         if not zones:
             raise SonosError("No Sonos speakers found")
         rooms = [r for r in (rooms or []) if isinstance(r, str) and r.strip()]
-        g = None
-        if group_name:
+        g, many = None, self.phrase(room, rooms, except_rooms, group_name)
+        if many:
+            rooms, except_rooms, room, group_name = many["rooms"], many["except"], "", ""
+        if many and (many["every"] or len(many["groups"]) > 1):
+            gs = [self.state["groups"][k] for k in many["groups"]]
+            g = {"name": "everywhere" if many["every"] else and_list([x["name"] for x in gs]), "except": []}
+            if not many["every"]:
+                inside = lambda n, x: n in {r.lower() for r in x["rooms"]} if x.get("rooms") else n not in {r.lower() for r in x.get("except") or []}  # noqa: E731
+                g["except"] = [m["name"] for m in zones if not any(inside(m["name"].lower(), x) for x in gs)]
+        elif many and many["groups"]:
+            g = self.state["groups"][many["groups"][0]]
+        elif group_name:
             g = self.group_named(group_name)
             if not g:
                 if rooms or except_rooms:   # named and described at once: kept, then used
@@ -1449,7 +1963,7 @@ class Sonos:
         elif room and not rooms and not except_rooms and self.group_named(room) \
                 and not any(m["name"].lower() == room.strip().lower() for m in zones):   # "play it upstairs"
             g = self.group_named(room)
-        offline, missing = [], []
+        offline, missing, said = [], [], []   # said: rooms by their own name, not only as part of a group or of all
         if g and g.get("rooms"):
             want = []
             for n in g["rooms"]:
@@ -1460,6 +1974,7 @@ class Sonos:
             want = [m for m in zones if m["name"].lower() not in out]
         elif rooms or (room and not except_rooms):
             names, missing = self._names(rooms or [room])
+            said = names
             want = [m for m in zones if m["name"] in names]
             want.sort(key=lambda m: names.index(m["name"]))
         else:   # "everything but ..."
@@ -1467,6 +1982,7 @@ class Sonos:
         if g and rooms:
             more, miss = self._names(rooms)
             missing += miss
+            said = more
             want += [m for m in zones if m["name"] in more and m not in want]
         exc, miss = self._names(except_rooms)
         missing += miss
@@ -1481,7 +1997,7 @@ class Sonos:
             label = "everywhere but " + " and ".join(exc)
         else:
             label = and_list([m["name"] for m in want])
-        return {"zones": want, "label": label, "offline": offline, "missing": missing, "group": bool(g)}
+        return {"zones": want, "label": label, "offline": offline, "missing": missing, "group": bool(g), "named": said}
 
     def tv_on(self, z: dict) -> bool:
         """This speaker plays a TV that is on: its source is the TV, and a signal comes in (HTAudioIn: 0 no such input,
@@ -1497,72 +2013,150 @@ class Sonos:
         except SonosError:
             return True   # not known: the TV is left alone
 
-    def spare_tv(self, res: dict) -> dict:
-        """Music never takes a speaker off a TV that is on (27 Dec): that room is left out, and said (group_said)."""
-        tv = [z["name"] for z in res["zones"] if self.tv_on(z)]
+    def spare_tv(self, res: dict, new: bool = False, heard: str | None = None) -> dict:
+        """A TV that is on keeps its speaker, and that is said (group_said), unless other music (new) was asked for in
+        that very room (27 Dec): named by itself, and as the place in their own words when those are known (heard). Never for
+        "everywhere", a named group, or no room. Those rooms are in "take"."""
+        named = {n.lower() for n in res.get("named") or []} if new else set()
+        take = [z["name"] for z in res["zones"] if z["name"].lower() in named and (heard is None or only_said(heard, [m["name"] for m in self.zones], z["name"], list(self.state.get("groups") or {})) > 0)]
+        res = {**res, "take": take}
+        tv = [z["name"] for z in res["zones"] if z["name"] not in take and self.tv_on(z)]
         if len(tv) == len(res["zones"]):
             raise SonosError(f"the TV is on in {and_list(tv)}, so the music didn't start")
         return {**res, "zones": [z for z in res["zones"] if z["name"] not in tv], "tv": tv}
 
-    def form_group(self, want: list[dict]) -> dict:
-        """The wanted rooms become one group before anything plays: they join one of them (one already playing, else
-        one that leads a group, else the first). Rooms not asked for leave only that group; music playing apart in
-        other rooms is left alone, and no volume is touched. {"lead", "left", "failed"}."""
+    def pick_lead(self, want: list[dict]) -> dict:
+        """Which of these rooms leads: one that plays already, else a wired one, else one that leads a group, else the first
+        (firmware sp_pick_lead; 29 Dec: starts hung with one Wi-Fi speaker leading). The keychain, which orders the music,
+        also knows which one lately failed, and hands the lead on inside a group that stays as it is."""
+        def worth(z):
+            head = z["uuid"] == z["coord"]
+            return (head and bool(self.plays_music(self.live.get(z["coord"], {}))), bool(z.get("wired")), head)
+        return max(want, key=worth)   # (the first of equals)
+
+    def form_group(self, want: list[dict], apart=(), take=()) -> dict:
+        """One of the wanted rooms (pick_lead) leads, and nobody is with it who wasn't asked for: that is all the music waits for, by that
+        speaker's own list. The others are asked to join and get a moment; who isn't in by then is asked again while it plays (join_later).
+        (30 Dec: every speaker had to agree first, one missed an answer, and nothing was started.) Music playing apart in other rooms is
+        left alone, and no volume is touched. apart: rooms to ask about first that couldn't be confirmed out: the leader is one they aren't
+        grouped with. take: rooms that play even off a TV (spare_tv); one whose TV is on leads only when no other can. {"lead", "left", "failed", "late"}."""
+        self.forming = getattr(self, "forming", 0) + 1
         zones = {m["uuid"]: m for m in self.topology(fresh=True)}
-        want = [zones.get(z["uuid"], z) for z in want if z["uuid"] in zones]
+        want = [zones[z["uuid"]] for z in want if z["uuid"] in zones]
         if not want:
             raise SonosError("none of those rooms are on right now")
-        wu = {z["uuid"] for z in want}
-        if {m["uuid"] for m in zones.values() if m["coord"] == want[0]["coord"]} == wu:   # exactly them already: nothing to do
+        wu, t0 = {z["uuid"] for z in want}, self.clock()
+        tvs = {z["uuid"] for z in want if z["name"] in take and z["coord"] == z["uuid"] and self.tv_on(z)}
+        if {m["uuid"] for m in zones.values() if m["coord"] == want[0]["coord"]} == wu and (len(want) == 1 or want[0]["coord"] not in tvs):   # exactly them already: nothing to do
             lead = zones.get(want[0]["coord"], want[0])
             self.select(lead["name"])
-            return {"lead": lead, "left": [], "failed": []}
-        heads = [z for z in want if z["uuid"] == z["coord"]]
-        lead = next((z for z in heads if self.plays_music(self.live.get(z["coord"], {}))), None) \
-            or (heads[0] if heads else want[0])
-        ours = [m for m in zones.values() if m["coord"] == lead["coord"]]   # the group it sits in now
-        left, failed = [], []
-        if lead["coord"] != lead["uuid"]:   # it plays along with a room not asked for: it leads its own group first
-            self.soap(lead["ip"], "AVTransport", "BecomeCoordinatorOfStandaloneGroup", [("InstanceID", 0)])
-            left = [m["name"] for m in ours if m["uuid"] not in wu]
-            lead = {**lead, "coord": lead["uuid"]}
-            self.zones = [lead if m["uuid"] == lead["uuid"] else m for m in self.zones]
-            ours = []
-        for m in want:
-            if m["uuid"] == lead["uuid"] or m["coord"] == lead["uuid"]:
-                continue
-            try:
-                self.join(m, lead)
-            except SonosError as e:
-                failed.append(m["name"])
-                self.log(f"music: group: {m['name']} didn't join: {e}")
-        for m in ours:   # then the rooms not asked for leave our group (only ours)
-            if m["uuid"] in wu:
-                continue
-            try:
-                self.soap(m["ip"], "AVTransport", "BecomeCoordinatorOfStandaloneGroup", [("InstanceID", 0)])
-                left.append(m["name"])
-            except SonosError as e:
-                failed.append(m["name"])
-                self.log(f"music: group: {m['name']} didn't leave: {e}")
-        joined = [m["uuid"] for m in want if m["name"] not in failed]
-        stay = set(joined) | {m["uuid"] for m in ours if m["name"] in failed}   # (one that didn't leave is still in it)
-        for _ in range(20):   # Sonos reports the new grouping a moment later: until every speaker in it says the same
-            if all({m["uuid"] for m in self._ask([zones[u]["ip"]]) if m["coord"] == lead["uuid"]} == stay for u in joined):
+            return {"lead": lead, "left": [], "failed": [], "late": []}
+        beside = {m["coord"] for m in zones.values() if m["name"] in apart}
+        left, lead, tried = [], None, set()
+        while lead is None and self.clock() - t0 < 10:
+            free = [z for z in want if z["uuid"] not in tried]
+            if not free:
+                break
+            free = [m for m in free if m["uuid"] not in tvs] or free
+            z = self.pick_lead([m for m in free if m["coord"] not in beside] or free)
+            tried.add(z["uuid"])
+            if self._lead_ready(z, wu, apart, left):
+                lead = {**z, "coord": z["uuid"]}
+        if lead is None:
+            self.zones_at = 0
+            self.log("music: group: no leader was ready, nothing started")
+            raise NotGrouped("the speakers didn't finish regrouping, so the music wasn't started")
+        now = {m["uuid"]: m for m in self._ask([lead["ip"]])}   # as they are grouped since
+        self.zones = list(now.values()) or self.zones
+        for m in self._not_in(want, lead):
+            self._join_once(now.get(m["uuid"], m), lead, wu)
+        for k in range(6):                    # a moment for them, never more
+            late = self._not_in(want, lead)
+            if not late:
                 break
             self.sleep(0.25)
-        else:
-            self.zones_at = 0
-            self.log("music: group: the speakers don't agree on it yet, nothing started")
-            raise NotGrouped("the speakers didn't finish regrouping, so the music wasn't started")
         self.zones_at = 0
         self.topology(fresh=True)
-        self.log(f"music: group: {len(joined)} rooms with {lead['name']}" + (f", {len(left)} left it" if left else "")
-                 + (f", {len(failed)} didn't answer" if failed else ""))
+        self.log(f"music: group: {len(want) - len(late)} of {len(want)} rooms play together" + (f", {len(left)} left it" if left else ""))
         self.select(lead["name"])
-        return {"lead": self.zone(lead["name"]) or lead, "left": left, "failed": failed}
+        if late:
+            self.join_later(late, lead, wu, apart, take=take)
+        return {"lead": self.zone(lead["name"]) or lead, "left": left, "failed": [], "late": [m["name"] for m in late]}
 
-    def move_rooms(self, want: list[dict]) -> dict:
+    def _lead_ready(self, z: dict, wu: set, apart, left: list) -> bool:
+        """z says that it leads, and only rooms of wu are with it. Who else is there leaves; else it leaves them."""
+        for k in range(12):
+            of = self._ask([z["ip"]])
+            me = next((m for m in of if m["uuid"] == z["uuid"]), None)
+            if not me:                        # silent: the next one leads
+                if k:
+                    return False
+                continue
+            others = [m for m in of if m["coord"] == me["coord"] and m["uuid"] not in wu]
+            follows = me["coord"] != me["uuid"]
+            if not follows and not others:
+                return True
+            go = [me] if follows or k > 3 or any(m["name"] in apart for m in others) else others
+            left += [m["name"] for m in others if m["name"] not in left]
+            for m in go:
+                try:
+                    self.soap(m["ip"], "AVTransport", "BecomeCoordinatorOfStandaloneGroup", [("InstanceID", 0)])
+                except SonosError:
+                    pass                      # looked at next
+            self.sleep(0.25)
+        return False
+
+    def _join_once(self, m: dict, lead: dict, wu: set) -> None:
+        """m is asked to join; one that leads rooms not asked for leaves them first, so it brings nobody along. No answer: seen in the leader's list."""
+        try:
+            if m["coord"] == m["uuid"] and any(x["coord"] == m["uuid"] and x["uuid"] not in wu for x in self.zones):
+                self.soap(m["ip"], "AVTransport", "BecomeCoordinatorOfStandaloneGroup", [("InstanceID", 0)])
+            self.soap(m["ip"], "AVTransport", "SetAVTransportURI",
+                      [("InstanceID", 0), ("CurrentURI", f"x-rincon:{lead['uuid']}"), ("CurrentURIMetaData", "")])
+        except SonosError as e:
+            self.log(f"music: group: one didn't say it joins: {e}")
+
+    def _not_in(self, want: list[dict], lead: dict) -> list[dict]:
+        """Who isn't in the leader's own list. (No answer: all of them.)"""
+        inn = {m["uuid"] for m in self._ask([lead["ip"]]) if m["coord"] == lead["uuid"]}
+        return [m for m in want if m["uuid"] != lead["uuid"] and m["uuid"] not in inn]
+
+    JOIN_LATER = (8.0, 8.0, 15.0, 30.0)       # not sooner: the keychain has its order out by then, and a join may change the group's number
+
+    def join_later(self, late: list[dict], lead: dict, wu: set, apart=(), k: int = 0, take=()) -> None:
+        """Asked again while the music goes on, a few times, until something else is asked for. No volume."""
+        mine = self.forming
+
+        def again():
+            if self.forming != mine:
+                return
+            try:
+                of = self._ask([lead["ip"]])
+                if of and not any(m["uuid"] == lead["uuid"] == m["coord"] for m in of):
+                    return                    # it follows another one now: someone regrouped them
+                for m in of:                  # one to ask about first never comes along
+                    if m["coord"] == lead["uuid"] and m["name"] in apart:
+                        self.soap(m["ip"], "AVTransport", "BecomeCoordinatorOfStandaloneGroup", [("InstanceID", 0)])
+                        self._hush(m)
+                still = self._not_in(late, lead) if of else late
+                off_tv = False
+                for m in still:
+                    tv = self.tv_on(m)
+                    if m["name"] in take or not tv:
+                        self._join_once(m, lead, wu)
+                        off_tv = off_tv or tv
+                if off_tv:                    # in once: a TV that comes on after that stays on
+                    self.sleep(0.5)
+                    still = self._not_in(still, lead)
+            except SonosError:
+                still = late
+            self.zones_at = 0
+            self.log(f"music: group: {len(late) - len(still)} more joined, {len(still)} asked again")
+            if still and k + 1 < len(self.JOIN_LATER):
+                self.join_later(still, lead, wu, apart, k + 1, take)
+        self.later(self.JOIN_LATER[k], again)
+
+    def move_rooms(self, want: list[dict], take=()) -> dict:
         """The music playing elsewhere goes to these rooms: they join it, then the rooms it played in that weren't
         asked for leave (the last to leave hands the music on). Returns now_playing, with "formed"."""
         zones = {m["uuid"]: m for m in self.topology(fresh=True)}
@@ -1570,7 +2164,7 @@ class Sonos:
         playing = next((c for c in zones.values() if c["uuid"] == c["coord"] and c["uuid"] not in wu
                         and self.live.get(c["coord"], {}).get("state") == "playing"), None)
         if not playing:
-            formed = self.form_group(want)
+            formed = self.form_group(want, take=take)
             now = self.now_playing(formed["lead"])
             now["formed"] = formed
             return now
@@ -1587,6 +2181,8 @@ class Sonos:
             try:
                 self.soap(m["ip"], "AVTransport", "BecomeCoordinatorOfStandaloneGroup", [("InstanceID", 0)])
                 left.append(m["name"])
+                if self.is_ask_first(m["name"]):
+                    self._hush(m)             # never on with its own old queue
             except SonosError:
                 failed.append(m["name"])
         self.zones_at = 0
@@ -1598,15 +2194,18 @@ class Sonos:
         return now
 
     def act_rooms(self, action: str, want: list[dict], value=None) -> dict:
-        """Pause or volume for several rooms: pause once per group they're in; volume room by room, each at its
-        own limit. Returns now_playing for the first."""
+        """Pause or volume for several rooms: pause once per group they're in; louder and quieter together, in
+        proportion; a number they said: each room exactly there. Always within its own limit. Returns now_playing for the first."""
         a = action.lower()
         if a == "pause":
+            self.forming = getattr(self, "forming", 0) + 1
             done = set()
             for z in want:
                 if z["coord"] not in done:
                     done.add(z["coord"])
                     self._avt(z, "Pause")
+        elif len(want) > 1 and a in ("volume_up", "volume_down", "louder", "quieter"):
+            self.vol_rooms(want, by=int(value or 6) if a in ("volume_up", "louder") else -int(value or 6))
         elif a in ("set_volume", "volume", "vol"):
             for z in want:
                 self.speaker_volume(z["name"], int(value))
@@ -1740,6 +2339,44 @@ class Sonos:
             if name not in ("Event", "InstanceID") and el.get("val") is not None:
                 out[name] = el.get("val")
         return out
+
+    def topology_of(self, ip: str) -> list[dict]:
+        """The groups as this very speaker tells them now. Nothing kept is used or changed."""
+        return self.parse_topology(self.soap(ip, "ZoneGroupTopology", "GetZoneGroupState", [])["ZoneGroupState"])
+
+    def enqueued(self, ip: str, wait: float = 2.5) -> str:
+        """The name of what this speaker was last told to play, from its own first event; "": it doesn't say."""
+        with socket.create_server((self.my_ip(ip), 0)) as srv:
+            srv.settimeout(wait)
+            hdr = {"CALLBACK": f"<http://{srv.getsockname()[0]}:{srv.getsockname()[1]}/>", "NT": "upnp:event", "TIMEOUT": "Second-60"}
+            code, _, h = self.http("SUBSCRIBE", f"http://{ip}:1400{AVT_EVENTS}", None, hdr, wait)
+            sid = {k.upper(): v for k, v in (h or {}).items()}.get("SID", "")
+            if code != 200 or not sid:
+                return ""
+            try:
+                con, who = srv.accept()
+                with con:
+                    con.settimeout(wait)
+                    if who[0] != ip:
+                        return ""
+                    got = b""
+                    while b"\r\n\r\n" not in got or len(got.partition(b"\r\n\r\n")[2]) < int((re.search(rb"(?i)\r\ncontent-length: *(\d+)", got) or [0, 0])[1]):
+                        more = con.recv(65536)
+                        if not more or len(got) > 1_000_000:
+                            break
+                        got += more
+                    con.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                if sid.encode() not in got:
+                    return ""
+                facts = self.parse_last_change(child_text(ET.fromstring(got.partition(b"\r\n\r\n")[2]), "LastChange"))
+                return parse_didl(facts.get("EnqueuedTransportURIMetaData", "")).get("title", "")
+            except (OSError, ET.ParseError):
+                return ""
+            finally:
+                try:
+                    self.http("UNSUBSCRIBE", f"http://{ip}:1400{AVT_EVENTS}", None, {"SID": sid}, 1.0)
+                except OSError:
+                    pass
 
     def subscribe(self, c: dict):
         if not self.event_url:
@@ -1895,9 +2532,14 @@ class Sonos:
                     "playing": bool(playing and r["uri"] == cur), "room": r.get("room", ""),
                     "rooms": rooms_label(r.get("group") or ([{"name": r["room"]}] if r.get("room") else []))}
             if play_info:   # so the keychain can play it on the speakers itself, Mac or no Mac
-                item.update(uri=r["uri"], meta=r.get("meta", ""),
+                item.update(uri=r["uri"], meta=r.get("meta", ""), **({"t": int(r["t"])} if r.get("t") else {}),   # t: among Puffs' own
                             group="|".join(g["name"] for g in r.get("group") or []))
+                if r.get("art"):   # its own address, for when the Mac is off
+                    item["link"] = r["art"]
             items.append(item)
+        if len(json.dumps(items)) > 30_000:   # the keychain takes 32 KB: the list before the pictures
+            for item in items:
+                item.pop("link", None)
         items.sort(key=lambda i: not i["playing"])   # the one playing now first, the rest as they were (owner, 11 Dec 12:37)
         return {"room": z["name"] if z else "", "items": items}
 
@@ -1939,15 +2581,316 @@ def and_list(names: list[str]) -> str:
     return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1] if names else ""
 
 
+def the_rooms(names: list[str]) -> str:
+    return and_list(["the " + n for n in names])
+
+
+def room_heard(said: str, name: str) -> bool:
+    """Their own words hold this room's name, or a word of it (firmware sr_heard)."""
+    flat = re.sub(r"[^a-z0-9]", "", name.lower())
+    if len(flat) > 5 and flat in re.sub(r"[^a-z0-9]", "", said.lower()):
+        return True
+    words = set(re.findall(r"[a-z0-9]+", said.lower()))
+    return any(w in words for w in re.findall(r"[a-z0-9]+", name.lower()) if w not in ("room", "the", "speaker", "sonos"))
+
+
+W_IN = {"including", "includes", "include", "with", "even", "also", "well", "too"}
+W_OUT = {"but", "not", "except", "excluding", "without", "minus", "besides", "than", "apart", "don't", "dont"}
+W_REST = {"and", "plus", "the", "my", "in", "on", "of", "as", "along", "from", "other", "for", "do", "please", "house", "speaker", "speakers",
+          "room", "rooms", "."}
+W_AFTER = {"now", "tonight", "today", "thanks", "thank", "at", "while", "until", "puffs"}
+W_OURS = W_IN | W_OUT | W_REST
+
+
+def where_said(said: str, names: list[str], room: str, groups=()) -> int:
+    """What their own words do with room beside a group or "everywhere" (29 Dec: "upstairs, including the bedroom" is a
+    yes to it): 1 in, -1 out, 0 not said, or not clearly. Read from the group's name on, only as long as every word
+    belongs there. The same as the firmware's sr_with, which says why."""
+    if len((said or "").encode()) >= 512:
+        return 0
+    t = heard_words(said)
+    return 0 if len(t) > 130 else _Heard(t, names, groups).beside(room)
+
+
+def heard_words(said: str, commas=False) -> list[str]:
+    said = (said or "").replace("\u2019", "'")
+    return ["and" if w in "&+" else "." if w in ".?!;" else w.lower() for w in re.findall(r"[A-Za-z0-9][A-Za-z0-9']*|[.?!;&+" + ("," if commas else "") + "]", said)]
+
+
+O_NOT = {"not", "don't", "dont", "never", "cannot"}
+O_BUT = {"but", "except", "excluding", "without", "minus", "besides", "than", "apart"}
+O_LEAVE = {"leave", "leaving", "skip", "skipping", "avoid", "avoiding"}
+O_PLAY = {"play", "put", "start", "resume", "continue", "move"}
+O_GLUE = {"in", "on", "at", "the", "my", "to", "for", "from", "of", "even", "including", "include", "with", "and", "or", "play", "playing", "start",
+          "starting", "put", "putting", "it", "this", "music", "anything", "any", "also", "either", "as", "well", "wake", "waking", "bother", "disturb",
+          "use", "using", "speaker", "speakers", "room", "rooms", ".", ","}
+O_WAKE = {"wake", "waking", "bother", "bothering", "disturb", "disturbing"}
+O_LOUD = {"loud", "loudly", "louder"}
+O_TOO = {"too", "so", "very", "super", "really", "overly"}
+O_HOW = {"make", "play", "it", "be", "get", "turn", "up", "that", "music", "have", "put", "playing", "go", "going", "anything", "this", "the"}
+O_THING = {"music", "song", "songs", "stuff", "things", "anything", "one", "ones"}
+O_AT = {"in", "on", "at", "to", "into", "through", "inside", "using", "for"}
+O_SOFT = {"please", "just", "and", "but", "instead", "then", "actually"}
+O_QUIET = {"quiet", "silent", "out", "off", "asleep"}
+O_IS = {"is", "isn't", "asleep", "sleeping", "sleeps"}
+O_YES = {"yes", "yeah", "yep", "yup", "sure", "ok", "okay", "right", "correct", "exactly", "please"}
+
+
+def _nots(w: str) -> bool:
+    return w in O_NOT or (len(w) > 3 and w.endswith("n't"))
+
+
+def only_said(said: str, names: list[str], room: str, groups=()) -> int:
+    """When room is the only one asked for: 1 they named it as the place, -1 they said no to it ("don't play in the
+    den", "leave the den out"), 0 not said, or not clearly. "Not too loud in the den" is no no. (firmware sr_only)"""
+    t = heard_words(said, True)
+    return 0 if len(t) > 130 or len((said or "").encode()) >= 512 else _Heard(t, names, groups).only(room)
+
+
+def group_heard(said: str, names: list[str], groups=()) -> str:
+    """The one group in their words ("everywhere": all), not said no to; "" none, or two. (firmware sr_group_said)"""
+    t = heard_words(said, True)
+    return "" if len(t) > 130 or len((said or "").encode()) >= 512 else _Heard(t, names, groups).group()
+
+
+def said_yes(said: str) -> bool:
+    """No more than a yes to what was just asked. (firmware sr_yes)"""
+    t = [w for w in heard_words(said)]
+    k = len([w for w in t if w != "."])
+    return bool(k) and k <= 6 and t[0] in O_YES and not any(_nots(w) or w in ("no", "but", "wait") for w in t)
+
+
+def lets_in(said: str, rooms: list[str]) -> bool:
+    """Their own words let every one of these rooms in, as an answer to "Include the Den too?": a yes, or its name with a
+    word like "include" or "too". A question, a no, or anything less clear: False. (firmware sr_lets_in)"""
+    if not said or not rooms or said_no(said):
+        return False
+    if said_yes(said):
+        return True
+    t = heard_words(said)
+    if not t or len(t) > 14 or any(w in O_NOT_IN for w in t):
+        return False
+    join = any(w in O_IN or (w == "well" and i and t[i - 1] == "as") for i, w in enumerate(t))
+    only = all(w in ("the", "in", "and", "my", "please", "room", ".") or any(room_heard(w, r) for r in rooms) for w in t)
+    return (join or only) and all(room_heard(said, r) for r in rooms)
+
+
+O_IN = {"include", "includes", "including", "add", "also", "too", "bring", "even"}
+O_NOT_IN = {"but", "wait", "later", "without", "except", "is", "are", "was", "were", "does", "did", "do", "what", "what's", "whats", "which",
+            "who", "who's", "how", "why", "when", "where", "where's", "if"}
+
+
+def said_no(said: str) -> bool:
+    """A clear no is in it: "no", "don't", "leave it out". (firmware sr_no)"""
+    leave = False
+    for w in heard_words(said):
+        if w in ("no", "nope", "nah", "without", "skip") or _nots(w) or (leave and w == "out"):
+            return True
+        leave |= w in ("leave", "keep", "stay", "stays")
+    return False
+
+
+class _Heard:
+    """Their own words, read for rooms and groups: where_said, only_said and group_heard."""
+    def __init__(self, t: list[str], names: list[str], groups):
+        self.t, self.names, self.groups = t, names, groups
+
+    @staticmethod
+    def flat(s: str) -> str:
+        return re.sub(r"[^a-z0-9]", "", s.lower())
+
+    def spelled(self, at, name):
+        t = self.t
+        got, want = "", self.flat(name)
+        for i in range(at, len(t)):
+            got += self.flat(t[i])
+            if want and got == want:
+                return i + 1 - at
+            if not want.startswith(got):
+                break
+        return 0
+
+    def room_at(self, at):   # (which room or None, its words); (False, 0): it could be two
+        t, names = self.t, self.names
+        if at >= len(t):
+            return None, 0
+        n, l = max(((n, self.spelled(at, n)) for n in names), key=lambda x: x[1], default=(None, 0))
+        if l:
+            return n, l
+        if t[at] in W_OURS or t[at] == "sonos":
+            return None, 0
+        some = [n for n in names if t[at] in [self.flat(w) for w in n.split(" ")]]
+        return (some[0], 1) if len(some) == 1 else (False, 0) if some else (None, 0)
+
+    def group_at(self, at):
+        t = self.t
+        two = t[at + 1] if at + 1 < len(t) else ""
+        if t[at] == "everywhere":
+            return 1
+        if (t[at] == "every" and two in ("room", "speaker")) or (t[at] == "whole" and two == "house"):
+            return 2
+        if t[at] == "all":
+            i = at + 1
+            while i < len(t) and t[i] in ("of", "the", "my", "sonos"):
+                i += 1
+            if i < len(t) and t[i] in ("rooms", "speakers", "them"):
+                return i + 1 - at
+        return next((l for l in (self.spelled(at, g) for g in self.groups) if l), 0)
+
+    def beside(self, room) -> int:
+        t = self.t
+        res = 0
+        for a in range(len(t)):
+            i = self.group_at(a)
+            if not i:
+                continue
+            i, last, out, joined = i + a, "", False, False
+            while i < len(t):
+                r, l = self.room_at(i)
+                if r is False:
+                    break
+                if r:
+                    after = t[i + l:i + l + 2] or ["."]
+                    if after[0] not in W_OURS and not self.room_at(i + l)[0] and after[0] not in W_AFTER:
+                        break                        # "and the Den is asleep"
+                    too = after[0] in ("too", "also") or after == ["as", "well"]
+                    v = -1 if out else 1 if joined or too else 0
+                    if r == room and v:
+                        if res and res != v:
+                            return 0                 # both were said: asked
+                        res = v
+                    i, last = i + l, ""
+                    continue
+                w = t[i]
+                i += 1
+                if w in ("and", "plus"):
+                    joined = True
+                elif w in W_OUT:
+                    out, last = True, "but" if w == "but" else "out"
+                elif w in W_IN:
+                    if out and (last == "but" or (last != "out" and (w.startswith("includ") or w == "with"))):
+                        out = False
+                    joined = joined or (not out and w != "too")
+                    last = "" if last == "but" else last
+                elif w not in W_REST:
+                    break
+        return res
+
+    def loud(self, at) -> int:   # "not too loud", "don't make it so loud": where it goes on; 0: a no
+        t = self.t
+        for i in range(at, min(len(t), at + 5)):
+            if t[i] in O_LOUD or t[i] in O_TOO:
+                on = i + 1 if t[i] in O_LOUD else i + 2
+                return 0 if on < len(t) and t[on] in O_THING else on
+            if t[i] not in O_HOW:
+                return 0
+        return 0
+
+    def only(self, room) -> int:
+        t = self.t + ["."]
+        kind, adj, bound, wake, music, pos, neg, unclear = "", False, False, False, False, False, False, False
+        i = 0
+        while i < len(self.t):
+            w = t[i]
+            r, l = self.room_at(i)
+            if r:
+                after, b = t[min(i + l, len(self.t))], i - 1
+                while b >= 0 and t[b] in ("the", "my"):
+                    b -= 1
+                at = b >= 0 and t[b] in O_AT
+                if r == room:
+                    if after in O_IS:
+                        unclear = True
+                    elif not kind:               # (else a title: "den tapes")
+                        pos = pos or at or after in ".," or after in W_OURS or after in W_AFTER or after in O_PLAY
+                    elif kind == "keep":
+                        neg, unclear = neg or after in O_QUIET, unclear or after not in O_QUIET
+                    elif not adj:
+                        ok = kind == "but" and at and not wake
+                        pos, unclear = pos or ok, unclear or not ok
+                    elif bound or (kind == "no" and not music):
+                        unclear = True           # "not the attic, the den": it could be the one they want
+                    else:
+                        neg = True
+                i += l
+                continue
+            i += 1
+            after = t[i]
+            if _nots(w):
+                on = self.loud(i)
+                if on:
+                    i, kind = on, ""
+                elif not (i > 1 and t[i - 2] == "why"):
+                    kind, adj, bound, wake = "not", True, False, False
+            elif w == "no" and after not in ".,":
+                kind, adj, bound, music, wake = "no", True, False, False, False
+            elif w in O_BUT or (w == "out" and after == "of"):
+                if w == "but":                   # a no after a group, "anywhere", "any room"; else only a word between two others
+                    all_ = i > 1 and (t[i - 2].startswith(("any", "every")) or t[i - 2] in ("room", "rooms", "speaker", "speakers", "all", "house"))
+                    if not all_ and not any(g and a + g == i - 1 for a, g in ((a, self.group_at(a)) for a in range(i - 1))):
+                        kind = "" if after in O_PLAY else kind
+                        continue
+                kind, adj, bound, wake = "but", True, False, False
+            elif w in O_LEAVE or w == "keep":
+                k = i
+                while k < len(self.t) and t[k] in ("the", "my", "out"):
+                    k += 1
+                if k < len(self.t) and self.room_at(k)[0]:
+                    kind, adj, bound, wake, i = "keep" if w == "keep" else "leave", True, False, False, k
+                elif kind:
+                    adj = False
+            elif not kind:
+                continue
+            elif w in ".,":
+                bound = True
+            elif bound and w in O_PLAY:          # "don't stop, play it in the den"
+                kind = ""
+            elif bound and w in O_SOFT and after in O_PLAY:
+                continue
+            else:
+                bound = bound and w not in ("and", "or")
+                music = music or w in ("music", "playing")
+                wake = wake or w in O_WAKE
+                adj = adj and w in O_GLUE
+        if self.t and (_nots(self.t[-1]) or self.t[-1] == "no"):   # "in the den, no"
+            unclear = True
+        return (0 if pos else -1) if neg else 0 if unclear else int(pos)
+
+    def group(self) -> str:
+        t, every, one, a = self.t, False, "", 0
+        while a < len(t):
+            g = self.group_at(a)
+            if not g:
+                a += 1
+                continue
+            for b in range(a - 1, -1, -1):       # "not upstairs": nothing of it is sure
+                if _nots(t[b]) or t[b] in O_BUT or t[b] in O_LEAVE or t[b] == "no" or t[b:b + 2] == ["out", "of"]:
+                    return ""
+                if t[b] not in O_GLUE or t[b] in ".," or (b and t[b] in O_PLAY and (t[b - 1] in ".," or t[b - 1] in O_SOFT)):   # "... and play it upstairs"
+                    break
+            name = next((n for n in self.groups if self.spelled(a, n)), "")
+            if not name:
+                every = True
+            elif one and one != name:            # two of them: asked
+                return ""
+            else:
+                one = name
+            a += g
+        return one or ("everywhere" if every else "")
+
+
 def group_said(res: dict, formed: dict | None) -> str:
     """What the voice adds about the rooms: only what left or failed (the group is said by name)."""
     out = []
-    left = (formed or {}).get("left") or []
+    left = [n for n in (formed or {}).get("left") or [] if n not in (res.get("asks") or [])]
     if left:
         out.append(f"{and_list(left)} left the group.")
     gone = list(res.get("offline") or []) + list((formed or {}).get("failed") or [])
     if gone:
         out.append(f"{and_list(gone)} didn't answer, so {'they were' if len(gone) > 1 else 'it was'} skipped.")
+    late = (formed or {}).get("late") or []
+    if late:
+        out.append(f"{and_list(late)} {'haven' if len(late) > 1 else 'hasn'}'t joined yet, and {'are' if len(late) > 1 else 'is'} asked again.")
     if res.get("tv"):
         out.append(f"The TV is on in {and_list(res['tv'])}, so {'they were' if len(res['tv']) > 1 else 'it was'} left alone.")
     if res.get("missing"):
@@ -1984,10 +2927,18 @@ FAST = re.compile(r"^\W*(?:(?:hey )?puffs,? )?(?P<cmd>pause(?: the music| it)?|r
 
 
 # several rooms at once (27 Dec: the model said "I can't group" for a named group of all rooms but one)
+ALL_ROOMS = {"everywhere", "everything", "every room", "every speaker", "all", "all rooms", "all speakers", "all the rooms", "all the speakers",
+             "all of them", "all of the rooms", "all of the speakers", "rooms", "speakers", "whole house", "the whole house"}
+PHRASE_OUT = re.compile(r"\s(but not|except for|except|but|without|besides|other than|apart from|minus|excluding|not)\s", re.I)
+PHRASE_IN = re.compile(r",|\s(?:and|&|\+|plus|including|as well as|along with|with|even|also)\s", re.I)
+PHRASE = re.compile(PHRASE_OUT.pattern + "|" + PHRASE_IN.pattern, re.I)
 MUSIC_ROOMS = ("It can play on several rooms at once, grouping them itself: rooms for a list, except_rooms for 'everything "
                "but', group_name for a name the user set up; Puffs works out the rooms. When they name some rooms ('upstairs "
                "is everything but the cinema'), call define_group with group_name and the rooms (or except_rooms) once, "
-               "then the action with group_name; a name kept before needs no defining again. Never say you can't group "
+               "then the action with group_name; a name kept before needs no defining again. A group they name goes in group_name as said, "
+               "never as a list of its rooms; a room they add ('upstairs, including the den') goes in rooms beside it, one they take out "
+               "('upstairs but not the den') in except_rooms. When a result says it left a room out and asks 'Include the ... too?', ask that; action "
+               "include is their yes to it, leave_out their no, and neither is for anything else. Never say you can't group "
                "speakers or play in several rooms.")
 
 

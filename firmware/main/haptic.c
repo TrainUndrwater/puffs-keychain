@@ -12,6 +12,8 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/queue.h"
+#include "freertos/semphr.h"
+#include "haptic_bus_logic.h"
 #include "driver/i2c_master.h"
 #include "esp_check.h"
 #include "esp_log.h"
@@ -37,9 +39,32 @@ static void haptic_log_serial(const char *fmt, ...)
 static const char *TAG = "haptic";
 
 static i2c_master_bus_handle_t s_bus;
+// Who may touch s_dev/s_bus (27 Dec: the bus recovery frees and remakes them). The haptic task owns them: every
+// buzz, and the recovery itself, run there, so its own transfers never meet the swap. Everything that reaches the
+// bus from another task (the watchdog's stop on esp_timer's task, haptic_info, the restart handler) takes s_bus_mx
+// and checks s_dev under it; the recovery holds s_bus_mx from the reset to the stop after it. haptic_stop writes
+// nothing. tests/host/test_haptic_bus.py checks this list against the source.
 static i2c_master_dev_handle_t s_dev;
+static SemaphoreHandle_t s_bus_mx;
+#define BUS_LOCK(ms) (s_bus_mx && xSemaphoreTake(s_bus_mx, pdMS_TO_TICKS(ms)) == pdTRUE)
+#define BUS_UNLOCK() xSemaphoreGive(s_bus_mx)
 static QueueHandle_t s_q;
 static volatile bool s_busy;
+static volatile bool s_stop_req;   // haptic_stop: the buzz under way ends at its next step (this task stops the motor)
+#define CUT_IN() (uxQueueMessagesWaiting(s_q) || s_stop_req)   // a newer pattern, or a stop, cuts the one playing
+// Buzz start latency: queued (into an idle task) to taken off the queue. The task's stack is in PSRAM (28 Dec), so
+// its locals go through the cache; the worst seen is kept and said with the hourly stacks line.
+static volatile int64_t s_sent_at;   // us; 0: nothing timed in flight
+static volatile uint32_t s_lat_worst_us;
+static TaskHandle_t s_task;
+static BaseType_t q_put(const int *v)
+{
+    bool idle = !s_busy && !uxQueueMessagesWaiting(s_q);
+    int64_t t = esp_timer_get_time();
+    BaseType_t r = xQueueSend(s_q, v, 0);
+    if (r == pdTRUE && idle) s_sent_at = t;
+    return r;
+}
 static volatile uint32_t s_quick;   // quick buzzes played (haptic_quick)
 uint32_t haptic_quick_count(void) { return s_quick; }
 static haptic_tally_t s_tally;
@@ -52,7 +77,7 @@ bool haptic_tally_take(haptic_tally_t *out)
     *out = s_tally;
     s_tally = (haptic_tally_t){ 0 };
     portEXIT_CRITICAL(&s_tally_mux);
-    return out->named || out->cut || out->slow || out->fault || out->skipped || out->dropped;
+    return out->named || out->cut || out->slow || out->fault || out->skipped || out->dropped || out->stuck;
 }
 static int s_sda = -1, s_scl = -1, s_strength = 100, s_played, s_faults;
 static esp_err_t wr(uint8_t reg, uint8_t val);
@@ -66,6 +91,10 @@ static uint8_t rd(uint8_t reg);
 static int s_res_per, s_res_meas, s_chip = HAPTIC_CHIP_DEFAULT;
 static bool s_res_saved;
 #define REMEASURE_SLOT (-2)
+#define RETRY_SLOT (-3)   // the haptic task tries the bus again (a failed rebuild, haptic_bus_logic.h hb_retry)
+static hb_retry_t s_retry;   // (s_retry_mux: asked from any task, ended on the haptic task)
+static portMUX_TYPE s_retry_mux = portMUX_INITIALIZER_UNLOCKED;
+static void retry_ask(void);
 // TOP_CFG1 at rest: tracking on or off (Chip features), amplitude PID if asked for
 static uint8_t cfg_base(void)
 {
@@ -82,6 +111,7 @@ static uint8_t cfg_base(void)
 #define NO_KICK_MAX 16
 static uint32_t s_no_kick[NO_KICK_MAX];
 static int s_no_kick_n, s_limited, s_vdd_mv = -1;   // VDD: the chip only reports it while driving
+int haptic_supply_mv(void) { return s_vdd_mv; }
 static bool no_kick(uint32_t h)
 {
     for (int i = 0; i < s_no_kick_n; i++) if (s_no_kick[i] == h) return true;
@@ -103,6 +133,20 @@ static int per_hz(int per) { return per > 0 ? (int)(1e9f / (per * 1333.32f) + 0.
 static int hz_per(int hz) { return (int)(1e9f / (hz * 1333.32f) + 0.5f); }
 #define HAPTIC_CASE_PER 4740   // LRA_PER measured in the closed case, 17 Dec 11:42 AM (3 runs: 4722, 4740, 4740)
 static void set_per(int per) { wr(DA_LRA_PER_H, (uint8_t)(per >> 7)); wr(DA_LRA_PER_L, (uint8_t)(per & 0x7F)); }
+// The haptic task's stack is in PSRAM (28 Dec): it must never write (or read) flash, which turns the cache off
+// (spi_flash asserts an internal stack). The measured period is saved by a one-shot task with an internal stack.
+static void res_save_task(void *arg)
+{
+    uint16_t per = (uint16_t)(uintptr_t)arg;
+    nvs_handle_t n;
+    if (nvs_open("puffs", NVS_READWRITE, &n) == ESP_OK) { nvs_set_u16(n, "lra_per2", per); nvs_commit(n); nvs_close(n); }
+    vTaskDelete(NULL);
+}
+static void res_save_later(int per)
+{
+    if (xTaskCreate(res_save_task, "hap_save", 3072, (void *)(uintptr_t)per, 2, NULL) != pdPASS)
+        ESP_LOGW(TAG, "resonance not saved (no room for the save task)");
+}
 static void res_measure(bool force)
 {
     int per = rd(DA_LRA_AVR_H) << 7 | (rd(DA_LRA_AVR_L) & 0x7F), hz = per_hz(per);
@@ -113,8 +157,7 @@ static void res_measure(bool force)
     s_res_saved = true;
     s_res_per = per;
     set_per(per);
-    nvs_handle_t n;
-    if (nvs_open("puffs", NVS_READWRITE, &n) == ESP_OK) { nvs_set_u16(n, "lra_per2", (uint16_t)per); nvs_commit(n); nvs_close(n); }
+    res_save_later(per);
     ESP_LOGI(TAG, "resonance measured %d Hz (LRA_PER %d), saved", hz, per);
 }
 
@@ -191,6 +234,7 @@ static volatile int s_dead_reg;
 static int64_t s_guard_t0;
 static void buzz_guard_on(void)
 {
+    s_stop_req = false;   // a stop asked before this buzz was for the one before
     s_i2c_dead = false;
     s_guard_t0 = esp_timer_get_time();
     s_guard = true;
@@ -236,6 +280,7 @@ static uint8_t rd(uint8_t reg)
     return e == ESP_OK ? v : 0;
 }
 
+static volatile int s_probe_err;   // the last look's answer (ESP_ERR_NOT_FOUND: a NACK; ESP_ERR_TIMEOUT: a stuck bus)
 // one bus on these pins with the chip answering at 0x4A, or nothing left behind
 static bool try_pins(int sda, int scl)
 {
@@ -247,11 +292,55 @@ static bool try_pins(int sda, int scl)
         .glitch_ignore_cnt = 7,
         .flags.enable_internal_pullup = true,   // the SparkFun board has 4.7 k pull-ups too
     };
-    if (i2c_new_master_bus(&bc, &s_bus) != ESP_OK) { s_bus = NULL; return false; }
-    if (i2c_master_probe(s_bus, DA7280_ADDR, 20) == ESP_OK) { s_sda_pin = sda; s_scl_pin = scl; return true; }
+    esp_err_t e = i2c_new_master_bus(&bc, &s_bus);
+    if (e != ESP_OK) { s_bus = NULL; s_probe_err = e; return false; }
+    e = i2c_master_probe(s_bus, DA7280_ADDR, 20);
+    if (e == ESP_OK) { s_sda_pin = sda; s_scl_pin = scl; return true; }
+    s_probe_err = e;
     i2c_del_master_bus(s_bus);
     s_bus = NULL;
     return false;
+}
+
+// The DA7280 on s_bus (at boot, before the task and any other user exist; in rec_rebuild, under s_bus_mx)
+static bool add_dev(void)
+{
+    i2c_device_config_t dc = {
+        .dev_addr_length = I2C_ADDR_BIT_LEN_7,
+        .device_address = DA7280_ADDR,
+        .scl_speed_hz = 400000,
+    };
+    i2c_master_dev_handle_t d;
+    if (i2c_master_bus_add_device(s_bus, &dc, &d) != ESP_OK) return false;
+    s_dev = d;
+    return true;
+}
+
+// Before every look (27 Dec, 3 of ~8 boots after an OTA reset with no motor): clock SCL while the chip holds SDA
+// low (at most 9, haptic_bus_logic.h hp_clear_next), then a START and STOP. Lines resting high: nothing is sent, so
+// a healthy chip sees no traffic. The motor's own pins only (GPIO17/18). Returns whether it had to clock.
+static bool bus_clear(int sda, int scl)
+{
+    gpio_set_level(sda, 1);   // released before the pins become open-drain outputs (no low glitch: no START)
+    gpio_set_level(scl, 1);
+    gpio_config_t g = { .pin_bit_mask = (1ULL << sda) | (1ULL << scl), .mode = GPIO_MODE_INPUT_OUTPUT_OD,
+                        .pull_up_en = GPIO_PULLUP_ENABLE };
+    gpio_config(&g);
+    esp_rom_delay_us(10);
+    int p = 0, a;
+    while ((a = hp_clear_next(p, gpio_get_level(sda), gpio_get_level(scl))) == HP_CLEAR_PULSE) {
+        gpio_set_level(scl, 0); esp_rom_delay_us(5);
+        gpio_set_level(scl, 1); esp_rom_delay_us(5);
+        p++;
+    }
+    if (p && a != HP_CLEAR_STUCK) {   // START then STOP: the chip's state machine back to idle
+        gpio_set_level(sda, 0); esp_rom_delay_us(5);
+        gpio_set_level(scl, 1); esp_rom_delay_us(5);
+        gpio_set_level(sda, 1); esp_rom_delay_us(5);
+    }
+    gpio_reset_pin(sda);
+    gpio_reset_pin(scl);
+    return p > 0;
 }
 
 // Frees a bus a half-done transfer left stuck (17 Dec 8:20 AM: "no haptic motor found" right after a
@@ -300,9 +389,12 @@ static void bus_general_reset(int sda, int scl)
 // panic path can't take the bus lock.
 static void haptic_shutdown(void)
 {
-    if (!s_dev) return;
-    wr(DA_TOP_CTL2, 0);
-    wr(DA_TOP_CTL1, DA_MODE_INACTIVE | DA_STANDBY_EN);
+    if (!BUS_LOCK(50)) return;   // a recovery under way (it ends with its own stop): leave it
+    if (s_dev) {
+        wr(DA_TOP_CTL2, 0);
+        wr(DA_TOP_CTL1, DA_MODE_INACTIVE | DA_STANDBY_EN);
+    }
+    // the lock is kept: the chip restarts next, and a buzz still playing must not start it again or be cut mid-transfer
 }
 
 // half a cycle at the saved resonance, in microseconds (LRA_PER counts 1333.32 ns): 3.16 ms at 158 Hz
@@ -324,11 +416,17 @@ static volatile uint32_t s_buzz_n;    // each buzz its number: a late watchdog n
 static void wd_cb(void *arg)
 {
     // esp_timer's task: never block it. A short I2C timeout (the bus lock included); missed: again 5 ms later
+    // s_bus_mx never waited for: held by a recovery (which disarmed this watchdog first), the stop is tried again 5 ms on
     if ((uint32_t)(uintptr_t)arg != s_buzz_n) return;
-    if (!s_wd_fired) s_wd_card = sprites_reading();
-    s_wd_fired = true;
-    bool ok = i2c_master_transmit(s_dev, (const uint8_t[]){ DA_TOP_CTL2, 0 }, 2, 2) == ESP_OK &&
-              i2c_master_transmit(s_dev, (const uint8_t[]){ DA_TOP_CTL1, DA_MODE_INACTIVE | DA_STANDBY_EN }, 2, 2) == ESP_OK;
+    bool ok = false;
+    if (BUS_LOCK(0)) {
+        if ((uint32_t)(uintptr_t)arg != s_buzz_n || !s_dev) { BUS_UNLOCK(); return; }   // disarmed while waiting: not ours
+        if (!s_wd_fired) s_wd_card = sprites_reading();
+        s_wd_fired = true;
+        ok = i2c_master_transmit(s_dev, (const uint8_t[]){ DA_TOP_CTL2, 0 }, 2, 2) == ESP_OK &&
+             i2c_master_transmit(s_dev, (const uint8_t[]){ DA_TOP_CTL1, DA_MODE_INACTIVE | DA_STANDBY_EN }, 2, 2) == ESP_OK;
+        BUS_UNLOCK();
+    }
     if (!ok && ++s_wd_tries < 6) esp_timer_start_once(s_wd, 5000);
 }
 static void wd_arm(int plan_ms)   // plan: this buzz's own steps, so a long pattern keeps its full length
@@ -354,22 +452,23 @@ static uint8_t drive_val(int level, bool reverse)
     return level <= 0 ? 0 : haptic_scale((uint8_t)(level > 127 ? 127 : level), s_strength);
 }
 // Every buzz, as it ends (this task): counted, and one that went wrong gets a line in battery.log, at most one a second
-static void tally(const char *name, int done, int n, int want, int took, uint8_t ev, bool quiet)   // quiet: its own line said it
+static void tally(const char *name, int done, int n, int want, int took, uint8_t ev, bool dropped)   // dropped: its own line said it
 {
     static int64_t said_at = -1000000;
-    int odd = haptic_buzz_odd(done, n, want, took, ev & DA_BROKEN_MASK);
+    int odd = haptic_buzz_kind(done, n, want, took, ev & DA_BROKEN_MASK, dropped);
     portENTER_CRITICAL(&s_tally_mux);
     if (!haptic_quick(name)) s_tally.named++;
     if (odd == 'c') s_tally.cut++;
     if (odd == 's') s_tally.slow++;
     if (odd == 'f') s_tally.fault++;
+    if (odd == 'd') s_tally.dropped++;
     if (name && !strcmp(name, "tap")) {
         if (!s_tally.tap_min || took < s_tally.tap_min) s_tally.tap_min = took;
         if (took > s_tally.tap_max) s_tally.tap_max = took;
     }
     portEXIT_CRITICAL(&s_tally_mux);
     int64_t now = esp_timer_get_time();
-    if (!odd || quiet || now - said_at < 1000000) return;
+    if (!odd || dropped || now - said_at < 1000000) return;
     said_at = now;
     use_log("buzz %s: %.15s %d/%d, want %d ms took %d ms, str %d ev 0x%02x; I2C %d calls, %d failed (first %s on 0x%02x, SDA/SCL %d%d), %d ms in all, slowest %d ms; card read %s",
             odd == 'f' ? "fault" : odd == 'c' ? "cut short" : "slow", name ? name : "?", done, n, want, took, s_strength, ev,
@@ -382,8 +481,63 @@ static void tally(const char *name, int done, int n, int want, int took, uint8_t
 }
 
 static int64_t s_text_rest_until;   // a text tick that ran long: the ticks rest 2 s (they come back to back)
+// Recovery from a stuck bus (haptic_bus_logic.h hb_recover), on the haptic task: the driver's reset, else the bus and
+// device made anew on this task's core (core 1, so its interrupt is served here), as at boot. The whole of it runs with
+// s_bus_mx held, so no other task's transfer (watchdog, haptic_info, restart) can meet a freed or half-made handle;
+// s_dev is NULL between the free and the new device, for a reader that only tests it (haptic_present).
+// Only the haptic bus (s_sda/s_scl, its own controller): the BSP's bus (codecs, touch, IMU) is never named here.
+static esp_err_t stop_now(void)
+{
+    if (!s_dev) return ESP_ERR_INVALID_STATE;
+    esp_err_t e = i2c_master_transmit(s_dev, (const uint8_t[]){ DA_TOP_CTL2, 0 }, 2, 20);
+    esp_err_t e2 = i2c_master_transmit(s_dev, (const uint8_t[]){ DA_TOP_CTL1, DA_MODE_INACTIVE | DA_STANDBY_EN }, 2, 20);
+    return e != ESP_OK ? e : e2;
+}
+static int rec_reset(void *c) { (void)c; return s_bus ? i2c_master_bus_reset(s_bus) : -1; }
+static int rec_probe(void *c)
+{
+    (void)c;
+    uint8_t r = DA_CHIP_REV, v = 0;
+    return s_dev && i2c_master_transmit_receive(s_dev, &r, 1, &v, 1, 20) == ESP_OK ? 0 : -1;
+}
+static int rec_rebuild(void *c)   // (s_bus_mx held by bus_recover_after_timeout)
+{
+    (void)c;
+    i2c_master_dev_handle_t d = s_dev;
+    i2c_master_bus_handle_t b = s_bus;
+    s_dev = NULL;
+    s_bus = NULL;
+    if (d) i2c_master_bus_rm_device(d);
+    if (b) i2c_del_master_bus(b);
+    for (int i = 0; i < HAPTIC_PROBE_TRIES; i++) {   // as at boot: the lines clocked free, a new bus, the chip probed
+        if (i) vTaskDelay(pdMS_TO_TICKS(HAPTIC_PROBE_GAP_MS));
+        bus_recover(s_sda, s_scl);
+        if (try_pins(s_sda, s_scl)) return add_dev() ? 0 : -1;
+    }
+    return -1;   // haptics off until a reboot (haptic_present false), as when the chip isn't found at boot
+}
+// Why the chip is still away (28 Dec 8:49: 50 s, three new controllers in a row): a fresh controller's look at it, NACK
+// (the wires work, the chip doesn't answer) or timeout (nothing moved on the bus), the lines, the amplifier, the supply
+static void bus_why(void)
+{
+    int e = s_probe_err, amp = audio_amp_on_ms_ago();
+    use_log("buzz bus: chip %s on a new controller (0x%x), SDA %d SCL %d, amp %s %d ms, chip's supply last %d mV",
+            e == ESP_ERR_NOT_FOUND ? "didn't answer" : e == ESP_ERR_TIMEOUT ? "look timed out" : "look failed", e,
+            s_sda_pin >= 0 ? gpio_get_level(s_sda_pin) : -1, s_scl_pin >= 0 ? gpio_get_level(s_scl_pin) : -1,
+            amp < 0 ? "off" : "on", amp, s_vdd_mv);
+}
+static int bus_recover_after_timeout(esp_err_t *stop)
+{
+    const hb_recover_ops_t ops = { rec_reset, rec_probe, rec_rebuild, NULL };
+    if (!BUS_LOCK(100)) return HB_REC_NONE;   // held at most a watchdog stop (~4 ms) or a haptic_info read
+    int rec = hb_recover(&ops);
+    if (rec != HB_REC_NONE) *stop = stop_now();
+    BUS_UNLOCK();
+    return rec;
+}
 // The buzz is over. After a timeout: one stop write (inactive + standby: no drive, whatever OVERRIDE_VAL holds),
-// not retried, no bus reset; the next buzz first puts back the period, config and smooth drive it left.
+// not retried; if that stop fails too the bus is stuck and is recovered (bus_recover_after_timeout), then stopped
+// again. The next buzz first puts back the period, config and smooth drive it left.
 static bool buzz_guard_end(const char *name)
 {
     if (!s_i2c_dead) return false;   // no timeout: the guard stays on to the buzz's end (s_guard = false there)
@@ -392,14 +546,47 @@ static bool buzz_guard_end(const char *name)
     s_left_dirty = true;
     int64_t t = esp_timer_get_time();
     esp_err_t e = i2c_master_transmit(s_dev, (const uint8_t[]){ DA_TOP_CTL1, DA_MODE_INACTIVE | DA_STANDBY_EN }, 2, 20);
+    int rec = -1;   // -1: the stop got through, no recovery wanted
+    if (e != ESP_OK) {   // the bus is stuck, not just late (27 Dec 20:03: every buzz after failed until a reboot)
+        TALLY(stuck);
+        wd_disarm();     // this buzz's watchdog stop is not wanted any more (and finds s_bus_mx held if it runs)
+        rec = bus_recover_after_timeout(&e);
+    }
     static int64_t said_at = -1000000;   // one line a second at most
     if (t - said_at >= 1000000) {
         said_at = t;
-        use_log("buzz dropped: %.15s, I2C timeout on 0x%02x at %d ms; stop %s", name ? name : "?", s_dead_reg,
-                (int)((t - s_guard_t0) / 1000), e == ESP_OK ? "ok" : "failed");
+        use_log("buzz dropped: %.15s, I2C timeout on 0x%02x at %d ms; stop %s%s", name ? name : "?", s_dead_reg,
+                (int)((t - s_guard_t0) / 1000),
+                rec < 0 ? "ok" : e == ESP_OK ? "ok after " : "failed",
+                rec == HB_REC_RESET ? "bus reset" : rec == HB_REC_REBUILT ? "bus rebuilt" : rec == HB_REC_NONE ? ", bus not recovered" : "");
+    }
+    if (rec == HB_REC_NONE) bus_why();
+    if (rec == HB_REC_NONE && !s_dev) {   // the rebuild failed: down, and tried again on a wanted buzz (bus_retry)
+        portENTER_CRITICAL(&s_retry_mux);
+        hb_retry_down(&s_retry, t / 1000);
+        portEXIT_CRITICAL(&s_retry_mux);
     }
     if (haptic_quick(name)) s_text_rest_until = t + 2000000;   // the ticks rest 2 s: the bus may still be stuck
     return true;
+}
+// Another try after a failed rebuild (28 Dec): the haptic task, RETRY_SLOT, at most every HB_RETRY_MS. The same
+// recovery as after a timeout (bus_recover_after_timeout: s_bus_mx held, the haptic bus's own pins only); with s_bus
+// and s_dev gone its reset and first probe fail at once and the bus and device are made anew, then probed.
+static void bus_retry(void)
+{
+    esp_err_t e = ESP_FAIL;
+    int rec = s_dev ? HB_REC_RESET : bus_recover_after_timeout(&e);   // (back meanwhile: nothing to do)
+    bool back = rec != HB_REC_NONE && s_dev;
+    if (back) s_left_dirty = true;   // the next buzz puts period, config and smooth drive back
+    portENTER_CRITICAL(&s_retry_mux);
+    int n = hb_retry_done(&s_retry, back);
+    portEXIT_CRITICAL(&s_retry_mux);
+    if (back) use_log("buzz: bus back after %d tries (%s, stop %s)", n, rec == HB_REC_REBUILT ? "rebuilt" : "already up",
+                      e == ESP_OK ? "ok" : "not written");
+    else {
+        use_log("buzz: bus still down (try %d)", n);
+        bus_why();
+    }
 }
 static void buzz_put_back(void)   // (after buzz_guard_on: a timeout here drops this buzz too)
 {
@@ -452,7 +639,7 @@ static void play_seq(const hl_seq_t *q, const char *name)
         wr(DA_TOP_CTL1, DA_MODE_RTWM | DA_STANDBY_EN | DA_SEQ_START);
         for (int t = 0; t < s_wm_ms[wm] + 4; t += 10) {
             vTaskDelay(pdMS_TO_TICKS(10));
-            if (uxQueueMessagesWaiting(s_q) || s_wd_fired || s_i2c_dead) break;
+            if (CUT_IN() || s_wd_fired || s_i2c_dead) break;
         }
         s_wm_plays++;
     } else {
@@ -500,7 +687,7 @@ static void play_seq(const hl_seq_t *q, const char *name)
             } else {
                 vTaskDelay(pdMS_TO_TICKS(q->s[i].ms));
             }
-            if (uxQueueMessagesWaiting(s_q)) { done = i + 1; break; }   // a newer pattern cuts this one short
+            if (CUT_IN()) { done = i + 1; break; }   // a newer pattern (or a stop) cuts this one short
             if (s_wd_fired) { done = i + 1; break; }                    // ran past its plan: the watchdog stopped it
         }
     }
@@ -575,6 +762,8 @@ static void hx_wait_us(int us)
     if (us >= 10000) { vTaskDelay(pdMS_TO_TICKS(us / 1000)); us %= 1000; }
     if (us > 0) esp_rom_delay_us(us);
 }
+static volatile uint32_t s_drive_us;   // when the last pattern asked for first drove the motor (0: not yet)
+uint32_t haptic_drive_at(void) { return s_drive_us; }
 static int s_hx_brakes, s_hx_cl;   // for the log line: brakes played, of them closed-loop
 static void play_events(const hx_pattern_t *p)
 {
@@ -642,9 +831,10 @@ static void play_events(const hx_pattern_t *p)
             // with acceleration on OVERRIDE_VAL is unsigned, off it's signed: positive either way
             wr(DA_TOP_CTL2, drive_val(g->level, false));
             if (!on) { wr(DA_TOP_CTL1, DA_MODE_DRO | DA_STANDBY_EN); on = true; }
+            if (!s_drive_us) s_drive_us = (uint32_t)esp_timer_get_time() | 1;
             hx_wait_us(g->us);
         }
-        if (uxQueueMessagesWaiting(s_q)) { done = k + 1; break; }   // a newer pattern cuts this one short
+        if (CUT_IN()) { done = k + 1; break; }   // a newer pattern (or a stop) cuts this one short
     }
     drive_off();
     if (buzz_guard_end(p->name)) {   // an I2C timeout: one stop write, the rest skipped
@@ -764,6 +954,7 @@ void haptic_lab_seq(int preset, hl_seq_t *out)
 
 void haptic_play_seq(const hl_seq_t *q, const char *name)
 {
+    if (!haptic_present()) retry_ask();
     if (!haptic_present() || hl_check(q)) {
         if (q && hl_check(q)) ESP_LOGW(TAG, "%s not played: %s", name ? name : "?", hl_check(q));
         return;
@@ -775,7 +966,7 @@ void haptic_play_seq(const hl_seq_t *q, const char *name)
     strlcpy(s_lab_name[k], name ? name : "lab", sizeof(s_lab_name[k]));
     portEXIT_CRITICAL(&s_lab_mux);
     int v = LAB_SLOT(k);
-    if (xQueueSend(s_q, &v, 0) != pdTRUE) { TALLY(dropped); ESP_LOGW(TAG, "queue full, lab dropped"); }
+    if (q_put(&v) != pdTRUE) { TALLY(dropped); ESP_LOGW(TAG, "queue full, lab dropped"); }
 }
 
 // Phase 2 patterns queue as copies, like the lab's step lists: ids -40 - k
@@ -788,6 +979,7 @@ static char s_hx_name[HX_SLOTS][24];
 static int s_hx_next;
 bool haptic_play_events(const hx_pattern_t *p)
 {
+    if (!haptic_present()) retry_ask();
     if (!p || p->n < 1 || p->n > HX_EV_MAX || hx_check(p) || !haptic_present()) return false;
     portENTER_CRITICAL(&s_lab_mux);
     int k = s_hx_next;
@@ -796,8 +988,9 @@ bool haptic_play_events(const hx_pattern_t *p)
     strlcpy(s_hx_name[k], p->name ? p->name : "event", sizeof(s_hx_name[k]));
     s_hx_p[k] = (hx_pattern_t){ s_hx_name[k], p->sound, p->n, s_hx_ev[k] };
     portEXIT_CRITICAL(&s_lab_mux);
+    s_drive_us = 0;
     int v = HX_ID(k);
-    if (xQueueSend(s_q, &v, 0) == pdTRUE) return true;
+    if (q_put(&v) == pdTRUE) return true;
     TALLY(dropped);
     return false;
 }
@@ -860,6 +1053,8 @@ bool haptic_play_named(const char *name)
     return haptic_play_events(&p);
 }
 
+int haptic_stack_left(void) { return s_task ? (int)uxTaskGetStackHighWaterMark(s_task) : -1; }
+uint32_t haptic_start_worst_us(void) { return s_lat_worst_us; }
 bool haptic_busy(void) { return haptic_present() && (s_busy || uxQueueMessagesWaiting(s_q)); }
 
 static void haptic_task(void *arg)
@@ -868,6 +1063,14 @@ static void haptic_task(void *arg)
     for (;;) {
         int id;
         if (xQueueReceive(s_q, &id, portMAX_DELAY) != pdTRUE) continue;
+        int64_t sent = s_sent_at;
+        if (sent) {
+            s_sent_at = 0;
+            uint32_t lat = (uint32_t)(esp_timer_get_time() - sent);
+            if (lat > s_lat_worst_us) s_lat_worst_us = lat;
+        }
+        if (id == RETRY_SLOT) { bus_retry(); continue; }
+        if (!s_dev) continue;   // down (a failed rebuild): what was queued before is dropped, never played on NULL
         s_busy = true;
         // A screen pass is silent. Its strokes land as taps (camera alert rows): each gave a
         // buzz and a click, and the click turned the speaker's amplifier on. Nothing plays while one runs.
@@ -915,7 +1118,63 @@ static void haptic_task(void *arg)
     }
 }
 
+static volatile bool s_probing;   // a haptic_probe task is alive (s_retry_mux)
+static int s_tries;                // looks so far this boot
+static bool s_cleared;             // a bus clear had to clock (SDA found low) on some look
+static hp_late_t s_late;           // (s_retry_mux) the looks a wanted buzz may ask for after the boot window
+static esp_err_t haptic_bring_up(void);
+static bool probe_spawn(bool boot);
+
+// One look, try n: the bus clear, from try 2 the recovery and general-call resets too, then every pin pair
+static bool probe_try(int n)
+{
+    s_tries = n;
+    haptic_pins_t c[8];
+    size_t nc = haptic_pin_candidates(c, 8);
+    if (bus_clear(c[0].sda, c[0].scl)) s_cleared = true;
+    if (n > 1) {   // as between the old 3 tries: 9 clocks whatever SDA says, then general-call resets
+        bus_recover(c[0].sda, c[0].scl);
+        bus_general_reset(c[0].sda, c[0].scl);
+        bus_general_reset(c[0].scl, c[0].sda);   // the wires may be the other way round
+    }
+    s_probe_err = ESP_ERR_NOT_FOUND;
+    for (size_t i = 0; i < nc && !s_bus; i++) {
+        int keep = s_probe_err;
+        if (try_pins(c[i].sda, c[i].scl)) { s_sda = c[i].sda; s_scl = c[i].scl; }
+        else if (i) s_probe_err = keep;   // the error said is the wired pair's (17/18), not a guess's
+    }
+    return s_bus != NULL;
+}
+
+// Not found: the lines at rest, pulled up (12:04 PM: probe timeouts): both 1 = nothing answers (a loose wire or an
+// unpowered board's pins float high on the pull-ups); 0 = held low (a stuck chip, or an unpowered one clamping them)
+static void log_not_found(void)
+{
+    haptic_pins_t c[8];
+    haptic_pin_candidates(c, 8);
+    gpio_config_t g = { .pin_bit_mask = (1ULL << c[0].sda) | (1ULL << c[0].scl), .mode = GPIO_MODE_INPUT,
+                        .pull_up_en = GPIO_PULLUP_ENABLE };
+    gpio_config(&g);
+    esp_rom_delay_us(50);
+    int sda = gpio_get_level(c[0].sda), scl = gpio_get_level(c[0].scl);
+    gpio_reset_pin(c[0].sda);
+    gpio_reset_pin(c[0].scl);
+    use_log("haptic: not found after %d tries (err %d), SDA%d %d SCL%d %d", s_tries, (int)s_probe_err,
+            c[0].sda, sda, c[0].scl, scl);
+}
+
+// Boot, on core 1 (haptic_start): try 1 only, so app_main waits no longer than before. Not found: the haptic_probe
+// task looks again over the next ~10 s, off the boot path.
 static esp_err_t haptic_start_here(void)
+{
+    if (probe_try(1)) return haptic_bring_up();
+    ESP_LOGI(TAG, "no haptic driver on try 1 (err %d): looking again for 10 s", (int)s_probe_err);
+    probe_spawn(true);
+    return ESP_ERR_NOT_FOUND;
+}
+
+// Found (s_bus up): the device, its config and the haptic task. Never plays anything (quiet hours at boot).
+static esp_err_t haptic_bring_up(void)
 {
     nvs_handle_t n;
     uint8_t st = 100;
@@ -923,41 +1182,9 @@ static esp_err_t haptic_start_here(void)
     s_strength = st > 100 ? 100 : st;
     tunes_load();
 
-    haptic_pins_t c[8];
-    size_t nc = haptic_pin_candidates(c, 8);
-    int tries = 0;
-    for (; tries < HAPTIC_PROBE_TRIES && !s_bus; tries++) {   // up to 3 tries, a bus recovery between
-        if (tries) {
-            bus_recover(c[0].sda, c[0].scl);
-            bus_general_reset(c[0].sda, c[0].scl);
-            bus_general_reset(c[0].scl, c[0].sda);   // the wires may be the other way round
-            vTaskDelay(pdMS_TO_TICKS(HAPTIC_PROBE_GAP_MS));
-        }
-        for (size_t i = 0; i < nc && !s_bus; i++)
-            if (try_pins(c[i].sda, c[i].scl)) { s_sda = c[i].sda; s_scl = c[i].scl; }
-    }
-    if (s_bus && tries > 1) storage_event("haptic: DA7280 answered on try %d (bus recovered)", tries);
-    if (!s_bus) {
-        // the lines at rest, pulled up (12:04 PM: probe timeouts): both 1 = nothing answers (a loose wire or
-        // an unpowered board's pins float high on the pull-ups); 0 = held low (a stuck chip, or an unpowered one
-        // clamping them through its protection diodes)
-        gpio_config_t g = { .pin_bit_mask = (1ULL << c[0].sda) | (1ULL << c[0].scl), .mode = GPIO_MODE_INPUT,
-                            .pull_up_en = GPIO_PULLUP_ENABLE };
-        gpio_config(&g);
-        esp_rom_delay_us(50);
-        int sda = gpio_get_level(c[0].sda), scl = gpio_get_level(c[0].scl);
-        gpio_reset_pin(c[0].sda);
-        gpio_reset_pin(c[0].scl);
-        storage_event("haptic: DA7280 not found after %d tries (SDA%d %d, SCL%d %d)", tries, c[0].sda, sda, c[0].scl, scl);
-        ESP_LOGI(TAG, "no haptic driver on the header (0x%02x): buzzes are off", DA7280_ADDR);
-        return ESP_ERR_NOT_FOUND;
-    }
-    i2c_device_config_t dc = {
-        .dev_addr_length = I2C_ADDR_BIT_LEN_7,
-        .device_address = DA7280_ADDR,
-        .scl_speed_hz = 400000,
-    };
-    ESP_RETURN_ON_ERROR(i2c_master_bus_add_device(s_bus, &dc, &s_dev), TAG, "add device");
+    if (!s_bus_mx) s_bus_mx = xSemaphoreCreateMutex();
+    if (!s_bus_mx) { ESP_LOGE(TAG, "bus lock"); return ESP_ERR_NO_MEM; }
+    if (!add_dev()) { ESP_LOGE(TAG, "add device"); return ESP_FAIL; }
     uint8_t rev = rd(DA_CHIP_REV);
     if (rev != DA7280_CHIP_REV) ESP_LOGW(TAG, "CHIP_REV 0x%02x (expected 0x%02x)", rev, DA7280_CHIP_REV);
 
@@ -984,13 +1211,68 @@ static esp_err_t haptic_start_here(void)
     ESP_LOGI(TAG, "resonance %d Hz (%s)", per_hz(s_res_per), s_res_per == saved ? "measured" : "closed-case default");
     if (s_chip & HAPTIC_CHIP_MEMORY) wm_load();   // off by default: no memory write at boot
 
+    // What the task reaches that reads NVS lazily, read here (an internal stack) so it never does from PSRAM
+    hx_ed_load();
+    (void)audio_incognito();
+    (void)audio_click_volume();
     esp_register_shutdown_handler(haptic_shutdown);
     s_q = xQueueCreate(4, sizeof(int));
     // Core 1, above everything there but the mic: on core 0 at 4 it sat under the screen's drawing (6), so a tap that
     // opened something heavy buzzed late and stretched (owner, 20 Dec 7:16 PM, the drawer's Messages tile)
-    xTaskCreatePinnedToCore(haptic_task, "haptic", 10240, NULL, 11, NULL, 1);   // 11: over the mics (10) too. In a call their echo canceller works 20 ms at a time, and a 9 ms tick took 31 (21 Dec). It sleeps through a buzz, a brake's few ms apart, which the mics' own buffers cover. 10 KB (1:03 PM: 7 KB overflowed too): a lab step list (256 B) and the per-buzz log line, which opens events.log on the SD card
+    // 10 KB (1:03 PM: 7 KB overflowed too): a lab step list (256 B) and the per-buzz log line, which opens events.log
+    // on the SD card. In PSRAM (28 Dec, ~10 KB internal RAM back): the task touches no flash (res_save_later, and the
+    // lazy NVS reads done above), only I2C, queues and the SD card. 11: over the mics (10) too. In a call their echo
+    // canceller works 20 ms at a time, and a 9 ms tick took 31 (21 Dec). It sleeps through a buzz, a brake's few ms
+    // apart, which the mics' own buffers cover.
+    if (xTaskCreatePinnedToCoreWithCaps(haptic_task, "haptic", 10240, NULL, 11, &s_task, 1, MALLOC_CAP_SPIRAM) == pdPASS)
+        ESP_LOGI(TAG, "stack in PSRAM");   // the log reads "haptic: stack in PSRAM"
+    else
+        xTaskCreatePinnedToCore(haptic_task, "haptic", 10240, NULL, 11, &s_task, 1);   // no PSRAM room: internal as before
     ESP_LOGI(TAG, "DA7280 found: SDA GPIO%d, SCL GPIO%d, rev 0x%02x, strength %d %%", s_sda, s_scl, rev, s_strength);
+    use_log("haptic: found on try %d (bus clear: %s)", s_tries, s_cleared ? "yes" : "no");
     return ESP_OK;
+}
+
+// The looks after try 1, on core 1 (the bus's interrupt on the task's own core, as at boot) with an internal stack
+// (haptic_bring_up reads NVS): boot = tries 2..HP_BOOT_TRIES over ~10 s; else one more look a wanted buzz asked for.
+// Nothing here plays: a found chip is configured and left in standby.
+static int probe_cb(void *ctx, int n) { (void)ctx; return probe_try(n) ? 0 : 1; }
+static void wait_cb(void *ctx, int ms) { (void)ctx; vTaskDelay(pdMS_TO_TICKS(ms)); }
+static void haptic_probe_task(void *arg)
+{
+    bool boot = (bool)(intptr_t)arg;
+    bool found;
+    if (boot) {
+        const hp_boot_ops_t ops = { probe_cb, wait_cb, NULL };
+        found = hp_boot_run(&ops, 2) != 0;
+    } else {
+        found = probe_try(s_tries + 1);
+    }
+    if (found) {
+        esp_err_t e = haptic_bring_up();
+        if (e != ESP_OK) use_log("haptic: found on try %d but not started (err %d)", s_tries, (int)e);
+    } else {
+        log_not_found();
+        if (boot) {
+            portENTER_CRITICAL(&s_retry_mux);
+            hp_late_arm(&s_late, esp_timer_get_time() / 1000);
+            portEXIT_CRITICAL(&s_retry_mux);
+        }
+    }
+    s_probing = false;
+    vTaskDelete(NULL);
+}
+static bool probe_spawn(bool boot)
+{
+    portENTER_CRITICAL(&s_retry_mux);
+    bool go = !s_probing;
+    if (go) s_probing = true;
+    portEXIT_CRITICAL(&s_retry_mux);
+    if (!go) return false;
+    if (xTaskCreatePinnedToCore(haptic_probe_task, "haptic_probe", 6144, (void *)(intptr_t)boot, 5, NULL, 1) == pdPASS)
+        return true;
+    s_probing = false;
+    return false;
 }
 
 // The bus is made on core 1, the haptic task's own (26 Dec): an I2C interrupt goes to the core that allocated it,
@@ -1018,16 +1300,34 @@ esp_err_t haptic_start(void)
 }
 
 bool haptic_present(void) { return s_dev && s_q; }
-// Not found at boot: another look when a buzz is wanted, at most every 3 s (17 Dec 12:02 PM)
+// A buzz wanted while the bus is down after a failed rebuild (28 Dec): the haptic task tries it again, at most every
+// HB_RETRY_MS (hb_retry_due). That buzz itself is dropped; the ones after it play once the bus is back. Any task
+static void retry_ask(void)
+{
+    if (!s_q && s_sda < 0) {   // never found (s_sda set by the look that finds it): one more look on the haptic_probe task (every 10 s at most, 6 an hour)
+        if (s_probing) return;
+        int64_t ms = esp_timer_get_time() / 1000;
+        portENTER_CRITICAL(&s_retry_mux);
+        bool look = hp_late_due(&s_late, ms);
+        portEXIT_CRITICAL(&s_retry_mux);
+        if (look) probe_spawn(false);   // a task made, never waited for: this buzz is dropped
+        return;
+    }
+    if (!s_q || s_sda < 0 || haptic_present()) return;   // never started, or up
+    int64_t now = esp_timer_get_time() / 1000;
+    portENTER_CRITICAL(&s_retry_mux);
+    bool due = hb_retry_due(&s_retry, now);
+    portEXIT_CRITICAL(&s_retry_mux);
+    int v = RETRY_SLOT;
+    if (due) xQueueSend(s_q, &v, 0);   // (full: the next try in 10 s; not a dropped buzz)
+}
+// Not found at boot: retry_ask has the haptic_probe task look again (rate-limited); the caller (the touch/LVGL task)
+// never waits for a probe, and this buzz is dropped
 bool haptic_ensure(void)
 {
-    static int64_t tried_at;   // not found: another look on a wanted buzz, at most every 3 s (12:02 PM)
     if (haptic_present()) return true;
-    int64_t now = esp_timer_get_time();
-    if (s_bus || (tried_at && now - tried_at < 3000000)) return false;
-    tried_at = now;
-    ESP_LOGI(TAG, "looking for the haptic driver again");
-    return haptic_start() == ESP_OK && haptic_present();
+    retry_ask();
+    return false;
 }
 bool haptic_resonance_measured(void) { return s_res_saved; }
 int haptic_chip(void) { return s_chip; }
@@ -1046,16 +1346,20 @@ int haptic_resonance_hz(void) { return s_res_per ? per_hz(s_res_per) : (int)HAPT
 
 void haptic_play(haptic_id_t id)
 {
+    if (!haptic_present()) retry_ask();
     if (!haptic_present() || !haptic_pattern((int)id)) return;
     int v = (int)id;
-    if (xQueueSend(s_q, &v, 0) != pdTRUE) { TALLY(dropped); ESP_LOGW(TAG, "queue full, %d dropped", v); }
+    if (q_put(&v) != pdTRUE) { TALLY(dropped); ESP_LOGW(TAG, "queue full, %d dropped", v); }
 }
 
+// No I2C from the caller (27 Dec 20:04: the ring hold's stop wrote the bus from the LVGL task while the haptic task
+// was mid-buzz, or after its buzz had already ended): what's queued goes, and the buzz playing, if any, ends at its
+// next step and is stopped by the haptic task itself, which always stops the motor at a buzz's end.
 void haptic_stop(void)
 {
     if (!haptic_present()) return;
     xQueueReset(s_q);
-    drive_off();
+    if (s_busy) s_stop_req = true;   // nothing playing: nothing to stop
 }
 
 void haptic_set_strength(int pct)
@@ -1081,7 +1385,8 @@ void haptic_info(haptic_info_t *o)
     o->chip = s_chip;
     o->limited = s_limited;
     o->no_kick = s_no_kick_n;
-    if (!o->present) return;
+    if (!o->present || !BUS_LOCK(50)) return;   // another task: s_dev under s_bus_mx (a recovery may be swapping it)
+    if (!s_dev) { BUS_UNLOCK(); return; }
     o->chip_rev = rd(DA_CHIP_REV);
     o->irq_event1 = rd(DA_IRQ_EVENT1);
     o->top_cfg1 = rd(DA_TOP_CFG1);
@@ -1094,6 +1399,7 @@ void haptic_info(haptic_info_t *o)
     o->per_l = rd(DA_LRA_PER_L) & 0x7F;
     o->vdd_mv = s_vdd_mv;   // read mid-buzz; -1 until a real reading
     o->imp_mohm = da_imp_mohm(rd(DA_CALIB_IMP_H), rd(DA_CALIB_IMP_L));   // -1: not measured yet
+    BUS_UNLOCK();
 }
 
 bool haptic_wait_idle(int timeout_ms)

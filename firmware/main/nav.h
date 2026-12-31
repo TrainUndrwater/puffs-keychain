@@ -23,6 +23,10 @@
 void nav_init(lv_obj_t *home);
 void nav_tick(void);                       // ~10x per second: timer, button state
 void nav_home(void);
+lv_obj_t *nav_bright_cell(lv_obj_t *page, int x, int y, int w, int h);   // Now's last cell: Settings' slider, the same one value (display lock held)
+void nav_bright_still(void);   // it's its own size at once: Now's page is about to move
+void nav_bright_at(int y);     // ... and where it is now
+bool nav_bright_held(void);                // a finger drives it: no page moves under it
 int nav_brightness(void);                  // the Apps slider, 10-100 % (saved)
 // voice notes (vnotes_app.c), all with the display lock held
 void nav_notes_open(void);                 // the app slides up: a recording's screen, else the list
@@ -30,10 +34,11 @@ bool nav_notes_showing(void);
 void nav_notes_to_chat(void);              // back to Messages, where the note was asked for
 void nav_chat_vnote(const char *id);       // its card there
 bool nav_on_home(void);
+bool nav_de_in_psram(void);   // the drawer editor's state (3.6 KB) sits in PSRAM, not internal .data (27 Dec iram-1)
 // One line per app open (27 Dec, no warms): "open <alerts|messages|settings>: first frame N ms, complete N ms,
 // PSRAM -K KB, cold|warm". LVGL task. begin: a tap or a pull starts it; warm: it found its list or picture already
 // built (default: warm after its first open since boot); end: settled, opened (the line) or back shut (none).
-enum { NAV_OPEN_ALERTS, NAV_OPEN_MESSAGES, NAV_OPEN_SETTINGS, NAV_OPEN_N };
+enum { NAV_OPEN_NOW, NAV_OPEN_MESSAGES, NAV_OPEN_SETTINGS, NAV_OPEN_N };
 void nav_open_log_begin(int which);
 void nav_open_log_warm(int which, bool warm);
 void nav_open_log_end(int which, bool opened);
@@ -71,6 +76,7 @@ void nav_chat_flush(void);   // every word of the answer so far, now
 void nav_chat_end(const char *you, const char *claude);
 // Puffs' answer is the weather card (frame 'F'): it takes the place of the reply bubble
 void nav_chat_weather(const char *json);
+void nav_chat_card_now(const char *json);   // Now's weather or calendar cell was tapped: its card on its own, part of no answer
 // A live call in Messages (live_chat.c): your words so far, Puffs' next words, and how it ended
 // Your turn as a voice message: made as your voice ends with no words yet (folds out of the strip);
 // your words replace it. lost: its words can't come (the line is down), one line in its place
@@ -128,6 +134,8 @@ void nav_chat_fold_landed(void);
 bool nav_chat_fold_moving(void);
 void nav_chat_mid_end(void);   // you've stopped talking: the video's words and Tell Puffs pill are back under it
 void nav_home_drag_attach(lv_obj_t *o);   // a top-layer control over home also drives its pull down / up
+bool nav_over_drawing(void);              // a Gallery drawing is full screen, nothing over it (29 Dec: a talk starts over it, as on home)
+bool nav_talk_base(void);                 // home, or an open drawing: where a talk waits for its first words
 bool nav_last_was_drag(void);             // the press just released was a drag, not a tap
 // Watching in the one chat (owner, 11 Dec 6:18): an alert as Puffs' message with two
 // pills under it. Returns false while a turn is on (try again later). A tap greys
@@ -152,7 +160,7 @@ void nav_chat_camera_set(const char *id, uint16_t *px, const char *sub);
 // without them. All take the display lock (look never waits for it)
 bool nav_chat_drawing(const char *id, const char *subject, const char *when);
 void nav_chat_drawing_state(const char *id, int state, const char *words);
-void nav_chat_drawing_ring(const char *id, int permille, const char *line);   // its waiting ring and line (Messages on the glass only)
+void nav_chat_drawing_wait(const char *id, int permille, const char *line, int step);   // its waiting tiles, line and step (dw_step_t)
 void nav_chat_drawing_forget(const char *id);   // replaced by a newer ask: its waiting bubble goes
 void nav_chat_drawing_drop_all(void);
 void nav_chat_drawing_drop_others(const char *id);   // full screen is opening: the other drawings' pictures go, this one's stays
@@ -173,6 +181,9 @@ void nav_chat_watch_pills_gone(void);   // a watch answered by voice: its Cancel
 bool nav_chat_take_tap(char *id, size_t idn, char *word, size_t wn);
 void nav_chat_tap_inject(const char *id, const char *word);   // as if that pill was tapped (Tell Puffs: "Ask")
 bool nav_show(const char *what);
+int nav_chat_rows(void);            // the rows Messages shows (any task)
+bool nav_practice_rows(bool on);    // Messages for its own rows alone, then as it was (any task)
+void nav_talk_practice(bool on);   // gallery_talk.c: the made-up bar and words over an open drawing, and all of it gone
 void nav_card_count_poll(int64_t now_ms);
 int nav_card_scan_ms(void);       // how long the last count of the recordings took, -1 none yet
 int nav_card_count(void);         // the last count (-1 none yet)   // main loop, no display lock: Settings' recordings count
@@ -194,6 +205,7 @@ void nav_open_music(void);
 void nav_open_music_locked(void);         // the same, display lock already held (home's Sonos button)
 bool nav_music_open(void);
 // a vertical swipe on Music, handed to the drawer (up) or the chat (down): 0 start, 1 move, 2 let go
+bool nav_music_sliding(void);   // Music is on its way in (any task): nothing else is done in that half second
 void nav_music_sheet(int phase, int dy, float v);
 bool nav_drawer_edit_button(void);   // the button while the drawer wiggles: Done; false when it isn't
 // LVGL task: the Pals sheet is moving (its slide up or down, the glide between faces, the pick on its way home), and

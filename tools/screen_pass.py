@@ -59,7 +59,7 @@ if a.what == "summary":
     sys.exit(0)
 rows = []
 for line in LOG.read_text(errors="replace").splitlines():
-    m = re.match(r"(\S+ (\d\d:\d\d):\d\d) \+\d+s (st .*|alerts pull.*|sheet .*|zzz fps.*)", line)
+    m = re.match(r"(\S+ (\d\d:\d\d):\d\d) \+\d+s (st .*|alerts pull.*|now pull.*|sheet .*|zzz fps.*)", line)
     if m and m.group(2) >= a.since:
         rows.append(f"{m.group(2)}  {m.group(3)}")
 print("\n".join(rows[-60:]) or "no screen pass lines yet")

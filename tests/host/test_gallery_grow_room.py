@@ -74,9 +74,9 @@ class Wired(unittest.TestCase):
         self.assertIn("if (cap > 0 && cap < side) side = cap;", c)
 
     def test_screen_pass_opens_an_animated_one(self):
-        body = self.G[self.G.index("bool gallery_test_open(void)"):]
+        body = self.G[self.G.index("bool gallery_test_open_kind(bool moving)"):]
         body = body[:body.index("\n}\n")]
-        self.assertIn("if (s_tile[k] && item_anim(s_tile_id[k])) { i = k; break; }", body)
+        self.assertIn("if (s_tile[k] && item_anim(s_tile_id[k]) == moving) { i = k; break; }", body)
         self.assertIn("view_show(i);", body)
         self.assertIn('{ "gallery open", 5000 }', (FW / "screen_pass.c").read_text())
 

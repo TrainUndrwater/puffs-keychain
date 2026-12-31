@@ -41,3 +41,14 @@ size_t live_gate_block(bool early_kept, bool ring_kept, bool sdp_kept, size_t ri
 #define LIVE_KEEP_GRACE_MS 20000
 // ended_ms: when the last call ended (0: none since they were freed or taken); true: free them now
 bool live_keep_due(int64_t ended_ms, int64_t now_ms);
+
+// callsim's internal RAM (iram-2): a real call's take, as pieces of the sizes it dips by. From the newest real call in
+// battery.log (27 Dec 19:41, by itself): internal from 26 KB, low/blk at open 24/7, oai 9/7, connect 5/7, talk 0/7, so
+// 26 KB in pieces no bigger than the 7 KB largest block: open 2; the TLS handshake 15 (6+5+4); connect 4; talk 5 (I2S
+// and WebRTC, 3+2). A piece is skipped when it would leave internal free under LIVE_SIM_INT_FLOOR_KB (never the last
+// few KB: the sim must not starve the system); what was skipped is logged ("callsim: short by N KB").
+#define LIVE_SIM_INT_FLOOR_KB 8
+#define LIVE_SIM_INT_N 7
+extern const uint8_t live_sim_int_kb[LIVE_SIM_INT_N];
+// true: take a piece of block bytes with free_now internal free (it leaves at least floor bytes)
+bool live_sim_int_take(size_t free_now, size_t block, size_t floor);

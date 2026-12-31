@@ -98,6 +98,33 @@ static const char *const WEATHER[] = { "weather", "forecast", "rain", "raining",
     "umbrella", "sunny", "windy", "how hot", "how cold", "how warm", "degrees", NULL };
 static const char *const WHEN[] = { "today", "tonight", "tomorrow", "this", "next", "right", "now", "please", "later", NULL };
 
+// "jazz everywhere but the den, the attic": the query up to where the rooms begin, then all of them (never a part:
+// music would play where they said not to)
+static void music_rooms(const char *s, lt_route_t *r)
+{
+    static const char *const ROOM[] = { " in the ", " on the ", " everywhere", " upstairs", " downstairs", " on every ", " in every ", " on all the ", " in all the ",
+                                        " on all speakers", " in all rooms", " on all of the ", " in all of the ", NULL };
+    const char *at = NULL, *end = s + strcspn(s, ".?!;");
+    for (const char *const *w = ROOM; *w; w++) {
+        const char *q = strstr(s, *w);
+        if (q && q < end && (!at || q < at) && !(q - s >= 4 && !strncmp(q - 4, " and", 4))) at = q;   // ("there and everywhere" is a title)
+    }
+    char c[sizeof(r->c)];
+    snprintf(c, sizeof(c), "%.*s", (int)((at ? at : end) - s), s);
+    tail(r->c, sizeof(r->c), c);
+    if (!at) return;
+    if (!strncmp(at, " in the ", 8) || !strncmp(at, " on the ", 8)) at += 8;
+    at += strspn(at, " ");
+    snprintf(r->b, sizeof(r->b), "%.*s", (int)(end > at ? end - at : 0), at);
+    static const char *const POLITE[] = { "please", "thanks", "now", NULL };
+    size_t k = strlen(r->b);
+    for (const char *const *w = POLITE; ; w++) {
+        while (k && (r->b[k - 1] == ' ' || r->b[k - 1] == ',')) r->b[--k] = 0;
+        if (!*w) break;
+        size_t l = strlen(*w);
+        if (k > l && !strcmp(r->b + k - l, *w) && (r->b[k - l - 1] == ' ')) r->b[k -= l] = 0;
+    }
+}
 static void music(const char *s, lt_route_t *r)
 {
     static const char *const PAUSE[] = { "pause", "stop the music", "stop playing", "stop it", NULL };
@@ -106,7 +133,6 @@ static void music(const char *s, lt_route_t *r)
     static const char *const UP[] = { "louder", "turn it up", "volume up", "turn up", NULL };
     static const char *const DOWN[] = { "quieter", "softer", "turn it down", "volume down", "turn down", NULL };
     static const char *const NOW[] = { "what's playing", "what is playing", "what song", "what's on", NULL };
-    static const char *const ROOM[] = { " in the ", " on the ", NULL };
     const char *p;
     strcpy(r->a, "now");
     if (any(s, NOW)) return;
@@ -121,11 +147,7 @@ static void music(const char *s, lt_route_t *r)
     }
     if ((p = word(s, "play")) || (p = word(s, "resume"))) {
         strcpy(r->a, "play");
-        if (!strncmp(p, "play", 4)) tail(r->c, sizeof(r->c), p + 4);
-        for (const char *const *w = ROOM; *w; w++) {
-            char *at = strstr(r->c, *w);
-            if (at) { tail(r->b, sizeof(r->b), at + strlen(*w)); *at = 0; }
-        }
+        if (!strncmp(p, "play", 4)) music_rooms(p + 4, r);
         if (!strcmp(r->c, "something") || !strcmp(r->c, "music") || !strcmp(r->c, "it") || !strcmp(r->c, "some music")) r->c[0] = 0;
     }
 }
@@ -137,6 +159,27 @@ bool lt_cancels(const char *words)
     char s[400];
     lower(s, sizeof(s), words ? words : "");
     return any(s, NOT);
+}
+
+int lt_yes(const char *words)
+{
+    static const char *const YES[] = { "yes", "yeah", "yep", "sure", "yes please", "yeah please", "please do", "yes include it", "include it",
+        "add it", "yes add it", "yes that too", "that too", "yes do that", "yes it's fine", NULL };
+    static const char *const NO[] = { "no", "nope", "no thanks", "no thank you", "leave it out", "no leave it out", "not that one", "don't", "no don't", NULL };
+    char s[400], t[64];
+    size_t k = 0;
+    lower(s, sizeof(s), words ? words : "");
+    for (const char *p = s; *p; p++) {       // its words with one space between, no commas or stops
+        bool in = isalnum((unsigned char)*p) || *p == '\'';
+        if (!in && (!k || t[k - 1] == ' ')) continue;
+        if (k + 2 > sizeof(t)) return 0;     // more than a yes
+        t[k++] = in ? *p : ' ';
+    }
+    while (k && t[k - 1] == ' ') k--;
+    t[k] = 0;
+    for (int i = 0; YES[i]; i++) if (!strcmp(t, YES[i])) return 1;
+    for (int i = 0; NO[i]; i++) if (!strcmp(t, NO[i])) return -1;
+    return 0;
 }
 
 lt_kind_t lt_route(const char *words, bool draw, lt_route_t *r)

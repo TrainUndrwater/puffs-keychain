@@ -15,6 +15,7 @@
 #include "esp_timer.h"
 #include "esp_app_desc.h"
 #include "nvs_flash.h"
+#include "nvs.h"   // nvs_get_stats
 #include "bsp/esp-bsp.h"
 #include "bsp/display.h"
 #include <string.h>
@@ -31,7 +32,10 @@
 #include "buttons.h"
 #include "hw_volume.h"
 #include "power.h"
+#include "power_why_logic.h"
 #include "wallclock.h"
+#include "rest_logic.h"
+#include "voicechat_face.h"   // home's clock at rest
 #include "selftest.h"
 #include "storage.h"
 #include "sync.h"
@@ -45,12 +49,21 @@
 #include "live_kit.h"
 #include "sonos_find.h"
 #include "house_notes.h"
+#include "home_drawing.h"
+#include "gallery.h"
+#include "mailcal.h"
+#include "mapbox.h"
+#include "mycal.h"
+#include "mynotes.h"
 #include "nest.h"
 #include "test.h"
 #include "voices.h"
 #include "watch.h"
 #include "home_watch.h"
 #include "use_log.h"
+#include "sonos_test.h"
+#include "touch_note.h"
+#include "touch_sig.h"
 #include "iram_trip.h"
 #include "plug_logic.h"
 #include "dot_nap_logic.h"
@@ -183,9 +196,8 @@ static void end_chime(void)
 
 // ----------------------------------------------------------------- screen
 
-// awake -> (idle CONFIG_PUFFS_SCREEN_TIMEOUT_SEC) -> dozing: sleeping critter,
-// black but for the z's -> (REST_ZZZ_SEC more) -> only the green dot (avatar_rest).
-// A tap, a button, raising it or shaking it wakes it up.
+// awake -> (idle CONFIG_PUFFS_SCREEN_TIMEOUT_SEC) -> dozing: home's clock alone, dim -> on battery (REST_CLOCK_SEC, less
+// at night) -> off (rest_logic.h). A tap, a button, raising it or shaking it wakes it up.
 static enum { SCREEN_AWAKE, SCREEN_DOZING, SCREEN_OFF } s_screen = SCREEN_AWAKE;
 static int64_t s_last_activity;
 // how long since someone pressed, tapped, raised or talked (mac_status polls slower when idle)
@@ -199,7 +211,17 @@ static bool s_just_woke = true;   // show the status line once after waking (and
 // round in 2 s, say which step it's in (once per stall).
 static volatile const char *s_stage = "start";
 static volatile int64_t s_loop_at;
-#define STAGE(n) (s_stage = (n))
+// ... and which step used the most of this task's stack so far, told as it falls (29 Dec: 1,032 bytes left, and the tick couldn't say
+// by whom). The loop is slow: a look a step costs nothing seen
+static void stack_low(const char *was)
+{
+    static unsigned told = 2100;
+    const unsigned left = uxTaskGetStackHighWaterMark(NULL);
+    if (left + 64 > told) return;
+    told = left;
+    use_log("main stack: %u bytes left at the least, in %s", left, was);
+}
+#define STAGE(n) (stack_low((const char *)s_stage), s_stage = (n))
 // A real freeze (20 s with the loop stuck, 9 Dec: it froze in the Pals list on
 // battery and only a replug brought it back) restarts it, and the next boot
 // writes where it was stuck into events.log.
@@ -246,19 +268,6 @@ static void stall_check(void *arg)
     }
 }
 
-// Resting (owner, 17 Dec 4:00 PM; plugged in too, 4:34 PM): after 60 s idle only the sleeping z's
-// are lit, everything else black; 3 minutes later only a green dot the size of the alerts badge, so
-// you can see it's on (avatar_rest).
-#define REST_ZZZ_SEC 180
-#define REST_DOT_BRIGHTNESS 10   // the dot alone; 1% was too dim to see (9 Dec)
-// what resting shows (battery test, owner 17 Dec 6:02 PM): 0 the Z's then the dot, 1 only the Z's, 2 only the dot
-#if CONFIG_PUFFS_REST_ZZZ
-#define REST_ONLY 1
-#elif CONFIG_PUFFS_REST_DOT
-#define REST_ONLY 2
-#else
-#define REST_ONLY 0
-#endif
 // deep sleep after a long rest on battery: PUFFS_BATTERY_DEEP_SLEEP, off since 9 Dec, and off for
 // the battery test too (owner, 17 Dec 6:19 PM)
 #define REST_DEEP_SLEEP (DEEP_SLEEP_AFTER_DOZE_MS > 0)
@@ -275,14 +284,24 @@ static bool s_dot_light;   // the dot by day: Wi-Fi on lightly (dot_nap_logic.h)
 static int s_panel_pct = -1;   // the panel brightness last set (for battery.log)
 static const char *screen_stage(void);
 static void batlog(const char *what);
-static int64_t s_rest_req;   // a PWR press asked for the dot (0 = no); it comes once nothing is busy
-static bool s_on_battery;
+static int64_t s_rest_req;   // a PWR press asked for rest (0 = no); it comes once nothing is busy
+static bool s_on_battery, s_power_known;
+static int64_t s_time_at;   // when the time came on (rest_off_due)
+static int64_t s_woke_at;   // when the screen last came on (rest_ours)
+#define REST_BOOT 0x2E57B007
+static RTC_NOINIT_ATTR uint32_t s_rest_boot;   // REST_BOOT: an install restarted it while it rested
 bool app_screen_dark(void) { return s_screen == SCREEN_OFF; }
 bool app_screen_awake(void) { return s_screen == SCREEN_AWAKE; }
 bool app_on_battery(void) { return s_on_battery; }
-// A camera alert woke it from the green dot: once it rests again untouched, straight back to the
-// dot, not the Z's (owner, 18 Dec 8:59 AM: back to whichever it was in)
-static int64_t s_cam_dot_activity = -1;
+// A camera alert woke it from fully off: once it rests again untouched, straight back to off, not the time (18 Dec: back to whichever it was in)
+#define NO_CAM INT64_MIN   // (just after a start the times go below 0: 30 Dec, an alert 16 s after one)
+static int64_t s_cam_off_activity = NO_CAM;
+// ...and from the time back to the time, its wait carried on (30 Dec). Until someone touches it only the alert is there: nothing
+// is opened or made behind it (Music as home, Now's pictures, the pal's hello)
+static int s_cam_from;            // SCREEN_OFF or SCREEN_DOZING, while s_cam_off_activity says so
+static int64_t s_cam_time_at;     // when that time had come on
+static bool s_cam_hello;          // what a wake opens, owed until someone's there
+bool app_alert_only(void) { return s_screen == SCREEN_AWAKE && s_cam_off_activity == s_last_activity; }
 
 // The screen code waits for the display lock. A freeze on battery (11 Dec 6:27,
 // 20 s stuck in 'screen'; and 9 Dec) left no clue which side held it. Wait the
@@ -312,10 +331,7 @@ static bool screen_lock(const char *where)
     return false;
 }
 
-// Overnight on battery (10:30 PM to 7 AM) there's no dot: the picture goes black, and a second later, with that black
-// in its memory, the panel powers down (owner, 21 Dec 7:24 AM; from 10:30, not
-// 9:30 with the quiet hours, 7:25 AM). Everything
-// else about the dot stays: a pick-up, a touch or a button wakes it, and the hourly check runs in the dark.
+// Off: the picture goes black, and a second later, with that black in its memory, the panel powers down.
 #define REST_BLACK_MS 1000   // the black frame is on the panel by then
 static bool s_panel_off;
 static int64_t s_black_at;
@@ -324,9 +340,9 @@ static int64_t s_black_at;
 static bool rest_dark_at(bool on_battery, bool clock_ok, int hour, int min)
 {
     int m = hour * 60 + min;
-    return on_battery && clock_ok && (m >= DARK_FROM_MIN || m < DARK_TO_MIN);   // no clock: the dot
+    return on_battery && clock_ok && (m >= DARK_FROM_MIN || m < DARK_TO_MIN);
 }
-static bool rest_dark(void)
+static bool rest_dark(void)   // 10:30 PM to 7 AM on battery: the time stays 3 minutes, not 10
 {
     time_t t = time(NULL);
     struct tm lt;
@@ -342,23 +358,105 @@ static void panel_power_on(void)   // display lock held, before anything is show
     snprintf(l, sizeof(l), "panel on, %d mV", power_read().battery_mv);
     batlog(l);
 }
-static void rest_dot(void)   // display lock held: the dot, or black overnight
+// The panel's way up as it wakes (rest_logic.h): from off the time is drawn first, dim; then the cover goes and the panel
+// brightens to the slider while the face comes in. On LVGL's own task, a step a turn
+static lv_timer_t *s_ramp;
+static int64_t s_ramp_at;
+static bool s_ramp_time;   // still waiting for the time's own picture
+static void ramp_stop(void) { if (s_ramp) { lv_timer_delete(s_ramp); s_ramp = NULL; } }
+static void panel_pct(int pct) { if (pct != s_panel_pct) { s_panel_pct = pct; bsp_display_brightness_set(pct); } }
+static int rest_pct(void)   // the time's own level: day or night, worked out once a minute (rest_logic.h)
 {
-    bool dark = rest_dark();
-    if (!dark) panel_power_on();
-    else s_black_at = now_ms();
-    avatar_rest(dark ? 3 : 2);
-    s_panel_pct = dark ? 0 : REST_DOT_BRIGHTNESS;
-    bsp_display_brightness_set(s_panel_pct);
+    static int pct = REST_NIGHT_PCT, day = -1;
+    static int64_t minute = -1;
+    const int64_t now = time(NULL);
+    if (now / 60 == minute) return pct;
+    minute = now / 60;
+    static wx_place_t at;
+    const bool placed = live_kit_place(&at);
+    pct = rest_panel_pct(placed, at.lat, at.lon, now);
+    struct tm tm;
+    const time_t n = (time_t)now;
+    localtime_r(&n, &tm);
+    if (placed && now > 1700000000 && day != tm.tm_yday) {   // once a day in the log: the two times
+        day = tm.tm_yday;
+        int64_t up, down;
+        if (rest_sun_times(at.lat, at.lon, now, &up, &down)) {
+            char l[64], a[12], b[12];
+            time_t u = (time_t)up, d = (time_t)down;
+            localtime_r(&u, &tm); strftime(a, sizeof(a), "%H:%M", &tm);
+            localtime_r(&d, &tm); strftime(b, sizeof(b), "%H:%M", &tm);
+            snprintf(l, sizeof(l), "rest: sun up %s, down %s, panel %d%%", a, b, pct);
+            batlog(l);
+        }
+    }
+    return pct;
 }
-static void rest_night_tick(void)   // each pass on the dot: 10:30 PM and 7 AM come while it rests
+static void rest_level_tick(void)   // sunrise or sunset while the time shows: the other level, in one step
 {
+    if (s_screen != SCREEN_DOZING || s_ramp || rest_pct() == s_panel_pct) return;
+    pwrsleep_light(false);   // no panel command from a sleeping chip
+    if (!screen_lock("level")) return;
+    panel_pct(rest_pct());
+    bsp_display_unlock();
+}
+static void ramp_cb(lv_timer_t *t)
+{
+    (void)t;
+    int64_t ms = now_ms() - s_ramp_at;
+    if (s_ramp_time) {
+        if (!vcface_rest_drawn() && ms < 150) return;
+        s_ramp_time = false;
+        panel_pct(rest_pct());
+        avatar_rest(0);
+        s_ramp_at = now_ms();
+        return;
+    }
+    panel_pct(rest_ramp_pct(rest_pct(), nav_brightness(), ms));
+    if (ms >= WAKE_RAMP_MS) ramp_stop();
+}
+static void ramp_start(bool from_off)   // display lock held
+{
+    ramp_stop();
+    s_ramp_time = from_off && vcface_clock_ready();
+    if (s_ramp_time) avatar_rest(1);
+    else avatar_rest(0);
+    s_ramp_at = now_ms();
+    s_ramp = lv_timer_create(ramp_cb, 10, NULL);
+}
+
+static void screen_off(const char *why)   // black now; rest_tick powers the panel down
+{
+    if (!screen_lock("off")) return;   // next pass tries again
+    ramp_stop();
+    avatar_rest(3);
+    s_panel_pct = -1;   // (the slider sets the panel itself)
+    panel_pct(0);
+    s_black_at = now_ms();
+    bsp_display_unlock();
+    s_screen = SCREEN_OFF;
+    batlog(why);
+}
+static void screen_doze(void);
+static void rest_plugged(void)   // off on the charger (plugged in, an update's restart at night): the time, once there is one
+{
+    if (!screen_lock("plugged")) return;
+    bool clock = vcface_clock_ready();
+    bsp_display_unlock();
+    if (clock) screen_doze();
+}
+static void rest_tick(void)   // each pass while off
+{
+    rest_level_tick();
     if (s_screen != SCREEN_OFF) return;
-    if (rest_dark() != (avatar_rest_stage() == 3)) {
-        if (!screen_lock("night")) return;
-        rest_dot();
+    if (!avatar_rest_stage() && !s_ramp) {   // started dark: nothing plays unseen, and the panel powers down as from the time
+        if (!screen_lock("dark start")) return;
+        avatar_rest(3);
+        s_black_at = now_ms();
         bsp_display_unlock();
-    } else if (avatar_rest_stage() == 3 && !s_panel_off && now_ms() - s_black_at > REST_BLACK_MS) {
+    }
+    if (rest_time_back(s_power_known, s_on_battery, true)) { rest_plugged(); if (s_screen != SCREEN_OFF) return; }   // on the charger the time stays
+    if (avatar_rest_stage() == 3 && !s_panel_off && now_ms() - s_black_at > REST_BLACK_MS) {
         char l[48];
         snprintf(l, sizeof(l), "panel off, %d mV", power_read().battery_mv);
         if (!screen_lock("panel off")) return;
@@ -374,22 +472,21 @@ static void screen_wake(void)
     s_last_activity = now_ms();
     if (s_screen != SCREEN_AWAKE) {
         s_just_woke = true;
+        s_woke_at = now_ms();
         ESP_LOGI(TAG, "screen: awake");
     }
     // Panel commands share the QSPI bus with frame transfers: send them under
     // the display lock, or a command lands mid-frame and leaves a torn band.
     if (s_screen != SCREEN_AWAKE && !screen_lock("wake")) return;   // next pass tries again
     if (s_screen != SCREEN_AWAKE) panel_power_on();
-    if (s_screen == SCREEN_OFF) bsp_display_backlight_on();
-    if (s_screen != SCREEN_AWAKE && avatar_rest_stage()) avatar_rest(0);   // battery rest: the cover comes off
     if (s_screen != SCREEN_AWAKE) {
         board_display_idle(false);   // back to full color
         avatar_set_low_color(false);
-        bsp_display_brightness_set(nav_brightness());
-        s_panel_pct = nav_brightness();
+        ramp_start(s_screen == SCREEN_OFF);   // the cover comes off and the panel comes up
         lv_obj_invalidate(lv_screen_active());
         bsp_display_unlock();
         batlog("wake");
+        touch_note_woke();
     }
     s_screen = SCREEN_AWAKE;
 }
@@ -400,54 +497,39 @@ static void screen_wake(void)
 // (owner, 9 Dec): talking to the pal, it thinking, then Messages.
 #define TALK_MIN_THINK_MS 1800
 
-static void screen_doze(void);
-static void screen_rest_now(void)   // PWR: straight to the green dot
+static void screen_doze(void)   // home's clock alone (rest_logic.h)
 {
     watch_rest_close();   // an open Alerts closes as the screen rests
-    // the Z's only (battery test), or on the charger, where resting is only ever the Z's (owner,
-    // 19 Dec 9:13 AM: "just have the ZZZ mode"): the rest press dozes
-    if (REST_ONLY == 1 || !s_on_battery) {
-        screen_doze();
-        s_rest_req = 0;
+    if (!screen_lock("doze")) return;
+    if (!vcface_clock_ready()) {   // no time to show: straight to off
+        bsp_display_unlock();
+        if (s_screen != SCREEN_OFF) screen_off("rest: off, no clock");
         return;
     }
-    if (!screen_lock("rest")) return;   // next pass tries again
-    rest_dot();
-    bsp_display_unlock();
-    s_screen = SCREEN_OFF;
-    s_rest_req = 0;
-    ESP_LOGI(TAG, "screen: dark, green dot (PWR)");
-    batlog("rest press: dot");
-}
-
-static void screen_doze(void)   // black but for the z's
-{
-    watch_rest_close();   // an open Alerts closes as the screen rests: the pal's Z's, not a dim list
-    if (!screen_lock("doze")) return;
-    panel_power_on();   // plugged in overnight: the Z's
-    int doze_pct = LV_MAX(3, CONFIG_PUFFS_SLEEP_BRIGHTNESS * nav_brightness() / 100);   // doze dims relative to the slider
-    bsp_display_brightness_set(doze_pct);
-    s_panel_pct = doze_pct;
-    avatar_rest(1);   // black but for the z's, plugged in or not (owner, 17 Dec 4:34 PM)
+    panel_power_on();
+    ramp_stop();
+    avatar_rest(1);
+    s_panel_pct = -1;   // (the slider sets the panel itself)
+    panel_pct(rest_pct());
 #if CONFIG_PUFFS_DOZE_8_COLOR
     if (board_display_idle(true) == ESP_OK) avatar_set_low_color(true);   // 8 colors, lower power
 #endif
     lv_obj_invalidate(lv_screen_active());   // repaint every pixel: nothing old stays behind
     bsp_display_unlock();
     s_screen = SCREEN_DOZING;
-#if CONFIG_PUFFS_DOZE_8_COLOR
-    ESP_LOGI(TAG, "screen: dozing (8-color)");
-#else
-    ESP_LOGI(TAG, "screen: dozing (dimmed to %d%% of your %d%%: panel %d of 255)", CONFIG_PUFFS_SLEEP_BRIGHTNESS,
-             nav_brightness(), doze_pct * 255 / 100);
-#endif
-    batlog("rest: zzz");
+    s_time_at = now_ms();
+    batlog("rest: time");
+}
+static void screen_rest_now(void)   // PWR: the time, and off after its wait
+{
+    screen_doze();
+    s_rest_req = 0;
 }
 
 static void screen_maybe_sleep(bool busy)
 {
     if (s_rest_req && now_ms() - s_rest_req > 30000) s_rest_req = 0;   // a turn that never went quiet: forget it
-    if (s_rest_req && !busy && s_screen != SCREEN_OFF) { screen_rest_now(); return; }
+    if (s_rest_req && !busy && s_screen == SCREEN_AWAKE) { screen_rest_now(); return; }
     if (CONFIG_PUFFS_SCREEN_TIMEOUT_SEC == 0 || busy) {
         if (busy) screen_wake();
         return;
@@ -458,31 +540,30 @@ static void screen_maybe_sleep(bool busy)
         // it ends (owner, 18 Dec 1:20 PM: "keep the screen awake whenever there's video playing")
         int64_t hold = now_ms() - (int64_t)CONFIG_PUFFS_SCREEN_TIMEOUT_SEC * 1000 + 3000;
         if (s_last_activity < hold) {
-            if (s_cam_dot_activity == s_last_activity) s_cam_dot_activity = hold;   // still back to the dot after
+            if (s_cam_off_activity == s_last_activity) s_cam_off_activity = hold;   // still back to off after
             s_last_activity = hold;
         }
     }
-    int64_t idle = now_ms() - s_last_activity;
-    if (s_screen == SCREEN_AWAKE && idle > CONFIG_PUFFS_SCREEN_TIMEOUT_SEC * 1000) {
+    int64_t idle = now_ms() - s_last_activity, step = use_log_test_ms();
+    bool ours = s_screen == SCREEN_AWAKE && rest_ours(s_on_battery, s_woke_at, owner_last_ms(NULL), step);
+    if (s_screen == SCREEN_AWAKE && (idle > CONFIG_PUFFS_SCREEN_TIMEOUT_SEC * 1000 || (ours && idle > REST_OURS_SEC * 1000 && now_ms() - step > REST_OURS_SEC * 1000))) {
         // doze on the home screen; an open chat stays (owner, 10 Dec); with Sonos playing, home is
         // Music's Now playing, so everything goes back there and it dozes on it (owner, 11 Dec
         // 11:43, 12:38)
-        if (!music_doze() && !nav_chat_open()) nav_home();
-        bool cam_dot = s_cam_dot_activity == s_last_activity;   // woke from the dot for a camera, untouched
-        s_cam_dot_activity = -1;
-        if ((REST_ONLY == 2 || cam_dot) && s_on_battery) {   // the dot only (battery test), or back to the dot; never on the charger
-            screen_rest_now();
+        bool cam = app_alert_only(), cam_off = cam && s_cam_from == SCREEN_OFF;   // woke for a camera, untouched: as it was
+        s_cam_off_activity = NO_CAM;
+        s_cam_hello = false;
+        if (cam) {}   // (what's under it is as the last rest left it)
+        else if (!music_doze() && !nav_chat_open()) nav_home();
+        if ((cam_off || ours) && s_on_battery) {
+            watch_rest_close();
+            screen_off(ours ? "rest: off, only a remote step" : "rest: off, as before the camera");
             return;
         }
         screen_doze();
-    } else if (REST_ONLY == 0 && s_on_battery && s_screen == SCREEN_DOZING &&   // on the charger the Z's stay (19 Dec 9:13 AM)
-               idle > (CONFIG_PUFFS_SCREEN_TIMEOUT_SEC + REST_ZZZ_SEC) * 1000) {
-        if (!screen_lock("dark")) return;
-        rest_dot();   // dark but for the green dot, dim (all dark overnight)
-        batlog("rest: dot");
-        bsp_display_unlock();
-        s_screen = SCREEN_OFF;
-        ESP_LOGI(TAG, "screen: dark, green dot after %lld s idle (%s)", (long long)(idle / 1000), s_on_battery ? "battery" : "plugged in");
+        if (cam && s_cam_from == SCREEN_DOZING && s_screen == SCREEN_DOZING) s_time_at = s_cam_time_at;
+    } else if (s_screen == SCREEN_DOZING && rest_off_due(s_on_battery, true, rest_dark(), now_ms() - s_time_at)) {
+        screen_off("rest: off");
     }
 }
 
@@ -493,7 +574,7 @@ static void screen_maybe_sleep(bool busy)
 
 static const char *screen_stage(void)
 {
-    return s_screen == SCREEN_AWAKE ? "awake" : s_screen == SCREEN_DOZING ? "zzz" : "dot";
+    return s_screen == SCREEN_AWAKE ? "awake" : s_screen == SCREEN_DOZING ? "time" : "off";
 }
 
 #define BATLOG_CAP 6144
@@ -514,6 +595,7 @@ static int s_push_n;
 static volatile int s_push_sent;  // bytes the bridge took (the task sets it, the loop drops them)
 static volatile bool s_push_busy;
 static int s_push_skipped;      // lines not pushed (a post was out and they didn't fit): said once in again
+static volatile bool s_push_ok;   // the last post was taken (a bridge that's away is asked every 2 minutes only)
 static volatile int s_push_oks;   // posts the bridge took, since boot (the night's check ends on one)
 static char *volatile s_push_body;   // the post to send, set before the wake
 static TaskHandle_t s_push_task;
@@ -526,11 +608,13 @@ static void push_task(void *arg)
     s_push_body = NULL;
     char out[32];
     int n = (int)strlen(body);
-    if (watch_post("/batlog", body, out, sizeof(out), 4000) >= 0 && !strncmp(out, "ok", 2)) {
+    s_push_ok = watch_post("/batlog", body, out, sizeof(out), 4000) >= 0 && !strncmp(out, "ok", 2);
+    if (s_push_ok) {
         s_push_sent = n;
         s_push_oks++;
         if (!strncmp(out, "ok selftest ", 12)) screen_pass_set_rounds(atoi(out + 12));   // a soak: N rounds
         if (!strncmp(out, "ok selftest", 11)) screen_pass_arm();   // the Mac asked for a screen pass (screen_pass.c)
+        if (!strncmp(out, "ok force ", 9)) tsig_rule_take(out + 9);   // Force's rule, fitted on the Mac to the presses it was told
         if (!strncmp(out, "ok bench", 8)) music_bench_arm();   // the bench build's Music swipe bench (music.c)
     }
     heap_caps_free(body);
@@ -568,7 +652,7 @@ static void batlog_flush(void)
         s_push_n = batlog_push_flush(s_push, s_push_n, BATLOG_PUSH_CAP, s_batlog, sent, busy, &s_push_skipped);
         if (s_push_skipped == skipped0 && s_push_skipped) {   // in again: say how many the Mac's copy is missing
             char b[96];
-            snprintf(b, sizeof(b), "batlog push: %d lines skipped while a post was out (the card has them)\n", s_push_skipped);
+            snprintf(b, sizeof(b), "batlog push: %d lines left out here, no room (the card has them)\n", s_push_skipped);
             s_push_n = batlog_push_add(s_push, s_push_n, BATLOG_PUSH_CAP, b);
             s_push_skipped = 0;
         }
@@ -577,7 +661,7 @@ static void batlog_flush(void)
     s_batlog[0] = 0;
 }
 
-// one line: when, uptime, then the what ("tick ..." a minute, "wake", "rest: zzz", ...)
+// one line: when, uptime, then the what ("tick ..." a minute, "wake", "rest: time", ...)
 static void batlog(const char *what)
 {
     if (!s_batlog) {
@@ -753,6 +837,8 @@ void mem_mark(const char *what)
 void app_main(void)
 {
     ESP_LOGI(TAG, "Puffs firmware %s, milestone %d", PUFFS_FW_VERSION, MILESTONE);
+    ESP_LOGI(TAG, "iram: stacks main %u B, swdraw %u B (haptic 10 KB, ota_write 6 KB unchanged); drawer edit state in %s",
+             (unsigned)CONFIG_ESP_MAIN_TASK_STACK_SIZE, (unsigned)CONFIG_LV_DRAW_THREAD_STACK_SIZE, nav_de_in_psram() ? "PSRAM" : "internal RAM");
     // 21 Dec crash (93f4b0b, 4:46 PM): leaving the light dot, IDF's sleep code logged, newlib made the stdout lock
     // right then, internal RAM was out and it aborted. Make the lock now, while there's room, and keep the sleep
     // code's "Incorrect wakeup source" line (printed on every dot exit, harmless) off the main task's stack.
@@ -778,9 +864,20 @@ void app_main(void)
         // the build too, so real-use fps can be told apart per build after a USB flash (tools/fps_report.py)
         snprintf(b, sizeof(b), "boot (wake reason %d) build %.32s", (int)woke, esp_app_get_description()->version);
         batlog(b);   // in memory until the card is up: written with the first flush
+        {
+            int on, off;
+            char w[300];
+            power_why(&on, &off);
+            power_why_words(w, sizeof(w), on, off, power_batt_mv());
+            batlog(w);
+        }
         batlog_reset_cause();   // why the chip restarted: panic, watchdog, brownout... (7 unexplained boots, 19 Dec night)
         snprintf(b, sizeof(b), "settings rest %s deepsleep %d wifioff %d ble %d",
-                 REST_ONLY == 1 ? "zzz" : REST_ONLY == 2 ? "dot" : "both", REST_DEEP_SLEEP, REST_WIFI_OFF, PUFFS_BLE_ON);
+                 "time", REST_DEEP_SLEEP, REST_WIFI_OFF, PUFFS_BLE_ON);
+        batlog(b);
+        nvs_stats_t st = { 0 };   // room for the mail kit and the like (29 Dec); numbers only
+        nvs_get_stats(NULL, &st);
+        snprintf(b, sizeof(b), "settings memory: %u of %u entries free", (unsigned)st.free_entries, (unsigned)st.total_entries);
         batlog(b);
     }
     wallclock_init();
@@ -813,6 +910,11 @@ void app_main(void)
         },
     };
     bsp_display_start_with_config(&disp_cfg);
+    // No touches until everything they can reach is made (28 Dec 9:26: a swipe down as Puffs started opened Alerts
+    // before watch_init had made its lock, and it crashed). On again before the main loop.
+    bsp_display_lock(-1);
+    lv_indev_enable(NULL, false);
+    bsp_display_unlock();
     mem_mark("screen and draw buffers");
     bsp_display_lock(-1);
     fbtrace_probe_start();   // the bottom rows as LVGL sends them (bottom line hunt, 13 Dec)
@@ -943,7 +1045,9 @@ void app_main(void)
     lv_refr_now(NULL);   // black (or the first fox frame) is now in the panel
     // an update's restart at night stays dark (26 Dec: updates go on overnight on the charger as soon as
     // they're ready): the backlight comes on at the first touch or raise (screen_wake), never by itself
-    bool dark_boot = esp_reset_reason() == ESP_RST_SW && time(NULL) > 1700000000 && cam_quiet_now();
+    bool rested = s_rest_boot == REST_BOOT;   // it rested as the update came: so it does after it (on the charger the time comes back)
+    s_rest_boot = 0;
+    bool dark_boot = esp_reset_reason() == ESP_RST_SW && (rested || (time(NULL) > 1700000000 && cam_quiet_now()));
     if (dark_boot) s_screen = SCREEN_OFF;
     else {
         bsp_display_backlight_on();
@@ -956,9 +1060,12 @@ void app_main(void)
              (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
              (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024));
 #if CONFIG_PUFFS_RAISE_TO_WAKE
+    if (MILESTONE >= 2) tsig_tidy();   // (it waits 30 s by itself)
     if (motion_start() != ESP_OK) ESP_LOGW(TAG, "motion sensor not found: no raise to wake");
 #endif
-    haptic_start();   // the DA7280 on the header, if fitted (docs/HAPTIC.md); quiet without it
+    esp_err_t hap_err = haptic_start();   // the DA7280 on the header, if fitted (docs/HAPTIC.md); quiet without it
+    // said with the boot marks (28 Dec): the haptic task's 10 KB stack is in the "sync and Mac status" int only when it started
+    use_log("haptic at boot: %s (err %d), int %u KB", haptic_present() ? "on" : "off", (int)hap_err, (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024));
     if (MILESTONE >= 2 && !storage_ready()) {
         avatar_set_mood(MOOD_ERROR);
         avatar_set_status("No microSD card.\nInsert a FAT32 card and restart.");
@@ -966,10 +1073,16 @@ void app_main(void)
     if (MILESTONE >= 3) audio_set_ambient(audio_ambient_saved());   // off until you turn it on
     if (MILESTONE >= 4) sync_init();
     ota_boot_check();   // a build that came over Wi-Fi is marked good once it stays up (ota.c)
+#if CONFIG_PUFFS_LIVE_VOICE
+    if (MILESTONE >= 5) mynotes_init();   // the notes' copy on the card; the check-ins tell it about the Mac's (29 Dec)
+#endif
     if (MILESTONE >= 5) mac_status_start();
     if (MILESTONE >= 5) sonos_find_init();   // any music by name (off until switched on)
     if (MILESTONE >= 5) { live_kit_init(); live_kit_start(); }   // GPT calls with the Mac off (owner, 21 Dec 6:59 PM)
 #if CONFIG_PUFFS_LIVE_VOICE
+    if (MILESTONE >= 5) mycal_init();         // long events for Now and the calendar card, read without the Mac (30 Dec)
+    if (MILESTONE >= 5) mapbox_init();        // the calendar card\'s map and drive time, from Mapbox (30 Dec)
+    if (MILESTONE >= 5) mailcal_init();       // Fastmail with the Mac off (29 Dec)
     if (MILESTONE >= 5) house_notes_init();   // the camera notes (owner, 22 Dec 8:54 AM)
     if (MILESTONE >= 5) { nest_init(); nest_start(); }   // camera alerts with the Mac off (owner, 22 Dec 1:09 PM)
 #endif
@@ -1029,6 +1142,9 @@ void app_main(void)
     esp_timer_handle_t wdh;
     if (esp_timer_create(&wd, &wdh) == ESP_OK) esp_timer_start_periodic(wdh, 1000000);
     perf_serial_start();   // measurement builds only (config/perf-serial.cfg)
+    bsp_display_lock(-1);
+    lv_indev_enable(NULL, true);   // off since the screen started (above): a finger already down counts from here
+    bsp_display_unlock();
     for (;;) {
         s_loop_at = esp_timer_get_time();
 #if LV_USE_PERF_MONITOR
@@ -1084,6 +1200,11 @@ void app_main(void)
         music_later_tick();
 #if CONFIG_PUFFS_LIVE_VOICE
         house_notes_tick();
+        home_drawing_tick();   // moving drawings, made ready for the switcher and home
+        mailcal_tick();
+        mycal_tick();
+        mapbox_tick();
+        mynotes_tick();
         nest_tick();
 #endif
         voices_gpt_tick();
@@ -1135,6 +1256,7 @@ void app_main(void)
                 screen_wake();
                 break;
             case EV_SYNC_ACTIVE: case EV_SYNC_IDLE: case EV_MAC_WORKING: case EV_TALK_CAPTION:
+            case EV_CAMERA_WAKE:   // (its own case wakes it: woken here, it never knew the screen had been off, 18-30 Dec)
                 break;
             default:
                 woke_screen = s_screen != SCREEN_AWAKE;
@@ -1192,12 +1314,14 @@ void app_main(void)
                 break;
             case EV_BTN_PWR:
                 owner_mark("button");
-                // One PWR press puts it to rest at once: dark but for the green dot, plugged in or not
+                // One PWR press puts it to rest at once: the time alone, plugged in or not
                 // (owner, 17 Dec 4:11 PM). A press that woke it only wakes it; the press that turned it
                 // on isn't one. A conversation ends first, as a swipe-away does: Messages goes, and the
                 // dot comes once the turn is quiet. (It toggled always-on before; nothing listens on its own now.)
                 if (vnotes_app_dim()) {
                     // a voice note records on, in the dark
+                } else if (!woke_screen && gallery_back()) {
+                    // a push's menu was up in the Gallery: that alone goes
                 } else if (!woke_screen && now_ms() > 6000) {
                     home_conv_until = 0;
                     if (nav_chat_open() || nav_panel_open()) nav_home();
@@ -1248,11 +1372,13 @@ void app_main(void)
                 // collapsing (owner 20 Dec 3:25 PM). The listening starts from watch_tick once Messages is in.
                 if (MILESTONE >= 5 && ev.type == EV_PTT_START && ev.arg == 3 && talk == TALK_IDLE && !barge_ask &&
                     !audio_note_active() && cam_alert_tell()) break;
+                // the talk button with a Gallery drawing full screen: it stays there under the bar till your first words
+                bool over = ev.type == EV_PTT_START && ev.arg == 3 && !talk_about_alert() && !watch_active() && nav_over_drawing();
                 bool woke = ev.type == EV_WAKE_WORD && ev.arg == 0;   // "Hey Puff" (2 and 4 are Claude's own follow-ups)
                 if (MILESTONE >= 5 && ((ev.type == EV_PTT_START && ev.arg == 3) || woke) && talk == TALK_IDLE && !barge_ask &&
                     !audio_note_active() && !takes.n && voices_gpt()) {   // Settings > Voice > GPT: a live call, in Messages
                     if (avatar_reply_busy()) { avatar_reply_flush(); nav_chat_flush(); }
-                    nav_close_extras();
+                    if (!over) nav_close_extras();
                     if (watch_active()) watch_idle_close("live call");
                     if (live_chat_press(woke ? "wake" : "talk")) {
                         home_conv_until = 0;
@@ -1317,7 +1443,7 @@ void app_main(void)
                     ambient_before_talk = audio_ambient_enabled();
                     audio_set_ambient(false);
                     int64_t t_ui = now_ms();
-                    nav_close_extras();   // the answer plays out at home, or in the chat if it's open
+                    if (!over) nav_close_extras();   // the answer plays out at home, or in the chat if it's open
                     // the alert stack slides away too: it sat over the listening arc, which stays hidden
                     // while it's up, so a press there listened with nothing on screen (owner, 18 Dec 2:04 PM)
                     if (watch_active()) watch_idle_close("talk press");
@@ -1346,7 +1472,7 @@ void app_main(void)
                         talk = TALK_ASKING;
                         // a press on home (27 Dec): home and the glass bar until your first words are
                         // recognized, then Messages with them (nav.c, talk_home_logic.h). Wake words, follow-ups as ever
-                        if (ask_tap && voicechat_on() && !nav_chat_open() && nav_on_home() && !watch_active()) nav_talk_home_begin();
+                        if (ask_tap && voicechat_on() && !nav_chat_open() && nav_talk_base() && !watch_active()) nav_talk_home_begin();
                         else nav_talk_home_cancel();
                         nav_chat_listen();   // your bubble, filled in as you talk
                     } else {
@@ -1520,13 +1646,16 @@ void app_main(void)
             case EV_SYNC_IDLE: syncing = false; break;
             case EV_CAMERA_WAKE:   // a camera alert wakes the screen (owner, 18 Dec 7:06 AM; on battery too, 8:47 AM)
                 {
-                    bool from_dot = s_screen == SCREEN_OFF;
+                    used_since_boot = true;
+                    const int from = app_alert_only() ? s_cam_from : s_screen;   // (a second alert over the first)
+                    if (s_screen == SCREEN_DOZING) s_cam_time_at = s_time_at;
                     if (s_screen != SCREEN_AWAKE) batlog("wake: camera");   // the battery test tells these apart
                     screen_wake();   // plugged in or on battery
                     // ...and rests again soon after the 30 s full screen, unless you touch it
                     if (CONFIG_PUFFS_SCREEN_TIMEOUT_SEC * 1000 > CAM_ALERT_MS + 3000)
                         s_last_activity = now_ms() - CONFIG_PUFFS_SCREEN_TIMEOUT_SEC * 1000 + CAM_ALERT_MS + 3000;
-                    s_cam_dot_activity = from_dot ? s_last_activity : -1;   // back to the dot after
+                    s_cam_off_activity = from != SCREEN_AWAKE ? s_last_activity : NO_CAM;   // back to off, or the time, after
+                    s_cam_from = from;
                 }
                 break;
             case EV_CHAT_TAP: {   // No / Yes under an alert in Messages: the word is your turn (owner, 11 Dec 6:18)
@@ -1573,9 +1702,14 @@ void app_main(void)
 
         // Waking up (a tap, a double-tap on the case, picking it up, a
         // button): show the status line for a few seconds.
+        if (s_just_woke && app_alert_only()) { s_just_woke = false; s_cam_hello = true; }
+        if (s_cam_hello && s_screen == SCREEN_AWAKE && !app_alert_only() && !cam_alert_showing()) {   // touched, and the alert has left
+            s_cam_hello = false;
+            if (MILESTONE >= 5 && talk == TALK_IDLE && !audio_note_active()) music_on_wake();
+        }
         if (s_just_woke && MILESTONE >= 1) {
             // waking from a doze, screen-off or deep sleep (not a fresh power-on):
-            // the z's fade, it shakes its head and waves, then carries on
+            // it shakes its head and waves, then carries on
             if (!s_first_wake || woke != WAKE_POWER_ON) {
                 if (talk == TALK_IDLE && !audio_note_active() && now_ms() >= overlay_until) {
                     overlay = MOOD_WAKE;
@@ -1780,15 +1914,13 @@ void app_main(void)
             if (p.ok && was_batt >= 0 && was_batt != (int8_t)on_battery) {
                 ESP_LOGI(TAG, "power: %s, timers start over", on_battery ? "unplugged" : "plugged in");
                 s_on_battery = on_battery;
-                // on the charger resting is only the Z's (owner, 19 Dec 9:13 AM): plugged in at the
-                // dot, back to the Z's; unplugged in the Z's, stay there and the battery timers
-                // (the dot after REST_ZZZ_SEC) start from now. Otherwise, as before: awake.
+                // on the charger the time stays: plugged in while off, it comes back; unplugged while it shows, it stays
+                // and its wait on battery starts from now. Otherwise: awake.
                 if (!on_battery && s_screen == SCREEN_OFF) screen_doze();
-                else if (on_battery && s_screen == SCREEN_DOZING)
-                    s_last_activity = now_ms() - (int64_t)CONFIG_PUFFS_SCREEN_TIMEOUT_SEC * 1000;
+                else if (on_battery && s_screen == SCREEN_DOZING) s_time_at = now_ms();
                 else screen_wake();
             }
-            if (p.ok) was_batt = on_battery;
+            if (p.ok) { was_batt = on_battery; s_power_known = true; }
             s_on_battery = on_battery;
             {   // the battery in the log: on any change, and every 5 minutes
                 static int64_t blog;
@@ -1847,8 +1979,8 @@ void app_main(void)
                     }
                     haptic_tally_t b;
                     if (haptic_tally_take(&b)) {   // the minute's other buzzes, and any that went wrong (each has a "buzz ..." line)
-                        snprintf(line, sizeof(line), "buzz: %u named, %u cut, %u slow, %u fault, %u skipped, %u dropped, tap %u-%u ms, str %d",
-                                 b.named, b.cut, b.slow, b.fault, b.skipped, b.dropped, b.tap_min, b.tap_max, haptic_strength());
+                        snprintf(line, sizeof(line), "buzz: %u named, %u cut, %u slow, %u fault, %u skipped, %u dropped (%u stuck), tap %u-%u ms, str %d, supply %d mV",
+                                 b.named, b.cut, b.slow, b.fault, b.skipped, b.dropped, b.stuck, b.tap_min, b.tap_max, haptic_strength(), haptic_supply_mv());
                         batlog(line);
                     }
                 }
@@ -1886,7 +2018,7 @@ void app_main(void)
                     bool st_now = screen_pass_running();
                     if (st_was && !st_now) push_at = -BATLOG_PUSH_EVERY_MS;
                     st_was = st_now;
-                    if (sync_connected() && now_ms() - push_at >= BATLOG_PUSH_EVERY_MS) {
+                    if (sync_connected() && batlog_push_due(s_push_n + s_batlog_n, BATLOG_PUSH_CAP, now_ms() - push_at, s_push_ok)) {
                         push_at = now_ms();
                         batlog_flush();
                         batlog_push();
@@ -1899,6 +2031,7 @@ void app_main(void)
                     live_stop();   // a call hangs up first: OpenAI and the Mac hear it end
                     for (int i = 0; i < 60 && live_busy(); i++) vTaskDelay(pdMS_TO_TICKS(50));
                     storage_drain(2000);   // the queued log lines reach the card first
+                    s_rest_boot = s_screen != SCREEN_AWAKE ? REST_BOOT : 0;
                     esp_restart();   // a software restart: no chime or buzz
                 }
             }
@@ -1919,32 +2052,32 @@ void app_main(void)
             }
             if (MILESTONE >= 4) {
                 // Wi-Fi while resting (owner, 18 Dec 8:59 AM, "save battery", cam_rest_wifi): plugged in or
-                // awake on; on battery the Z's on, the green dot off but up for 25 s every 5 minutes to ask
+                // awake on; on battery the time on, off (screen dark) off but up for 25 s every 5 minutes to ask
                 // the bridge for a camera alert, 9:30 PM to 7 AM up once an hour for the log and a waiting
                 // build only (owner, 20 Dec 10:59 PM): no alert, no screen, no sound. REST_WIFI_OFF (battery
-                // test) treats the Z's like the dot. An unset clock isn't quiet here, so Wi-Fi can set it.
+                // test) treats the time like off. An unset clock isn't quiet here, so Wi-Fi can set it.
                 bool base = p.usb || !WIFI_ONLY_WHEN_CHARGING;
                 int stage = s_screen == SCREEN_AWAKE ? CAM_STAGE_AWAKE : s_screen == SCREEN_DOZING ? CAM_STAGE_ZZZ : CAM_STAGE_DOT;
                 bool quiet = time(NULL) > 1700000000 && cam_quiet_now();   // the same quiet hours as the alerts
                 cam_wifi_t rw = cam_rest_wifi(!p.usb, stage, quiet, REST_WIFI_OFF);
                 // Bluetooth nudges (owner, 19 Dec 11:30 AM; ble_logic.h): with the Mac linked, the
-                // Z's and the dot keep Wi-Fi off and bring it up only when the Mac has something
+                // time and off keep Wi-Fi off and bring it up only when the Mac has something
                 // (plus a safety check every 30 min). No link: exactly the rules above.
                 ble_run(!p.usb && stage != CAM_STAGE_AWAKE);   // on battery, resting only (owner, 19 Dec 12:05 PM)
                 bool linked = ble_mac_linked();
                 static int8_t linked_was = -1;
                 rw = ble_rest_wifi(rw, !p.usb, stage, linked);
-                // The dot by day keeps Wi-Fi on lightly (owner, 21 Dec 12:37 PM; dot_nap_logic.h), while the Mac at home answers
+                // Off by day keeps Wi-Fi on lightly (21 Dec; dot_nap_logic.h), while the Mac at home answers
                 static int64_t light_heard;
                 if (stage != CAM_STAGE_DOT || (sync_connected() && !sync_away() && mac_online())) light_heard = now_ms();
                 bool light = base && dot_light_ok(rw == CAM_WIFI_CHECK, stage == CAM_STAGE_DOT, linked, REST_WIFI_OFF, now_ms() - light_heard);
 #if CONFIG_PUFFS_LIVE_VOICE
-                // the Mac is off, and Puffs hears Google itself (nest.c, 22 Dec): the dot stays light for that too
+                // the Mac is off, and Puffs hears Google itself (nest.c, 22 Dec): it stays light for that too
                 if (!light && base && rw == CAM_WIFI_CHECK && stage == CAM_STAGE_DOT && !linked && !REST_WIFI_OFF && !sync_away())
                     light = nest_light(now_ms() - light_heard);
 #endif
-                if (light && !s_dot_light) { batlog("dot: Wi-Fi stays on, lightly"); watch_camera_check(); }
-                if (!light && s_dot_light && rw == CAM_WIFI_CHECK && stage == CAM_STAGE_DOT) batlog("dot: Mac not reached, back to a check every 5 minutes");
+                if (light && !s_dot_light) { batlog("off: Wi-Fi stays on, lightly"); watch_camera_check(); }
+                if (!light && s_dot_light && rw == CAM_WIFI_CHECK && stage == CAM_STAGE_DOT) batlog("off: Mac not reached, back to a check every 5 minutes");
                 s_dot_light = light;
                 if (light) rw = CAM_WIFI_ON;
                 bool want = base && rw == CAM_WIFI_ON;
@@ -2477,7 +2610,9 @@ void app_main(void)
         home_watch_tick(s_speaking_now || talk != TALK_IDLE || home_listening || reply_until || now_ms() < home_conv_until ||
                         avatar_reply_busy());
         cam_alert_tick();
+        STAGE("draw");
         draw_tick();
+        STAGE("music");
         music_tick();
         STAGE("screen");
         // any touch (a tap, a swipe up to Apps or down to Settings) wakes the
@@ -2493,7 +2628,7 @@ void app_main(void)
             if (resting) nav_close_extras();   // as a pull down closes it: the panel's own close, no speaker call
             ota_close_done(resting);
         }
-        rest_night_tick();
+        rest_tick();
 #if CONFIG_PUFFS_TEST_HOOKS
         {   // for the Mac's tests (GET /api/test/state)
             static int64_t last_pass;
@@ -2512,16 +2647,17 @@ void app_main(void)
             if (pass_ms > g_test_main.loop_ms_max) g_test_main.loop_ms_max = pass_ms;
         }
 #endif
-        // The green dot on battery naps (owner, 20 Dec 8:36 AM: "only monitoring the accelerometer,
-        // waking every 5 minutes for Wi-Fi"): light sleep in 2 s naps (pwrsleep_nap). A pick-up, a
+        // Off on battery naps (20 Dec): light sleep in 2 s naps (pwrsleep_nap). A pick-up, a
         // touch or the rest button wakes it at once; between naps the loop runs one pass and the other
         // tasks get 40 ms (the talk button's expander poll, the log tick, the 5-minute camera check,
         // which turns Wi-Fi on and so stops the naps until it's off again). Only with nothing going on.
         static int64_t dot_since, light_hold;
-        if (s_screen != SCREEN_OFF) dot_since = 0;
-        else if (!dot_since) dot_since = now_ms();
+        static int dot_stage;
+        if (s_screen == SCREEN_AWAKE) dot_since = 0;
+        else if (!dot_since || dot_stage != (int)s_screen) dot_since = now_ms();
+        dot_stage = s_screen;
         bool dot_idle = talk == TALK_IDLE && !s_speaking_now && !audio_note_active() && !syncing &&
-                       !(avatar_rest_stage() == 3 && !s_panel_off) &&   // overnight: the panel powers down first
+                       !(avatar_rest_stage() == 3 && !s_panel_off) &&   // the panel powers down first
                        !s_rest_req && !haptic_busy() && !reply_until && now_ms() >= home_conv_until;
         if (dot_nap_ok(s_screen == SCREEN_OFF, on_battery, dot_since ? now_ms() - dot_since : 0, sync_enabled(),
                        ota_pulling(), dot_idle,
@@ -2538,8 +2674,19 @@ void app_main(void)
         }
         // ...and by day it keeps Wi-Fi on lightly (s_dot_light, above): the chip sleeps by itself between beacons, and a pick-up,
         // a touch, a button, an alert or any event brings everything back before the loop acts on it
-        bool light = s_dot_light && sync_connected() && now_ms() >= light_hold && !cam_alert_waiting() &&
-                     dot_nap_ok(s_screen == SCREEN_OFF, on_battery, dot_since ? now_ms() - dot_since : 0, false, ota_pulling(), dot_idle,
+        // The time too (30 Dec: ten minutes at 0% asleep after each use): the panel keeps its picture by itself, so the chip
+        // sleeps between the minutes and comes up for each new one
+        bool timed = false;
+        if (s_screen == SCREEN_DOZING && on_battery && !s_ramp) {
+            if (!vcface_rest_late()) timed = vcface_rest_drawn();
+            else if (now_ms() >= light_hold) {
+                pwrsleep_light(false);   // LVGL runs again
+                if (screen_lock("time")) { vcface_rest_turn(); bsp_display_unlock(); }
+                light_hold = now_ms() + TIME_LIGHT_HOLD_MS;
+            }
+        }
+        bool light = (s_dot_light || timed) && sync_connected() && now_ms() >= light_hold && !cam_alert_waiting() && !sonos_test_on() &&   // (the silent test looks at each mute four times a second)
+                     dot_nap_ok(s_screen == SCREEN_OFF || timed, on_battery, dot_since ? now_ms() - dot_since : 0, false, ota_pulling(), dot_idle,
                                 strcmp(ble_state_name(), "off") == 0, (int)lv_display_get_inactive_time(NULL));
         if (light != pwrsleep_light_on()) pwrsleep_light(light);
         if (pwrsleep_light_on()) {

@@ -123,9 +123,9 @@ class Presence(unittest.TestCase):
         self.assertIn("#define PILL_H      30", st)
         b = st[st.index("static bool pill_bake("):st.index("static void pill_apply(")]
         self.assertNotIn("LV_SYMBOL_WIFI", b)
-        self.assertNotIn("%d%%", b)                              # no percent
+        self.assertNotIn("%d%%", b)                              # no percent (a low battery's on home comes in as its words)
         self.assertNotIn("s_time", b)                            # no time
-        self.assertIn('"%d alerts"', b)
+        self.assertNotIn("alerts", b)                            # the count is on the Alerts app (29 Dec)
         self.assertIn("show(s_strip, hold == 0 && !pm);", st)   # the pill replaces the strip in UI v2
         self.assertIn("lv_snapshot_take(row, LV_COLOR_FORMAT_ARGB8888)", b)
 
@@ -261,8 +261,8 @@ class ClockWeightAndTint(unittest.TestCase):
         for c in (fox, zip_):
             self.assertLess(abs(lum(c) - lum(top)), 6)              # as light as before: readable
         face = read("voicechat_face.c")
-        self.assertIn("s_top = vc_clock_tint(CLOCK_TOP_COL, pal);", face)
-        self.assertIn("s_shown_min = -1;", face[face.index("void vcface_bake("):])   # made again for a new pal
+        self.assertIn("tint_set(vc_clock_tint(CLOCK_TOP_COL, pal), vc_clock_tint(CLOCK_BOT_COL, pal));", face)
+        self.assertIn("s_shown_min = -1;", face[face.index("static void tint_set("):])   # made again for a new pal
 
 
 class BackdropIsFourColourGradient(unittest.TestCase):
@@ -354,12 +354,12 @@ class PullDownNeverOpensMessages(unittest.TestCase):
             d = w[w.index(done):]
             self.assertIn("s_pull_quiet_until = now_ms() + 250;", d[:d.index("\n}\n")])
 
-    def test_home_pull_down_is_alerts_only(self):
+    def test_home_pull_down_is_now_only(self):
         nav = read("nav.c")
         cb = nav[nav.index("static void drag_cb(lv_event_t *e)"):]
         cb = cb[:cb.index("\n}\n")]
         down = cb[cb.index("else if (dy > 0) {"):cb.index("else if (nav_talking_hook")]
-        self.assertIn("s_drag = DRAG_ALERTS;", down)
+        self.assertIn("s_drag = DRAG_NOW;", down)
         self.assertNotIn("DRAG_CHAT", down)
 
 
@@ -371,11 +371,13 @@ class AlertsPullMovesOnePicture(unittest.TestCase):
         w = read("watch.c")
         b = w[w.index("void watch_pull_begin(void)"):]
         b = b[:b.index("\n}\n")]
-        self.assertLess(b.index("list_open(3);"), b.index("pull_pic_take()"))
+        self.assertLess(b.index("list_open(P_NOW);"), b.index("pull_pic_take()"))
         self.assertLess(b.index("pull_pic_take()"), b.index("sw_apply(NULL, -466);"))
         t = w[w.index("static bool pull_pic_take(void)"):]
         t = t[:t.index("\n}\n")]
-        self.assertIn("bigbuf_get((size_t)466 * 466 * 2, false)", t)   # PSRAM, a block the pool hands on
+        k = w[w.index("static bool pull_blocks(void)"):]
+        self.assertIn("bigbuf_get(whole, false)", k[:k.index("\n}\n")])   # PSRAM, a block the pool hands on (or bands)
+        self.assertIn("pull_blocks();", t)
         self.assertIn("LV_COLOR_FORMAT_RGB565", t)   # opaque: home under it isn't drawn
         self.assertIn("if (!s_pull_px) return false;", t)   # no room: the live list moves, as before
         ap = w[w.index("static void sw_apply(void *o, int32_t v)"):][:400]
@@ -401,7 +403,7 @@ class HomeStatusHasNoBackground(unittest.TestCase):
         self.assertIn("show(s_pill_bg, on && !home);", ap)
         self.assertIn("y = PILL_Y;   // the same on home and in every app", ap)
         w = read("watch.c")
-        self.assertIn("ui_status_home(vface && nav_on_home());", w)
+        self.assertIn("ui_status_home(vface && nav_on_home() && (s_view == W_NONE || s_list_page == P_NOW));", w)
 
 
 class MicSendSizesMatchHome(unittest.TestCase):
@@ -415,18 +417,6 @@ class MicSendSizesMatchHome(unittest.TestCase):
         self.assertIn("ui_frost_button(s_sheet, HOME_BTN_D, VC_MSG_MIC_X, VC_MSG_MIC_Y", v)
         t = read("home_tiles.c")
         self.assertIn("84 x 84", t[:2000])
-
-
-class ZzzHoldUnderAlerts(unittest.TestCase):
-    """19 Dec 4:19 PM: the pull at 22 fps; the z's (~30 steps a second) kept drawing under it. They hold under Alerts."""
-
-    def test_held(self):
-        a = read("avatar.c")
-        fz = a[a.index("static void fx_z(void *obj, int32_t v)"):]
-        fz = fz[:fz.index("\n}\n")]
-        self.assertIn("nav_chat_open() || nav_panel_open() || watch_active()", fz)
-        w = read("watch.c")
-        self.assertIn("list %d ms, picture %d ms", w)
 
 
 class AlertsCloseLiftsOnePicture(unittest.TestCase):
@@ -447,40 +437,18 @@ class AlertsCloseLiftsOnePicture(unittest.TestCase):
         self.assertIn("close_lift_begin();", ic[:ic.index("\n}\n")])
 
 
-class AlertsWarmAtIdle(unittest.TestCase):
-    """GF 19 Dec 4:35 PM: a pull spent 174 ms before its first frame. Idle on home, the list and its picture are made ahead."""
-
-    def test_made_ahead_and_used(self):
-        w = read("watch.c")
-        t = w[w.index("static void warm_tick(bool home_free)"):]
-        t = t[:t.index("\n}\n")]
-        self.assertNotIn("WARM_IDLE_MS", t)   # 27 Dec: not made at idle any more; a close's kept picture only
-        self.assertNotIn("warm_fill", t)
-        self.assertIn("home_free", t)
-        self.assertIn("!warm_valid()", t)
-        b = w[w.index("void watch_pull_begin(void)"):]
-        b = b[:b.index("\n}\n")]
-        self.assertLess(b.index("warm_take()"), b.index("list_open(3);"))
-        self.assertIn("if (!warm) {", b)
-        self.assertIn("static bool warm_valid(void) { return s_pull_px && warm_sig() == s_warm_sig; }", w)
-        self.assertIn("warm_tick(home_free);", w)
-        self.assertIn('use_log("alerts warm: list %d ms, picture %d ms', w)
-
-
 class AlertsWarmFreedOnAsk(unittest.TestCase):
     def test_freed(self):
         m = read("main.c")
         self.assertIn("if (ev.type == EV_PTT_START) watch_warm_free();", m)
         w = read("watch.c")
-        t = w[w.index("static void warm_tick(bool home_free)"):]
-        self.assertIn("warm_busy()", t[:t.index("\n}\n")])
-        self.assertIn("static bool warm_busy(void) { return talk_busy() || live_busy() || camplay_busy() || cam_alert_showing(); }", w)
-        d = w[w.index("static void warm_drop_ex(bool redo)   // lock held"):]
-        d = d[:d.index("\n}\n")]
-        self.assertIn("pull_pic_drop(false);", d)
-        self.assertIn("stack_backdrop(false);", d)
+        self.assertIn("bigbuf_trim_all();", w[w.index("void watch_warm_free(void)"):][:120])
+        for gone in ("warm_keep", "warm_tick", "s_warm", "ALERTS_AHEAD"):   # 29 Dec: nothing made ahead, nothing kept
+            self.assertNotIn(gone, w)
         c = w[w.index("static void close_all(void)\n{"):]
-        self.assertIn("s_warm = false;", c[:c.index("\n}\n")])
+        c = c[:c.index("\n}\n")]
+        for x in ("lv_obj_clean(s_list);", "s_list_stale = true;", "rest_free();"):   # its rows go too
+            self.assertIn(x, c)
 
 
 class AlertsReopenBuildsNothing(unittest.TestCase):
@@ -491,27 +459,6 @@ class AlertsReopenBuildsNothing(unittest.TestCase):
         b = w[w.index(head):]
         return b[:b.index("\n}\n")]
 
-    def test_kept_only_when_it_is_what_the_next_pull_shows(self):
-        w = read("watch.c")
-        k = self.fn(w, "static bool warm_keep(void)   //")
-        for s in ("!s_pull_top", "!bands_keep()", "alerts_sig() != s_pull_sig", "s_filled_sig != s_pull_sig", "s_card_busy",
-                  "s_warm = true;", "sprites_hold(SPRITES_HOLD_PULL, false);", "avatar_cover(false);"):
-            self.assertIn(s, k)
-        self.assertIn("nav_on_home() && !warm_busy()", self.fn(w, "static bool bands_keep(void)"))
-        for f in ("static void sw_done_close(void *o)", "static void pull_done_close(void *o)"):
-            d = self.fn(w, f)
-            self.assertLess(d.index("if (warm_keep())"), d.index("close_all();"))
-        b = self.fn(w, "void watch_pull_begin(void)")     # kept: the next pull takes it, no list_open, no picture
-        self.assertLess(b.index("warm_take()"), b.index("if (!warm) {"))
-
-    def test_freed_off_home_on_an_ask_and_for_a_video(self):
-        w = read("watch.c")
-        t = self.fn(w, "static void warm_tick(bool home_free)")
-        self.assertIn("if ((s_warm || s_warm_step) && (!home_free || warm_busy())) { warm_drop(); return; }", t)
-        self.assertIn("warm_free_keep();", self.fn(w, "void watch_warm_free(void)"))
-        self.assertIn("warm_drop();", self.fn(w, "static void warm_free_keep(void)   // its picture"))
-        self.assertIn("if (side) warm_free_keep();", self.fn(w, "static uint16_t *camera_still(const char *id, bool *card, int *st, int *side)"))
-
     def test_bands_are_messages_own(self):
         # 22 Dec 12:25 PM (owner): one purple for every pal, so Alerts draws Messages' bands, made at boot and
         # kept: none of its own, nothing read off the pal, nothing given back
@@ -520,39 +467,6 @@ class AlertsReopenBuildsNothing(unittest.TestCase):
             self.assertNotIn(gone, w)
         self.assertIn("s_stack_bg = ui_backdrop_create(nav_chat_bands(), lv_layer_top(), 466);", self.fn(w, "static void stack_backdrop(bool on)"))
         self.assertIn("ui_backdrop_t *nav_chat_bands(void) { return &s_chat_bd; }", read("nav.c"))
-
-
-class AlertsWarmOncePerIdle(unittest.TestCase):
-    """GF pass 5, 4:49 PM: 'alerts warm' 3-5 times in a row, ~175 ms each. Once per idle stay on home, in two steps."""
-
-    def test_once(self):
-        w = read("watch.c")
-        t = w[w.index("static void warm_tick(bool home_free)"):]
-        t = t[:t.index("\n}\n")]
-        self.assertNotIn("s_warm_tried", t)   # 27 Dec: nothing made at idle (ALERTS_AHEAD_IDLE 0); the steps stay below for later
-        self.assertNotIn("warm_picture();", t)
-        f = w[w.index("static void warm_fill(void)"):]
-        f = f[:f.index("\n}\n")]
-        self.assertIn("s_poll_now = poll;", f)          # the bake doesn't ask the Mac (which marked it stale)
-        self.assertNotIn("pull_pic_take", f)
-        sig = w[w.index("static uint32_t warm_sig(void)"):]
-        sig = sig[:sig.index("\n}\n")]
-        al = w[w.index("static uint32_t alerts_sig(void)   //"):]
-        self.assertIn("alert_age(", al[:al.index("\n}\n")])
-        self.assertIn("alerts_sig()", sig)
-        self.assertNotIn("avatar_pal_colours", sig)     # not the moving frame's colours
-        self.assertNotIn("sprites_pal()", sig)          # nor the pal: the gradient is one purple for all (22 Dec)
-
-
-class AlertsPullReusesWarm(unittest.TestCase):
-    def test_reused(self):
-        w = read("watch.c")
-        v = w[w.index("static bool warm_valid(void)"):][:120]
-        self.assertNotIn("s_list_stale", v)              # a poll with nothing new doesn't spoil it
-        self.assertNotIn("avatar_pal_colours", v)
-        tk = w[w.index("static bool warm_take(void)"):]
-        tk = tk[:tk.index("\n}\n")]
-        self.assertIn("lv_obj_remove_flag(s_pull_img, LV_OBJ_FLAG_HIDDEN);", tk)
 
 
 class AlertsGradientCoversHome(unittest.TestCase):
@@ -573,7 +487,7 @@ class AlertsGradientCoversHome(unittest.TestCase):
         pu = w[w.index("static void push_under(int32_t x)"):]
         self.assertIn("backdrop_on_screen(false);", pu[:pu.index("\n}\n")])
         n = read("nav.c")
-        self.assertEqual(n.count("watch_backdrop_lift();"), 2)   # Messages coming in, an app opening
+        self.assertEqual(n.count("watch_backdrop_lift();"), 3)   # Messages coming in, an app opening, the picker
 
 
 class AlertCardsOpaque(unittest.TestCase):
@@ -592,7 +506,7 @@ class AlertsScrollSplitOnlyInPass(unittest.TestCase):
     def test_pass_only(self):
         w = read("watch.c")
         a = w.index("static bool s_split_on;")
-        self.assertNotIn("CONFIG_PUFFS_TEST_HOOKS", w[a - 400:w.index("static void alert_card(lv_obj_t *parent", a)])
+        self.assertNotIn("CONFIG_PUFFS_TEST_HOOKS", w[a - 400:w.index("static lv_obj_t *alert_slot(lv_obj_t *parent", a)])
         self.assertIn("if (screen_pass_running()) split_watch(c, true);", w)
         cb = w[w.index("static void split_scroll_cb(lv_event_t *e)"):]
         cb = cb[:cb.index("\n}\n")]
@@ -673,9 +587,6 @@ class AlertWordsHeldOnlyWhileOpen(unittest.TestCase):
         w = read("watch.c")
         ca = w[w.index("static void close_all(void)\n{"):]
         self.assertIn("cards_unbake();", ca[:ca.index("\n}\n")])
-        wd = w[w.index("static void warm_drop_ex(bool redo)   // lock held"):]
-        wd = wd[:wd.index("\n}\n")]
-        self.assertGreater(wd.index("cards_unshow(redo);"), wd.index("if (!s_warm) return;"))   # only a real drop, not a pull's take
         ub = w[w.index("static void cards_unshow(bool keep)   // LVGL task, lock held"):]
         ub = ub[:ub.index("\n}\n")]
         self.assertIn("lv_obj_delete(im);", ub)
@@ -709,9 +620,9 @@ class StatusPillSteadyThroughAlertsPull(unittest.TestCase):
 
     def test_steady(self):
         w = read("watch.c")
-        self.assertIn("ui_status_home(vface && nav_on_home());", w)
+        self.assertIn("ui_status_home(vface && nav_on_home() && (s_view == W_NONE || s_list_page == P_NOW));", w)
         self.assertNotIn("ui_status_home(vface && home_free)", w)
-        self.assertNotIn("s_view", w[w.index("ui_status_home(vface"):w.index("\n", w.index("ui_status_home(vface"))])
+        self.assertIn("ui_status_hold(UI_STATUS_HOLD_NOW, true);", w[w.index("void watch_pull_begin(void)"):][:900])   # Now has the battery itself
 
 
 class AlertWordsBakedInSteps(unittest.TestCase):
@@ -750,21 +661,9 @@ class AlertsNoRefillWhenUnchanged(unittest.TestCase):
         self.assertIn("s_list_stale && !same", lo)
         self.assertIn("same ? 0 : now_ms() - s_filled_ms", lo)
         t = w[w.index("void watch_tick(void)"):]
-        a = t.index("if (fresh && !thumbs && s_list_page == 3 && list_same(3)) fresh = false;")
+        a = t.index("if (fresh && s_list_page == 3 && list_same(3)) fresh = false;")
         self.assertLess(a, t.index("if (fresh && s_view != W_LIST) s_list_stale = true;"))
-        self.assertLess(a, t.index("if (fresh && s_view == W_LIST && !s_card_busy && !s_pulling) list_fill();"))
-        ws = w[w.index("static uint32_t warm_sig(void)"):]
-        self.assertIn("alerts_sig()", ws[:ws.index("\n}\n")])   # the warm picture's check keeps the pal too
-
-
-class AlertsSigSeesCameraStills(unittest.TestCase):
-    """20 Dec review: the list is kept while alerts_sig is unchanged, so a camera still arriving must change it."""
-    def test(self):
-        w = read("watch.c")
-        sg = w[w.index("static uint32_t alerts_sig(void)   //"):]
-        sg = sg[:sg.index("\n}\n")]
-        for k in ("w->id", "w->title", "w->question", "w->source", "w->type", "alert_age(", "thumb_for(w->id)", "s_d.n"):
-            self.assertIn(k, sg)
+        self.assertLess(a, t.index("if (fresh && s_view == W_LIST && !s_card_busy && !s_pulling && !ac_on()) list_fill();"))
 
 
 class AlertWordsReusedAcrossFills(unittest.TestCase):
@@ -821,13 +720,13 @@ class AlertsStaysOpenWithoutGesture(unittest.TestCase):
         self.assertIn("(watch_active() && !watch_alerts_open())", so[:so.index("\n")])
         self.assertIn('if (watch_active() && !watch_alerts_open()) watch_idle_close("idle minute");', n)
         m = read("main.c")
-        dz = m[m.index("static void screen_doze(void)"):]
+        dz = m[m.index("static void screen_doze(void)   //"):]
         self.assertIn("watch_rest_close();", dz[:dz.index("\n}\n")])
         rn = m[m.index("static void screen_rest_now(void)"):]
-        self.assertIn("watch_rest_close();", rn[:rn.index("\n}\n")])
+        self.assertIn("screen_doze();", rn[:rn.index("\n}\n")])
         w = read("watch.c")
         ca = w[w.index("static void close_all(void)\n{"):]
-        self.assertIn('use_log("alerts close: %s (%p)"', ca[:ca.index("\n}\n")])
+        self.assertIn('use_log("%s close: %s (%p)", page_name()', ca[:ca.index("\n}\n")])
         for why in ('s_close_why = "swipe up"', 'watch_close_now("rest"); }'):
             self.assertIn(why, w)
         for why in ('flick_close("flick up")', 'flick_close("sideways flick")'):   # 20 Dec: the flicks slide too
@@ -866,8 +765,8 @@ class AppTitlesClearStatusPill(unittest.TestCase):
         self.assertIn("#define UI_CONTENT_TOP (UI_PILL_BOTTOM + 6)", h)
         self.assertIn('_Static_assert(PILL_Y + PILL_H == UI_PILL_BOTTOM', read("ui_status.c"))
         for f, obj in (("cameras_app.c", "pg"), ("nav.c", "s_set_scroll"), ("nav.c", "s_set_park"),
-                       ("haptic_lab.c", "s_scroll"), ("watch.c", "s_list"), ("watch.c", "s_under_in")):
-            top = "UI_CONTENT_TOP" if obj == "s_list" else "UI_SHEET_TOP"   # Alerts (list_open lowers Watching's)
+                       ("haptic_lab.c", "s_scroll"), ("watch.c", "s_under_in")):
+            top = "UI_SHEET_TOP"
             self.assertIn("lv_obj_set_style_pad_top(%s, %s, 0);" % (obj, top), read(f), (f, obj))
         import re
         for f in ("cameras_app.c", "haptic_lab.c", "watch.c", "nav.c"):
@@ -960,11 +859,13 @@ class WatchingIsABottomSheet(unittest.TestCase):
 
     def test_up_and_down(self):
         w = read("watch.c")
-        o = w[w.index("void watch_open_list(void)\n{"):]
+        o = w[w.index("static void open_from_below(int page)\n{"):]
         o = o[:o.index("\n}\n")]
-        for s in ("list_open(0);", "close_lift_begin();", "sw_apply(NULL, 466);", "gp_spring(&s_sw_y, sw_apply, sw_done_back, 466, 0, 0, 0.40f, 0.90f);"):
+        self.assertIn("void watch_open_list(void) { open_from_below(0); }", w)
+        self.assertIn("void watch_open_alerts(void) { open_from_below(P_ALERTS); }", w)   # Alerts too, since 29 Dec
+        for s in ("list_open(page);", "close_lift_begin();", "sw_apply(NULL, 466);", "gp_spring(&s_sw_y, sw_apply, sw_done_back, 466, 0, 0, 0.40f, 0.90f);"):
             self.assertIn(s, o)
-        self.assertIn("WATCHING_PULL = { UI_SHEET_DOWN, 2, watching_can, sheet_begin, sheet_move, sheet_end };", w)   # past half, as every app
+        self.assertIn("APP_PULL = { UI_SHEET_DOWN, 2, app_can, sheet_begin, sheet_move, sheet_end };", w)   # past half, as every app
         self.assertIn("return sheet_can(false) && lv_obj_get_scroll_y(s_list) <= 0; }", w)   # from the list's top
         self.assertIn("gone ? (up ? -466 : 466) : 0, v,", w)
 
@@ -1049,9 +950,9 @@ class AlertsPullCoversHome(unittest.TestCase):
         w = read("watch.c")
         c = w[w.index("static void pull_cover_sync(void)"):]
         c = c[:c.index("\n}\n")]
-        for s in ("bool on = s_pull_px && s_pull_img && !lv_obj_has_flag(s_pull_img, LV_OBJ_FLAG_HIDDEN);",
+        for s in ("const bool pic = s_pull_px && s_pull_img && !lv_obj_has_flag(s_pull_img, LV_OBJ_FLAG_HIDDEN);", "bool on = pic || now_rests();",
                   "lv_obj_set_style_bg_opa(s_pull_cover, LV_OPA_COVER, 0);", "lv_obj_t *scr = lv_screen_active();",
-                  "lv_obj_set_style_translate_y(s_pull_cover, lv_obj_get_style_translate_y(s_pull_img, 0), 0);",
+                  "lv_obj_set_style_translate_y(s_pull_cover, pic ? lv_obj_get_style_translate_y(s_pull_img, 0) : 0, 0);",
                   "lv_obj_move_foreground(s_pull_cover);"):
             self.assertIn(s, c)
         a = w[w.index("static void sw_apply(void *o, int32_t v)"):]
@@ -1059,6 +960,13 @@ class AlertsPullCoversHome(unittest.TestCase):
         self.assertTrue(a.rstrip().endswith("pull_cover_sync();"))   # after the picture moved
         d = w[w.index("static void pull_pic_drop(bool back)"):]
         self.assertIn("if (s_pull_cover) lv_obj_add_flag(s_pull_cover, LV_OBJ_FLAG_HIDDEN);", d[:d.index("\n}\n")])
+        # Now at rest too (30 Dec: its scroll drew home under it, 18 fps), gone the moment it closes, moves or something comes over it
+        for f, t in (("static bool now_rests(void)", "s_sw_y == 0 && !nav_chat_open() && !nav_panel_open()"), ("static void pull_done_open(void *o)", "pull_cover_sync();"),
+                     ("static void close_lift_end(bool back)", "if (back) pull_cover_sync();"), ("void watch_backdrop_lift(void)", "lv_obj_add_flag(s_pull_cover, LV_OBJ_FLAG_HIDDEN);")):
+            b = w[w.index(f):]
+            self.assertIn(t, b[:b.index("\n}\n")] if "\n{" in b[:90] else b[:b.index("\n")])
+        z = w[w.rindex("static void close_all(void)"):]
+        self.assertLess(z.index("s_view = W_NONE;"), z.index("pull_cover_sync();"))
         # the reason it's needed: LVGL draws the top layer over the screen unconditionally
         lv_refr = FW.parent / "managed_components/lvgl__lvgl/src/core/lv_refr.c"
         if not lv_refr.exists() and not os.environ.get("PUFFS_NEED_LVGL"):
@@ -1081,7 +989,7 @@ class AlertsCloseAlwaysAnimates(unittest.TestCase):
         f = w[w.index("static void flick_close(const char *why)"):]
         f = f[:f.index("\n}\n")]
         for s in ("close_lift_begin();", "gp_spring(&s_sw_y, sw_apply, sw_done_close, s_sw_y, up ? -466 : 466",
-                  "bool up = s_list_page == 3;"):
+                  "bool up = s_list_page == P_NOW;"):
             self.assertIn(s, f)
 
 
@@ -1156,18 +1064,18 @@ class SheetGrabBar(unittest.TestCase):
         self.assertEqual(n.count("sheet_grabber(s_chat_sheet);"), 1)
         self.assertEqual(n.count("sheet_grabber(s_apps);"), 1)
         self.assertEqual(n.count("UI_SHEET_GRAB_BOTTOM"), 0)   # a bottom sheet's is at its top, only
-        self.assertIn("ui_sheet_grabber(s_list, page != 3 ? UI_SHEET_GRAB_Y : -1);", w)
-        self.assertIn("ui_sheet_grabber(s_list, s_list_page != 3 ? UI_SHEET_GRAB_Y : -1);", w)
+        self.assertIn("ui_sheet_grabber(s_list, page != P_NOW ? UI_SHEET_GRAB_Y : -1);", w)
+        self.assertIn("ui_sheet_grabber(s_list, UI_SHEET_GRAB_Y);", w)
 
     def test_top_sheets_mirrored(self):
         """Owner 20 Dec 6:16 PM: Alerts' and the video's bar mirrors the bottom sheets', one each, one library."""
         h, w, c = read("ui_drag.h"), read("watch.c"), read("cam_alert.c")
         self.assertIn("#define UI_SHEET_GRAB_BOTTOM (466 - UI_SHEET_GRAB_Y - UI_SHEET_GRAB_H)", h)
-        self.assertEqual(w.count("ui_sheet_grabber(s_list_strip, UI_SHEET_GRAB_BOTTOM - DRAG_HOME_STRIP_Y);"), 1)
+        self.assertEqual(w.count("ui_sheet_grabber(s_list_strip, NOW_GRAB_Y - DRAG_HOME_STRIP_Y);"), 1)
         self.assertEqual(c.count("ui_sheet_grabber(s_root, UI_SHEET_GRAB_BOTTOM);"), 1)
-        self.assertNotIn("home bar", w[w.index("s_list_strip = lv_obj_create"):w.index("hide(s_list_strip, page != 3);")])
+        self.assertNotIn("home bar", w[w.index("s_list_strip = lv_obj_create"):w.index("hide(s_list_strip, page != P_NOW);")])
         self.assertGreater(466 - 48 - 6, 466 - 64)   # under the camera's words (CAM_WORDS_Y -64), never on them
-        self.assertIn("ALERTS_PULL = { UI_SHEET_UP, 3, alerts_can, sheet_begin, sheet_move, sheet_end };", w)
+        self.assertIn("NOW_PULL = { UI_SHEET_UP, 3, now_can, sheet_begin, sheet_move, sheet_end,\n    20 };", w)
         for f in ("watch.c", "cam_alert.c"):
             self.assertNotIn("lv_indev_wait_release", read(f), f)   # no drag code of their own
         p = read("ui_sheet_pull.c")
@@ -1179,7 +1087,7 @@ class SheetGrabBar(unittest.TestCase):
         n = read("nav.c")
         for f in ("nav.c", "cameras_app.c", "haptic_lab.c"):
             self.assertIsNone(__import__("re").search(r"\*(bar|grab|strip) = (box|plain)\(", read(f)), f)
-        self.assertIn("hide(s_list_strip, page != 3);", read("watch.c"))                    # Alerts' alone
+        self.assertIn("hide(s_list_strip, page != P_NOW);", read("watch.c"))                    # Now's alone
         self.assertEqual(n.count("notes_drag_cb, LV_EVENT_PRESSED"), 1)                     # one drag handler: the drawer's
         self.assertIn("lv_obj_t *panels[] = { s_apps };", n)
 
@@ -1298,9 +1206,8 @@ class VideoFoldsIntoMessages(unittest.TestCase):
         n = read("nav.c")
         take = self.fn(n, "static void open_shot_take(void)     //")
         self.assertIn("if (!bands) return;", take)      # no room, not even in bands (22 Dec): live, as before
-        self.assertIn("< OPEN_SHOT_KB * 1024) watch_warm_free();", take)   # Alerts' made-ahead picture lets go first (20 Dec 9:52 PM)
-        self.assertLess(take.index("watch_warm_free();"), take.index("if (!bands) return;"))
-        self.assertIn("if (which == SHEET_CHAT && open) open_shot_take();", n)
+        self.assertIn("< UI_SLIDE_ONE_KB * 1024) watch_warm_free();", read("ui_slide.c"))   # Alerts' made-ahead picture lets go first (20 Dec 9:52 PM)
+        self.assertLess(take.index("ui_slide_bands("), take.index("if (!bands) return;"))
         self.assertIn("if (s_drag == DRAG_CHAT && !s_base) open_shot_take();", n)
         stop = self.fn(n, "static void stop_settle(int which)\n")
         self.assertIn("open_shot_drop();", stop)                 # anything stopping the move gets the real sheet

@@ -10,7 +10,7 @@ class Counts(unittest.TestCase):
         self.assertIn("s_piece_n--; s_piece_drop++; }", lv)
         self.assertIn("s_you_turns = s_puffs_turns = s_piece_drop = 0;", lv)
         self.assertIn("if (t != LIVE_TURN_MORE || !s_you[0]) s_you_rows++;", lc)
-        self.assertIn('use_log("live words: your turns heard %u, shown %u (%u late words joined); Puffs\' turns %u; pieces let go %u; "', lc)
+        self.assertIn('use_log_keep("live words: your turns heard %u, shown %u (%u late words joined); Puffs\' turns %u; pieces let go %u; "', lc)
         self.assertIn('"bubbles left empty %u, words in an earlier turn\'s bubble %u"', lc)   # both 0 now
         # A late run joined to the question counted as heard, not shown
         self.assertIn("if (!s_last_you && t == LIVE_TURN_MORE && s_you[0]) s_you_late++;", lc)

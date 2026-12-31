@@ -49,13 +49,15 @@ VOICE_USE_FILE = Path("~/Documents/Puffs/App/voice-use.json").expanduser()   # e
 OLD_USE_FILE = Path("~/.config/puffs/voice-use.json").expanduser()
 DEFAULT_MONTHLY_USD = 15.0
 VOICE_FILE = Path("~/.config/puffs/live-voice.json").expanduser()
-# the three the owner picked, 21 Dec 2026 10:04 AM (OpenAI has more)
-VOICES = {"marin": "OpenAI's default", "gleam": "North American, feminine", "meridian": "North American, masculine"}
+# the owner's picks (OpenAI has more), in the keychain's order (live_app.c). OpenAI doesn't describe Cedar
+VOICES = {"marin": "OpenAI's default", "gleam": "North American, feminine", "meridian": "North American, masculine",
+          "pearl": "Australian, feminine", "cedar": "no description from OpenAI"}
 QUIET_SECONDS = 60
 DRAW_HOLD_S = 150                # after draw(subject): the call doesn't end while the picture is coming
 MAX_SECONDS = 600
 START_SECONDS = 15               # OpenAI charges these as a WebRTC call is made; part of the total
 EAGERNESS = "low"                # more time to pause and think (ChatGPT's advice for children); "medium" is OpenAI's default
+UNASKED_S = 1.5                  # quiet this long after Puffs' own words: a camera note it didn't hand over is saved
 WORDS_SETTLE = 0.25
 EARLIER_DONE = ("Everything above is from before this call, and all of it was dealt with then: never call a tool or "
                 "start anything because of it. Act only on what they say in this call.")
@@ -98,7 +100,7 @@ def draw_ask(talk: str):
     if len(re.findall(r"[a-z]{2,}", subject.lower())) < 1 or \
             re.match(r"(?:it|that|this|them|those|these|one|something|again|another)\b", subject, re.I):
         return None   # "draw it again", "draw that one": what it means is the model's to say
-    return subject[:160], verb == "animate" or bool(_DRAW_MOVES.search(line))
+    return subject[:320], verb == "animate" or bool(_DRAW_MOVES.search(line))
 
 
 def earlier_and_now(earlier, turns, most: int = 6000) -> str:
@@ -137,12 +139,12 @@ STYLE = (   # the same Puffs as VOICE_STYLE in puffs_bridge.py, written for a mo
     "or comment on how they say words. "
     "Interruption policy: when someone interrupts, stop speaking right away, even mid-sentence, and "
     "listen until they finish. A pause to think isn't the end of their turn. "
-    "Backchannel policy: a brief \"mm-hmm\" now and then is fine, never over a child finding words. "
+    "Backchannel policy: a brief \"mm-hmm\" now and then is fine, never over a child finding words, and never as your whole answer when they tell you something. "
     "Delegation policy: small talk, stories, jokes and games you handle yourself. Hand everything else to your backend: "
     "every question of fact, anything about the person, their notes, lists or day, the weather, news, "
     "prices, places, music and the speakers, what to buy or get, and everything they ask you to do, even when you "
     "think you know. Also hand it a lasting fact they tell you about themselves, and \"forget that\", without "
-    "mentioning it; a yes or no to something your backend proposed; asking you to draw a picture, a moving one too; asking to send or email a picture to them or someone else; asking you to take a voice note or record a meeting; asking to switch to Anthropic or Claude; and anything they say about who or what was in a camera video. While you wait, say a word or "
+    "mentioning it; a yes or no to something your backend proposed; asking you to draw a picture, a moving one too; asking to send or email a picture to them or someone else; asking you to take a voice note or record a meeting; asking to switch to Anthropic or Claude; and anything they say about who or what was in a camera video: hand that over at once, and when your backend says it's saved, tell them so in words. While you wait, say a word or "
     "two at most, never a guess. Then tell them what it found, "
     "faithfully: add nothing to it, and if it says it couldn't, say that. Never claim something was "
     "done unless the backend said so."
@@ -173,10 +175,11 @@ LOOKUP = (
 )
 
 
-SOLO = (" Right now the Mac is off, so in this call you can't reach their notes, lists, mail, calendar, contacts or "
-        "camera videos. If they ask for one of those, say the Mac is off, so it'll have to wait until it's back on. "
+SOLO = (" Right now the Mac is off, so in this call you can't reach their reminders, notes, lists, mail, calendar, contacts "
+        "or camera videos. Only if they ask for one of those, name it and say the Mac is off, so it'll have to wait until it's "
+        "back on; never say it was saved, added, set or sent. "
         "Your backend can still search the web, get the weather, use the Sonos speakers and draw. If they tell you who or "
-        "what a camera saw, just say you'll remember it: it's noted after the call.")
+        "what a camera saw, hand that to your backend, which saves it on Puffs: say it's saved only once the backend says so, else that you'll save it when this call ends.")
 
 
 def solo_session(voice: str = "marin") -> dict:
@@ -379,6 +382,8 @@ class LiveSession:
         self.earlier: list = []              # [(who, words)]: the talk just before this call (puffs_live_memory)
         self.about = ""                      # the camera video or alert it is about
         self.house = ""                      # what they told Puffs about the cameras (puffs_household)
+        self.unasked = None                  # talk -> words to say or None: a camera note the voice never handed over
+        self._turn_seen = 0                  # the last of their turns that was handed over, or looked at by unasked
         self.said: list[list[str]] = []      # the whole call, for the chat log
         self.said_at: list[float] = []       # when each of those began (the chat log's rows: puffs_live_memory)
         # each event kind seen this call, and the turns, as counts only
@@ -506,6 +511,32 @@ class LiveSession:
                 self.stop("This month's live voice limit is used up.")
             elif now - self.last > QUIET_SECONDS and not self.looking and now >= self.held:
                 self.stop("It went quiet, so I stopped.")
+            elif self.unasked and not self.looking and not self.carried and self.you_turns > self._turn_seen \
+                    and now - self.last > UNASKED_S and self.said and self.said[-1][0] == "puffs":
+                self._note_unasked()
+
+    def _note_unasked(self) -> None:
+        """The voice answered by itself ("Mm-hmm", 29 Dec 10:19 AM) and asked for no lookup: a note is saved all the
+        same, then said."""
+        with self.lock:
+            self._turn_seen, talk = self.you_turns, earlier_and_now(self.earlier, self.turns)
+            self.looking += 1
+
+        def run():
+            said = None
+            try:
+                said = self.unasked(talk)
+            except Exception as e:           # noqa: BLE001 - the call goes on; it's kept after the call
+                self.log(f"live voice: a note not handed over wasn't saved in the call ({type(e).__name__})")
+            # never over them: they may have gone on while it was being saved (about 2 s)
+            while said and not self.ending and time.monotonic() - self.last < min(1.0, UNASKED_S):
+                time.sleep(0.05)
+            with self.lock:
+                self.looking -= 1
+            if said and not self.ending:
+                self.last = time.monotonic()
+                self._say(None, said)
+        threading.Thread(target=run, daemon=True).start()
 
     def _read(self) -> None:
         try:
@@ -591,6 +622,7 @@ class LiveSession:
             if not did or did in self.asked or self.carried:   # carried: the keychain answers it (live_tools.c)
                 return
             self.asked.add(did)
+            self._turn_seen = self.you_turns
             full = self.looking >= MAX_LOOKUPS
             # room for this one and the ones still running, whose cost isn't known yet
             poor = self.ledger.monthly_usd > 0 and \
@@ -754,6 +786,10 @@ def notes_config(cfg: dict) -> dict:
     return {**cfg, "read_vaults": vaults}
 
 
+CLAIMS_SAVED = re.compile(r"\b(?:saved|noted|i'll remember|i've added)\b", re.I)
+NOT_SAVED = re.compile(r"\bnot saved|n't (?:been |get |be )?saved?\b", re.I)
+
+
 class _Turn:
     """One lookup's rules, whichever model does it."""
 
@@ -782,11 +818,15 @@ class _Turn:
             known.append(getattr(tools, "for_call", lambda: "")())
         self.ask = "<facts>" + "\n".join(k for k in known if k) + f"</facts>\n<conversation>\n{talk}\n</conversation>"
         self.talk, self.ran = talk, []      # what was asked, and the tools this lookup really called
+        self.note_said = ""                 # its own words: "saved", and a face it couldn't see
+        self.note = None                    # a camera note in this lookup: True saved, False not saved (sure)
         self.music = ""                     # what the speakers' tool said last: the answer, should the model add no words
         if tools is not None and hasattr(tools, "again"):   # "draw it again": the repeat guard steps aside
             import puffs_live_memory
             said = [x for x in talk.splitlines() if x.startswith("Person:")]
             tools.again = bool(said and puffs_live_memory.AGAIN.search(said[-1]))
+            tools.said = puffs_live_memory.said_now(talk)   # a change to the picture just drawn is not a repeat
+            tools.keep_asked = bool(said and puffs_live_memory.KEEP.search(said[-1]))
 
     saved: dict = {}                     # what was saved and when, across lookups running at once
     saving = threading.Lock()
@@ -805,7 +845,53 @@ class _Turn:
         import puffs_live_memory
         return "That one's already on your screen." if said == puffs_live_memory.DRAWN_SAID else DRAW_BY_RULE_SAID
 
+    def sure(self, text: str) -> str:
+        """The answer, with whether their camera note was saved always in it: the tool's result decides, not the
+        model's wording (29 Dec)."""
+        if self.note is None:
+            return text
+        import puffs_cameras
+        import puffs_live_memory
+        no = NOT_SAVED.search(text)
+        if self.note:
+            return text if re.search(r"\bsaved\b", text, re.I) and not no else f"{puffs_cameras.NOTE_SAVED} {'' if no else text}".strip()
+        return text if no else puffs_live_memory.NOTE_FAILED
+
+    def note_first(self, text: str) -> str:
+        """The answer, once their camera note is really saved: when no lookup step saved it, it is saved here, before
+        anything is said (29 Dec: was said with no save until they hung up)."""
+        claims = bool(CLAIMS_SAVED.search(text)) and not NOT_SAVED.search(text)
+        words = getattr(self.tools, "unsaved_words", lambda *a: "")(self.talk, claims) if "video_note" in self.allowed else ""
+        if self.note is not None or "video_note" in self.ran or not words:
+            return self.sure(text)
+        others = bool(self.ran) or self.saved_now
+        said, bad = self.run("video_note", {"words": words})
+        if claims:
+            print("live voice: a reply said saved before anything was; " +
+                  ("saved first" if self.note else "not saved" if bad else "there was nothing to save"), flush=True)
+        if self.note:
+            return self.sure(text if others or "?" in words else self.note_said)
+        if claims and not others:
+            import puffs_live_memory
+            return puffs_live_memory.NOTE_FAILED if bad else "There was nothing new to save in that."
+        return self.sure(text)
+
+    def only_a_note(self, calls: list) -> bool:
+        """A kept camera note that holds all they just said: nothing else to answer, so "saved" is said at once, without
+        a second request (2 s, 29 Dec)."""
+        if not self.note or len(calls) != 1 or calls[0].get("name") != "video_note":
+            return False
+        # everything they've said since Puffs last spoke: a question a line earlier still waits for its answer
+        said = " ".join(x[7:].strip() for x in ("\n" + self.talk).split("\nPuffs:")[-1].splitlines() if x.startswith("Person:"))
+        try:
+            noted = json.loads(calls[0].get("arguments") or "{}").get("words") or ""
+        except ValueError:
+            return False
+        return bool(said) and "?" not in said and len(noted.split()) + 2 >= len(said.split())
+
     def cut_short(self) -> str:
+        if self.note is not None:
+            return self.sure("")
         return "That lookup didn't finish, " + ("but part of it was already saved. Check before asking again."
                                                 if self.saved_now else "so nothing was changed. Ask me again.")
 
@@ -832,11 +918,17 @@ class _Turn:
                 and getattr(self.tools, "note_exists", lambda p: True)(args.get("path")):       # a long note comes cut short: rewriting it would lose the rest
             return "Not saved: read the whole note with vault_read first. If it is too long to read whole, use vault_append.", True
         if held:                         # two overlapping lookups must not add it twice
-            what = name + json.dumps(args, sort_keys=True).lower()
+            what = name + json.dumps(args, sort_keys=True).lower() + (getattr(self.tools, "note_about", "") if name == "video_note" else "")
             with self.saving:
                 if time.monotonic() - self.saved.get(what, -1e9) < 60:
+                    if name == "video_note" and getattr(self.tools, "note_kept", None):
+                        self.note = True
+                        return "That was already saved a moment ago.", False
                     return "That was already done a moment ago.", False
                 out, bad = self.tools.run(name, args)
+                if name == "video_note":     # None: a question, nothing to save
+                    self.note_said = str(out)
+                    self.note = False if bad else getattr(self.tools, "note_kept", None) or self.note
                 if not bad:
                     self.saved[what] = time.monotonic()
                     self.saved_now = True
@@ -966,12 +1058,14 @@ def gpt_lookup(cfg: dict, key: str, facts=lambda: "", tools=None, post=openai_po
                 if rule is not None:
                     return rule, usd
                 if text or t.ran or proposed:
-                    return text or t.music, usd
+                    return t.note_first(text or t.music), usd
                 if not retried:          # no tool and no words: asked once more, the same question
                     retried = True
                     items = items[:len(items) - len(out)]
                     continue
-                return NOT_THROUGH, usd
+                return t.note_first(NOT_THROUGH), usd
+            if t.only_a_note([o for o in out if o.get("type") == "function_call"]):
+                return t.sure(t.note_said), usd
             items += results
         return "That took too many steps, so I stopped.", usd
     return lookup
@@ -1018,12 +1112,12 @@ def claude_lookup(cfg: dict, facts=lambda: "", tools=None):
                 if rule is not None:
                     return rule, usd
                 if text or t.ran or proposed:
-                    return text or t.music, usd
+                    return t.note_first(text or t.music), usd
                 if not retried:          # no tool and no words: asked once more
                     retried = True
                     msgs.pop()
                     continue
-                return NOT_THROUGH, usd
+                return t.note_first(NOT_THROUGH), usd
         return "That took too many steps, so I stopped.", usd
     return lookup
 

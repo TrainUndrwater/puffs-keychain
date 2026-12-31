@@ -322,12 +322,12 @@ class Samples(unittest.TestCase):
             bad.clear()
             self.assertEqual(one.hello("marin"), b"marin")
             until = time.monotonic() + 2
-            while len(made) < 4 and time.monotonic() < until:
+            while len(made) < 6 and time.monotonic() < until:
                 time.sleep(0.01)
-            self.assertEqual(sorted(made[2:]), ["gleam", "meridian"])
+            self.assertEqual(sorted(made[2:]), ["cedar", "gleam", "meridian", "pearl"])
             one.hello("gleam")
             time.sleep(0.05)
-            self.assertEqual(len(made), 5)             # each is made ahead once
+            self.assertEqual(len(made), 7)             # each is made ahead once
 
 if __name__ == "__main__":
     unittest.main()

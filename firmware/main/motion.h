@@ -24,6 +24,9 @@ void motion_kick(void);
 // for the haptic device test
 int motion_event_count(void);   // raises and double-taps posted since boot
 int motion_vibe_mg(int ms);     // case shake over ms: spread of |a| in mg (-1 without the IMU)
+bool motion_accel_mg(int16_t mg[3]);   // x, y, z now, mg (Force; any task). false: no IMU
+bool motion_six_on(bool on);            // Force's Teach: the turn-rate sensor too, only while it runs
+bool motion_six(int16_t v[6]);         // x, y, z now (1/8192 g), then the turning (1/256 degree a second). Any task
 int motion_trace(int16_t *mg, int n);   // |a| in mg every 2 ms, n samples (0 without the IMU)
 
 // Being carried now (a steady run of steps, motion_carry_logic.h; not a tap or a turn in the hand). ended_ms: when the

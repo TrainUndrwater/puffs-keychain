@@ -18,3 +18,6 @@ bool mem_retake_due(mem_retake_t *s, int64_t now_ms, bool held, bool blocked, si
 enum { MEM_FAIL_INTERNAL, MEM_FAIL_PSRAM, MEM_FAIL_DMA, MEM_FAIL_ANY, MEM_FAIL_KINDS };
 int mem_fail_kind(bool dma, bool spiram, bool internal);
 const char *mem_fail_name(int kind);
+// An ask for internal memory larger than all of it: nothing given back could ever make it fit (29 Dec: a screenshot's
+// 434315 B, refused by PSRAM and then by internal memory, gave the reserve and the frame blocks away)
+bool mem_fail_hopeless(int kind, size_t size, size_t internal_all);

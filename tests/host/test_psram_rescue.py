@@ -34,7 +34,7 @@ class DrawWaitsEnd(unittest.TestCase):
         self.assertIn("esp_timer_get_time() - t0 > UI_DRAIN_MS * 1000LL", d)
         self.assertIn("return false;", d)
         self.assertIn('"ui_drain.c"', read("CMakeLists.txt"))
-        for f, who in (("music.c", "music ring"), ("music.c", "music volume"), ("nav.c", "sheet open"),
+        for f, who in (("music.c", "music ring"), ("music.c", "music volume"), ("ui_slide.c", "slide"),
                        ("nav.c", "sheet fold"), ("ui_cache.c", "cache picture"), ("ui_backdrop.c", "backdrop"),
                        ("ui_frost.c", "glass"), ("voicechat_face.c", "voice face")):
             src = read(f)
@@ -54,7 +54,7 @@ class LastResort(unittest.TestCase):
         c, h = read("mem_rescue.c"), read("mem_rescue.h")
         self.assertIn("#define MEM_RESCUE_KB        64", h)
         cb = body(c, "static void failed_cb(size_t size, uint32_t caps, const char *fn)")
-        self.assertIn("if (size < MEM_RESCUE_MIN_B || psram_top_filling()) return;", cb)
+        self.assertIn("if (size < MEM_RESCUE_MIN_B || (caps & MALLOC_CAP_RETENTION)) return;", cb)
         self.assertIn("atomic_exchange(&s_res, NULL)", cb)
         self.assertIn("heap_caps_free(p)", cb)
         for s in ("use_log", "ESP_LOG", "bsp_display_lock", "heap_caps_malloc"):
@@ -97,8 +97,8 @@ class FaceRoom(unittest.TestCase):
         comp = body(s, "static void frames_compact(void)")
         for x in ("ra_free();", "bigbuf_trim_all();", "mem_rescue_give();", "watch_warm_free();", "FACE_COMPACT_MS * 1000LL"):   # (every 1 s since 27 Dec 14:42: test_face_watch.py)
             self.assertIn(x, comp)
-        self.assertIn("if (was_out && s_rel_failed) frames_compact();", body(s, "static bool frames_rebuild(void)"))
-        self.assertIn("if (!s_resize_w && !frames_rebuild()) { vTaskDelay(pdMS_TO_TICKS(250)); continue; }", s)   # keeps trying
+        self.assertIn("if (was_out && pool_ok) frames_compact();", body(s, "static bool frames_rebuild(void)"))
+        self.assertIn("if (!s_resize_w && !frames_rebuild()) { ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(FACE_RETRY_MS)); continue; }", s)   # keeps trying
 
 
 class CallSim(unittest.TestCase):

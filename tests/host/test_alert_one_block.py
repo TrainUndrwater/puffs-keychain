@@ -83,12 +83,12 @@ class Source(unittest.TestCase):
         self.assertIn("s_one_no = true;", lend)                      # can't: the caller makes the whole room
         self.assertIn("bigbuf_put(s_buf[other]);", lend)
         self.assertLess(lend.index("s_dsc[other].data = NULL;"), lend.index("bigbuf_put(s_buf[other]);"))   # LVGL off it first
-        self.assertIn("if (s_one_req || s_rel_req || face_back_held()) { ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(30)); continue; }", lend)   # no frames read meanwhile (nor under a call's Messages, 28 Dec)
+        self.assertIn("if (s_one_req || s_rel_req || face_back_held() || face_back_waits()) { ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(30)); continue; }", lend)   # no frames read meanwhile (nor under a call's Messages, 28 Dec)
         self.assertIn("spans_full(s_one_slot);", lend)              # the block back holds the still's pixels
         self.assertIn("b = s_buf[s_one_slot ^ 1];", lend)            # past 2 s, one buffer for both (as frames_rebuild)
         # before the re-size and the frame reads: nothing draws into the lent slot
         self.assertLess(s.index("// ---- a camera alert's still (27 Dec)"), s.index("ok = vplay_frame(vid, (uint16_t *)s_buf[slot]"))
-        rel = s[s.index("if (s_rel_req && !s_rel_gone) {"):s.index("if (s_rel_gone) {")]
+        rel = s[s.index("if ((s_rel_req || wd_release) && !s_rel_gone) {"):s.index("if (s_rel_gone) {")]
         self.assertIn("s_one_gone = s_one_req = false;", rel)        # the whole release takes over a lend
 
     def test_lend_api(self):
@@ -102,7 +102,8 @@ class Source(unittest.TestCase):
         self.assertLess(pm.index("if (!on) room_one_end();"), pm.index("if (on == s_player_mode) return;"))   # given back even off player mode
         self.assertLess(pm.index("arena_lend(SPR_LEND_CAMERA, true);"), pm.index("room_one_end();   // (after"))
         f = body(c, "bool cam_alert_make_room_still(size_t need)")
-        self.assertIn("arena_lend_one(true, need)", f)
+        self.assertIn("bool one = room_one(need);", f)
+        self.assertIn("arena_lend_one(true, need)", body(c, "static bool room_one(size_t need)"))
         self.assertIn("player_mode(true);", f)                       # can't: the whole room
         fa = body(c, "static void free_all(")
         self.assertIn("if (!s_room_held) player_mode(false);", fa)   # a player gone before it landed gives it back

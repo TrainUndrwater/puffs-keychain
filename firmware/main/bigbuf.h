@@ -17,10 +17,12 @@ void bigbuf_room(size_t *free_now, size_t *largest);   // PSRAM free and largest
 // bigbuf_put / bigbuf_drop give it back, never free it. Nothing else is allocated for them, so nothing lands between.
 void bigbuf_fixed_init(void);   // at boot, before the face, while PSRAM is one piece
 int bigbuf_fixed_free(void);    // how many of the two a borrower may take now (0 while the face holds or hasn't lent them)
+void bigbuf_fixed_on_back(void (*fn)(void));   // called (any task, no lock of ours held) when a frame block comes back that the face is owed
 void bigbuf_fixed_lend(bool on);   // the face lends its pair (sprites: while any arena_lend holder is on)
 void *bigbuf_face_get(size_t n, bool zero, bool pool_ok);   // the face's own frame ask: its pair first, the pool only if pool_ok
 // the single kept block's calls (camplay, draw): kept as names, the frame blocks behind them
 void bigbuf_reserve_init(void);                         // bigbuf_fixed_init
 void *bigbuf_get_pic(size_t n, bool zero);              // bigbuf_get (a free frame block first)
 void bigbuf_room_pic(size_t *free_now, size_t *largest);   // bigbuf_room (free frame blocks counted)
+bool bigbuf_is_fixed(const void *p);                    // p is one of the two frame blocks
 bool bigbuf_reserved_free(void);                        // a frame block is free

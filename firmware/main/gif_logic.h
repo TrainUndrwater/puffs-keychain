@@ -25,6 +25,10 @@ typedef struct {
     bool (*row)(void *ctx, int frame, int y, const uint8_t *rgb888);  // the canvas's width; false: stop
     bool (*frame_end)(void *ctx, int frame);                           // false: stop
     void *ctx;
+    // Both set: a frame that streams comes as it is in the file, a byte a pixel, after its palette (256 RGB888 colours,
+    // the transparent one already GIF_BG_RGB); row is then only for frames through a canvas. NULL: RGB888, as above
+    bool (*palette)(void *ctx, int frame, const uint8_t *rgb888);      // after frame_begin; false: stop
+    bool (*row8)(void *ctx, int frame, int y, const uint8_t *idx);     // false: stop
 } gif_io_t;
 
 // Its working memory (about 22 KB: put it in PSRAM). Nothing else is allocated

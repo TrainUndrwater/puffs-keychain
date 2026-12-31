@@ -21,6 +21,9 @@ entries:
     haptic_lab (extram_bss)
     haptic_lab_logic (extram_bss)
     cameras_app (extram_bss)
+    force_app (extram_bss)
+    now (extram_bss)
+    now_scroll (extram_bss)
     voicechat (extram_bss)
     icons_inflate (extram_bss)   # 27 Dec: the drawer's icon headers and the inflate state
 

@@ -45,7 +45,9 @@ CONFIG_BSP_SD_FORMAT_ON_MOUNT_FAIL=n
 CONFIG_LV_OS_FREERTOS=y
 # its stack: 6 KB (4 KB before 13 Dec; the custom blend now runs there; 8 KB left 6.5 KB unused idle; the perf lines show
 # what is left). Internal RAM: it comes out of the same pool as Wi-Fi.
-CONFIG_LV_DRAW_THREAD_STACK_SIZE=6144
+# 4 KB again (27 Dec iram-1): the lifetime low over 26 "stacks left" lines (27 Dec) was 4160 B left of 6144, so ~2 KB used:
+# 4 KB keeps 2.1 KB spare (rule: 1.5 KB over the worst seen).
+CONFIG_LV_DRAW_THREAD_STACK_SIZE=4096
 # LVGL's draw wait on a semaphore, not the LVGL task's notification: the adapter uses that same
 # notification for "strip sent", and one could end the other's wait early (audit, 13 Dec)
 CONFIG_LV_USE_FREERTOS_TASK_NOTIFY=n
@@ -93,6 +95,11 @@ CONFIG_HTTPD_MAX_URI_LEN=256
 CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH=y
 CONFIG_ESP_COREDUMP_DATA_FORMAT_ELF=y
 CONFIG_ESP_COREDUMP_CHECKSUM_CRC32=y
+# 29 Dec, 3:57 PM: a panic left no record. All 60-odd tasks' stacks don't surely fit in the 64 KB kept for it, and one that
+# doesn't fit isn't written at all. The crashed task always comes first; the ten after it, by priority. And its log lines
+# (serial only) kept ~5 KB of internal RAM
+CONFIG_ESP_COREDUMP_MAX_TASKS_NUM=10
+CONFIG_ESP_COREDUMP_LOGS=n
 
 # Wi-Fi (milestone 4+) must fit next to the screen and mics in internal RAM:
 # its code runs from flash, few static RX buffers, TX buffers dynamic (PSRAM)
@@ -111,7 +118,9 @@ CONFIG_MDNS_TASK_CREATE_FROM_SPIRAM=y
 
 # The main task builds the UI, loads stills from the card and runs the app;
 # 3.5 KB overflowed at boot (Dec 9). The perf line logs what is left.
-CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
+# 6.5 KB (27 Dec iram-1): the lifetime low over 26 "stacks left" lines was 3456 B left of 8192 (4.7 KB used);
+# 6 KB would leave 1.4 KB, under the 1.5 KB spare rule, so 6.5 KB (1.9 KB spare).
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=7168
 
 CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
 
@@ -124,8 +133,9 @@ CONFIG_FREERTOS_USE_TRACE_FACILITY=y
 CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y
 
 # the system event task (Wi-Fi and IP events, sync.c's handler) had 232 bytes of its
-# 2304-byte stack left in the 10 Dec soak test: more headroom
-CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE=3584
+# 2304-byte stack left in the 10 Dec soak test: more headroom. 4 KB (28 Dec): 656 of 3584 left once the boot join's
+# log lines had grown it (920 on 27 Dec); at least 1 KB spare. Internal: its handlers may run with the flash cache off
+CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE=4096
 CONFIG_LV_ASSERT_HANDLER_INCLUDE="../../../../main/lv_assert_trap.h"
 
 # TLS memory (about 20 KB a connection while an https request runs: the away address, never
@@ -191,3 +201,5 @@ CONFIG_ESP_CONSOLE_UART_BAUDRATE=921600
 # Wi-Fi joins (27 Dec): the last DHCP lease kept in NVS and asked for again after a restart (no DISCOVER round when the
 # router still agrees; a NAK falls back to the usual DISCOVER)
 CONFIG_LWIP_DHCP_RESTORE_LAST_IP=y
+# Who takes internal RAM during a call (30 Dec: 7 KB left as one connected; main/call_mem.h). Off outside a call but for one compare
+CONFIG_HEAP_USE_HOOKS=y

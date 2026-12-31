@@ -42,6 +42,11 @@ def path_hold_then_arc(a0, hold_ms, turn_deg, r=213, turn_ms=800, hz=60):
     return pts
 
 
+class Drag(ctypes.Structure):   # music_logic.h vol_drag_t
+    _fields_ = [("pos", ctypes.c_float), ("back", ctypes.c_float), ("begin", ctypes.c_int), ("vol", ctypes.c_int),
+                ("cap", ctypes.c_int), ("bank", ctypes.c_int), ("t", ctypes.c_longlong)]
+
+
 class Paths(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -49,7 +54,9 @@ class Paths(unittest.TestCase):
         so = Path(cls.tmp.name) / "ml.so"
         subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-o", str(so), str(FW / "music_logic.c"), "-lm"], check=True)
         cls.L = ctypes.CDLL(str(so))
-        cls.L.music_ring_hit.restype = ctypes.c_bool
+        cls.L.music_ring_hit.restype = cls.L.music_ring_left.restype = ctypes.c_bool
+        cls.L.music_vdrag_begin.argtypes = [ctypes.POINTER(Drag), ctypes.c_int, ctypes.c_int, ctypes.c_longlong]
+        cls.L.music_vdrag_move.argtypes = [ctypes.POINTER(Drag), ctypes.c_float, ctypes.c_longlong]
 
     @classmethod
     def tearDownClass(cls):
@@ -63,7 +70,7 @@ class Paths(unittest.TestCase):
         if not L.music_ring_hit(x0, y0):
             return "off", [], None
         mode, live, last_t, v_sent, v = "wait", [], -10**6, v_begin, v_begin
-        prev = ds = 0
+        prev, d, left = 0, Drag(), False
         for t, x, y in pts[1:]:
             if mode == "wait":
                 g = L.music_ring_gesture(x0, y0, x - x0, y - y0, t - t0)
@@ -72,17 +79,15 @@ class Paths(unittest.TestCase):
                 if g == MG["MG_IGNORE"]:
                     return "gesture", [], None   # the pull home / a page / a button, as anywhere
                 # a hold or a turn along the ring (27 Dec): from the current volume, counted from here
-                mode, prev, ds = "held", L.music_ring_sweep(x, y), 0
+                mode, prev = "held", L.music_ring_sweep(x, y)
+                L.music_vdrag_begin(d, v_begin, CAP, t)
+                continue
+            left = left or L.music_ring_left(x, y)
+            if left:
                 continue
             now = L.music_ring_sweep(x, y)
-            ds += L.music_ring_dsweep(prev, now)
+            v = L.music_vdrag_move(d, L.music_ring_dsweep(prev, now) * 100 / 2700, t)
             prev = now
-            v = L.music_ring_hold_vol(v_begin, ds, CAP)
-            p0 = L.music_vol_to_pos_cap(v_begin, CAP)
-            lo, hi = -p0 * 2700 // 100, (100 - p0) * 2700 // 100
-            ds = max(ds, lo)
-            if v_begin <= CAP:
-                ds = min(ds, hi)
             if v != v_sent and t - last_t > 300:
                 live.append(v); last_t = t; v_sent = v
         if mode == "wait":
@@ -93,6 +98,8 @@ class Paths(unittest.TestCase):
     def test_a_tap_or_a_hold_alone_never_sends(self):
         for a in range(140, 400, 20):
             x, y = round(233 + 213 * math.cos(math.radians(a))), round(233 + 213 * math.sin(math.radians(a)))
+            if y < 72:
+                continue   # the top edge: the pull down's (test_the_top_edge_is_never_the_volume)
             self.assertEqual(self.play([(0, x, y), (120, x + 1, y)], 30), ("tap", [], None), a)     # a tap: the panel
             kind, live, final = self.play(path_hold_then_arc(a, 900, 0), 30)                       # held, not moved
             self.assertEqual((kind, live, final), ("held", [], None), a)
@@ -105,8 +112,8 @@ class Paths(unittest.TestCase):
         self.assertEqual(self.L.music_ring_hold(7, 7, 300), MG["MG_RING"])     # within 10 px
         self.assertEqual(self.L.music_ring_hold(8, 7, 100), MG["MG_IGNORE"])   # past it before the hold: a gesture
         # slid at 250 ms from the band's inner part: no hold, a gesture; from its outer part, along it: a turn (27 Dec)
-        self.assertEqual(self.play(path_hold_then_arc(270, 250, 40, r=175, turn_ms=120), 30)[0], "gesture")
-        self.assertEqual(self.play(path_hold_then_arc(270, 250, 40, turn_ms=120), 30)[0], "held")
+        self.assertEqual(self.play(path_hold_then_arc(180, 250, 40, r=175, turn_ms=120), 30)[0], "gesture")
+        self.assertEqual(self.play(path_hold_then_arc(180, 250, 40, turn_ms=120), 30)[0], "held")
 
     def test_pulls_from_the_top_go_home_and_swipes_turn_pages(self):
         for a in range(240, 301, 10):   # the upper arc (nearer the sides a downward pull runs along the ring: a turn)
@@ -116,46 +123,140 @@ class Paths(unittest.TestCase):
         for y in range(180, 300, 20):   # sideways from either side
             for x, deg in ((22, 0), (444, 180)):
                 self.assertIn(self.play(path_line(x, y, deg, 150, 180), 30)[0], ("gesture", "off"), (x, y))
-        for a in (180, 270, 360):   # a slide along the ring before the hold: a gesture from the band's inner part,
+        for a in (180, 220, 360):   # a slide along the ring before the hold: a gesture from the band's inner part,
             self.assertEqual(self.play(path_hold_then_arc(a, 120, 30, r=175, turn_ms=1500), 30)[0], "gesture", a)
             self.assertEqual(self.play(path_hold_then_arc(a, 120, 30, turn_ms=1500), 30)[0], "held", a)   # a turn outside
 
     def test_no_jump_on_hold_and_moves_from_the_current_level(self):
-        for a in (150, 270, 380):   # wherever on the ring the finger lands
-            kind, live, final = self.play(path_hold_then_arc(a, 400, 27, turn_ms=1200), 20)
+        for a in (150, 200, 330, 370):   # wherever on the ring the finger lands (the top edge apart)
+            kind, live, final = self.play(path_hold_then_arc(a, 400, 27, turn_ms=2400), 20)
             self.assertEqual(kind, "held")
             # 27 degrees clockwise: +10 % of travel from 20's place, whatever angle the finger held at
             want = self.L.music_pos_to_vol_cap(self.L.music_vol_to_pos_cap(20, CAP) + 10, CAP)
             self.assertEqual(final, want, a)
             self.assertTrue(live and live[0] > 20 and live[0] <= want, live)   # the first send: current + delta, no jump
             self.assertTrue(all(20 < v <= want for v in live), live)
-        kind, live, final = self.play(path_hold_then_arc(270, 400, -27, turn_ms=1200), 20)   # back: quieter
+        kind, live, final = self.play(path_hold_then_arc(180, 400, -27, turn_ms=1200), 20)   # back: quieter
         self.assertLess(final, 20)
 
     def test_clamped_to_zero_and_the_limit(self):
         _, live, final = self.play(path_hold_then_arc(150, 400, 260, turn_ms=2500), 30)   # round past the end
-        self.assertEqual(final, CAP)
+        self.assertEqual(final, 45)   # its limit, and 15 over where it began: both here
         self.assertTrue(all(v <= CAP for v in live))
         _, live, final = self.play(path_hold_then_arc(390, 400, -260, turn_ms=2500), 10)
         self.assertEqual(final, 0)
         self.assertTrue(all(v >= 0 for v in live))
 
     def test_a_room_above_its_limit_only_goes_down(self):
-        self.assertEqual(self.L.music_ring_hold_vol(60, 0, CAP), 60)      # held: as it was
-        self.assertEqual(self.L.music_ring_hold_vol(60, 900, CAP), 60)    # louder: refused
-        _, live, final = self.play(path_hold_then_arc(270, 400, 60, turn_ms=1000), 60)
+        _, live, final = self.play(path_hold_then_arc(180, 400, 60, turn_ms=1000), 60)   # louder: refused
         self.assertTrue(final is None and live == [], (live, final))
-        self.assertLess(self.L.music_ring_hold_vol(60, -900, CAP), CAP)   # quieter: down below the limit
+        self.assertLess(self.play(path_hold_then_arc(330, 400, -90, turn_ms=1000), 60)[2], CAP)   # quieter: down below the limit
+
+    # 29 Dec 2:45:03 PM: "ring turn: from 7, 24 deg off the ring, r 214, 61 ms", then "ring hold: 7 -> 45, sent": a pull
+    # straight down from the top right, taken for a turn, through the middle
+    def test_the_pull_down_that_sent_45(self):
+        x, y = round(233 + 214 * math.cos(math.radians(-24))), round(233 + 214 * math.sin(math.radians(-24)))
+        self.assertEqual(self.L.music_ring_off_tangent(x, y, 0, 14), 24)
+        for ms in (150, 440, 900):
+            self.assertEqual(self.play(path_line(x, y, 90, 300, ms), 7), ("gesture", [], None), ms)
+        for a in range(-90, -13, 4):   # straight down from anywhere up there, either side, also slanting to the middle
+            for side in (a, -180 - a):
+                x, y = round(233 + 214 * math.cos(math.radians(side))), round(233 + 214 * math.sin(math.radians(side)))
+                for slant in (0, 10, 25):
+                    deg = 90 + (slant if x > 233 else -slant)
+                    self.assertEqual(self.play(path_line(x, y, deg, 350, 400), 7), ("gesture", [], None), (side, slant))
+
+    def test_the_top_edge_is_never_the_volume(self):
+        for x in range(90, 380, 20):
+            for y in (8, 30, 50, 69):
+                if not self.L.music_ring_hit(x, y):
+                    continue
+                for deg in range(0, 181, 15):   # any way it goes, fast or slow
+                    self.assertEqual(self.play(path_line(x, y, deg, 300, 500), 12), ("gesture", [], None), (x, y, deg))
+                held = [(t, x, y) for t in range(0, 900, 16)] + [(900 + k * 16, x, y + 5 * k) for k in range(60)]
+                self.assertEqual(self.play(held, 12), ("gesture", [], None), (x, y))   # held first: the same
+
+    def test_a_real_turn_still_works_all_round_but_the_top_edge(self):
+        for a in list(range(140, 226, 8)) + list(range(316, 398, 8)):
+            for turn in (25, -25):
+                kind, live, final = self.play(path_hold_then_arc(a, 30, turn, turn_ms=3000), 20)
+                self.assertEqual(kind, "held", (a, turn))
+                self.assertTrue(final is not None and (final > 20) == (turn > 0), (a, turn, final))
+
+    def test_a_turn_that_leaves_the_ring_stays_where_it_was(self):
+        start = path_hold_then_arc(180, 400, 0)
+        t, x, y = start[-1]
+        kind, live, final = self.play(start + [(t + 16 * k, x + 6 * k, y) for k in range(1, 70)], 20)   # straight across
+        self.assertEqual((kind, live, final), ("held", [], None))
+        arc = path_hold_then_arc(180, 400, 30, turn_ms=2500)
+        t, x, y = arc[-1]
+        before = self.play(arc, 20)[2]
+        across = arc + [(t + 16 * k, round(x + (233 - x) * k / 20), round(y + (233 - y) * k / 20)) for k in range(1, 41)]
+        self.assertLessEqual(abs(self.play(across, 20)[2] - before), 1)
+
+    def test_up_ten_a_second_and_fifteen_a_gesture(self):
+        L, d = self.L, Drag()
+        for cap, begin in ((100, 7), (45, 7), (45, 0), (45, 40)):
+            L.music_vdrag_begin(d, begin, cap, 0)
+            vols = [L.music_vdrag_move(d, 3.0, t) for t in range(16, 4000, 16)]   # as far and as fast as it goes
+            for k, v in enumerate(vols):
+                self.assertLessEqual(v, begin + 10 * (k + 1) * 16 / 1000 + 0.001)
+            self.assertEqual(vols[-1], min(cap, begin + 15), (cap, begin))
+            self.assertEqual(L.music_vdrag_move(d, -100.0, 4016), 0)     # down: at once
+        L.music_vdrag_begin(d, 10, 100, 0)
+        for t in range(16, 3000, 16):
+            L.music_vdrag_move(d, 0.0, t)                                 # resting saves nothing up
+        self.assertLessEqual(L.music_vdrag_move(d, 60.0, 3016), 11)
+        self.assertEqual([L.music_vol_guard(v, f) for v, f in ((45, 7), (20, 7), (3, 7), (45, -1))], [22, 20, 3, 45])
+
+    def test_turning_back_is_felt_at_once(self):
+        L, d = self.L, Drag()
+        L.music_vdrag_begin(d, 20, 100, 0)
+        for t in range(16, 340, 16):
+            v = L.music_vdrag_move(d, 4.0, t)      # far ahead of what is shown
+        self.assertLess(v, 25)
+        self.assertLess(L.music_vdrag_move(d, -6.0, 350), v)
+        L.music_vdrag_begin(d, 5, 45, 0)           # past the bottom, then up: from 0, no lost way
+        L.music_vdrag_move(d, -300.0, 16)
+        self.assertGreater(L.music_vdrag_move(d, 10.0, 400), 0)
+
+    def test_half_a_slider_is_half_its_range(self):   # down from the middle of the travel, along the curve
+        L, d = self.L, Drag()
+        L.music_vdrag_begin(d, 45, 45, 0)
+        self.assertEqual(L.music_vdrag_move(d, -50.0, 16), L.music_pos_to_vol_cap(50, 45))
+
+    def test_wired_everywhere(self):
+        d = M[M.index("static void drag_tick(lv_timer_t *t)"):]
+        d = d[:d.index("\n}\n")]
+        self.assertEqual(d.count("music_vdrag_move("), 2)      # the ring, and every slider
+        self.assertIn("r_left = r_left || music_ring_left(p.x, p.y);", d)
+        self.assertIn("p.y >= MUSIC_VP_PULL_BAND && s_sl[i].vol >= 0 && hit(s_sl[i].pill, p, 0)", d)
+        self.assertIn("&& !s_d->now.vol_known) { mode = D_IGNORE; return; }", d)
+        self.assertIn("    v = music_vol_guard(v, from);\n", M[M.index("static void send_volume("):][:200])
+        self.assertEqual(M.count('send_volume("", v, -1, s_vol_drag);'), 2)   # only the side buttons go without a gesture's guard
+        n, h = (FW / "nav.c").read_text(), (FW / "haptic_lab.c").read_text()
+        self.assertIn("static pill_t s_vol_pill = { .min = 10, .vol = true };", n)
+        self.assertIn("mode = (pl->vol && drag_from_top(p.y)) ||", n)
+        self.assertIn("mode == 0 && !pl->vol && ", n)                # a tap does nothing
+        self.assertIn("pl->vol ? drag_val_move(&dv, p.x)", n)
+        self.assertIn("mode = s->vol && drag_from_top(p.y) ? 2 : 0;", h)
+        self.assertIn("mode == 0 && !s->vol;", h)
+        self.assertIn("s->vol = true;", h[h.index("static void click_vol_slider("):][:400])
+        s = (FW / "sonos_direct.c").read_text()
+        self.assertIn("return *v ? atoi(v) : -1;", s)             # no answer is not 0
+        self.assertIn("if (s_bal.base[k] < 0) { ++*silent; continue; }", s)
+        self.assertEqual(re.search(r"#define DRAG_TOP_PX (\d+)", (FW / "drag_logic.h").read_text()).group(1),
+                         re.search(r"#define MUSIC_VP_PULL_BAND (\d+)", H).group(1))
 
     def test_sends_one_at_a_time_and_always_the_last(self):
         d = M[M.index("static void drag_tick(lv_timer_t *t)"):]
         d = d[:d.index("\n}\n")]
         self.assertIn("if (v != v_sent && !vol_in_flight() && now_ms() - sent_at > RING_SEND_MS) {", d)
-        self.assertIn("if (v_now != v_begin) s_vol_final = v_now;   // never just for a touch", d)
+        self.assertIn("if (n_sent || v_now != v_begin) { s_vol_final = v_now; s_vol_from = v_begin; s_vol_final_drag = s_vol_drag; }   // never just for a touch", d)
         self.assertIn("#define RING_SEND_MS 300", M)
         self.assertIn('else if (post_job(J_ACT, "vol", b)) s_vol_sent++;', M)
         self.assertIn("if (!sync_connected()) { if (volj) s_vol_done++; continue; }", M)
-        self.assertIn("if (volj) s_vol_done++;\n            continue;", M)
+        self.assertIn("if (volj) s_vol_done++;\n            if (j.k == J_ACT && !strcmp(j.a, \"play\")) play_answered(n > 0);\n            continue;", M)
         t = M[M.index("void music_tick(void)"):]
         self.assertIn("if (s_vol_final >= 0 && !vol_in_flight()) {", t)
         self.assertEqual(M.count("send_volume("), 7)   # its definition, the side buttons (2), the panel's slider (live, release), the ring (live, release)
@@ -224,7 +325,7 @@ class Paths(unittest.TestCase):
 class RemoteFinger(unittest.TestCase):
     def test_no_remote_touch_while_music_is_open(self):   # a stroke on Music can reach real speakers (26 Dec)
         nav = (FW / "nav.c").read_text()
-        show = nav[nav.index("bool nav_show(const char *what)"):]
+        show = nav[nav.index("static bool show_do(const char *what)"):]
         guard = show.index('if ((!strncmp(what, "stroke ", 7) || !strncmp(what, "fpsswipe ", 9)) && remote_touch_blocked()) {')
         self.assertLess(guard, show.index('if (!strncmp(what, "stroke ", 7)) {'))      # before the stroke itself
         self.assertLess(guard, show.index('if (!strncmp(what, "fpsswipe ", 9))'))

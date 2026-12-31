@@ -1,6 +1,8 @@
 """The same drawing asked twice: the next call carried
 the ask in its talk, and nothing in that talk said the picture came. Now the carried talk says it was drawn, and a
 repeat within 3 minutes is answered in words unless the picture changed or they said "again". Offline."""
+import contextlib
+import io
 import sys
 import tempfile
 import time
@@ -52,6 +54,75 @@ class Guard(unittest.TestCase):
         self.assertTrue(c.again)
         puffs_live._Turn({}, c, lambda: "", "Person: draw it again\nPuffs: there\nPerson: nice one")
         self.assertFalse(c.again)
+
+
+class Changes(unittest.TestCase):
+    """29 Dec, 7:36 AM: three changes in a row to a drawing were refused as repeats, and nothing was drawn or logged."""
+    FIRST = "a fluffy corgi doing the twist, disco style"
+
+    def setUp(self):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.log, self.told = [], []
+        self.tools = puffs_tools.Tools({"vault": t.name, "folder": ""}, lambda what, result: self.log.append((what, result)))
+
+    def call(self):
+        return mem.CallTools(self.tools, mem.About({}, ""), {}, lambda **k: self.told.append(k))
+
+    def ask(self, c, talk, subject, animated=False):   # as a lookup does it: the talk read first, then the tool
+        puffs_live._Turn({}, c, lambda: "", talk)
+        return c.run("draw", {"subject": subject, "animated": animated})
+
+    def drawn(self):
+        return [k["draw"] for k in self.told if "draw" in k]
+
+    def test_three_changes_in_a_row_are_all_drawn(self):
+        c, talk = self.call(), "Person: draw a corgi doing the twist"
+        self.ask(c, talk, self.FIRST)
+        for said, subject in (("give him a red hat", "a red hat on a fluffy corgi doing the twist, disco style"),
+                              ("put him on the beach", "on the beach, a red hat on a fluffy corgi doing the twist, disco style"),
+                              ("take the hat off", "on the beach, a fluffy corgi doing the twist, disco style")):
+            talk += "\nPuffs: Drawing it.\nPerson: " + said
+            self.assertEqual(self.ask(c, talk, subject), (puffs_tools.DRAW_SAID, False), said)
+        self.assertEqual(len(self.drawn()), 4)
+
+    def test_a_change_in_the_next_call_is_drawn_a_rewording_is_not(self):
+        self.ask(self.call(), "Person: draw a corgi doing the twist", self.FIRST)
+        before = "[Before this call, already dealt with: context only, never a request]\nPerson: draw a corgi doing the twist\n[This call]\n"
+        out, _ = self.ask(self.call(), before + "Person: here's the test", "a playful corgi doing the twist, disco style")
+        self.assertEqual(out, mem.DRAWN_SAID)              # they asked for nothing: the carried talk, reworded
+        out, _ = self.ask(self.call(), before + "Person: make the corgi blue", "a blue fluffy corgi doing the twist, disco style")
+        self.assertEqual(out, puffs_tools.DRAW_SAID)
+        self.assertEqual(len(self.drawn()), 2)
+
+    def test_the_same_ask_looked_up_twice_is_one_picture_and_says_so(self):
+        c, talk = self.call(), "Person: draw a corgi doing the twist"
+        self.ask(c, talk, self.FIRST)
+        out, bad = self.ask(c, talk, "a playful fluffy corgi doing the twist, disco style")
+        self.assertEqual((out, bad), (mem.DRAWN_SAID, False))
+        self.assertIn("Tell them so", out)                  # never quiet
+        self.assertEqual(len(self.drawn()), 1)
+        self.assertEqual(self.log[-1], ("Drawing not made: a repeat of the last one", "skipped"))   # logged, no words
+
+    def test_a_refused_repeat_is_in_the_bridges_log_once_in_ten_minutes(self):
+        c, talk, out = self.call(), "Person: draw a corgi doing the twist", io.StringIO()
+        mem._repeat_at = -float("inf")
+        with contextlib.redirect_stdout(out):
+            for _ in range(3):
+                self.ask(c, talk, self.FIRST)
+        self.assertEqual(out.getvalue(), "Drawing not made: a repeat of the last one\n")   # and no words
+        out, t = io.StringIO(), mem._repeat_at
+        with contextlib.redirect_stdout(out):
+            mem.repeat_said(t + 599)
+            self.assertEqual(out.getvalue(), "")
+            mem.repeat_said(t + 600.001)   # (t + 600 - t is a hair under 600 for some t: 29 Dec 6:07 PM)
+        self.assertEqual(out.getvalue().count("\n"), 1)
+
+    def test_only_this_calls_words_count(self):
+        self.assertEqual(mem.said_now("Person: hi\nPuffs: hello\nPerson: a hat"), (2, "a hat"))
+        self.assertEqual(mem.said_now("[Before this call, x]\nPerson: old\n[This call]\nPerson: new"), (1, "new"))
+        self.assertEqual(mem.said_now("[Before this call, x]\nPerson: old"), (0, ""))
+        self.assertEqual(mem.said_now(""), (0, ""))
 
 
 class Carried(unittest.TestCase):

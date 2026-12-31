@@ -17,6 +17,11 @@ void hm_render(uint16_t *rgb, uint8_t *a, const uint16_t *glyph_rgb, const uint8
 // doze / ZZZ rest screen, not covered (the Watching list over home).
 bool hm_shown(bool on_home, bool listening, int rest_stage, bool covered);
 
+// Where the buttons are (29 Dec: the mic over an open Gallery drawing too, the same button in the same place; Sonos on
+// home only). drawing: one is full screen and at rest; its own playing clip isn't "covered"
+typedef enum { HM_NONE, HM_HOME, HM_DRAWING } hm_place_t;
+hm_place_t hm_place(bool on_home, bool drawing, bool listening, int rest_stage, bool alerts, bool clip);
+
 // The talking bar from home (27 Dec: a call from home keeps home, the face playing, the bar over it): the buttons go
 // while the bar is on screen (bar_moving: voicechat's phase), and while a call from home or the "talkbar"/"talkdemo"
 // bar waits for it (strip_on: the Voice strip look). Counted as listening in hm_shown.

@@ -44,6 +44,9 @@ void ui_frost_freeze_blur(bool on);   // nav_show "talkbar blur 0/1": every glas
 // capture; 120 ms after the last call it ends and each shown glass is drawn, captured and blurred once more
 void ui_frost_motion(void);
 bool ui_frost_moving(void);
+// this glass over something that moves all the time (a Gallery drawing playing): on, it blurs what's under it afresh once,
+// whole, and keeps that (no capture and no blur a frame) till it is asked again or off
+void ui_frost_once(lv_obj_t *o, bool on);
 uint32_t ui_frost_blurs(void);   // blurs so far (nav.c's "glass reused" per Messages motion)
 // sprites.c, display lock held: the bar's middle (screen coords) when it's up and hides what's under it whole; a face
 // frame then leaves it out, and the bar's glass gets its own refresh while frames come (27 Dec, talkbar TE)

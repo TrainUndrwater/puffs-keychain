@@ -7,6 +7,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include "lvgl.h"
+#include "home_picker_logic.h"
 
 // Layout (owner photo, 19 Dec 11:21 AM: "the Puffs avatar needs to be larger and lower ... the time is
 // cut off at the bottom ... needs to be larger and move it up"): a 180 px Oswald clock (digits ~147 px)
@@ -32,3 +33,19 @@ void vcface_bake(const uint16_t *still, int w, int h);   // once per pal: the cl
 void vcface_place(const char *face, int w, int h, const int box[4], const char *profile);
 const char *vcface_placed(void);   // the face the place is for ("" none)
 void vcface_forget(void);          // any task: placed again at the next bake
+// A face's look on home before it's there (home_picker.c, 29 Dec): the same numbers vcface_place and vcface_bake come to
+typedef struct { char face[40]; int w, h, cx, y0, scale, top, dx; uint32_t clock_top, clock_bot; bool over; } vcf_look_t;   // over: a drawing, the clock on top
+void vcface_drawing_look(vcf_look_t *l, const char *name);   // any task: a drawing's (home_drawing.h), always the same: it fills home
+bool vcface_look(vcf_look_t *l, const char *face, int w, int h, const int box[4], const char *profile, const uint16_t *still);   // any task
+bool vcface_look_now(vcf_look_t *l);          // lock held: home's own (false: none placed yet)
+void vcface_set_look(const vcf_look_t *l);    // lock held: a face just chosen, before its first frame shows
+void vcface_clock(hp_clock_t *c, const vcf_look_t *l);   // lock held: home's clock now, in that face's grey (a NULL: no time)
+lv_obj_t *vcface_obj(void);                  // the face and its clock, 466 x 466, under everything else on home (NULL: not built)
+void vcface_rest(lv_obj_t *cover);           // lock held: home's clock alone on the rest cover, where home has it (NULL: gone)
+bool vcface_rest_late(void);                 // any task: the minute has changed under the rest clock (LVGL's timers stand still in light sleep)
+void vcface_rest_turn(void);                 // lock held: it is made again at LVGL's next turn
+bool vcface_rest_drawn(void);                // lock held: it's been drawn since
+bool vcface_clock_ready(void);               // lock held: there's a time to show at rest
+int vcface_clock_gen(void);                   // another number each time the clock's picture is made
+const lv_image_dsc_t *vcface_frame(void);     // lock held: the frame home's face shows (NULL: none)
+void vcface_blank(bool on);                   // lock held: no face on home while its buffers still hold another's frame

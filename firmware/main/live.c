@@ -9,7 +9,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include "audio.h"
+#include "bridge_addr_logic.h"
 #include "draw.h"
+#include "gallery.h"   // gallery_call_room
+#include "gallery_talk.h"
 #include "draw_logic.h"
 #include "cJSON.h"
 #include "esp_attr.h"
@@ -26,14 +29,21 @@
 #include "live_kit.h"
 #include "live_kit_logic.h"
 #include "live_logic.h"
+#include "call_mem.h"
 #include "live_gate_logic.h"
 #include "nav.h"
+#include "power.h"
 #include "sprites.h"
 #include "mem_rescue.h"
 #include "house_notes.h"
 #include "live_rtc.h"
 #include "live_tools.h"
 #include "live_tools_logic.h"
+#include "mailcal.h"
+#include "mailcal_logic.h"
+#include "mynotes.h"
+#include "mynotes_logic.h"
+#include "remember_logic.h"
 #include "mac_status.h"
 #include "sonos_find.h"
 #include "sync.h"
@@ -63,6 +73,7 @@ static unsigned s_early_kb;             // the buffer this call had (KB), for th
 static EXT_RAM_BSS_ATTR char s_about[24];   // the camera video this call is about, or ""
 static live_hush_t s_hush;
 static atomic_bool s_hush_want, s_flush;
+static atomic_bool s_mic_shut;           // the call is closing: nothing more goes out
 // what the Mac did during a lookup, for the screen (live_extra)
 static atomic_bool s_added, s_prop_new;
 static _Atomic(char *) s_card;
@@ -88,6 +99,8 @@ static EXT_RAM_BSS_ATTR char s_from[8];
 static int64_t s_t0;
 static atomic_llong s_beat_ms;   // the Mac's last word in this call (0: none; the link watch, live_rx_age_ms)
 static int s_ms_offer, s_ms_mac, s_ms_answer, s_ms_up;
+static int s_mac_waited;             // ms this talk waited for the Mac before it went on without it, or was taken
+static const char *s_mac_way;        // how its address was had (bridge_way_name), or "known away"
 // the offer step split: press to the call task, the
 // connection's opening, the offer itself; with the CPU's speed and the radio's power save at the press
 static int s_ms_task, s_ms_open, s_cpu_mhz, s_ps_was;
@@ -126,6 +139,19 @@ static void why(const char *text)      // the first reason is the real one
 
 static void face_back(bool ring_too);   // (call_room, below)
 
+static void let_go(void)   // the screen, the mic and the speaker let go now, as at a tap (live_stop, but nobody's tap)
+{
+    atomic_store(&s_mic_shut, true);
+    atomic_store(&s_flush, true);
+    atomic_store(&s_stop, true);
+}
+static int s_tries;   // links closed before this one (live_link_step)
+static live_link_t link_step(void)
+{
+    int64_t t = now_ms() - s_t0;
+    return live_link_step(s_tries, atomic_load(&s_up), atomic_load(&s_down), atomic_load(&s_stop), s_ms_answer > 0 ? t - s_ms_answer : -1, t);
+}
+
 static void words(bool you, const char *t)
 {
     portENTER_CRITICAL(&s_mux);
@@ -138,7 +164,7 @@ static void words(bool you, const char *t)
     s_words_you = you;
     s_words_new = true;
     if (you) atomic_store(&s_draw_ask, draw_intent(s_words));
-    house_notes_heard(you, t);
+    mynotes_heard(you, t);
     piece_t *p = s_piece_n ? &s_piece[(s_piece_at + s_piece_n - 1) % PIECES] : NULL;
     if (!p || p->you != you || strlen(p->t) + add > LIVE_TEXT_MAX) {
         if (s_piece_n == PIECES) { s_piece_at = (s_piece_at + 1) % PIECES; s_piece_n--; s_piece_drop++; }   // nobody's reading (the Live app)
@@ -148,18 +174,25 @@ static void words(bool you, const char *t)
     }
     strlcat(p->t, t, sizeof(p->t));
     portEXIT_CRITICAL(&s_mux);
+    house_notes_heard(you, t);   // its own mutex: up to 4 KB moved, never with interrupts off
 }
 
 // ---- memory: a call's lowest internal RAM, stage by stage, in the battery log (21 Dec: 9 KB left)
 #define SMALL_IN_CALL 128              // malloc() keeps only blocks this small in internal RAM during a call (normally 1 KB)
 static EXT_RAM_BSS_ATTR char s_mem[96];
 static size_t s_ps_low;                // the call's lowest free PSRAM
+static size_t s_int_low, s_blk_low;    // the call's lowest free internal RAM and smallest largest block (gallery_talk.c's line)
 static size_t s_blk;                   // the smallest "largest block" seen in this stage
 
 #define CALL_PSRAM_MAP_KB 200   // under this free in a call: one map of who holds PSRAM (26 Dec: 38 KB at 7:04 PM)
 static bool s_ps_mapped;
+static bool s_volt_said;
 static void mem_look(void)
 {
+    if (!s_volt_said && s_ms_up && now_ms() - s_t0 - s_ms_up > 5000) {   // under load: a dip shows (29 Dec, a power-on start in a talk)
+        s_volt_said = true;
+        use_log_keep("live power: battery %d mV, 5 s into the talk", power_batt_mv());
+    }
     size_t b = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
     if (b < s_blk) s_blk = b;
     size_t ps = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
@@ -174,9 +207,10 @@ static void mem_look(void)
 static void mem_begin(void)
 {
     s_mem[0] = 0;
-    s_ps_low = SIZE_MAX;
+    s_ps_low = s_int_low = s_blk_low = SIZE_MAX;
     s_ps_mapped = false;
     s_blk = SIZE_MAX;
+    call_mem_begin();                    // who takes it, from here (call_mem.h)
     heap_caps_malloc_extmem_enable(SMALL_IN_CALL);
     heap_caps_monitor_local_minimum_free_size_start();
 }
@@ -190,6 +224,9 @@ static void mem_stage(const char *name)   // the stage that just ended: its lowe
              (unsigned)(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024), (unsigned)(s_blk / 1024));
     size_t ps = heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM);
     if (ps < s_ps_low) s_ps_low = ps;
+    size_t in = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL);
+    if (in < s_int_low) s_int_low = in;
+    if (s_blk < s_blk_low) s_blk_low = s_blk;
     s_blk = SIZE_MAX;
     heap_caps_monitor_local_minimum_free_size_start();   // again: the next stage has its own lowest
 }
@@ -197,14 +234,15 @@ static void mem_stage(const char *name)   // the stage that just ended: its lowe
 static void mem_end(size_t before)
 {
     mem_stage("close");
+    call_mem_end("live mem");
     heap_caps_monitor_local_minimum_free_size_stop();    // "low" is since boot again
     heap_caps_malloc_extmem_enable(CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL);
     // PSRAM first: the use log keeps a line's first 112 characters, and its end was lost (22 Dec 6:46 AM). The stages
     // on a line of their own: with all five the "close" stage was cut off (22 Dec 7:51 AM)
-    use_log("live mem: psram low %u largest after %u; internal from %u, after %u KB", (unsigned)(s_ps_low / 1024),
+    use_log_keep("live mem: psram low %u largest after %u; internal from %u, after %u KB", (unsigned)(s_ps_low / 1024),
             (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024),   // the pieces a call leaves
             (unsigned)(before / 1024), (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024));
-    use_log("live mem %s, internal low/blk KB:%s", atomic_load(&s_solo) ? "by itself" : "via Mac", s_mem);
+    use_log_keep("live mem %s, internal low/blk KB:%s", atomic_load(&s_solo) ? "by itself" : "via Mac", s_mem);
 }
 
 // ---- the sound
@@ -220,7 +258,6 @@ static void on_sound(const int16_t *x, size_t n)
 }
 static void on_up(void) { atomic_store(&s_up, true); }
 static void on_down(void) { atomic_store(&s_down, true); }
-static atomic_bool s_mic_shut;           // the call is closing: nothing more goes out
 // Stop while your words are unanswered
 // The mic goes quiet, what was kept
 // still goes out (silence after it, so OpenAI's turn detection ends the turn), and the call waits for the answer
@@ -272,6 +309,7 @@ static live_level_t s_level;           // GPT's sound, as loud as the Mac's voic
 static void speaker_task(void *arg)
 {
     static EXT_RAM_BSS_ATTR int16_t out[FRAME];
+    bool waited = false;
     while (atomic_load(&s_spk_run) && !atomic_load(&s_stop)) {
         int64_t t = esp_timer_get_time();
         if (atomic_exchange(&s_flush, false)) __atomic_store_n(&s_ring.r, __atomic_load_n(&s_ring.w, __ATOMIC_ACQUIRE), __ATOMIC_RELEASE);   // interrupted: what waited is dropped
@@ -281,10 +319,15 @@ static void speaker_task(void *arg)
             if (atomic_load(&s_mute_ms) < 0) atomic_store(&s_mute_ms, (int)(now_ms() - s_t0) - atomic_load(&s_mute_at));
             memset(out, 0, sizeof(out));
             s_spk_db = -90;
-            audio_play(out, FRAME);
+            if (audio_chime_done(0)) audio_play(out, FRAME);   // (never between a chime's pieces: below)
             if (esp_timer_get_time() - t < 1000) vTaskDelay(pdMS_TO_TICKS(20));
             continue;
         }
+        // The start chime has the speaker to itself (29 Dec): the silence played while a call
+        // connects went into the same queue, a 20 ms frame between the chime's 16 ms pieces. The queue never ran empty,
+        // so the chime's own line said gaps 0. Nothing is lost: sound that comes meanwhile waits in the ring
+        if (!audio_chime_done(0)) { waited = true; vTaskDelay(pdMS_TO_TICKS(10)); continue; }
+        if (waited) { waited = false; audio_ref_realign(); }   // nothing was written for the canceller meanwhile
         int an = atomic_load(&s_again_n);
         if (an && __atomic_load_n(&s_ring.w, __ATOMIC_ACQUIRE) != __atomic_load_n(&s_ring.r, __ATOMIC_ACQUIRE)) {
             atomic_store(&s_again_n, 0);   // GPT speaks: its words, not the line
@@ -296,7 +339,9 @@ static void speaker_task(void *arg)
             if (k < FRAME) memset(out + k, 0, (size_t)(FRAME - k) * 2);
             atomic_store(&s_again_pos, pos + k);
             if (pos + k >= an) atomic_store(&s_again_n, 0);
+            s_ring.out += FRAME;           // (the gaps' clock goes on)
         } else {
+            s_ring.mark = draw_saving();
             live_ring_get(&s_ring, out, FRAME);
         }
         double sq = 0;
@@ -349,11 +394,16 @@ static void on_frame(void *arg, char type, const char *p, size_t n)
         const char *sid = cJSON_GetStringValue(cJSON_GetObjectItem(j, "sid"));   // for a hang-up of our own (the Mac lost)
         if (live_sid_ok(sid)) strlcpy(s_sid, sid, sizeof(s_sid));
         const char *draw = cJSON_GetStringValue(cJSON_GetObjectItem(j, "draw"));   // the Mac's GPT asked for a drawing
-        if (draw && *draw) draw_start_anim(draw, cJSON_IsTrue(cJSON_GetObjectItem(j, "animated")));
+        if (draw && *draw) draw_start_change(draw, cJSON_IsTrue(cJSON_GetObjectItem(j, "animated")), cJSON_GetStringValue(cJSON_GetObjectItem(j, "change")));
         cJSON *find = cJSON_GetObjectItem(j, "find");      // the Mac's GPT was asked for music: Puffs finds and starts it
         if (find && sonos_find_on())
             live_tools_find(cJSON_GetStringValue(cJSON_GetObjectItem(find, "id")), cJSON_GetStringValue(cJSON_GetObjectItem(find, "room")),
-                            cJSON_GetStringValue(cJSON_GetObjectItem(find, "query")));
+                            cJSON_GetStringValue(cJSON_GetObjectItem(find, "query")), cJSON_GetStringValue(cJSON_GetObjectItem(find, "left")),
+                            cJSON_IsTrue(cJSON_GetObjectItem(find, "take")));
+        cJSON *inc = cJSON_GetObjectItem(j, "include");  // "Include the Den too?": their answer, heard by the Mac's GPT
+        if (inc) live_tools_include(cJSON_GetStringValue(cJSON_GetObjectItem(inc, "id")), cJSON_IsTrue(cJSON_GetObjectItem(inc, "yes")),
+                                    cJSON_IsTrue(cJSON_GetObjectItem(inc, "own")), cJSON_GetStringValue(cJSON_GetObjectItem(inc, "said")));
+        live_tools_go_on(cJSON_GetStringValue(cJSON_GetObjectItem(j, "go_on")));   // "play", said to the Mac's GPT: a request of ours first
         if (cJSON_IsTrue(cJSON_GetObjectItem(j, "vnote"))) vnotes_app_ask();   // the Mac's GPT was asked for a voice note
         const char *wid = cJSON_GetStringValue(cJSON_GetObjectItem(j, "watch"));   // not there: no change; "": answered
         const char *plan = cJSON_GetStringValue(cJSON_GetObjectItem(j, "show"));
@@ -376,6 +426,7 @@ static void on_tool(cJSON *j)   // draw(subject), in any call: Puffs draws it it
     cJSON *ev = cJSON_GetObjectItem(j, "event"), *item = cJSON_GetObjectItem(ev, "item");
     const char *type = cJSON_GetStringValue(cJSON_GetObjectItem(ev, "type")), *what = cJSON_GetStringValue(cJSON_GetObjectItem(item, "type"));
     const char *name = cJSON_GetStringValue(cJSON_GetObjectItem(item, "name")), *call_id = cJSON_GetStringValue(cJSON_GetObjectItem(item, "call_id"));
+    if (on_puffs() && what && !strcmp(what, "web_search_call")) mailcal_strangers();   // OpenAI read the web for it
     if (on_puffs() && type && what && !strcmp(type, "response.output_item.done") && !strcmp(what, "function_call") &&
         (live_tools_ask(name, call_id, cJSON_GetStringValue(cJSON_GetObjectItem(item, "arguments"))) ||   // the weather or the speakers, the Mac off
          (atomic_load(&s_carry) && name && strcmp(name, "draw") && live_tools_refuse(call_id)))) {   // one of the Mac's: said in words
@@ -386,7 +437,8 @@ static void on_tool(cJSON *j)   // draw(subject), in any call: Puffs draws it it
                            cJSON_GetStringValue(cJSON_GetObjectItem(item, "type")), cJSON_GetStringValue(cJSON_GetObjectItem(item, "name"))))
         return;
     cJSON *args = cJSON_Parse(cJSON_GetStringValue(cJSON_GetObjectItem(item, "arguments")));
-    bool started = draw_start_anim(cJSON_GetStringValue(cJSON_GetObjectItem(args, "subject")), cJSON_IsTrue(cJSON_GetObjectItem(args, "animated")));
+    bool started = draw_start_change(cJSON_GetStringValue(cJSON_GetObjectItem(args, "subject")), cJSON_IsTrue(cJSON_GetObjectItem(args, "animated")),
+                                     cJSON_GetStringValue(cJSON_GetObjectItem(args, "change")));
     cJSON_Delete(args);
     if (!atomic_load(&s_tool_due) && draw_tool_output_text(s_tool_out, sizeof(s_tool_out), cJSON_GetStringValue(cJSON_GetObjectItem(item, "call_id")), draw_reply()))
         atomic_store(&s_tool_due, true);
@@ -462,15 +514,33 @@ static esp_http_client_handle_t openai_client(const char *url, const char *key, 
 esp_http_client_handle_t live_openai_post(const char *url, const char *key, int timeout_ms) { return openai_client(url, key, timeout_ms); }
 
 // POST /v1/live/sessions/{id}/hangup: the paid session is over even if the close event never got there
-static void hang_up(const char *sid, const char *key)
+#define HANG_UP_MS       8000
+#define HANG_UP_QUICK_MS 3000   // a session whose link never came up: ended before anything else goes on
+static void hang_up_in(const char *sid, const char *key, int most_ms)
 {
     char url[300];
     snprintf(url, sizeof(url), OPENAI_SESSIONS "/%s/hangup", sid);
-    esp_http_client_handle_t c = openai_client(url, key, 8000);
+    esp_http_client_handle_t c = openai_client(url, key, most_ms);
     int status = 0;
     if (c && esp_http_client_open(c, 0) == ESP_OK && esp_http_client_fetch_headers(c) >= 0) status = esp_http_client_get_status_code(c);
     if (c) esp_http_client_cleanup(c);
     ESP_LOGI(TAG, "by itself: hang-up answered %d", status);
+}
+static void hang_up(const char *sid, const char *key) { hang_up_in(sid, key, HANG_UP_MS); }
+// The Mac's session, its link never up: session.close goes over the link, so it can't end it. With the kept key it is
+// hung up here; without one the Mac's quiet minute and OpenAI's own limit do
+static void unlinked_hang_up(void)
+{
+    if (!s_sid[0]) return;
+    char *key = heap_caps_calloc(1, KIT_KEY_MAX + 1, MALLOC_CAP_SPIRAM);
+    char *sess = heap_caps_calloc(1, KIT_SESSION_MAX + 1, MALLOC_CAP_SPIRAM);
+    int most_ms = 0;
+    if (key && sess && live_kit_take(key, KIT_KEY_MAX + 1, sess, KIT_SESSION_MAX + 1, &most_ms)) hang_up_in(s_sid, key, HANG_UP_QUICK_MS);
+    if (key) memset(key, 0, KIT_KEY_MAX + 1);
+    if (sess) memset(sess, 0, KIT_SESSION_MAX + 1);
+    heap_caps_free(key);
+    heap_caps_free(sess);
+    s_sid[0] = 0;
 }
 
 // Puffs' own tools in a session's Responses delegation, where function tools go: draw, the weather and the speakers
@@ -492,11 +562,24 @@ static bool puffs_tools(cJSON *rs, const char *hint)
         if (tools && tool) cJSON_AddItemToArray(tools, tool);
         else cJSON_Delete(tool);
     }
+    bool mail = mailcal_ready();   // Fastmail's tools only with its sign-ins here (mailcal.h)
+    use_log("live tools: mail and calendar offered: %s", mail ? "yes" : "no, no sign-in");
+    cJSON *more = mail ? cJSON_Parse(MC_TOOLS_JSON) : NULL, *one;
+    while (tools && more && (one = cJSON_DetachItemFromArray(more, 0))) cJSON_AddItemToArray(tools, one);
+    cJSON_Delete(more);
+    bool notes = mynotes_ready();   // their notes, only with a whole copy on the card (mynotes.h)
+    if (tools && notes) cJSON_AddItemToArray(tools, cJSON_Parse(MN_TOOL_JSON));
+    if (tools && notes) cJSON_AddItemToArray(tools, cJSON_Parse(RM_TOOL_JSON));   // "remember that..." (remember_logic.h)
+    bool clip = house_notes_about();   // a call about a camera video: what they say of it, kept here (house_notes_logic.h)
+    if (tools && clip) cJSON_AddItemToArray(tools, cJSON_Parse(HOUSE_TOOL_JSON));
     const char *had = cJSON_GetStringValue(cJSON_GetObjectItem(rs, "instructions"));
-    size_t room = (had ? strlen(had) + 1 : 0) + strlen(hint) + 1;
+    size_t room = (had ? strlen(had) + 1 : 0) + strlen(hint) + 1 + (mail ? sizeof(MC_HINT) : 0) + (notes ? sizeof(MN_HINT RM_HINT) : 0) + (clip ? sizeof(HOUSE_HINT) : 0);
     char *ins = heap_caps_malloc(room, MALLOC_CAP_SPIRAM);
     if (ins) {
-        snprintf(ins, room, "%s%s%s", had ? had : "", had ? " " : "", hint);
+        snprintf(ins, room, "%s%s%s%s%s%s", had ? had : "", had ? " " : "", hint, mail ? MC_HINT : "", notes ? MN_HINT RM_HINT : "",
+                 clip ? HOUSE_HINT : "");
+        if (mail) mc_unsay(ins);
+        if (notes) mn_unsay(ins);
         cJSON_DeleteItemFromObject(rs, "instructions");
         cJSON_AddStringToObject(rs, "instructions", ins);
         heap_caps_free(ins);
@@ -523,6 +606,13 @@ static void deleg_tick(void)
     }
 }
 
+void live_you_said(char *out, size_t n)   // your latest words, in a call Puffs hears itself
+{
+    portENTER_CRITICAL(&s_mux);
+    strlcpy(out, s_said, n);
+    portEXIT_CRITICAL(&s_mux);
+}
+
 static bool deleg_waiting(void)
 {
     bool any = false;
@@ -535,8 +625,10 @@ static bool deleg_waiting(void)
 // The rest of a call Puffs runs itself: one it started (the Mac off), or one it carries on after losing the Mac
 // (carry). Its own tools answer, it ends like the Mac's calls (a quiet minute, most_ms), and is closed with
 // session.close, then the hang-up when there is a key and an id. talk_at: when the talking began, 0: not yet
-static void carry_on(const char *sid, const char *key, int64_t began, int64_t talk_at, int most_ms, bool carry, const char *end)
+// true: its link never came up and is to be made once more (link_step); this session is hung up already
+static bool carry_on(const char *sid, const char *key, int64_t began, int64_t talk_at, int most_ms, bool carry, const char *end)
 {
+    bool again = false;
     live_end_t e = LIVE_GO;
     char *result = NULL;                  // a tool's result on its way out
     bool owed = false, more = false;      // sent: GPT waits for the word to carry on
@@ -545,6 +637,9 @@ static void carry_on(const char *sid, const char *key, int64_t began, int64_t ta
     while (!atomic_load(&s_stop)) {
         vTaskDelay(pdMS_TO_TICKS(100));
         if (audio_incognito()) { why("Silent is on, so I ended the call."); end = "silent"; break; }
+        live_link_t link = talk_at ? LIVE_LINK_GO : link_step();
+        if (link == LIVE_LINK_AGAIN) { again = true; break; }
+        if (link == LIVE_LINK_FAIL) { why("OpenAI didn't answer. Try again."); end = "no link"; break; }
         if (atomic_load(&s_down)) { why("The connection to OpenAI dropped."); end = "dropped"; break; }
         if (atomic_load(&s_closed)) { end = "closed"; break; }   // OpenAI ended it (the Mac's limit, in a carried call)
         mem_look();
@@ -558,7 +653,7 @@ static void carry_on(const char *sid, const char *key, int64_t began, int64_t ta
         }
         if (carry && !back && mac_status_checks() != checks) {   // it answers again: the rest of this call stays on Puffs
             back = true;
-            use_log("live: Mac back");
+            use_log_keep("live: Mac back");
         }
         deleg_tick();                         // lookups meant for the Mac: answered on Puffs
         if (atomic_load(&s_tool_due) && live_rtc_send(s_tool_out)) {   // draw's result, then GPT carries on
@@ -586,6 +681,10 @@ static void carry_on(const char *sid, const char *key, int64_t began, int64_t ta
         if (e == LIVE_QUIET) { why("It went quiet, so I stopped."); end = "quiet"; }
         if (e != LIVE_GO) break;
     }
+    if (again) {   // nothing on the screen changes; the words said so far stay in s_early
+        if (sid[0] && key && key[0]) hang_up_in(sid, key, HANG_UP_QUICK_MS);
+        return true;
+    }
     // the screen and the speaker let go now, as at a tap (live_stop); the session is closed behind them
     atomic_store(&s_mic_shut, true);
     atomic_store(&s_flush, true);
@@ -598,16 +697,44 @@ static void carry_on(const char *sid, const char *key, int64_t began, int64_t ta
     heap_caps_free(result);
     live_tools_begin();                   // what is still being asked is for nobody now
     int secs = talk_at ? (int)((now_ms() - talk_at) / 1000) : 0;
-    use_log("live %s: %d s, closed %s, %s", carry ? "carried on" : "by itself", secs, atomic_load(&s_closed) ? "by OpenAI" :
+    use_log_keep("live %s: %d s, closed %s, %s", carry ? "carried on" : "by itself", secs, atomic_load(&s_closed) ? "by OpenAI" :
             can_hang_up ? "with the hang-up" : "by session.close", end);
+    return false;
 }
 
+#define ABOUT_DRAWING_MAX 1024
+// What this call is told of the drawing it's about (gallery.h), or NULL. The caller frees it
+static char *about_drawing(void)
+{
+    uint32_t id = gallery_call_drawing();
+    char name[DRAW_SUBJECT_MAX + 1];
+    bool anim = false;
+    if (!id || !gallery_name(id, name, sizeof(name), &anim)) return NULL;
+    char *t = heap_caps_malloc(ABOUT_DRAWING_MAX, MALLOC_CAP_SPIRAM);
+    if (t) draw_about_text(t, ABOUT_DRAWING_MAX, name, anim);
+    return t;
+}
 // The call with the Mac off: the kept settings, today's voice and our offer to OpenAI, exactly as the Mac does it
 // (companion/puffs_live.py: {"session": {...}, "transport": {"type": "webrtc", "sdp": offer}}; the answer is
 // transport.sdp, the id session.id). No sideband, so no lookups on the Mac: the words come on "oai-events".
 // Ends like the Mac's calls (a quiet minute, most_seconds) and is closed with session.close, then the hang-up
-static void run_solo(const char *offer, int64_t began)
+static char *about_line(const char *offer)   // the offer and that line, PSRAM; NULL: no drawing, or no room
 {
+    uint32_t id = gallery_call_drawing();
+    char name[DRAW_SUBJECT_MAX + 1];
+    bool anim = false;
+    if (!id || !gallery_name(id, name, sizeof(name), &anim)) return NULL;
+    size_t n = strlen(offer), room = n + 40 + 3 * sizeof(name);
+    char *o = room <= LIVE_SDP_MAX ? heap_caps_malloc(room, MALLOC_CAP_SPIRAM) : NULL;
+    if (!o) return NULL;
+    size_t k = (size_t)sprintf(o, "%s%sa=x-puffs-drawing:%s ", offer, n && offer[n - 1] == '\n' ? "" : "\r\n", anim ? "moving" : "still");
+    for (const char *p = name; *p; p++) k += (size_t)sprintf(o + k, "%%%02X", (unsigned char)*p);
+    strcpy(o + k, "\r\n");
+    return o;
+}
+static bool run_solo(const char *offer, int64_t began)   // true: as carry_on
+{
+    bool again = false;
     char *key = heap_caps_calloc(1, KIT_KEY_MAX + 1, MALLOC_CAP_SPIRAM);
     char *sess = heap_caps_calloc(1, KIT_SESSION_MAX + 1, MALLOC_CAP_SPIRAM);
     char *got = heap_caps_malloc(SOLO_REPLY_MAX + 1, MALLOC_CAP_SPIRAM);
@@ -635,19 +762,42 @@ static void run_solo(const char *offer, int64_t began)
     cJSON_AddStringToObject(output, "voice", s_voice);   // the voice chosen on Puffs
     // draw(subject) for the backend that does what they ask (owner, 21 Dec 7:07 PM: "I want you to draw XYZ"): Puffs
     // handles the call itself (on_tool). Only with Responses delegation, where function tools go
-    puffs_tools(cJSON_GetObjectItem(cJSON_GetObjectItem(s, "delegation"), "responses"), DRAW_TOOL_HINT " " LT_HINT);
-    char *house = house_notes_for_call();   // what the family told Puffs about the cameras (house_notes.h)
-    const char *style = cJSON_GetStringValue(cJSON_GetObjectItem(s, "instructions"));
-    if (house && style) {
-        size_t n = strlen(style) + strlen(house) + 2;
-        char *all = heap_caps_malloc(n, MALLOC_CAP_SPIRAM);
+    char *about = about_drawing(), *hint = about ? heap_caps_malloc(sizeof(DRAW_TOOL_HINT LT_HINT) + strlen(about) + 3, MALLOC_CAP_SPIRAM) : NULL;
+    if (hint) sprintf(hint, DRAW_TOOL_HINT " " LT_HINT " %s", about);   // (the one that calls draw hears which drawing too)
+    puffs_tools(cJSON_GetObjectItem(cJSON_GetObjectItem(s, "delegation"), "responses"), hint ? hint : DRAW_TOOL_HINT " " LT_HINT);
+    heap_caps_free(hint);
+    heap_caps_free(about);
+    const char *said = cJSON_GetStringValue(cJSON_GetObjectItem(s, "instructions"));
+    char *mine = said && mailcal_ready() ? heap_caps_malloc(strlen(said) + sizeof(MC_STYLE), MALLOC_CAP_SPIRAM) : NULL;
+    if (mine) {   // the kit's words say mail and the calendar wait for the Mac: not with Fastmail's sign-ins here
+        strcpy(mine, said);
+        mc_unsay(mine);
+        strcat(mine, MC_STYLE);
+        cJSON_ReplaceItemInObject(s, "instructions", cJSON_CreateString(mine));
+        heap_caps_free(mine);
+    }
+    said = cJSON_GetStringValue(cJSON_GetObjectItem(s, "instructions"));
+    char *noted = said && mynotes_ready() ? heap_caps_malloc(strlen(said) + sizeof(MN_STYLE), MALLOC_CAP_SPIRAM) : NULL;
+    if (noted) {   // the same for their notes, with a copy of them on the card
+        strcpy(noted, said);
+        mn_unsay(noted);
+        strcat(noted, MN_STYLE);
+        cJSON_ReplaceItemInObject(s, "instructions", cJSON_CreateString(noted));
+        heap_caps_free(noted);
+    }
+    // what Puffs was told about the cameras (house_notes.h), and what they asked it to remember (mynotes.h)
+    char *told[3] = { house_notes_for_call(), mynotes_for_call(), about_drawing() };   // ...and the drawing it began over
+    for (int i = 0; i < 3; i++) {
+        const char *style = cJSON_GetStringValue(cJSON_GetObjectItem(s, "instructions"));
+        size_t n = told[i] && style ? strlen(style) + strlen(told[i]) + 2 : 0;
+        char *all = n ? heap_caps_malloc(n, MALLOC_CAP_SPIRAM) : NULL;
         if (all) {
-            snprintf(all, n, "%s %s", style, house);
+            snprintf(all, n, "%s %s", style, told[i]);
             cJSON_ReplaceItemInObject(s, "instructions", cJSON_CreateString(all));
             heap_caps_free(all);
         }
+        heap_caps_free(told[i]);
     }
-    heap_caps_free(house);
     cJSON *tr = cJSON_AddObjectToObject(req, "transport");
     cJSON_AddStringToObject(tr, "type", "webrtc");
     cJSON_AddStringToObject(tr, "sdp", offer);
@@ -677,14 +827,14 @@ static void run_solo(const char *offer, int64_t began)
     if (!live_sid_ok(id)) { why("OpenAI sent an unexpected answer."); goto out; }   // no id: nothing to hang up or count
     strlcpy(sid, id, sizeof(sid));
     s_ms_answer = now_ms() - s_t0;
-    mem_stage("oai");                     // the session asked for over HTTPS: its TLS, then the answer
+    if (!s_tries) mem_stage("oai");                     // the session asked for over HTTPS: its TLS, then the answer
     const char *end = "hung up";
     if (!answer || strlen(answer) > LIVE_SDP_MAX || !live_rtc_answer(answer)) {
         why(answer ? "Couldn't connect to OpenAI. Try again." : "OpenAI sent an unexpected answer.");
         end = "no answer";
         atomic_store(&s_stop, true);
     }
-    carry_on(sid, key, began, 0, most_ms, false, end);
+    again = carry_on(sid, key, began, 0, most_ms, false, end);
 out:
     if (c) esp_http_client_cleanup(c);
     if (key) memset(key, 0, KIT_KEY_MAX + 1);
@@ -694,6 +844,7 @@ out:
     cJSON_free(body);
     cJSON_Delete(req);
     cJSON_Delete(res);
+    return again;
 }
 
 // The Mac's line dropped mid-call (owner, 22 Dec 11:54 AM: "Lost your Mac, so I ended the call" at -71 dBm). The
@@ -702,7 +853,7 @@ out:
 // for the rest of the call (session.update, with the kept kit's settings). If OpenAI won't, the lookups still come
 // as before and are answered here (deleg_tick). The Mac coming back changes nothing until the call ends: handing
 // the lookups back mid-call could answer one twice or not at all, and the next call goes through it again
-static void carry_from_mac(int64_t began, int64_t talk_at)
+static bool carry_from_mac(int64_t began, int64_t talk_at)   // true: as carry_on
 {
     char *key = heap_caps_calloc(1, KIT_KEY_MAX + 1, MALLOC_CAP_SPIRAM);
     char *sess = heap_caps_calloc(1, KIT_SESSION_MAX + 1, MALLOC_CAP_SPIRAM);
@@ -712,7 +863,8 @@ static void carry_from_mac(int64_t began, int64_t talk_at)
     if (!kit) most_ms = KIT_MOST_S * 1000;
     atomic_store(&s_heard_at, (int)(now_ms() - s_t0));   // the quiet minute starts now
     atomic_store(&s_carry, true);
-    use_log("live: Mac lost mid-call, carrying on by itself (tools on Puffs)");
+    mailcal_strangers();   // the Mac may have read mail or the web into this call: Puffs can't know, so no mail to others
+    use_log_keep("live: Mac lost mid-call, carrying on by itself (tools on Puffs)");
     cJSON *s = kit ? cJSON_Parse(sess) : NULL, *up = NULL;
     if (sess) memset(sess, 0, KIT_SESSION_MAX + 1);
     cJSON *dl = cJSON_DetachItemFromObject(s, "delegation");
@@ -728,31 +880,25 @@ static void carry_from_mac(int64_t began, int64_t talk_at)
     cJSON_Delete(dl);
     cJSON_Delete(up);
     cJSON_Delete(s);
-    carry_on(s_sid, kit ? key : NULL, began, talk_at, most_ms, true, "hung up");
+    bool again = carry_on(s_sid, kit ? key : NULL, began, talk_at, most_ms, true, "hung up");
+    if (kit) s_sid[0] = 0;   // hung up there
     if (key) memset(key, 0, KIT_KEY_MAX + 1);
     heap_caps_free(key);
     heap_caps_free(sess);
+    return again;
 }
 
-static void run_call(char *sdp)
+// One link: its opening, the call, its close. true: it never came up and is to be made once more
+static bool run_link(char *sdp, int64_t began)
 {
+    bool again = false;
     static const live_rtc_events_t ev = { .sound = on_sound, .up = on_up, .down = on_down, .event = on_event };
-    int64_t began = now_ms();
-    // weak at the press: a quick move to a better access point first (the mic is already kept, sync_before_call)
-    if (!sync_before_call()) { why(LIVE_WIFI_DROPPED); return; }
-    if (!sync_connected()) { why("Not on Wi-Fi. Try again in a moment."); return; }
-    s_ms_task = (int)(now_ms() - s_t0);
-    s_cpu_mhz = esp_clk_cpu_freq() / 1000000;
-    wifi_ps_type_t ps = WIFI_PS_NONE;
-    esp_wifi_get_ps(&ps);
-    s_ps_was = (int)ps;
-    esp_wifi_set_ps(WIFI_PS_NONE);
     bool opened = live_rtc_open(&ev);
     s_ms_open = (int)(now_ms() - s_t0);
     const char *offer = opened ? live_rtc_offer(5000) : NULL;
     esp_http_client_handle_t c = NULL;
     sync_seal_t *seal = NULL;
-    mem_stage("open");
+    if (!s_tries) mem_stage("open");   // (a second link: all of it is the "again" stage)
     s_ms_offer = now_ms() - s_t0;
     if (!offer) { why("Couldn't get the call ready. Try again."); goto done; }
 
@@ -761,32 +907,48 @@ static void run_call(char *sdp)
     // A Mac that answered at all is never gone around: it may have opened a paid session already
     bool kit = live_kit_have();
     if (!live_try_mac(mac_known_offline(), kit) && live_go_solo(MAC_UNREACHED, kit, sync_away())) {
-        run_solo(offer, began);
+        s_mac_way = "known away";
+        unlinked_hang_up();   // (a first link's session on the Mac: nothing else ends it now)
+        again = run_solo(offer, began);
+        goto done;
+    }
+    int64_t m0 = now_ms(), m_open = -1, m_sent = -1;   // one wait in all, the address looked up inside it (29 Dec: 7 s before)
+    int way;
+    const char *mac_url = sync_bridge_url_call(&way);
+    s_mac_way = bridge_way_name(way);
+    if (way == BA_NONE && live_go_solo(MAC_UNREACHED, kit, sync_away())) {   // the name isn't there: the Mac is asleep
+        s_mac_waited += (int)(now_ms() - m0);
+        mac_call_unreached();
+        unlinked_hang_up();
+        again = run_solo(offer, began);
         goto done;
     }
     char url[160];
-    snprintf(url, sizeof(url), "%s/live/call?voice=%s%s%s%s", sync_bridge_url(), s_voice, s_about[0] ? "&about=" : "", s_about,
-             sonos_find_on() ? "&find=1" : "");   // music by name comes back here to be started ('L' "find")
-    esp_http_client_config_t cfg = { .url = url, .method = HTTP_METHOD_POST, .timeout_ms = live_mac_wait_ms(kit), .buffer_size = 2048 };
+    snprintf(url, sizeof(url), "%s/live/call?voice=%s%s%s%s", mac_url, s_voice, s_about[0] ? "&about=" : "", s_about,
+             sonos_find_on() ? "&find=1&go_on=1" : "");   // music by name comes back here to be started ('L' "find")
+    esp_http_client_config_t cfg = { .url = url, .method = HTTP_METHOD_POST, .timeout_ms = kit ? bridge_open_ms(way, live_mac_wait_ms(kit), (int)(now_ms() - m0)) : live_mac_wait_ms(kit), .buffer_size = 2048 };
     sync_http_tls(&cfg);
     c = esp_http_client_init(&cfg);
     if (!c) { why("Couldn't get the call ready. Try again."); goto done; }
     esp_http_client_set_header(c, "Content-Type", "application/sdp");
     sync_http_auth(c, HTTP_METHOD_POST, url, true, &seal);
-    int n = strlen(offer);
+    // the drawing it began over goes to the Mac on a line of its own under the offer, sealed with it (puffs_live_link.py
+    // takes it out; an SDP reader leaves an attribute it doesn't know alone)
+    char *with = about_line(offer);
+    const char *to_mac = with ? with : offer;
+    int n = strlen(to_mac);
     int len = -1, status = 0;
     // one wait in all, not one per step (22 Dec 6:46 AM: connect, send and headers each took their own 3 s: 10.6 s)
-    int64_t m0 = now_ms(), m_open = -1, m_sent = -1;
     bool opened_mac = seal && esp_http_client_open(c, sync_http_len(seal, n)) == ESP_OK;
-    if (seal && !opened_mac && now_ms() - m0 < LIVE_MAC_RETRY_BEFORE_MS) {   // refused or reset at once: one more, same wait in all
+    if (seal && !opened_mac && bridge_open_again(way, now_ms() - m0, LIVE_MAC_RETRY_BEFORE_MS)) {   // refused or reset at once: one more, same wait in all
         sync_bridge_forget();
         esp_http_client_close(c);
         opened_mac = esp_http_client_open(c, sync_http_len(seal, n)) == ESP_OK;
-        use_log("live call: the Mac's first connect failed at once, tried again (%s)", opened_mac ? "opened" : "failed too");
+        use_log_keep("live call: the Mac's first connect failed at once, tried again (%s)", opened_mac ? "opened" : "failed too");
     }
     if (opened_mac) {
         m_open = now_ms() - m0;
-        if (m_open < live_mac_wait_ms(kit) && sync_http_write(c, seal, offer, n, true)) {
+        if (m_open < live_mac_wait_ms(kit) && sync_http_write(c, seal, to_mac, n, true)) {
             m_sent = now_ms() - m0;
             int left = live_mac_wait_ms(kit) - (int)m_sent;
             if (left > 0 || !kit) {
@@ -796,9 +958,11 @@ static void run_call(char *sdp)
             }
         }
     }
+    heap_caps_free(with);
     s_ms_mac = now_ms() - s_t0;
-    if (len < 0) use_log("live call: the Mac didn't take it (connect %d, sent %d, gave up at %d ms, %s)", (int)m_open, (int)m_sent,
-                         (int)(now_ms() - m0), strstr(url, ".local") ? "by name" : "kept address");
+    if (len < 0) use_log_keep("live call: the Mac didn't take it (connect %d, sent %d, gave up at %d ms, %s)", (int)m_open, (int)m_sent,
+                         (int)(now_ms() - m0), s_mac_way);
+    s_mac_waited += (int)(now_ms() - m0);
     if (len < 0) sync_bridge_forget();   // looked up again at the next check-in
     if (len < 0 && kit) mac_call_unreached();
     if (len < 0 && seal && live_go_solo(MAC_UNREACHED, kit, sync_away())) {
@@ -806,7 +970,8 @@ static void run_call(char *sdp)
         esp_http_client_cleanup(c);
         c = NULL;
         sync_http_done(&seal);
-        run_solo(offer, began);
+        unlinked_hang_up();
+        again = run_solo(offer, began);
         goto done;
     }
     if (!seal || len < 0 || status != 200) {
@@ -815,6 +980,7 @@ static void run_call(char *sdp)
             status == 401 ? "Your Mac didn't accept the keychain." : "Your Mac had a problem. Try again.");
         goto done;
     }
+    s_sid[0] = 0;   // a first link's session: the Mac ends it as it takes this call (puffs_live_link.py, old.stop)
     esp_http_client_set_timeout_ms(c, LIVE_CONNECT_MS);   // the Mac has it: its usual time to connect
     live_frames_t f = { .buf = sdp };
     char in[256];
@@ -829,6 +995,13 @@ static void run_call(char *sdp)
         if (audio_incognito()) { why("Silent is on, so I ended the call."); break; }   // no sound to talk with, and it costs
         mem_look();
         live_frames_feed(&f, (const uint8_t *)in, k, on_frame, NULL);
+        live_link_t link = talking ? LIVE_LINK_GO : link_step();
+        if (link == LIVE_LINK_AGAIN) { again = true; break; }
+        if (link == LIVE_LINK_FAIL) {
+            why("OpenAI didn't answer. Try again.");
+            let_go();   // the screen and the speaker first; the session is ended behind them
+            break;
+        }
         if (atomic_load(&s_down)) { why("The connection to OpenAI dropped."); break; }
         if (!talking && atomic_load(&s_up)) {
             talking = true;
@@ -850,18 +1023,51 @@ static void run_call(char *sdp)
         esp_http_client_cleanup(c);
         c = NULL;
         sync_http_done(&seal);
-        carry_from_mac(began, talking ? s_t0 + s_ms_up : 0);
+        again = carry_from_mac(began, talking ? s_t0 + s_ms_up : 0);
     } else if (!atomic_load(&s_down)) {
         live_rtc_send("{\"type\":\"session.close\"}");   // ended here: the session ends at OpenAI, not only the Mac's line
     }
 done:
-    mem_stage("talk");
-    atomic_store(&s_mic_shut, true);
+    mem_stage(again ? "again" : "talk");
+    if (!again) atomic_store(&s_mic_shut, true);   // (again: what you say is still kept, live_early)
     if (c) { esp_http_client_close(c); esp_http_client_cleanup(c); }   // the Mac sees this; session.close above ended the call
     sync_http_done(&seal);
     if (opened) {
         vTaskDelay(pdMS_TO_TICKS(40));   // a mic frame may still be on its way in
         live_rtc_close();
+    }
+    return again;
+}
+
+static void run_call(char *sdp)
+{
+    int64_t began = now_ms();
+    // weak at the press: a quick move to a better access point first (the mic is already kept, sync_before_call)
+    if (!sync_before_call()) { why(LIVE_WIFI_DROPPED); return; }
+    if (!sync_connected()) { why("Not on Wi-Fi. Try again in a moment."); return; }
+    s_ms_task = (int)(now_ms() - s_t0);
+    s_cpu_mhz = esp_clk_cpu_freq() / 1000000;
+    wifi_ps_type_t ps = WIFI_PS_NONE;
+    esp_wifi_get_ps(&ps);
+    s_ps_was = (int)ps;
+    esp_wifi_set_ps(WIFI_PS_NONE);
+    // Not up: that link is closed whole (its tasks, codecs and buffers given back) before the next one is opened, so the
+    // two are never held together
+    for (s_tries = 0; run_link(sdp, began) && !atomic_load(&s_stop); s_tries++) {
+        use_log_keep("live link: not up %d ms after the press, once more; %d ms of your words kept", (int)(now_ms() - s_t0),
+                     (int)(s_early.n / 16));
+        s_ms_answer = 0;
+        atomic_store(&s_up, false);
+        atomic_store(&s_down, false);
+        atomic_store(&s_closed, false);
+        atomic_store(&s_solo, false);
+        atomic_store(&s_carry, false);
+        atomic_store(&s_beat_ms, 0);
+    }
+    if (s_tries && atomic_load(&s_up)) use_log_keep("live link: the second one came up, %d ms after the press", s_ms_up);
+    if (!atomic_load(&s_up) && s_sid[0]) {   // failed, or hung up while it was connecting
+        let_go();
+        unlinked_hang_up();
     }
     if (!draw_busy()) esp_wifi_set_ps(WIFI_PS_MIN_MODEM);   // a drawing still coming in keeps full speed (it puts it back)
 }
@@ -912,7 +1118,7 @@ static bool call_room(size_t need)
         if (said || warm) use_log("live mem: waited %u ms for %s; PSRAM free %u largest %u KB (needs %u)", ms,
                                   sheet ? "the sheet's picture" : "room", fk, lk, (unsigned)(need / 1024));
         if (d == LIVE_GATE_GO) return true;
-        if (d == LIVE_GATE_STOPPED) { use_log("live mem: hung up while waiting for room (%u ms)", ms); return false; }
+        if (d == LIVE_GATE_STOPPED) { use_log_keep("live mem: hung up while waiting for room (%u ms)", ms); return false; }
         if (d == LIVE_GATE_FAIL) {
             use_log("live mem: still short after Alerts' picture and the face's ring went, free %u largest %u KB: no call",
                     fk, lk);
@@ -943,6 +1149,9 @@ static void live_task(void *arg)
     nest_make_room();   // a camera's live view gives its memory back before the call takes any
     live_level_begin(&s_level, s_voice);
     s_ms_offer = s_ms_mac = s_ms_answer = s_ms_up = 0;
+    s_volt_said = false;
+    s_mac_waited = 0;
+    s_mac_way = "not asked";
     s_ms_task = s_ms_open = s_cpu_mhz = s_ps_was = 0;
     atomic_store(&s_ms_sound, 0);
     atomic_store(&s_cut_ins, 0);
@@ -953,12 +1162,13 @@ static void live_task(void *arg)
     // back LIVE_KEEP_GRACE_MS after a call (kept for good, they cost Pals and Alerts their room) and are taken again
     // here largest first
     // the first words first: the mic is kept from here, through the wait for room below (26 Dec)
-    if (!early_keep) early_keep = psram_top_alloc(LIVE_EARLY_CAP * sizeof(int16_t));
-    // no room for it: the call still works, as before, without the first words
-    // 8 s while connecting when PSRAM can spare it (taken only now, let go once sent); else the kept 4 s one
+    // 8 s while connecting when PSRAM can spare it (taken only now, let go once sent); else the kept 4 s one. The big one is asked
+    // for first and then is the only one: with the 4 s one taken before it there was no room, and 3 s of words were lost (30 Dec 8:41 AM)
+    // no room for either: the call still works, as before, without the first words
     int16_t *big = NULL;
     if (live_early_big_ok(heap_caps_get_free_size(MALLOC_CAP_SPIRAM), heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM)))
         big = heap_caps_malloc(LIVE_EARLY_BIG_CAP * sizeof(int16_t), MALLOC_CAP_SPIRAM);
+    if (!big && !early_keep) early_keep = psram_top_alloc(LIVE_EARLY_CAP * sizeof(int16_t));
     atomic_store(&s_early_big, big);
     s_early = big ? (live_early_t){ .buf = big, .cap = LIVE_EARLY_BIG_CAP } : (live_early_t){ .buf = early_keep, .cap = LIVE_EARLY_CAP };
     s_early_kb = s_early.buf ? (unsigned)(s_early.cap * sizeof(int16_t) / 1024) : 0;
@@ -975,7 +1185,7 @@ static void live_task(void *arg)
     atomic_store(&s_hush_want, false);
     atomic_store(&s_flush, false);
     audio_live(on_mic);
-    bool room = call_room(live_gate_block(early_keep, ring_keep, sdp_keep, RING * sizeof(int16_t), LIVE_SDP_MAX + 1));
+    bool room = call_room(live_gate_block(big ? big : early_keep, ring_keep, sdp_keep, RING * sizeof(int16_t), LIVE_SDP_MAX + 1));
     if (room) {   // largest first (the first-words buffer above), so the small ones never split a big hole
         if (!ring_keep) ring_keep = psram_top_alloc(RING * sizeof(int16_t));
         if (!sdp_keep) sdp_keep = psram_top_alloc(LIVE_SDP_MAX + 1);
@@ -1002,30 +1212,35 @@ static void live_task(void *arg)
     s_early.buf = NULL;   // (kept: see above)
     heap_caps_free(atomic_exchange(&s_early_big, NULL));   // never drained (the mic is off by now): back
     unsigned dry = s_ring.dry, lost = s_ring.lost;
+    char gaps[200];
+    int gap_n = live_gaps_line(&s_ring, gaps, sizeof(gaps));
     s_ring = (live_ring_t){ 0 };
     mem_end(in0);
     mem_map("call end");
+    gallery_talk_end(gt_end_word(s_why, s_you_turns), s_you_turns, s_int_low / 1024, s_blk_low / 1024, s_ps_low / 1024);
     // for tools/fps_report.py. No words from the call in here, ever
-    use_log("live offer: task %d open %d offer %d ms; cpu %d MHz, power save was %d (0 none, 1 min, 2 max)", s_ms_task,
+    use_log_keep("live offer: task %d open %d offer %d ms; cpu %d MHz, power save was %d (0 none, 1 min, 2 max)", s_ms_task,
             s_ms_open, s_ms_offer, s_cpu_mhz, s_ps_was);
-    use_log("live call: from %s, offer %d mac %d answer %d up %d sound %d ms, lasted %d s", s_from, s_ms_offer, s_ms_mac,
+    use_log_keep("live route: %s, %d ms on the Mac (%s)", atomic_load(&s_solo) ? "OpenAI direct" : "the Mac", s_mac_waited, s_mac_way);
+    use_log_keep("live call: from %s, offer %d mac %d answer %d up %d sound %d ms, lasted %d s", s_from, s_ms_offer, s_ms_mac,
             s_ms_answer, s_ms_up, atomic_load(&s_ms_sound), (int)((now_ms() - s_t0) / 1000));
-    use_log("live early: %u ms said while connecting, %u ms lost, buffer %u KB", (unsigned)(s_early.most / 16),
+    use_log_keep("live early: %u ms said while connecting, %u ms lost, buffer %u KB", (unsigned)(s_early.most / 16),
             (unsigned)(s_early.lost / 16), s_early_kb);
     if (s_level.frames)                // (peaks are rounded off, so nothing clips)
-        use_log("live level: came at %.0f dBFS, gain %+.1f dB, %.1f%% rounded", live_level_db(&s_level), 20 * log10f(s_level.gain),
+        use_log_keep("live level: came at %.0f dBFS, gain %+.1f dB, %.1f%% rounded", live_level_db(&s_level), 20 * log10f(s_level.gain),
                 s_level.samples ? 100.0f * s_level.rounded / s_level.samples : 0.0f);
-    use_log("live end: gaps %u, lost %u ms, cut-ins %d, %s", dry, lost / 16, atomic_load(&s_cut_ins), s_why[0] ? s_why : "hung up");
+    use_log_keep("live end: gaps %u, lost %u ms, cut-ins %d, %s", dry, lost / 16, atomic_load(&s_cut_ins), s_why[0] ? s_why : "hung up");
+    if (gap_n) use_log_keep("live gaps: %d inside an answer; the worst, by when in the talk: %s", gap_n, gaps);
     if (atomic_load(&s_spk_mute))      // Stop with words unanswered: quiet at once, the line closed once the answer was in
-        use_log("live stop: tap to quiet %d ms, line closed %d ms after, in the background", atomic_load(&s_mute_ms),
+        use_log_keep("live stop: tap to quiet %d ms, line closed %d ms after, in the background", atomic_load(&s_mute_ms),
                 (int)(now_ms() - s_t0) - atomic_load(&s_mute_at));
     else if (atomic_load(&s_stop_at) > 0)   // a hang-up: from the tap to the speaker quiet, and to the line closed
-        use_log("live stop: tap to silence %d ms, tap to closed %d ms (%s)", atomic_load(&s_silent_ms),
+        use_log_keep("live stop: tap to silence %d ms, tap to closed %d ms (%s)", atomic_load(&s_silent_ms),
                 (int)(now_ms() - s_t0) - atomic_load(&s_stop_at), s_stop_who[0] ? s_stop_who : "?");
     ESP_LOGI(TAG, "ended (%s); internal %+d, PSRAM %+d bytes against before", s_why[0] ? s_why : "hung up",
              (int)heap_caps_get_free_size(MALLOC_CAP_INTERNAL) - (int)in0, (int)heap_caps_get_free_size(MALLOC_CAP_SPIRAM) - (int)ps0);
     if (!atomic_load(&s_solo) && s_ms_mac) live_kit_nudge();   // after a call through the Mac: its kit, fresh
-    house_notes_call_end();
+    house_notes_call_end(!mailcal_read_private());   // after mail or the calendar nothing said is kept, as on the Mac
     atomic_store(&s_state, LIVE_ENDED);
     keep_ended();   // the kept buffers: LIVE_KEEP_GRACE_MS for a redial, then back
     atomic_store(&s_busy, false);
@@ -1039,8 +1254,8 @@ bool live_start(const char *voice, const char *from, const char *about)
     mem_rescue_give();   // PSRAM's last-resort block too, for the call's length (taken again after it)
     watch_warm_free();   // Alerts' made-ahead picture (434 KB) and the pool's spare blocks: no pull in a call (26 Dec
                          // 7:04 PM: PSRAM down to 38 KB free in a call). Not made again till the call ends (warm_busy)
-    const char *v = voice && (!strcmp(voice, "gleam") || !strcmp(voice, "meridian")) ? voice : "marin";
-    strlcpy(s_voice, v, sizeof(s_voice));
+    gallery_call_room();   // and the Gallery's rows read ahead (up to 580 KB)
+    strlcpy(s_voice, voice && *voice ? voice : "marin", sizeof(s_voice));   // always one of live_app.c's list
     strlcpy(s_from, from, sizeof(s_from));
     strlcpy(s_about, about ? about : "", sizeof(s_about));
     if (s_about[strspn(s_about, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.")]) s_about[0] = 0;   // it goes in an address
@@ -1076,6 +1291,8 @@ bool live_start(const char *voice, const char *from, const char *about)
     atomic_store(&s_draw_ask, false);
     live_tools_begin();
     house_notes_call_begin(s_about);
+    mailcal_call_begin();
+    mynotes_call_begin();
     atomic_store(&s_state, LIVE_CONNECTING);
     if (xTaskCreateWithCaps(live_task, "live", 8192, NULL, 5, NULL, MALLOC_CAP_SPIRAM) == pdPASS) return true;
     atomic_store(&s_state, LIVE_OFF);
@@ -1116,6 +1333,8 @@ void live_stop(void)
 }
 bool live_hung(void) { return atomic_load(&s_stop) && atomic_load(&s_spk_gone); }
 live_state_t live_state(void) { return atomic_load(&s_state); }
+static atomic_bool s_sim_live;   // a practice call holds its memory
+int live_mem_state(void) { return atomic_load(&s_sim_live) ? LIVE_LISTENING : (int)atomic_load(&s_state); }
 bool live_busy(void) { return atomic_load(&s_busy); }
 // The kept buffers back (27 Dec: kept after every call and callsim, ~176 KB of PSRAM for good; an install, or the face
 // coming back short of room, wants them): only between calls (s_busy claimed here so no call starts meanwhile); the
@@ -1147,17 +1366,50 @@ void live_keep_tick(void)
 // Music or Sheets up. In a real call's order: Alerts' picture and the last-resort block go, the first-words buffer,
 // the gate (holding the face and freeing its read-ahead if short, as a call), the SDP and speaker buffers, then the
 // connection's pieces (TLS 2 x 17 KB, WebRTC 32 KB, LIVE_SIM_SMALL_N x 8 KB: a call's low is ~300 KB under its
-// start; 8 KB internal: a call's ~20 KB dip, halved) held LIVE_SIM_HOLD_MS, freed every other one first (as a
-// call's pieces come back out of order), then the rest. Logged: the gate, PSRAM before/low/after, the map
+// start; internal: a real call's take in its pieces, live_sim_int_kb, never under LIVE_SIM_INT_FLOOR_KB free) held
+// LIVE_SIM_HOLD_MS, freed every other one first (as a call's pieces come back out of order), then the rest. Logged:
+// the gate, PSRAM before/low/after, internal free/largest before, low (the allocator's minimum over the whole sim;
+// the 100 ms samples' low beside it), after, the map
 #define LIVE_SIM_SMALL_N 26
 #define LIVE_SIM_HOLD_MS 3000
+static int s_sim_ms = LIVE_SIM_HOLD_MS;
+// "callsim 80" (30 Dec: 7 KB of fast memory left with 80 KB of slow memory free): the rest of slow memory is taken too, down to
+// that many KB, while the call's pieces are held. What falls back to fast memory then shows in the call_mem lines
+#define LIVE_SIM_FILL_N 96
+static int s_sim_leave_kb;   // 0: nothing more is taken
+static EXT_RAM_BSS_ATTR void *s_fill[LIVE_SIM_FILL_N];
+static int sim_fill(int leave_kb)
+{
+    static const uint16_t KB[] = { 64, 16, 4 };
+    int n = 0;
+    for (int k = 0; k < 3; k++)
+        while (n < LIVE_SIM_FILL_N && heap_caps_get_free_size(MALLOC_CAP_SPIRAM) > (size_t)(leave_kb + KB[k]) * 1024) {
+            void *p = heap_caps_malloc(KB[k] * 1024u, MALLOC_CAP_SPIRAM);
+            if (!p) break;
+            s_fill[n++] = p;
+        }
+    return n;
+}
+static void sim_unfill(void) { for (int i = 0; i < LIVE_SIM_FILL_N; i++) { heap_caps_free(s_fill[i]); s_fill[i] = NULL; } }
 static void sim_task(void *arg)
 {
     (void)arg;
     static unsigned round;
     round++;
     size_t f0 = heap_caps_get_free_size(MALLOC_CAP_SPIRAM), l0 = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
+    size_t if0 = heap_caps_get_free_size(MALLOC_CAP_INTERNAL), il0 = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
+    size_t sim_blk = il0;
+    size_t ilow = if0;   // sampled every 100 ms in the hold; the true low (allocator's own minimum) is itrue
+    unsigned short_kb = 0, took_kb = 0;
+    int filled = 0;
+    // 28 Dec: the 100 ms samples said low 26 while the allocator's minimum went to 19 (other tasks' short-lived
+    // takes between samples). The allocator's own minimum, reset here and read at the end, catches every dip.
+    // (As live.c's call stages: the low since boot is checked first, so a trip before the reset is not lost.)
+    iram_trip_poll();
+    heap_caps_monitor_local_minimum_free_size_start();
+    call_mem_begin();
     mem_map("callsim start");
+    atomic_store(&s_sim_live, true);   // the pictures' and the face's buffers keep out of fast memory, as in a real call
     if (!early_keep) early_keep = psram_top_alloc(LIVE_EARLY_CAP * sizeof(int16_t));
     bool room = call_room(live_gate_block(early_keep, ring_keep, sdp_keep, RING * sizeof(int16_t), LIVE_SDP_MAX + 1));
     size_t low = SIZE_MAX;
@@ -1167,40 +1419,71 @@ static void sim_task(void *arg)
         if (!ring_keep) ring_keep = psram_top_alloc(RING * sizeof(int16_t));
         if (!sdp_keep) sdp_keep = psram_top_alloc(LIVE_SDP_MAX + 1);
         enum { N = 3 + LIVE_SIM_SMALL_N };
-        void *p[N + 1] = { 0 };
+        void *p[N] = { 0 };
         p[0] = heap_caps_malloc(17 * 1024, MALLOC_CAP_SPIRAM);
         p[1] = heap_caps_malloc(17 * 1024, MALLOC_CAP_SPIRAM);
         p[2] = heap_caps_malloc(32 * 1024, MALLOC_CAP_SPIRAM);
         for (int i = 3; i < N; i++) { p[i] = heap_caps_malloc(8 * 1024, MALLOC_CAP_SPIRAM); vTaskDelay(pdMS_TO_TICKS(10)); }
-        p[N] = heap_caps_malloc(8 * 1024, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-        for (int i = 0; i <= N; i++) got += p[i] != NULL;
+        void *q[LIVE_SIM_INT_N] = { 0 };   // internal, a real call's pieces in its order; never the last few KB
+        for (int i = 0; i < LIVE_SIM_INT_N; i++) {
+            size_t b = live_sim_int_kb[i] * 1024u;
+            if (live_sim_int_take(heap_caps_get_free_size(MALLOC_CAP_INTERNAL), b, LIVE_SIM_INT_FLOOR_KB * 1024u))
+                q[i] = heap_caps_malloc(b, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+            if (q[i]) took_kb += live_sim_int_kb[i];
+            else short_kb += live_sim_int_kb[i];
+        }
+        for (int i = 0; i < N; i++) got += p[i] != NULL;
         face_back(false);   // "up": the face moves again
-        for (int t = 0; t < LIVE_SIM_HOLD_MS && !atomic_load(&s_stop); t += 100) {
-            size_t f = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+        filled = s_sim_leave_kb ? sim_fill(s_sim_leave_kb) : 0;
+        for (int t = 0; t < s_sim_ms && !atomic_load(&s_stop); t += 100) {
+            size_t f = heap_caps_get_free_size(MALLOC_CAP_SPIRAM), fi = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
             if (f < low) low = f;
+            if (fi < ilow) ilow = fi;
+            size_t fb = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
+            if (fb < sim_blk) sim_blk = fb;
             vTaskDelay(pdMS_TO_TICKS(100));
         }
-        for (int i = 0; i <= N; i += 2) { heap_caps_free(p[i]); p[i] = NULL; }
+        sim_unfill();
+        for (int i = 0; i < N; i += 2) { heap_caps_free(p[i]); p[i] = NULL; }
+        for (int i = 0; i < LIVE_SIM_INT_N; i += 2) { heap_caps_free(q[i]); q[i] = NULL; }
         vTaskDelay(pdMS_TO_TICKS(200));
-        for (int i = 1; i <= N; i += 2) heap_caps_free(p[i]);
+        for (int i = 1; i < N; i += 2) heap_caps_free(p[i]);
+        for (int i = 1; i < LIVE_SIM_INT_N; i += 2) heap_caps_free(q[i]);
     }
+    iram_trip_poll();   // the sim's own low, before the monitor goes back to since-boot
+    size_t itrue = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL);
+    heap_caps_monitor_local_minimum_free_size_stop();
+    call_mem_end("callsim");
+    if (filled) use_log("callsim: slow memory taken down to %u KB, in %d pieces", (unsigned)(low / 1024), filled);
     face_back(true);
     use_log("callsim %u: %s, %u pieces; PSRAM before %u/%u low %u after %u/%u KB", round, room ? "went" : "short: no call",
             got, (unsigned)(f0 / 1024), (unsigned)(l0 / 1024), low == SIZE_MAX ? 0 : (unsigned)(low / 1024),
             (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
             (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
+    use_log("callsim %u internal KB: before %u/%u low %u (sampled %u) after %u/%u, took %u of %u", round,
+            (unsigned)(if0 / 1024), (unsigned)(il0 / 1024), (unsigned)(itrue / 1024), (unsigned)(ilow / 1024),
+            (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
+            (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024), took_kb, took_kb + short_kb);
+    gallery_talk_end(room ? "practice" : "no-memory", 0, itrue / 1024, sim_blk / 1024, low == SIZE_MAX ? 0 : low / 1024);
+    if (short_kb) use_log("callsim: short by %u KB (internal kept over %d KB free)", short_kb, LIVE_SIM_INT_FLOOR_KB);
+    atomic_store(&s_sim_live, false);
     mem_map("callsim end");
     keep_ended();
     atomic_store(&s_busy, false);
     vTaskDeleteWithCaps(NULL);
 }
-bool live_sim_start(void)
+bool live_sim_start(void) { return live_sim_start_for(LIVE_SIM_HOLD_MS); }
+bool live_sim_start_for(int ms) { return live_sim_start_full(ms, 0); }
+bool live_sim_start_full(int ms, int leave_kb)
 {
     if (audio_incognito() || talk_busy() || atomic_exchange(&s_busy, true)) return false;
     atomic_store(&s_keep_end, 0);
+    s_sim_ms = ms;
     atomic_store(&s_stop, false);
     mem_rescue_give();
     watch_warm_free();
+    gallery_call_room();
+    s_sim_leave_kb = leave_kb;
     if (xTaskCreateWithCaps(sim_task, "callsim", 4096, NULL, 5, NULL, MALLOC_CAP_SPIRAM) == pdPASS) return true;
     atomic_store(&s_busy, false);
     return false;
@@ -1223,11 +1506,12 @@ bool live_again_play(const int16_t *pcm, int n, const char *words)
 }
 bool live_again_playing(void) { return atomic_load(&s_again_n) > 0; }
 void live_again_stop(void) { atomic_store(&s_again_n, 0); }
-void live_draw_landed(const char *subject, bool ok)   // draw.c, as its picture lands (or it fails for good): in a call, GPT knows
+void live_draw_landed(const char *subject, bool ok, bool from_words)   // draw.c, as its picture lands (or it fails for good): in a call, GPT knows
 {
     if (!atomic_load(&s_busy) || atomic_load(&s_note_due)) return;
-    if (draw_landed_note(s_note_out, sizeof(s_note_out), subject, ok)) atomic_store(&s_note_due, true);
+    if (draw_landed_note(s_note_out, sizeof(s_note_out), subject, ok, from_words)) atomic_store(&s_note_due, true);
 }
+bool live_on_puffs(void) { return on_puffs(); }
 bool live_solo(void) { return atomic_load(&s_solo); }
 
 int64_t live_rx_age_ms(void)
@@ -1263,6 +1547,18 @@ void live_show_card(const char *json)
     size_t n = strlen(json) + 1;
     char *c = heap_caps_malloc(n, MALLOC_CAP_SPIRAM);
     if (c) { memcpy(c, json, n); free(atomic_exchange(&s_card, c)); }
+}
+void live_show_draft(const char *text)
+{
+    size_t n = strlen(text) + 1;
+    char *c = heap_caps_malloc(n, MALLOC_CAP_SPIRAM);
+    if (c) { memcpy(c, text, n); free(atomic_exchange(&s_draft, c)); }
+}
+void live_show_line(const char *text)
+{
+    size_t n = strlen(text) + 1;
+    char *c = heap_caps_malloc(n, MALLOC_CAP_SPIRAM);
+    if (c) { memcpy(c, text, n); free(atomic_exchange(&s_saved, c)); }
 }
 char *live_draft(void) { return atomic_exchange(&s_draft, NULL); }
 char *live_text(void) { return atomic_exchange(&s_text, NULL); }

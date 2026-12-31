@@ -432,7 +432,7 @@ class Bubble(unittest.TestCase):
         self.assertIn("lv_obj_set_style_arc_rounded(spin, true, LV_PART_INDICATOR);", c)
         self.assertLess(c.index("lv_obj_t *clip = box("), c.index("lv_spinner_create("))   # over the dark bubble
         sync = body(self.N, "static void camcard_spin_sync(int k)")
-        self.assertIn("s_camcards[k].drawing ? false   // a drawing waits with its ring", sync)
+        self.assertIn("s_camcards[k].drawing ? false   // a drawing waits with its tiles", sync)
         self.assertIn("!camcard_px(k) && !s_camcards[k].had_px", sync)
         self.assertIn("camcard_spin_sync(k);", body(self.N, "void nav_chat_drawing_state(const char *id, int state, const char *words)"))
         self.assertIn("camcard_spin_sync(k);", body(self.N, "static void camcard_take(int k, media_pic_t *m)"))   # gone once it's in
@@ -689,10 +689,12 @@ class DrawingOnlyOnceDone(unittest.TestCase):   # owner, 22 Dec 10:26 AM: "don't
         self.assertIn("if (!s_camcards[k].shown) continue;", body(self.N, "bool nav_chat_drawing_look(char *want, size_t n)"))
         # drawn again from a failure: waiting at the bottom, its ring from the start
         st = body(self.N, "void nav_chat_drawing_state(const char *id, int state, const char *words)")
-        self.assertIn("if (s_camcards[k].ring) lv_arc_set_value(s_camcards[k].ring, 0);", st)
+        self.assertIn("if (s_camcards[k].wait) draw_wait_progress(s_camcards[k].wait, 0);", st)
         # no picture memory held until the drawing exists: taken in show_card_picture only, after DE_PICTURE
         one = body(self.D, "static void draw_one(uint32_t seq)")
-        self.assertLess(one.index("reveal_now(seq);"), one.index("show_card_picture(seq);"))   # DE_PICTURE is in reveal_now
+        self.assertLess(one.index("reveal_now(seq);"), one.index("shown(seq, s_first_r);"))
+        self.assertNotIn("show_card_picture", one)
+        self.assertIn("show_card_picture(seq);", body(self.D, "static void shown(uint32_t seq, int r)   //"))   # DE_PICTURE is in reveal_now
         self.assertEqual(self.D.count("card_pic_alloc(&m, r)"), 1)
 
     def test_lands_last_once_whole(self):

@@ -4,7 +4,21 @@
 #include "mem_note.h"
 #include "gallery.h"
 #include "gallery_logic.h"
+#include "gallery_talk.h"
+#include "pal_fast_logic.h"   // pal_fast_blit: a scaled picture drawn by rows while it moves
+#include "ui_drain.h"
+#include "home_mic.h"   // the shared glass mic sits over an open drawing
+#include "voicechat.h"   // voicechat_bar_home: the talking bar is up over the drawing
+#include "nav.h"   // nav_chat_open
+#include "live.h"   // live_busy: a call keeps its memory
+#include "draw.h"   // draw_busy: so does a drawing on its way
+#include "talk.h"
 #include "camplay.h"
+#include "home_drawing.h"
+#include "home_drawing_logic.h"   // hd_id: which drawing home is
+#include "gallery_menu.h"
+#include "press_force.h"   // THE push
+#include "avatar.h"   // avatar_rest_stage
 #include "draw_anim.h"   // DRAW_ANIM_GIF
 #include "cam_alert_logic.h"   // CAM_ALERT_PX: an animated drawing's frames
 #include "storage.h"
@@ -21,6 +35,7 @@
 #include "arena.h"   // arena_lend: the face's frame blocks lent while an app covers home (logged)
 #include "watch.h"   // watch_warm_free: Alerts' made-ahead picture gives way to a drawing
 #include "psram_top.h"   // psram_malloc_if_room: no failed asks when PSRAM is short (27 Dec 16:56)
+#include "iram_logic.h"   // iram_room: the card buffer only with the floor left over
 #include "bigbuf.h"   // the two frame blocks (26 Dec): the grow, the open picture, the player's pair
 #include <stdio.h>
 #include <string.h>
@@ -28,6 +43,8 @@
 #include <dirent.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <errno.h>
+#include <fcntl.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/semphr.h"
@@ -37,6 +54,9 @@
 #include "cJSON.h"
 #include "bsp/esp-bsp.h"
 #include "misc/cache/instance/lv_image_cache.h"
+#include "src/core/lv_obj_private.h"
+#include "src/draw/lv_draw_private.h"
+#include "src/misc/lv_area_private.h"
 
 LV_FONT_DECLARE(inter_semibold_26);
 LV_FONT_DECLARE(inter_regular_22);
@@ -44,13 +64,16 @@ LV_FONT_DECLARE(inter_semibold_16);
 
 static const char *TAG = "gallery";
 #define GDIR      STORAGE_ROOT "/puffs/gallery"
+#define ROOT_OF   STORAGE_ROOT "/puffs/%s"      // gallery_folder(id)
 #define DRAWDIR   STORAGE_ROOT "/puffs/draw"
+#define TOPF      GDIR "/.top"          // the highest number ever used, so a deleted drawing's is never another's
 #define IMPORTED  GDIR "/.imported"     // the drawings from before the app came in once
 #define JPEG_MAX  (900 * 1024)          // (draw.c's DRAW_RAM_MAX is about this)
 #define PILL_MS   2000
 
 typedef struct { uint32_t id; int64_t at; char name[48]; bool anim; } gitem_t;   // anim: its frames in a<id>/ (draw_anim.h)
-static EXT_RAM_BSS_ATTR gitem_t s_items[GALLERY_MAX];   // newest first
+static EXT_RAM_BSS_ATTR gitem_t s_items[GALLERY_MAX + 2];   // newest first (+2: the talk practice's own, while it runs)
+static bool s_sample;                   // it runs: the Gallery shows its two drawings and none of the real ones
 static int s_n;
 static bool s_indexed;
 static uint32_t s_next_id = 1;
@@ -60,8 +83,8 @@ static SemaphoreHandle_t s_mu;          // s_items, s_n, s_next_id, the worker's
 #define CAP_TEXT_W 248   // the caption's words: with its padding it stays inside the round glass at its height
 #define CAP_PAD_X  18
 #define CAP_PAD_Y  10
-#define CAP_BOTTOM 56    // its bottom this far above the screen's
-static lv_obj_t *s_panel, *s_grid, *s_empty, *s_view, *s_vimg, *s_dots, *s_pill, *s_plabel, *s_ptime;
+#define CAP_BOTTOM 162   // its bottom this far above the screen's: over the glass mic (29 Dec; its top is at y 312), clear of it
+static lv_obj_t *s_panel, *s_grid, *s_title, *s_foot, *s_empty, *s_view, *s_vimg, *s_dots, *s_pill, *s_plabel, *s_ptime;
 static EXT_RAM_BSS_ATTR lv_obj_t *s_tile[GALLERY_MAX];
 static EXT_RAM_BSS_ATTR uint16_t *s_thumb[GALLERY_MAX];
 static EXT_RAM_BSS_ATTR lv_image_dsc_t s_tdsc[GALLERY_MAX];
@@ -84,11 +107,14 @@ static int64_t s_open_us;               // a tap's time, for "full screen in N m
 static volatile bool s_on;              // the app is up
 static int s_w0 = 0, s_w1 = -1;         // the tiles wanted
 static uint32_t s_want_full;            // an id to decode full screen, 0: none
+static uint32_t s_want_card;            // ... for the push's card, once it's up over a thumbnail
+static uint32_t s_kill[4];              // deleted for good: their files go
+static int s_kills;
 static TaskHandle_t s_task;
 
 static void lock(void) { if (!s_mu) s_mu = xSemaphoreCreateMutex(); xSemaphoreTake(s_mu, portMAX_DELAY); }
 static void unlock(void) { xSemaphoreGive(s_mu); }
-static void path(char *p, size_t n, uint32_t id, const char *ext) { snprintf(p, n, GDIR "/%08u%s", (unsigned)id, ext); }
+static void path(char *p, size_t n, uint32_t id, const char *ext) { snprintf(p, n, ROOT_OF "/%08u%s", gallery_folder(id), (unsigned)id, ext); }
 
 // ---------------------------------------------------------------- files (any task but LVGL's)
 #define READ_NO_ROOM (-2)   // read_all's *n when the file is there but PSRAM had no piece for it
@@ -123,15 +149,49 @@ static uint16_t *thumb_make(const uint8_t *jpg, int n)   // 155 px, decoded once
     if (px && !camplay_decode_scaled(jpg, n, px, GALLERY_TILE)) { heap_caps_free(px); px = NULL; }
     return px;
 }
+// A saved thumbnail, 48 KB, in 6 card commands. Through stdio it came 128 bytes at a time, and straight into PSRAM the SD
+// driver fetches one sector a command (sprites.c): ~94 commands a tile, so a flick outran them (29 Dec, on Puffs: 4-6
+// empty tiles a stroke for 222-506 ms). s_cbuf is the worker's alone, held only while thumbnails are being read and
+// never in a call or with a drawing open; without room for it: straight in, as whole a read as the driver makes
+#define CARD_BUF 8192
+static uint8_t *s_cbuf;
+static int s_reads, s_read_us;          // thumbnails read since the last scroll's line, and their time in all
+static void card_buf_free(void) { heap_caps_free(s_cbuf); s_cbuf = NULL; }
+static void card_buf_get(void)
+{
+    if (!s_cbuf && iram_room(heap_caps_get_free_size(MALLOC_CAP_INTERNAL), heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+                             CARD_BUF, IRAM_BOUNCE_FLOOR))
+        s_cbuf = heap_caps_malloc(CARD_BUF, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+}
+static uint16_t *thumb_read(const char *p)
+{
+    int fd = open(p, O_RDONLY);
+    if (fd < 0) return NULL;
+    int64_t t0 = esp_timer_get_time();
+    uint8_t *b = psram_malloc_if_room(GALLERY_THUMB_BYTES, PSRAM_ROOM_SPARE);
+    size_t got = 0;
+    while (b && got < GALLERY_THUMB_BYTES) {
+        size_t n = GALLERY_THUMB_BYTES - got;
+        if (s_cbuf && n > CARD_BUF) n = CARD_BUF;
+        ssize_t k = read(fd, s_cbuf ? s_cbuf : b + got, n);
+        if (k <= 0) break;
+        if (s_cbuf) memcpy(b + got, s_cbuf, k);
+        got += k;
+    }
+    close(fd);
+    if (b && got != GALLERY_THUMB_BYTES) { heap_caps_free(b); b = NULL; }
+    if (b) { s_reads++; s_read_us += (int)(esp_timer_get_time() - t0); }
+    return (uint16_t *)b;
+}
 // a tile's thumbnail: its .thm, else made now from its JPEG and saved (once: the drawings from before the app)
 static uint16_t *thumb_get(uint32_t id)
 {
     char p[64];
     path(p, sizeof(p), id, ".thm");
     int n = 0;
-    uint16_t *px = (uint16_t *)read_all(p, &n, GALLERY_THUMB_BYTES);
-    if (px && n == GALLERY_THUMB_BYTES) return px;
-    heap_caps_free(px);
+    uint16_t *px = thumb_read(p);
+    if (px) return px;
+    card_buf_free();   // (a decode is next: its tables want internal RAM)
     path(p, sizeof(p), id, ".jpg");
     uint8_t *jpg = read_all(p, &n, JPEG_MAX);
     if (!jpg) return NULL;
@@ -223,20 +283,111 @@ static void import_old(void)
     if (f) fclose(f);
     use_log("gallery: %d earlier drawings brought in", got);
 }
+static void sample_files_gone(void)
+{
+    static const char *const EXT[] = { ".jpg", ".thm", ".json" };
+    char p[64];
+    for (uint32_t id = GALLERY_SAMPLE_MOVING; id <= GALLERY_SAMPLE_STILL; id++)
+        for (int i = 0; i < 3; i++) { path(p, sizeof(p), id, EXT[i]); unlink(p); }
+    snprintf(p, sizeof(p), ROOT_OF "/a%08u", gallery_folder(GALLERY_SAMPLE_MOVING), (unsigned)GALLERY_SAMPLE_MOVING);
+    struct stat st;
+    if (stat(p, &st) == 0) draw_anim_remove(p);
+}
+// ---- a deleted drawing's files (the worker). Its number stays used: Messages, home and the Mac may still know a drawing by it
+static uint32_t top_kept(void)
+{
+    char b[12] = "";
+    FILE *f = fopen(TOPF, "rb");
+    if (!f) return 0;
+    size_t n = fread(b, 1, sizeof(b) - 1, f);
+    fclose(f);
+    b[n] = 0;
+    return gallery_top_read(b);
+}
+static bool top_keep(void)
+{
+    lock();
+    uint32_t top = s_next_id - 1;
+    unlock();
+    if (top_kept() >= top) return true;
+    char b[12];
+    snprintf(b, sizeof(b), "%08u", (unsigned)top);
+    return write_all(TOPF, b, 8);
+}
+static void leftovers_gone(uint32_t id)   // all but its JPEG
+{
+    char p[64];
+    struct stat st;
+    path(p, sizeof(p), id, ".thm");
+    unlink(p);
+    path(p, sizeof(p), id, ".json");
+    unlink(p);
+    snprintf(p, sizeof(p), ROOT_OF "/a%08u", gallery_folder(id), (unsigned)id);
+    if (stat(p, &st) == 0) draw_anim_remove(p);
+}
+static bool files_gone(uint32_t id)   // the JPEG first: without it the rest is nobody's (sweep), never a drawing half there
+{
+    char p[64];
+    struct stat st;
+    if (!gallery_sample_id(id) && !top_keep()) return false;
+    path(p, sizeof(p), id, ".jpg");
+    if (unlink(p) != 0 && stat(p, &st) == 0) return false;
+    leftovers_gone(id);
+    home_drawing_forget(id);
+    return true;
+}
+static void sweep(void)   // what a delete cut short left: files whose JPEG isn't there (asked for each, not read off a list)
+{
+    uint32_t id[16];
+    int n = 0;
+    DIR *d = opendir(GDIR);
+    struct dirent *e;
+    while (d && n < 16 && (e = readdir(d))) {
+        long v = gallery_left_of(e->d_name);
+        bool have = v < 0;
+        for (int i = 0; i < n && !have; i++) have = id[i] == (uint32_t)v;
+        if (have) continue;
+        char p[64];
+        struct stat st;
+        path(p, sizeof(p), (uint32_t)v, ".jpg");
+        errno = 0;
+        if (stat(p, &st) != 0 && errno == ENOENT) id[n++] = (uint32_t)v;
+    }
+    if (d) closedir(d);
+    for (int i = 0; i < n; i++) leftovers_gone(id[i]);
+    if (n) use_log("gallery: swept what %d deleted drawings left", n);
+}
+static void kills(void)
+{
+    for (;;) {
+        lock();
+        uint32_t id = s_kills ? s_kill[0] : 0;
+        if (id) memmove(s_kill, s_kill + 1, --s_kills * sizeof(s_kill[0]));
+        unlock();
+        if (!id) return;
+        int64_t t0 = esp_timer_get_time();
+        bool ok = files_gone(id);
+        if (!ok) { lock(); s_indexed = false; unlock(); }   // still on the card: listed again next time
+        use_log("gallery: drawing %u %s (%d ms)", (unsigned)id, ok ? "deleted" : "NOT deleted: the card refused", (int)((esp_timer_get_time() - t0) / 1000));
+    }
+}
 static void build_index(void)
 {
     if (!storage_ready()) return;
     mkdir(STORAGE_ROOT "/puffs", 0775);
     mkdir(GDIR, 0775);
+    sample_files_gone();   // (a practice a restart cut short)
     uint32_t top = 0;
     DIR *d = opendir(GDIR);
     struct dirent *e;
     while (d && (e = readdir(d))) { long v = gallery_id_of(e->d_name, ".jpg"); if (v > (long)top) top = (uint32_t)v; }
     if (d) closedir(d);
+    if (top_kept() > top) top = top_kept();   // the newest may have been deleted
     lock();
     if (s_next_id <= top) s_next_id = top + 1;
     unlock();
     import_old();
+    sweep();
     // the list's scratch (~34 KB) only while it's made (27 Dec memory batch: it sat in PSRAM's BSS all day); none: not
     // listed this time, tried again at the next ask (the numbers above go on from the card's either way)
     gitem_t *tmp = heap_caps_calloc(GALLERY_MAX * 2, sizeof(gitem_t), MALLOC_CAP_SPIRAM);
@@ -260,11 +411,37 @@ static void build_index(void)
 static uint32_t s_seen_id;              // the last drawing full screen (s_mu)
 static bool s_seen_open;
 static int64_t s_seen_us;
-void gallery_seen(uint32_t id, bool open)
+static uint32_t s_seen_call;            // the drawing the call began over: "this" till the call ends, however long it takes
+static int64_t s_seen_call_us;          // when it was last begun over, or made (GALLERY_TALK_ON_S)
+static void seen_set(uint32_t id, bool open)
 {
     if (!id) return;
     lock();
     if (open || id == s_seen_id) { s_seen_id = id; s_seen_open = open; s_seen_us = esp_timer_get_time(); }
+    unlock();
+}
+void gallery_seen(uint32_t id, bool open)   // from outside: another drawing came up (a new one, in Messages), that's "this" now
+{
+    lock();
+    if (id && s_seen_call && id != s_seen_call) s_seen_call = id;   // (in a talk about a drawing: held as that one was)
+    unlock();
+    seen_set(id, open);
+}
+void gallery_thumb_path(uint32_t id, char *p, size_t n) { path(p, n, id, ".thm"); }
+uint32_t gallery_call_drawing(void)
+{
+    lock();
+    uint32_t id = s_seen_call;
+    unlock();
+    return id;
+}
+void gallery_call_becomes(uint32_t id)
+{
+    if (!id) return;
+    lock();
+    s_seen_call = s_seen_id = id;
+    s_seen_open = false;
+    s_seen_us = s_seen_call_us = esp_timer_get_time();
     unlock();
 }
 struct cJSON *gallery_list(int most)
@@ -277,7 +454,9 @@ struct cJSON *gallery_list(int most)
     cJSON *r = cJSON_CreateObject(), *a = cJSON_AddArrayToObject(r, "pictures");
     int64_t now = wallclock_valid() ? (int64_t)time(NULL) : 0;
     lock();
-    for (int i = 0; i < s_n && i < most; i++) {
+    for (int i = 0; i < s_n && most > 0; i++) {
+        if (gallery_sample_id(s_items[i].id)) continue;
+        most--;
         cJSON *o = cJSON_CreateObject();
         cJSON_AddNumberToObject(o, "id", s_items[i].id);
         cJSON_AddStringToObject(o, "name", s_items[i].name);
@@ -285,9 +464,10 @@ struct cJSON *gallery_list(int most)
         cJSON_AddBoolToObject(o, "anim", s_items[i].anim);
         cJSON_AddItemToArray(a, o);
     }
-    if (s_seen_id) {
-        cJSON_AddNumberToObject(r, "seen", s_seen_id);
-        cJSON_AddNumberToObject(r, "seen_ago", s_seen_open ? 0 : (double)((esp_timer_get_time() - s_seen_us) / 1000000));
+    uint32_t held = live_busy() ? s_seen_call : 0;
+    if (held || s_seen_id) {
+        cJSON_AddNumberToObject(r, "seen", held ? held : s_seen_id);
+        cJSON_AddNumberToObject(r, "seen_ago", held || s_seen_open ? 0 : (double)((esp_timer_get_time() - s_seen_us) / 1000000));
     }
     unlock();
     return r;
@@ -295,9 +475,44 @@ struct cJSON *gallery_list(int most)
 bool gallery_file(uint32_t id, bool gif, char *p, size_t n)
 {
     struct stat st;
-    if (gif) snprintf(p, n, GDIR "/a%08u/" DRAW_ANIM_GIF, (unsigned)id);
+    if (gif) snprintf(p, n, ROOT_OF "/a%08u/" DRAW_ANIM_GIF, gallery_folder(id), (unsigned)id);
     else path(p, n, id, ".jpg");
     return storage_ready() && stat(p, &st) == 0 && st.st_size > 0;
+}
+
+int gallery_ids(uint32_t *ids, int most)
+{
+    if (!storage_ready()) return 0;
+    lock();
+    bool indexed = s_indexed;
+    unlock();
+    if (!indexed) build_index();
+    lock();
+    int n = 0;
+    for (int i = 0; i < s_n && n < most; i++) if (!gallery_sample_id(s_items[i].id)) ids[n++] = s_items[i].id;
+    unlock();
+    return n;
+}
+bool gallery_name(uint32_t id, char *out, size_t n, bool *anim)
+{
+    bool got = false;
+    lock();
+    for (int i = 0; i < s_n && !got; i++)
+        if (s_items[i].id == id) { strlcpy(out, s_items[i].name, n); if (anim) *anim = s_items[i].anim; got = true; }
+    unlock();
+    return got;
+}
+uint16_t *gallery_picture(uint32_t id)
+{
+    char p[64];
+    int n = 0;
+    path(p, sizeof(p), id, ".jpg");
+    uint16_t *px = bigbuf_get_if_room((size_t)GALLERY_GLASS * GALLERY_GLASS * 2, PSRAM_ROOM_SPARE);   // the bigger one first
+    uint8_t *jpg = px ? read_all(p, &n, JPEG_MAX) : NULL;
+    bool ok = jpg && camplay_decode_scaled(jpg, n, px, GALLERY_GLASS);
+    heap_caps_free(jpg);
+    if (!ok) { bigbuf_put(px); px = NULL; }
+    return px;
 }
 
 uint32_t gallery_add(const char *jpg_path, const char *name)
@@ -323,7 +538,7 @@ uint32_t gallery_add(const char *jpg_path, const char *name)
     if (px) { path(p, sizeof(p), id, ".thm"); write_all(p, px, GALLERY_THUMB_BYTES); heap_caps_free(px); }
     if (ok) {
         lock();
-        if (s_n == GALLERY_MAX) s_n--;
+        if (s_n >= GALLERY_MAX) s_n--;
         memmove(s_items + 1, s_items, s_n * sizeof(s_items[0]));
         s_items[0] = (gitem_t){ .id = id, .at = at };
         strlcpy(s_items[0].name, name && *name ? name : "Drawing", sizeof(s_items[0].name));
@@ -339,6 +554,7 @@ void gallery_mark_anim(uint32_t id)
     lock();
     for (int k = 0; k < s_n; k++) if (s_items[k].id == id) s_items[k].anim = true;
     unlock();
+    home_drawing_due();
 }
 static bool item_anim(uint32_t id)
 {
@@ -351,6 +567,8 @@ static bool item_anim(uint32_t id)
 
 // ---------------------------------------------------------------- LVGL (display lock held)
 static void make_tiles(void);
+static void give_end(void);
+static void tile_gives(lv_obj_t *t, float e);
 // An animated drawing open full screen loops its frames over its picture (the camera player, from the SD card), once
 // its picture is in and nothing moves it. Its neighbours go first (two 430 KB frames to play); a swipe sideways or
 // closing stops it and its picture is put back
@@ -379,8 +597,12 @@ static void anim_stop(void)
     lv_image_set_src(s_vimg, s_full ? &s_fdsc : NULL);
 }
 static void nb_drop(int k);
+static bool s_call_held;   // a moving drawing waits for a call or a question to end (gallery_tick)
+static bool in_call(void) { return live_busy() || talk_busy(); }
 static void anim_start(void)
 {
+    if (gallery_menu_up()) return;   // the push's card is over it: again once that goes
+    if (in_call()) { s_call_held = true; return; }   // its frames are the call's room, and the card's reads its Wi-Fi's
     if (s_playing || !s_vimg || s_cur < 0 || s_cur >= s_tiles || !s_full || s_full_id != s_tile_id[s_cur]) {
         // each way out said
         if (s_cur >= 0 && s_cur < s_tiles && item_anim(s_tile_id[s_cur]))
@@ -415,29 +637,83 @@ static void bind_thumb(int i, uint16_t *px)
                                               .w = GALLERY_TILE, .h = GALLERY_TILE, .stride = GALLERY_TILE * 2 },
                                   .data_size = GALLERY_THUMB_BYTES, .data = (const uint8_t *)px };
     lv_image_set_src(s_tile[i], &s_tdsc[i]);
+    lv_obj_set_style_bg_opa(s_tile[i], LV_OPA_TRANSP, 0);   // its picture covers it: the grey isn't painted under it
 }
 static void drop_thumb(int i)
 {
     if (!s_thumb[i]) return;
-    if (s_tile[i]) lv_image_set_src(s_tile[i], NULL);
+    if (s_tile[i]) {
+        lv_image_set_src(s_tile[i], NULL);
+        lv_obj_set_style_bg_opa(s_tile[i], LV_OPA_COVER, 0);
+    }
     lv_image_cache_drop(&s_tdsc[i]);
     heap_caps_free(s_thumb[i]);
     s_thumb[i] = NULL;
 }
-static void window_update(void)   // the tiles that keep pixels: in view, and a row more each way
+// The tiles that keep pixels: in view, and rows ready past it each way (gallery_window). While it scrolls this is only
+// arithmetic until a row changes: no log, no heap walk, no waiting for a picture (a memory line sat here from 25 Dec and
+// walked every heap twice on each scroll step). force: what's held may have changed without the window moving
+static int s_seen0, s_seen1 = -1;       // the rows on the glass (display lock)
+static int s_ahead;                     // the rows ahead the window was made with
+static EXT_RAM_BSS_ATTR uint32_t s_blank_at[GALLERY_MAX];   // when a tile came into view with no pixels yet (ms), 0: it had them
+static int s_blanks, s_blank_ms;        // this scroll's: how many, the longest one waited
+static uint32_t ms_now(void) { uint32_t t = (uint32_t)(esp_timer_get_time() / 1000); return t ? t : 1; }
+static int ahead_rows(void) { return s_view && live_busy() ? -1 : s_view || live_busy() || draw_busy() ? GALLERY_AHEAD_BUSY : GALLERY_AHEAD; }
+static void window_set(bool force)
 {
     if (!s_grid || !s_tiles) return;
-    int w0 = 0, w1 = -1;
-    gallery_window(lv_obj_get_scroll_y(s_grid), 466, s_tiles, &w0, &w1);
-    for (int i = 0; i < s_tiles; i++) if ((i < w0 || i > w1) && i != s_cur) drop_thumb(i);
+    int w0 = 0, w1 = -1, r0 = 0, r1 = -1, y = lv_obj_get_scroll_y(s_grid), ahead = ahead_rows();
+    gallery_rows_seen(y, 466, s_tiles, &r0, &r1);
+    if (ahead >= 0) gallery_window(y, 466, s_tiles, ahead, &w0, &w1);   // (a call over an open drawing: only its own thumbnail)
+    if (!force && w0 == s_w0 && w1 == s_w1 && r0 == s_seen0 && r1 == s_seen1) return;   // (only this task writes them)
+    for (int i = r0 * GALLERY_COLS; i < s_tiles && i / GALLERY_COLS <= r1; i++)
+        if (!s_thumb[i] && s_tile[i] && !s_blank_at[i] && (i / GALLERY_COLS < s_seen0 || i / GALLERY_COLS > s_seen1)) {
+            s_blank_at[i] = ms_now();   // on the glass before its picture: counted, so a faster scroll can't hide it
+            s_blanks++;
+        }
+    s_seen0 = r0;
+    s_seen1 = r1;
+    s_ahead = ahead;
+    for (int i = 0; i < s_tiles; i++) if ((i < w0 || i > w1) && i != s_cur) { drop_thumb(i); s_blank_at[i] = 0; }
     lock();
     s_w0 = w0;
     s_w1 = w1;
     unlock();
     if (s_task) xTaskNotifyGive(s_task);
-    mem_note("gallery closed");
 }
-static void grid_scroll_cb(lv_event_t *e) { (void)e; window_update(); }
+static void window_update(void) { window_set(true); }
+static void grid_scroll_cb(lv_event_t *e) { (void)e; window_set(false); }
+static void grid_scroll_end_cb(lv_event_t *e)
+{
+    (void)e;
+    int still = 0;
+    for (int i = s_seen0 * GALLERY_COLS; i < s_tiles && i / GALLERY_COLS <= s_seen1; i++)
+        if (s_blank_at[i]) { still++; s_blank_ms = LV_MAX(s_blank_ms, (int)(ms_now() - s_blank_at[i])); }
+    if (s_blanks) use_log("gallery: scroll showed %d empty tiles, the longest for %d ms, %d still empty; %d read, %d ms each", s_blanks,
+                          s_blank_ms, still, s_reads, s_reads ? s_read_us / s_reads / 1000 : 0);
+    s_blanks = s_blank_ms = s_reads = s_read_us = 0;
+    if (s_task) xTaskNotifyGive(s_task);   // still: the rows further on are read now
+}
+// a finger down, or the grid still running on: only the rows next to the glass are read, none further on
+static bool grid_moving(void)
+{
+    for (lv_indev_t *in = lv_indev_get_next(NULL); in; in = lv_indev_get_next(in))
+        if (lv_indev_get_state(in) == LV_INDEV_STATE_PRESSED) return true;
+    return s_grid && lv_obj_is_scrolling(s_grid);
+}
+static void view_call_room(void);
+void gallery_call_room(void)   // any task: a call is starting (live_busy already true)
+{
+    bsp_display_lock(-1);
+    gallery_menu_drop();   // nothing deleted
+    if (s_on) window_update();
+    view_call_room();
+    uint32_t id = gallery_call_drawing();
+    bool over = id && gallery_drawing_up();
+    if (over) gallery_talk_mine(id, s_cur >= 0 && s_tile_id[s_cur] == id ? s_thumb[s_cur] : NULL);   // its bubble made now, before the call's own memory
+    bsp_display_unlock();
+    gallery_talk_begin(id, over, id && item_anim(id));
+}
 
 static void opa_exec(void *o, int32_t v) { lv_obj_set_style_opa(o, (lv_opa_t)v, 0); }
 static void pill_fade_cb(lv_timer_t *t)
@@ -478,10 +754,12 @@ static bool s_hold_full;   // a grow is about to start: the full picture waits f
 static uint16_t *volatile s_gbuf;   // the grow's one full-screen picture, drawn by hand each frame (no LVGL scaling)
 static lv_image_dsc_t s_gdsc;
 static lv_area_t s_grect;
+static uint32_t s_quick;   // thumbnails drawn row by row this swipe (thumb_quick_cb), for its line
 static ui_drag_t s_pg, s_dg;   // the sideways pager's finger, and the swipe down's
 static float s_pg_x;   // the strip's x (page i at -i * UI_PAGER_W), the spring's
 static uint32_t s_pg_frames;
 static int64_t s_pg_us;
+static bool s_shrinking;   // on its way back into its tile: no longer an open drawing
 static bool s_growing, s_dragging, s_dragged;   // s_dragged: this press moved it (no tap after)
 static lv_point_t s_drag_down, s_drag_from, s_drag_to;
 static uint32_t s_drag_frames;
@@ -491,10 +769,13 @@ static int64_t s_grow_us;
 static void grow_exec(void *o, int32_t v);
 static void view_close(void)
 {
+    if (s_view) home_mic_hide_now();
     if (!s_view) return;
+    give_end();              // (it draws on the image that goes)
     anim_stop();
     lv_anim_delete(s_pill, NULL);
     s_growing = false;   // (a grow going goes with the image)
+    s_shrinking = s_call_held = false;
     s_dragging = false;
     grow_free();
     lv_obj_delete(s_view);   // its image, dots and pill with it
@@ -508,11 +789,90 @@ static void view_close(void)
     if (s_pal_lent) { arena_lend(SPR_LEND_GVIEW, false); s_pal_lent = false; }   // back, unless another holds them
     int was = s_cur;
     s_cur = -1;
-    if (was >= 0 && was < s_tiles) gallery_seen(s_tile_id[was], false);
+    if (was >= 0 && was < s_tiles) seen_set(s_tile_id[was], false);
     lock();
     s_want_full = 0;
     unlock();
     if (was >= 0) window_update();
+}
+// ---- a call or a question over the open drawing (29 Dec: the talk button closed the Gallery and went home)
+uint32_t gallery_drawing_id(void) { return gallery_drawing_up() && s_cur >= 0 && s_cur < s_tiles ? s_tile_id[s_cur] : 0; }
+bool gallery_drawing_up(void) { return s_on && s_view && !s_shrinking; }
+static void view_thumb(void)   // no picture of its own just now: its thumbnail, till the worker reads it again
+{
+    if (s_full || !s_vimg || s_cur < 0) return;
+    lv_image_set_src(s_vimg, s_thumb[s_cur] ? &s_tdsc[s_cur] : NULL);
+    lv_image_set_scale(s_vimg, 256 * 466 / GALLERY_TILE);
+    lock();
+    s_want_full = s_tile_id[s_cur];
+    unlock();
+}
+static void anim_hold(void)   // the frame on screen stays
+{
+    if (!s_playing) return;
+    anim_stop();
+    s_call_held = true;
+    view_thumb();   // (no frame to keep yet)
+}
+static void view_call_room(void)   // display lock held; what the open drawing needn't hold during a call goes
+{
+    lock();
+    bool goes_on = s_seen_call && !s_on && nav_chat_open() && esp_timer_get_time() - s_seen_call_us < GALLERY_TALK_ON_S * 1000000LL;
+    if (gallery_drawing_up() && s_cur >= 0) { s_seen_call = s_tile_id[s_cur]; s_seen_call_us = esp_timer_get_time(); }
+    else if (!goes_on) s_seen_call = 0;   // (from Messages, just after a change: still about that drawing)
+    unlock();
+    if (!s_on || !s_view) return;
+    anim_hold();
+    nb_drop(0);
+    nb_drop(1);
+    camplay_cam_closed();   // the decoder's tables: internal RAM
+    const char *how = "none yet";
+    if (s_full) {
+        gallery_call_t c = gallery_call_pic(bigbuf_is_fixed(s_full), bigbuf_fixed_free(), heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+        how = "stays";
+        if (c == GC_MOVE) {
+            uint16_t *to = bigbuf_get_if_room((size_t)GALLERY_GLASS * GALLERY_GLASS * 2, PSRAM_ROOM_SPARE);
+            if (to) {
+                memcpy(to, s_full, s_fdsc.data_size);
+                lv_image_cache_drop(&s_fdsc);
+                bigbuf_put(s_full);
+                s_full = to;
+                s_fdsc.data = (const uint8_t *)to;
+                lv_image_set_src(s_vimg, &s_fdsc);
+                how = "moved to the face's block";
+            }
+        } else if (c == GC_SMALL) {
+            lv_image_set_src(s_vimg, NULL);
+            lv_image_cache_drop(&s_fdsc);
+            bigbuf_put(s_full);
+            s_full = NULL;
+            s_full_id = 0;
+            view_thumb();
+            how = "its thumbnail stands in";
+        }
+    }
+    bigbuf_trim_all();   // back to the heap now, not in 3 s
+    use_log("gallery: a call over drawing %u: its picture %s; PSRAM free %u largest %u KB, internal %u/%u KB",
+            (unsigned)(s_cur >= 0 ? s_tile_id[s_cur] : 0), how, (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
+            (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024),
+            (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
+            (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024));
+}
+static void out_final(const char *why);
+void gallery_tick(void)
+{
+    if (!s_on) return;
+    if (gallery_menu_up() && (in_call() || avatar_rest_stage())) gallery_menu_drop();   // nothing deleted
+    if (avatar_rest_stage()) out_final("asleep");
+    if (!s_view) return;
+    static bool was;
+    if (in_call()) { was = true; anim_hold(); return; }
+    if (was && s_task) xTaskNotifyGive(s_task);   // over: what waited for it is read now (the picture, the tiles)
+    if (was) window_update();
+    was = false;
+    if (!s_call_held || !s_full || s_playing || s_paging || s_growing || s_dragging || s_shrinking || gallery_menu_up()) return;
+    s_call_held = false;
+    anim_start();
 }
 // Swipe down to put it back (22 Dec 8:47 PM: "swiping down on an expanded gallery image is super janky"): the picture
 // follows the finger 1:1 (moved, never scaled while it follows; the background holds still), then on letting go it
@@ -571,6 +931,7 @@ static void drag_release(void)
         lv_anim_set_exec_cb(&a, shrink_exec);
         lv_anim_set_completed_cb(&a, shrink_done);
         ui_meas_begin("gallery shrink");
+        s_shrinking = true;
         shrink_exec(s_vimg, 0);
     } else if (close) {
         view_close();
@@ -590,6 +951,38 @@ static void page_put(int32_t off)
     if (s_side[0]) lv_obj_set_style_translate_x(s_side[0], off - UI_PAGER_W, 0);
     if (s_side[1]) lv_obj_set_style_translate_x(s_side[1], off + UI_PAGER_W, 0);
 }
+// A drawing shown from its thumbnail while a finger moves it: the neighbour not decoded yet, and the one just turned to
+// (its full picture takes 0.6-0.9 s more). LVGL scaled each 3x through its transform in every frame: 4-7 fps on 28 Dec
+// 8:53, and the "enlarge once" of that morning needed a 424 KB block the open picture was still waiting for. Now drawn
+// as Faces does (pal_fast_blit): nearest-pixel rows straight into the strip, no block, so no room to run out of and
+// nothing to give back to a call. At rest LVGL draws it smooth as before.
+static void thumb_quick_cb(lv_event_t *e)   // LV_EVENT_DRAW_MAIN, before the image's own draw (PREPROCESS)
+{
+    lv_obj_t *im = lv_event_get_target_obj(e);
+    const void *src = lv_image_get_src(im);
+    if (!src || lv_image_src_get_type(src) != LV_IMAGE_SRC_VARIABLE) return;
+    const lv_image_dsc_t *d = src;
+    int scale = (int)lv_image_get_scale(im);
+    if (!pal_fast_wanted(s_paging || s_dragging, d->header.cf == LV_COLOR_FORMAT_RGB565 && d->data,
+                         lv_obj_get_style_opa_recursive(im, 0), scale, (int)lv_image_get_rotation(im)))
+        return;   // a full picture (1:1), or at rest: LVGL's
+    lv_layer_t *layer = lv_event_get_layer(e);
+    if (!layer || !layer->draw_buf || layer->color_format != LV_COLOR_FORMAT_RGB565) return;
+    if (!ui_layer_drain(layer, "gallery move")) return;   // what's under it first
+    lv_point_t pv;
+    lv_image_get_pivot(im, &pv);
+    lv_area_t co;
+    lv_obj_get_coords(im, &co);
+    pal_rect_t r = pal_fast_rect(co.x1, co.y1, (int32_t)d->header.w, (int32_t)d->header.h, pv.x, pv.y, scale);
+    const lv_area_t *c = &layer->_clip_area;
+    pal_rect_t clip = { c->x1, c->y1, c->x2, c->y2 };
+    pal_fast_blit((uint16_t *)layer->draw_buf->data, (int32_t)layer->draw_buf->header.stride / 2, layer->buf_area.x1,
+                  layer->buf_area.y1, clip, (const uint16_t *)d->data, (int32_t)d->header.w, (int32_t)d->header.h,
+                  (int32_t)d->header.stride / 2, r);
+    s_quick++;
+    lv_event_stop_processing(e);   // not drawn again by the image
+}
+static void thumb_quick(lv_obj_t *im) { lv_obj_add_event_cb(im, thumb_quick_cb, (lv_event_code_t)(LV_EVENT_DRAW_MAIN | LV_EVENT_PREPROCESS), NULL); }
 static lv_obj_t *side_make(int i, int at)
 {
     if (i < 0 || i >= s_tiles) return NULL;
@@ -599,10 +992,11 @@ static lv_obj_t *side_make(int i, int at)
     lv_obj_t *im = lv_image_create(s_view);
     lv_obj_remove_flag(im, LV_OBJ_FLAG_CLICKABLE);
     lv_image_set_antialias(im, false);   // nearest pixel while it moves
+    thumb_quick(im);
     if (full) {   // decoded once when the open one landed: moved 1:1, never scaled
         lv_image_set_src(im, &s_nbdsc[k]);
         lv_image_set_scale(im, px_scale(s_nbdsc[k].header.w));
-    } else {   // not ready yet: its thumbnail, scaled (the slow way)
+    } else {   // not ready yet: its thumbnail, scaled (thumb_quick_cb)
         lv_image_set_src(im, &s_tdsc[i]);
         lv_image_set_scale(im, 256 * 466 / GALLERY_TILE);
     }
@@ -613,6 +1007,7 @@ static lv_obj_t *side_make(int i, int at)
 }
 static void page_begin(lv_point_t p)
 {
+    home_mic_hide_now();   // (back once it rests)
     anim_stop();   // (a swipe to the next: the picture moves, not its frames)
     s_paging = s_dragged = true;
     s_pg_frames = 0;
@@ -625,6 +1020,7 @@ static void page_begin(lv_point_t p)
     lv_obj_set_style_opa(s_pill, LV_OPA_TRANSP, 0);
     s_side[0] = side_make(s_cur - 1, -UI_PAGER_W);
     s_side[1] = side_make(s_cur + 1, UI_PAGER_W);
+    s_quick = 0;
 }
 // On the shared carousel (owner, 23 Dec 8:10 AM: "it snaps back to where I was dragging from and then displays the
 // full screen image ... the same carousel paradigm as the music switcher"; the settle ran to the wrong side, then the
@@ -649,12 +1045,16 @@ static void page_settled(void *o)
     int ms = (int)((esp_timer_get_time() - s_pg_us) / 1000);
     int sm = ms - s_pg_held_ms;
     uint32_t sf = s_pg_frames - s_pg_held_frames;
-    use_log("gallery: page %.1f fps (%lu frames in %d ms; finger %.1f fps, settle %.1f fps; sides %s/%s, %s)",
+    use_log("gallery: page %.1f fps (%lu frames in %d ms; finger %.1f fps, settle %.1f fps; sides %s/%s, open %s, %lu quick, %s)",
             ms > 0 ? s_pg_frames * 1000.0f / ms : 0.0f, (unsigned long)s_pg_frames, ms,
             s_pg_held_ms > 0 ? s_pg_held_frames * 1000.0f / s_pg_held_ms : 0.0f, sm > 0 ? sf * 1000.0f / sm : 0.0f,
-            s_nb[0] ? "full" : "thumb", s_nb[1] ? "full" : "thumb", to == s_cur ? "back" : "turned");
+            s_nb[0] ? "full" : "thumb", s_nb[1] ? "full" : "thumb", s_full ? "full" : "thumb", (unsigned long)s_quick,
+            to == s_cur ? "back" : "turned");
     if (to != s_cur && to >= 0 && to < s_tiles) view_show(to);   // (the strip is already there: no jump)
-    else page_put(0);
+    else {
+        page_put(0);
+        if (!s_full && s_vimg) lv_obj_invalidate(s_vimg);   // still its thumbnail: smooth again at rest
+    }
 }
 static void page_release(lv_point_t p)
 {
@@ -671,6 +1071,7 @@ static void view_event_cb(lv_event_t *e)
 {
     lv_event_code_t c = lv_event_get_code(e);
     if (c == LV_EVENT_PRESSED) {
+        if (s_paging && !gp_spring_running(&s_pg_x)) { s_pg_to = s_cur; page_settled(NULL); }   // the last touch was dropped without a word
         lv_indev_get_point(lv_indev_active(), &s_drag_down);
         s_dragging = s_dragged = false;
         return;
@@ -685,12 +1086,14 @@ static void view_event_cb(lv_event_t *e)
             return;
         }
         if (!s_dragging) {
-            if (LV_ABS(dx) >= DRAG_START_PX && LV_ABS(dx) > LV_ABS(dy) && !s_growing && lv_anim_get(s_vimg, NULL) == NULL) {
+            if (LV_ABS(dx) >= DRAG_START_PX && LV_ABS(dx) > LV_ABS(dy) && !s_growing && lv_anim_get(s_vimg, NULL) == NULL &&
+                !voicechat_bar_home()) {   // (while you talk it stays this drawing)
                 page_begin(p);   // sideways: the next or the last one follows the finger
                 return;
             }
             if (dy < DRAG_START_PX || LV_ABS(dx) > dy || s_growing) return;   // down, mostly: else a swipe or a tap
             s_dragging = s_dragged = true;
+            home_mic_hide_now();
             s_drag_down = p;   // (no jump: it follows from here)
             ui_drag_begin(&s_dg, p.y);
             dx = dy = 0;
@@ -713,11 +1116,18 @@ static void view_event_cb(lv_event_t *e)
         return;
     }
     if ((c == LV_EVENT_RELEASED || c == LV_EVENT_PRESS_LOST) && s_dragging) { drag_release(); return; }
-    if (c == LV_EVENT_SHORT_CLICKED) { if (!s_dragged) view_close(); return; }
+    if (c == LV_EVENT_SHORT_CLICKED) { if (!s_dragged && !voicechat_bar_home()) view_close(); return; }   // (a stray tap never ends a call)
     if (c != LV_EVENT_GESTURE || s_dragged) return;
     lv_dir_t d = lv_indev_get_gesture_dir(lv_indev_active());
     lv_indev_wait_release(lv_indev_active());
     if (d == LV_DIR_TOP) view_close();   // (sideways is the pager's: page_begin)
+}
+void gallery_view_touch(lv_event_t *e) { if (s_view) view_event_cb(e); }
+bool gallery_dragged(void) { return s_dragged; }
+unsigned gallery_rest_id(void)
+{
+    if (!gallery_drawing_up() || s_cur < 0 || s_growing || s_paging || s_dragging || gallery_menu_up() || !s_vimg || lv_anim_get(s_vimg, NULL)) return 0;
+    return s_tile_id[s_cur];
 }
 static void view_dots(void)   // the shared dots (ui_pager: small dots, the one you're on a long pill), a window of them
 {
@@ -729,7 +1139,15 @@ static void view_dots(void)   // the shared dots (ui_pager: small dots, the one 
     // be at the bottom of the screen"), under the caption (its bottom CAP_BOTTOM up)
     ui_dots_set(s_dots, s_cur - f);
 }
+static int s_slides;   // tiles on their way over a deleted one's place
+static uint32_t s_slide_frames;
+static void slide_stop(void);
 static void grow_frame_cb(lv_event_t *e);
+static bool view_pushed(lv_obj_t *o, int how);
+static void give_ready(lv_obj_t *t, bool on);
+static void gives(lv_obj_t *t, float size);
+static const char *push_no(void);
+static const press_kind_t VIEW_PUSH = { .then = view_pushed, .most = PRESS_MOST, .give = gives, .ready = give_ready, .no = push_no };
 static void view_show(int i)   // the drawing i full screen: its thumbnail scaled up at once, its full picture when decoded
 {
     if (i < 0 || i >= s_tiles) return;
@@ -742,11 +1160,13 @@ static void view_show(int i)   // the drawing i full screen: its thumbnail scale
         lv_obj_add_flag(s_view, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_remove_flag(s_view, LV_OBJ_FLAG_GESTURE_BUBBLE | LV_OBJ_FLAG_SCROLLABLE);
         lv_obj_add_event_cb(s_view, view_event_cb, LV_EVENT_ALL, NULL);
+        press_force_arm(s_view, &VIEW_PUSH);
         static bool hooked;   // frames counted for the grow and the drag
         if (!hooked) { lv_display_add_event_cb(lv_display_get_default(), grow_frame_cb, LV_EVENT_RENDER_READY, NULL); hooked = true; }
         s_vimg = lv_image_create(s_view);
         lv_obj_remove_flag(s_vimg, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_center(s_vimg);
+        thumb_quick(s_vimg);
         s_pal_lent = sprites_active();   // the pal is covered: its frames make room (its own hold, 26 Dec)
         if (s_pal_lent) arena_lend(SPR_LEND_GVIEW, true);
         s_pill = lv_obj_create(s_view);
@@ -776,8 +1196,8 @@ static void view_show(int i)   // the drawing i full screen: its thumbnail scale
     int was = s_cur;
     anim_stop();
     s_cur = i;
-    gallery_seen(s_tile_id[i], true);
-    if (was >= 0 && was != i) window_update();   // (the one left may be off the grid's window)
+    seen_set(s_tile_id[i], true);
+    if (was != i) window_update();   // (the one left may be off the grid's window)
     int nk = -1;   // landed on a neighbour already decoded: its pixels at once, the one left becomes the other neighbour
     for (int j = 0; j < 2; j++) if (s_nb[j] && s_nb_id[j] == s_tile_id[i]) nk = j;
     lv_image_set_src(s_vimg, NULL);
@@ -915,7 +1335,7 @@ static void grow_done(lv_anim_t *a)
     use_log("gallery: grow %.1f fps (%lu frames in %d ms)", ms > 0 ? s_grow_frames * 1000.0f / ms : 0.0f, (unsigned long)s_grow_frames, ms);
     if (s_task) xTaskNotifyGive(s_task);   // now the full picture
 }
-static void grow_frame_cb(lv_event_t *e) { (void)e; if (s_growing) s_grow_frames++; if (s_dragging) s_drag_frames++; if (s_paging) s_pg_frames++; }
+static void grow_frame_cb(lv_event_t *e) { (void)e; if (s_growing) s_grow_frames++; if (s_dragging) s_drag_frames++; if (s_paging) s_pg_frames++; if (s_slides) s_slide_frames++; }
 static void grow_from(lv_obj_t *tile)
 {
     s_growing = true;
@@ -950,27 +1370,62 @@ static void grow_from(lv_obj_t *tile)
     grow_exec(s_vimg, 0);
     lv_anim_start(&an);
 }
+static int tile_at(const lv_obj_t *t)   // (they move up as one is deleted)
+{
+    for (int i = 0; i < s_tiles; i++) if (s_tile[i] == t) return i;
+    return -1;
+}
+static bool tile_pushed(lv_obj_t *t, int how);
+static const press_kind_t TILE_PUSH = { .then = tile_pushed, .most = PRESS_MOST_TILE, .give = gives, .ready = give_ready, .no = push_no };
+// 92%, a 3 px white ring, rounded. Drawn here: LVGL scales a picture without its round corners (30 Dec, as on Now)
+#define DIP_W (GALLERY_TILE * 92 / 100)
+#define DIP_R 17
+static void dip_draw(lv_event_t *e)
+{
+    lv_obj_t *t = lv_event_get_current_target_obj(e);
+    if (lv_event_get_code(e) == LV_EVENT_COVER_CHECK) {   // smaller than itself now: what is behind it shows round it
+        lv_event_set_cover_res(e, LV_COVER_RES_NOT_COVER);
+        lv_event_stop_processing(e);
+        return;
+    }
+    lv_layer_t *l = lv_event_get_layer(e);
+    const int i = tile_at(t);
+    if (i < 0 || !s_thumb[i] || !l || !l->draw_buf || l->color_format != LV_COLOR_FORMAT_RGB565) return;
+    lv_event_stop_processing(e);
+    const lv_area_t *o = &t->coords;
+    const int x = o->x1 + (GALLERY_TILE - DIP_W) / 2, y = o->y1 + (GALLERY_TILE - DIP_W) / 2;
+    lv_area_t c, ring = { x, y, x + DIP_W - 1, y + DIP_W - 1 };
+    if (!lv_area_intersect(&c, &l->_clip_area, o) || !lv_area_intersect(&c, &c, &l->buf_area) || !ui_layer_drain(l, "gallery")) return;
+    gallery_zoom((uint16_t *)l->draw_buf->data, (int)l->draw_buf->header.stride / 2, l->buf_area.x1, l->buf_area.y1, c.x1, c.y1, c.x2, c.y2,
+                 s_thumb[i], GALLERY_TILE, x, y, DIP_W, DIP_R);
+    lv_draw_border_dsc_t d;
+    lv_draw_border_dsc_init(&d);
+    d.color = lv_color_white();
+    d.width = 3;
+    d.radius = DIP_R;
+    lv_draw_border(l, &d, &ring);
+}
+static void tile_dip(lv_obj_t *t, bool on)
+{
+    lv_obj_remove_event_cb(t, dip_draw);   // all of them, once. Never till it finds none: inside the tile's own event they're only marked, and found again for ever (30 Dec 6:09 PM: a tap froze Puffs)
+    if (on) {
+        lv_obj_add_event_cb(t, dip_draw, (lv_event_code_t)(LV_EVENT_DRAW_MAIN | LV_EVENT_PREPROCESS), NULL);
+        lv_obj_add_event_cb(t, dip_draw, (lv_event_code_t)(LV_EVENT_COVER_CHECK | LV_EVENT_PREPROCESS), NULL);
+    }
+    lv_obj_invalidate(t);
+}
 static void tile_cb(lv_event_t *e)
 {
     lv_obj_t *t = lv_event_get_current_target(e);
     lv_event_code_t c = lv_event_get_code(e);
-    if (c == LV_EVENT_PRESSED) {   // the dip: 92%, a 3 px white ring, rounded
-        lv_obj_set_style_transform_scale(t, 236, 0);
-        lv_obj_set_style_outline_width(t, 3, 0);
-        lv_obj_set_style_radius(t, 18, 0);
-        return;
-    }
-    if (c == LV_EVENT_RELEASED || c == LV_EVENT_PRESS_LOST) {
-        lv_obj_set_style_transform_scale(t, 256, 0);
-        lv_obj_set_style_outline_width(t, 0, 0);
-        lv_obj_set_style_radius(t, 0, 0);
-        return;
-    }
+    if (c == LV_EVENT_PRESSED) { tile_dip(t, true); return; }
+    if (c == LV_EVENT_RELEASED || c == LV_EVENT_PRESS_LOST) { tile_dip(t, false); return; }
     if (c == LV_EVENT_SHORT_CLICKED) {
         if (lv_indev_get_scroll_obj(lv_indev_active())) return;   // a scroll, not a tap
         ui_haptic_tap();   // the usual tick, once
         s_open_us = esp_timer_get_time();
-        int i = (int)(intptr_t)lv_event_get_user_data(e);
+        int i = tile_at(t);
+        if (i < 0) return;
         s_hold_full = s_thumb[i] != NULL;
         view_show(i);
         if (s_thumb[i] && !s_full) grow_from(t);
@@ -979,38 +1434,499 @@ static void tile_cb(lv_event_t *e)
 }
 static void make_tiles(void)
 {
-    for (int i = 0; i < s_tiles; i++) { drop_thumb(i); s_tile[i] = NULL; }
+    gallery_menu_drop();
+    out_final("the grid is made again");
+    slide_stop();
+    for (int i = 0; i < s_tiles; i++) { drop_thumb(i); s_tile[i] = NULL; s_blank_at[i] = 0; }
+    s_seen0 = 0;
+    s_seen1 = GALLERY_MAX;   // (the first screen's tiles fill in as it opens: not a scroll's empty ones)
+    s_blanks = s_blank_ms = 0;
+    give_end();
     lv_obj_clean(s_grid);
     lock();
-    int n = s_n;
-    for (int i = 0; i < n; i++) s_tile_id[i] = s_items[i].id;
+    int n = 0;
+    for (int i = 0; i < s_n && n < GALLERY_MAX; i++) if (gallery_sample_id(s_items[i].id) == s_sample) s_tile_id[n++] = s_items[i].id;
     unlock();
     s_tiles = n;
     for (int i = 0; i < n; i++) {
         lv_obj_t *t = lv_image_create(s_grid);
         lv_obj_set_size(t, GALLERY_TILE, GALLERY_TILE);
-        lv_obj_set_pos(t, gallery_tile_x(i), gallery_tile_y(i));
+        lv_obj_set_pos(t, gallery_tile_x(i), gallery_tile_y(i) - GALLERY_GRID_Y);
         lv_obj_set_style_bg_color(t, lv_color_hex(0x1C1C1E), 0);   // till its thumbnail comes
         lv_obj_set_style_bg_opa(t, LV_OPA_COVER, 0);
-        lv_obj_set_style_outline_color(t, lv_color_white(), 0);
-        lv_obj_set_style_outline_pad(t, 0, 0);
-        lv_obj_set_style_transform_pivot_x(t, GALLERY_TILE / 2, 0);
-        lv_obj_set_style_transform_pivot_y(t, GALLERY_TILE / 2, 0);
         lv_obj_add_flag(t, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_add_event_cb(t, tile_cb, LV_EVENT_ALL, (void *)(intptr_t)i);
+        lv_obj_add_event_cb(t, tile_cb, LV_EVENT_ALL, NULL);
+        press_force_arm(t, &TILE_PUSH);
         if (item_anim(s_tile_id[i])) camplay_anim_badge(t, GALLERY_ANIM_BADGE, 8);   // it moves when opened
         s_tile[i] = t;
     }
+    s_foot = NULL;
     if (n) {   // the scroll room under the last row
-        lv_obj_t *pad = lv_obj_create(s_grid);
+        lv_obj_t *pad = s_foot = lv_obj_create(s_grid);
         lv_obj_remove_style_all(pad);
         lv_obj_set_size(pad, 1, 60);
-        lv_obj_set_pos(pad, 0, gallery_tile_y(n - 1) + GALLERY_TILE);
+        lv_obj_set_pos(pad, 0, gallery_tile_y(n - 1) + GALLERY_TILE - GALLERY_GRID_Y);
         lv_obj_remove_flag(pad, LV_OBJ_FLAG_CLICKABLE);
     }
     if (n) lv_obj_add_flag(s_empty, LV_OBJ_FLAG_HIDDEN);
     else lv_obj_remove_flag(s_empty, LV_OBJ_FLAG_HIDDEN);
     window_update();
+}
+
+// ---------------------------------------------------------------- push to delete (29 Dec; gallery_menu.h)
+// A deleted drawing is only left out of the list for its 6 s: nothing on the card changes till then, so Undo is the list as it was
+static EXT_RAM_BSS_ATTR struct {
+    bool on, shut;                // shut: the grid has closed over its place; the tile and its pixels are kept here
+    gitem_t it;
+    lv_obj_t *tile;
+    uint16_t *thumb;
+    lv_image_dsc_t dsc;
+    char home[24];                // it was on home: under this name
+    bool seen, seen_open, call;   // it was "this", for an email or in a talk
+} s_out;
+static uint32_t s_menu_id;        // the drawing the card is of
+
+static void list_put(const gitem_t *it)   // display lock held; in its order again
+{
+    lock();
+    int i = 0;
+    while (i < s_n && s_items[i].id > it->id) i++;
+    if (s_n >= GALLERY_MAX && !s_sample) s_n--;
+    if (i <= s_n) {
+        memmove(s_items + i + 1, s_items + i, (s_n - i) * sizeof(s_items[0]));
+        s_items[i] = *it;
+        s_n++;
+    }
+    unlock();
+}
+static bool list_take(uint32_t id)
+{
+    bool got = false;
+    lock();
+    for (int i = 0; i < s_n && !got; i++) if (s_items[i].id == id) {
+        s_out.it = s_items[i];
+        memmove(s_items + i, s_items + i + 1, (s_n - i - 1) * sizeof(s_items[0]));
+        s_n--;
+        got = true;
+    }
+    s_out.seen = s_seen_id == id;
+    s_out.seen_open = s_seen_open;
+    s_out.call = s_seen_call == id;
+    if (s_out.seen) { s_seen_id = 0; s_seen_open = false; }
+    if (s_out.call) s_seen_call = 0;
+    unlock();
+    return got;
+}
+static void home_back(uint32_t id)   // it's on home: the last face again, now
+{
+    if (hd_id(sprites_pal(), NULL) != (long)id) return;
+    if (!s_out.home[0]) strlcpy(s_out.home, sprites_pal(), sizeof(s_out.home));
+    char face[24];
+    strlcpy(face, sprites_face(), sizeof(face));   // (the drawing's own name: no face known)
+    bool ok = !sprites_is_drawing(face) && sprites_set_pal(face);
+    if (!ok && sprites_fallback_pal(face, sizeof(face))) ok = sprites_set_pal(face);
+    use_log("gallery: the drawing on home was deleted: %s", ok ? "the last face again" : "NO face to go back to yet");
+}
+static void out_final(const char *why)
+{
+    if (!s_out.on) return;
+    s_out.on = false;
+    uint32_t id = s_out.it.id;
+    gallery_undo_hide();
+    if (s_out.shut) {
+        if (s_out.tile) lv_obj_delete(s_out.tile);
+        if (s_out.thumb) { lv_image_cache_drop(&s_out.dsc); heap_caps_free(s_out.thumb); }
+    }
+    s_out.tile = NULL;
+    s_out.thumb = NULL;
+    home_back(id);   // (if there was no room for the face before)
+    lock();
+    bool room = s_kills < (int)(sizeof(s_kill) / sizeof(s_kill[0]));
+    if (room) s_kill[s_kills++] = id;
+    unlock();
+    use_log("gallery: drawing %u goes (%s)%s", (unsigned)id, why, room ? "" : ": NOT now, too many at once");
+    if (s_task) xTaskNotifyGive(s_task);
+}
+
+// The tiles on the glass slide to their new places; the rest are simply there
+#define SLIDE_MS   260
+#define SLIDE_MOST ((GALLERY_HOLD_ROWS) * GALLERY_COLS)
+static struct { lv_obj_t *t; int16_t x, y; } s_slide[SLIDE_MOST];
+static int64_t s_slide_us;
+static void slide_exec(void *o, int32_t v)
+{
+    (void)o;
+    for (int k = 0; k < s_slides; k++) {
+        lv_obj_set_style_translate_x(s_slide[k].t, s_slide[k].x * v / 256, 0);
+        lv_obj_set_style_translate_y(s_slide[k].t, s_slide[k].y * v / 256, 0);
+    }
+}
+static void slide_stop(void)
+{
+    lv_anim_delete(s_slide, slide_exec);
+    slide_exec(NULL, 0);
+    s_slides = 0;
+}
+static void slide_done(lv_anim_t *a)
+{
+    (void)a;
+    int ms = (int)((esp_timer_get_time() - s_slide_us) / 1000);
+    s_slides = 0;
+    use_log("gallery: gap %.1f fps (%lu frames in %d ms)", ms > 0 ? s_slide_frames * 1000.0f / ms : 0.0f, (unsigned long)s_slide_frames, ms);
+}
+static void slide_note(void)   // where they are now
+{
+    slide_stop();
+    int r0 = 0, r1 = -1;
+    lv_obj_update_layout(s_grid);
+    gallery_rows_seen(lv_obj_get_scroll_y(s_grid), 466, s_tiles, &r0, &r1);
+    for (int i = LV_MAX(0, r0 - 1) * GALLERY_COLS; i < s_tiles && i / GALLERY_COLS <= r1 + 1 && s_slides < SLIDE_MOST; i++) {
+        lv_area_t a;
+        if (!s_tile[i] || s_tile[i] == s_out.tile) continue;
+        lv_obj_get_coords(s_tile[i], &a);
+        s_slide[s_slides].t = s_tile[i];
+        s_slide[s_slides].x = (int16_t)a.x1;
+        s_slide[s_slides++].y = (int16_t)a.y1;
+    }
+}
+static void slide_go(void)     // ... and from there to where they belong
+{
+    lv_obj_update_layout(s_grid);
+    lv_obj_readjust_scroll(s_grid, LV_ANIM_OFF);   // (the last row may be gone)
+    for (int k = 0; k < s_slides; k++) {
+        lv_area_t a;
+        lv_obj_get_coords(s_slide[k].t, &a);
+        s_slide[k].x -= (int16_t)a.x1;
+        s_slide[k].y -= (int16_t)a.y1;
+    }
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, s_slide);
+    lv_anim_set_values(&a, 256, 0);
+    lv_anim_set_duration(&a, SLIDE_MS);
+    lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+    lv_anim_set_exec_cb(&a, slide_exec);
+    lv_anim_set_completed_cb(&a, slide_done);
+    slide_exec(NULL, 256);
+    s_slide_frames = 0;
+    s_slide_us = esp_timer_get_time();
+    lv_anim_start(&a);
+}
+static void tile_take(int to, int from)   // everything tile `from` is, at `to`
+{
+    s_tile[to] = s_tile[from];
+    s_tile_id[to] = s_tile_id[from];
+    s_blank_at[to] = s_blank_at[from];
+    s_thumb[to] = s_thumb[from];
+    s_tdsc[to] = s_tdsc[from];
+    if (s_thumb[to]) { lv_image_cache_drop(&s_tdsc[from]); lv_image_set_src(s_tile[to], &s_tdsc[to]); }
+}
+static void tiles_placed(int i0)
+{
+    for (int i = i0; i < s_tiles; i++) lv_obj_set_pos(s_tile[i], gallery_tile_x(i), gallery_tile_y(i) - GALLERY_GRID_Y);
+    if (s_foot) lv_obj_set_y(s_foot, s_tiles ? gallery_tile_y(s_tiles - 1) + GALLERY_TILE - GALLERY_GRID_Y : 0);
+    if (s_tiles) lv_obj_add_flag(s_empty, LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_remove_flag(s_empty, LV_OBJ_FLAG_HIDDEN);
+}
+static bool tiles_whole(void)   // one whose file couldn't be read has no tile to move
+{
+    for (int i = 0; i < s_tiles; i++) if (!s_tile[i]) return false;
+    return true;
+}
+static void tiles_again(void)   // then the grid is made anew, where it was
+{
+    int y = lv_obj_get_scroll_y(s_grid);
+    make_tiles();
+    lv_obj_update_layout(s_grid);
+    lv_obj_scroll_to_y(s_grid, y, LV_ANIM_OFF);
+    window_update();
+}
+static void tiles_close(void)   // over the deleted one's place
+{
+    int at = -1;
+    for (int i = 0; i < s_tiles; i++) if (s_tile_id[i] == s_out.it.id) at = i;
+    if (at < 0) return;
+    if (!tiles_whole()) {
+        bool on = s_out.on;
+        s_out.on = false;         // (make_tiles would take this for its end)
+        tiles_again();
+        s_out.on = on;
+        return;
+    }
+    s_out.tile = s_tile[at];
+    slide_note();
+    lv_obj_add_flag(s_out.tile, LV_OBJ_FLAG_HIDDEN);
+    s_out.thumb = s_thumb[at];
+    s_out.dsc = s_tdsc[at];
+    if (s_out.thumb) { lv_image_cache_drop(&s_tdsc[at]); lv_image_set_src(s_out.tile, &s_out.dsc); }
+    s_out.shut = true;
+    for (int i = at; i + 1 < s_tiles; i++) tile_take(i, i + 1);
+    s_tiles--;
+    s_tile[s_tiles] = NULL;
+    s_thumb[s_tiles] = NULL;
+    s_blank_at[s_tiles] = 0;
+    tiles_placed(at);
+    slide_go();
+    window_update();
+}
+static void tiles_open(void)   // Undo: it's back in its place
+{
+    if (!s_out.shut || !s_out.tile || !tiles_whole() || s_tiles >= GALLERY_MAX) { s_out.on = false; tiles_again(); return; }
+    int at = gallery_place(s_tile_id, s_tiles, s_out.it.id);
+    slide_note();
+    for (int i = s_tiles; i > at; i--) tile_take(i, i - 1);
+    s_tiles++;
+    s_tile[at] = s_out.tile;
+    s_tile_id[at] = s_out.it.id;
+    s_blank_at[at] = 0;
+    s_thumb[at] = s_out.thumb;
+    s_tdsc[at] = s_out.dsc;
+    if (s_thumb[at]) { lv_image_cache_drop(&s_out.dsc); lv_image_set_src(s_tile[at], &s_tdsc[at]); }
+    lv_obj_remove_flag(s_tile[at], LV_OBJ_FLAG_HIDDEN);
+    s_out.tile = NULL;
+    s_out.thumb = NULL;
+    tiles_placed(at);
+    slide_go();
+    window_update();
+}
+static void out_undo(void)
+{
+    if (!s_out.on) return;
+    uint32_t id = s_out.it.id;
+    list_put(&s_out.it);
+    lock();
+    if (s_out.seen && !s_seen_id) { s_seen_id = id; s_seen_open = false; s_seen_us = esp_timer_get_time(); }
+    if (s_out.call && !s_seen_call) s_seen_call = id;
+    unlock();
+    bool home = s_out.home[0] && !sprites_is_drawing(sprites_pal()) && sprites_set_pal(s_out.home);
+    tiles_open();
+    s_out.on = false;
+    use_log("gallery: drawing %u back (undo%s)", (unsigned)id, home ? ", on home too" : "");
+}
+static void out_over(void) { out_final("its 6 s are over"); }
+
+static void menu_del(void)     // Delete was tapped, its card still there
+{
+    out_final("another was deleted");
+    view_close();              // from an open drawing: onto the grid, where it was
+    s_out.home[0] = 0;
+    s_out.shut = false;
+    s_out.tile = NULL;
+    s_out.thumb = NULL;
+    s_out.on = list_take(s_menu_id);
+    if (!s_out.on) return;
+    home_back(s_menu_id);
+    for (int i = 0; i < s_tiles; i++) if (s_tile_id[i] == s_menu_id && s_tile[i]) lv_obj_add_flag(s_tile[i], LV_OBJ_FLAG_HIDDEN);
+    use_log("gallery: drawing %u left out, 6 s to undo", (unsigned)s_menu_id);
+}
+static lv_obj_t *s_lifted;     // the tile whose drawing is the card
+static void menu_gone(bool deleted)
+{
+    if (s_lifted && lv_obj_is_valid(s_lifted)) lv_obj_set_style_opa(s_lifted, LV_OPA_COVER, 0);
+    s_lifted = NULL;
+    lock();
+    s_want_card = 0;
+    unlock();
+    lv_obj_remove_flag(s_title, LV_OBJ_FLAG_HIDDEN);
+    if (!s_on) return;
+    if (deleted && s_out.on) {
+        tiles_close();
+        gallery_undo_show(s_panel, out_undo, out_over);
+        if (s_view) lv_obj_move_foreground(s_view);
+    } else if (s_view) {
+        if (s_full) anim_start();
+    }
+}
+// What a finger rests on gives (press_force.h): a tile, or the open drawing, drawn smaller where it is from the picture it already has. Its card
+// is made as the finger rests, so the pop has nothing left to make. Round a tile that's pushed the grid darkens in two steps
+static lv_obj_t *s_give_t, *s_shade;      // the tile; for the open one, its image
+static float s_give_size = 1;
+static uint16_t *s_give_card;
+static uint32_t s_give_id;
+static int s_shade_n;
+static int give_rest(void) { return s_view ? GALLERY_ROUND : GALLERY_DIP; }
+static int give_side(void) { return (int)(give_rest() * s_give_size + 0.5f); }
+static int64_t s_give_at, s_give_us;
+static int s_give_n, s_give_in, s_give_in_ms;   // in: the frames of its way in
+static const uint16_t *give_px(int *side)       // what it's drawn from: the open one's own (a moving one: the frame it shows now), or the thumbnail
+{
+    if (s_view) {
+        *side = s_full ? (int)s_fdsc.header.w : 0;
+        return s_playing ? camplay_frame(s_vimg, side) : s_cur >= 0 && s_cur < s_tiles && s_full_id == s_tile_id[s_cur] ? s_full : NULL;
+    }
+    const int i = s_give_t ? tile_at(s_give_t) : -1;
+    *side = GALLERY_TILE;
+    return i < 0 ? NULL : s_thumb[i];
+}
+static void give_draw(lv_event_t *e)
+{
+    lv_obj_t *t = lv_event_get_current_target_obj(e);
+    lv_layer_t *l = lv_event_get_layer(e);
+    int side = 0;
+    if (t != s_give_t || !l || !l->draw_buf || l->color_format != LV_COLOR_FORMAT_RGB565 || (s_view && s_give_size >= 1)) return;
+    const uint16_t *src = give_px(&side);
+    if (!src || side <= 0) return;
+    lv_event_stop_processing(e);
+    const lv_area_t *o = &t->coords;
+    lv_area_t c;
+    if (!lv_area_intersect(&c, &l->_clip_area, o) || !lv_area_intersect(&c, &c, &l->buf_area) || !ui_layer_drain(l, "gallery")) return;
+    const int64_t t0 = esp_timer_get_time();
+    if (!s_give_n) s_give_at = t0;
+    uint16_t *px = (uint16_t *)l->draw_buf->data;
+    const int st = (int)l->draw_buf->header.stride / 2, w = give_side(), x = o->x1 + (lv_area_get_width(o) - w) / 2, y = o->y1 + (lv_area_get_height(o) - w) / 2;
+    for (int v = c.y1; v <= c.y2; v++) memset(px + (size_t)(v - l->buf_area.y1) * st + (c.x1 - l->buf_area.x1), 0, (size_t)lv_area_get_width(&c) * 2);
+    gallery_zoom(px, st, l->buf_area.x1, l->buf_area.y1, c.x1, c.y1, c.x2, c.y2, src, side, x, y, w, s_view ? w / 2 : GALLERY_GIVE_R);   // (the open one: round, as the glass is)
+    s_give_us += esp_timer_get_time() - t0;
+    if (c.y2 != LV_MIN(o->y2, 465)) return;
+    s_give_n++;
+    const int ms = (int)((esp_timer_get_time() - s_give_at) / 1000);
+    if (ms <= PRESS_EASE_MS) { s_give_in = s_give_n; s_give_in_ms = ms; }
+}
+static void shade_draw(lv_event_t *e)     // all but the tile
+{
+    lv_layer_t *l = lv_event_get_layer(e);
+    lv_area_t c;
+    if (!s_give_t || !l || !l->draw_buf || l->color_format != LV_COLOR_FORMAT_RGB565 || !lv_area_intersect(&c, &l->_clip_area, &l->buf_area)) return;
+    if (!lv_area_intersect(&c, &c, &s_shade->coords) || !ui_layer_drain(l, "gallery")) return;
+    const lv_area_t *o = &s_give_t->coords;
+    for (int y = c.y1; y <= c.y2; y++) {
+        uint16_t *p = (uint16_t *)l->draw_buf->data + (size_t)(y - l->buf_area.y1) * (l->draw_buf->header.stride / 2) - l->buf_area.x1;
+        const bool row = y >= o->y1 && y <= o->y2;
+        for (int x = c.x1; x <= c.x2; x++) {
+            if (row && x == o->x1) { x = o->x2; continue; }
+            p[x] -= s_shade_n > 1 ? p[x] >> 2 & 0x39E7 : p[x] >> 3 & 0x18E3;
+        }
+    }
+}
+static void give_end(void)
+{
+    if (s_give_t && s_give_n > 1)
+        use_log("press: %s gave to %d of %d, in: %d frames in %d ms, all: %d in %d ms, drawn in %.1f ms each", s_view ? "the open drawing" : "a tile", give_side(), s_view ? GALLERY_ROUND : GALLERY_TILE,
+                s_give_in, s_give_in_ms, s_give_n, (int)((esp_timer_get_time() - s_give_at) / 1000), s_give_us / 1000.0 / s_give_n);
+    s_give_n = 0;
+    s_give_us = 0;
+    if (s_give_t) { lv_obj_remove_event_cb(s_give_t, give_draw); lv_obj_invalidate(s_give_t); }
+    if (s_shade) { lv_obj_delete(s_shade); s_shade = NULL; }
+    s_give_t = NULL;
+    s_give_size = 1;
+    s_shade_n = 0;
+    heap_caps_free(s_give_card);
+    s_give_card = NULL;
+}
+static const char *push_no(void) { return !s_on || gallery_menu_up() ? "a drawing's menu is up" : in_call() ? "a talk" : NULL; }
+static void give_ready(lv_obj_t *t, bool on)
+{
+    give_end();
+    if (!on || (s_view != NULL) != (t == s_view)) return;
+    const int i = s_view ? s_cur : tile_at(t);
+    if (i < 0 || i >= s_tiles) return;
+    int side = 0;
+    s_give_t = s_view ? s_vimg : t;
+    const uint16_t *px = give_px(&side);
+    if (!px || side <= 0) { s_give_t = NULL; return; }
+    s_give_id = s_tile_id[i];
+    s_give_card = psram_malloc_if_room(GALLERY_CARD * GALLERY_CARD * 2, PSRAM_ROOM_SPARE);
+    if (s_give_card) gallery_card_make(s_give_card, px, side);
+    if (!s_view) tile_dip(t, false);     // drawn here from now on, from the same size
+    lv_obj_add_event_cb(s_give_t, give_draw, (lv_event_code_t)(LV_EVENT_DRAW_MAIN | LV_EVENT_PREPROCESS), NULL);
+}
+static void gives(lv_obj_t *t, float size)
+{
+    if (!s_give_t || (s_view ? t != s_view : t != s_give_t)) return;
+    const int was = give_side(), n = s_view || size > 0.92f ? 0 : size > 0.86f ? 1 : 2;   // (a light finger darkens nothing)
+    s_give_size = size;
+    if (give_side() != was) {
+        if (was == give_rest()) { s_give_n = 0; s_give_us = 0; }   // (counted from its first step)
+        lv_obj_invalidate(s_give_t);
+    }
+    if (n == s_shade_n) return;
+    s_shade_n = n;
+    if (n && !s_shade) {
+        s_shade = lv_obj_create(s_panel);
+        lv_obj_remove_style_all(s_shade);
+        lv_obj_set_size(s_shade, 466, 466);
+        lv_obj_remove_flag(s_shade, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_add_event_cb(s_shade, shade_draw, LV_EVENT_DRAW_MAIN, NULL);
+    }
+    if (s_shade) { lv_obj_set_flag(s_shade, LV_OBJ_FLAG_HIDDEN, !n); lv_obj_invalidate(s_shade); }
+}
+static void menu_for(int i, bool open)
+{
+    if (open) { anim_stop(); home_mic_hide_now(); }   // (the frame on the glass stays as its picture)
+    gallery_menu_t m = { .dark = open, .from = { 233, 233 }, .small = s_thumb[i] ? &s_tdsc[i] : NULL, .del = menu_del, .gone = menu_gone };
+    const uint16_t *src = open && s_full && s_full_id == s_tile_id[i] ? s_full : s_thumb[i];
+    const int side = src == s_full ? (int)s_fdsc.header.w : GALLERY_TILE;
+    m.rest = open ? 466 : GALLERY_TILE;
+    m.side = s_give_t ? give_side() : open ? GALLERY_ROUND : GALLERY_DIP;   // on from the size it has
+    if (s_give_card && s_give_id == s_tile_id[i]) { m.card = s_give_card; s_give_card = NULL; }
+    else {
+        if (src) m.card = psram_malloc_if_room(GALLERY_CARD * GALLERY_CARD * 2, PSRAM_ROOM_SPARE);
+        if (m.card) gallery_card_make(m.card, src, side);
+    }
+    give_end();
+    if (!open) {
+        lv_area_t a;
+        lv_obj_get_coords(s_tile[i], &a);
+        m.from = (lv_point_t){ (a.x1 + a.x2) / 2, (a.y1 + a.y2) / 2 };
+        lv_obj_set_style_opa(s_lifted = s_tile[i], LV_OPA_TRANSP, 0);   // it's the card now
+    }
+    s_menu_id = s_tile_id[i];
+    lv_obj_add_flag(s_title, LV_OBJ_FLAG_HIDDEN);
+    gallery_menu_open(s_panel, &m);
+    lock();
+    s_want_card = side == GALLERY_TILE ? s_menu_id : 0;   // its thumbnail enlarged: the sharp one when it's read
+    unlock();
+    if (s_task) xTaskNotifyGive(s_task);
+}
+static bool tile_pushed(lv_obj_t *t, int how)
+{
+    (void)how;
+    int i = tile_at(t);
+    if (i < 0 || !s_on || s_view || gallery_menu_up() || in_call()) return false;
+    menu_for(i, false);
+    return true;
+}
+static bool view_pushed(lv_obj_t *o, int how)
+{
+    (void)o;
+    (void)how;
+    if (s_cur < 0 || s_cur >= s_tiles || !gallery_rest_id() || voicechat_bar_home() || in_call()) return false;
+    menu_for(s_cur, true);
+    return true;
+}
+static bool card_next(void)    // the worker: the pushed drawing's own picture, halved
+{
+    lock();
+    uint32_t id = s_want_card;
+    s_want_card = 0;
+    unlock();
+    if (!id || live_busy()) return false;
+    uint16_t *px = gallery_picture(id), *card = px ? psram_malloc_if_room(GALLERY_CARD * GALLERY_CARD * 2, PSRAM_ROOM_SPARE) : NULL;
+    if (card) gallery_card_make(card, px, GALLERY_GLASS);
+    bigbuf_put(px);
+    bsp_display_lock(-1);
+    if (card && gallery_menu_up() && s_menu_id == id) { gallery_menu_card(card); card = NULL; }
+    bsp_display_unlock();
+    heap_caps_free(card);
+    return true;
+}
+// The screen pass, on a made-up drawing only: its name begins "[TEST]", or it's the practice's own. "push", "push open" (the
+// open one), "delete", "undo", "back"
+bool gallery_test_push(const char *what)
+{
+    if (!strcmp(what, "undo")) return gallery_undo_tap();
+    if (!strcmp(what, "back")) { bool up = gallery_menu_up(); gallery_menu_back(); return up; }
+    int i = !strcmp(what, "push open") || s_view ? s_cur : -1;
+    char nm[48];
+    for (int k = 0; k < s_tiles && i < 0; k++)
+        if (gallery_sample_id(s_tile_id[k]) || (gallery_name(s_tile_id[k], nm, sizeof(nm), NULL) && !strncmp(nm, "[TEST]", 6))) i = k;
+    uint32_t id = !strcmp(what, "delete") ? s_menu_id : i >= 0 && i < s_tiles ? s_tile_id[i] : 0;
+    if (!id || !(gallery_sample_id(id) || (gallery_name(id, nm, sizeof(nm), NULL) && !strncmp(nm, "[TEST]", 6)))) return false;
+    if (!strcmp(what, "delete")) return gallery_menu_tap_delete();
+    if (strncmp(what, "push", 4) || gallery_menu_up() || !s_tile[i]) return false;
+    if (s_view) view_pushed(s_view, PRESS_PUSH);
+    else tile_pushed(s_tile[i], PRESS_PUSH);
+    return gallery_menu_up();
 }
 
 // ---------------------------------------------------------------- the worker
@@ -1021,7 +1937,7 @@ static bool nb_next(void)
     bsp_display_lock(-1);
     int cur = s_cur, k = -1, i = -1;
     uint32_t id = 0;
-    if (s_view && cur >= 0 && s_full && !s_paging && !s_growing && !s_playing)
+    if (s_view && cur >= 0 && s_full && !s_paging && !s_growing && !s_playing && !in_call())
         for (int j = 0; j < 2 && k < 0; j++) {
             int n = j == 0 ? cur - 1 : cur + 1;
             if (n >= 0 && n < s_tiles && s_nb_id[j] != s_tile_id[n]) { k = j; i = n; id = s_tile_id[n]; }
@@ -1074,11 +1990,13 @@ static void worker(void *arg)
     if (s_on && s_grid) make_tiles();
     bsp_display_unlock();
     while (s_on) {
+        kills();
         lock();
         uint32_t full = s_want_full;
         int w0 = s_w0, w1 = s_w1;
         unlock();
-        if (full) {   // the open one first
+        if (full || s_view || live_busy()) card_buf_free();   // theirs first
+        if (full && !live_busy()) {   // the open one first (in a call its thumbnail stands in: read once the call is over)
             int n = 0;
             char p[64];
             path(p, sizeof(p), full, ".jpg");
@@ -1154,13 +2072,25 @@ static void worker(void *arg)
             bigbuf_put(px);
             continue;
         }
+        if (card_next()) continue;
         if (nb_next()) continue;   // the open one's neighbours, full size, before any more tiles
-        int want = -1;   // the first tile in the window without its pixels
+        int want = -1, away = 99;   // the tile nearest the glass without its pixels
         uint32_t id = 0;
         bsp_display_lock(-1);
-        for (int i = w0; i <= w1 && i < s_tiles; i++) if (!s_thumb[i] && s_tile[i]) { want = i; id = s_tile_id[i]; break; }
+        if (s_on && s_tiles && s_ahead != ahead_rows()) {   // a call began or ended: more rows, or fewer
+            window_update();
+            bsp_display_unlock();
+            continue;
+        }
+        for (int i = w0; i <= w1 && i < s_tiles; i++) {
+            int a = gallery_rows_away(i, s_seen0, s_seen1);
+            if (!s_thumb[i] && s_tile[i] && a < away) { want = i; id = s_tile_id[i]; away = a; }
+        }
+        // further on than the next row: only while nothing moves (a card read can hold a frame up) and with room to spare
+        if (want >= 0 && away > 1 && (grid_moving() || heap_caps_get_free_size(MALLOC_CAP_SPIRAM) < GALLERY_AHEAD_FREE)) want = -1;
         bsp_display_unlock();
-        if (want < 0) { ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(500)); continue; }
+        if (want < 0) { card_buf_free(); ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(500)); continue; }
+        if (!s_view && !live_busy()) card_buf_get();
         uint16_t *px = thumb_get(id);
         bsp_display_lock(-1);
         lock();
@@ -1169,18 +2099,25 @@ static void worker(void *arg)
         unlock();
         if (keep) {
             bind_thumb(want, px);
+            if (s_blank_at[want]) {
+                int late = (int)(ms_now() - s_blank_at[want]);
+                s_blank_at[want] = 0;
+                if (late > s_blank_ms) s_blank_ms = late;
+            }
             if (want == s_cur && !s_full) {   // the open one's placeholder came after it opened
                 lv_image_set_src(s_vimg, &s_tdsc[want]);
                 lv_image_set_scale(s_vimg, 256 * 466 / GALLERY_TILE);
             }
             px = NULL;
-        } else if (!px && want < s_tiles && s_tile[want]) {
+        } else if (!px && want < s_tiles && s_tile[want] && s_tile_id[want] == id) {
             lv_obj_remove_event_cb(s_tile[want], tile_cb);   // no picture: never asked again this time
             s_tile[want] = NULL;
         }
         bsp_display_unlock();
         heap_caps_free(px);
     }
+    card_buf_free();
+    kills();   // (closed with one just deleted)
     s_task = NULL;
     vTaskDeleteWithCaps(NULL);
 }
@@ -1191,26 +2128,29 @@ void gallery_build(lv_obj_t *panel)
     s_panel = panel;
     s_grid = lv_obj_create(panel);
     lv_obj_remove_style_all(s_grid);
-    lv_obj_set_size(s_grid, 466, 466);
+    lv_obj_set_pos(s_grid, 0, GALLERY_GRID_Y);
+    lv_obj_set_size(s_grid, 466, GALLERY_GRID_H);
+    lv_obj_set_ext_click_area(s_grid, GALLERY_GRID_Y);   // a finger that starts on the title still scrolls it
     lv_obj_add_flag(s_grid, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_SCROLL_MOMENTUM);
     lv_obj_set_scroll_dir(s_grid, LV_DIR_VER);
     lv_obj_set_scrollbar_mode(s_grid, LV_SCROLLBAR_MODE_OFF);
     lv_obj_add_event_cb(s_grid, grid_scroll_cb, LV_EVENT_SCROLL, NULL);
+    lv_obj_add_event_cb(s_grid, grid_scroll_end_cb, LV_EVENT_SCROLL_END, NULL);
     ui_meas_scroll(s_grid, "gallery scroll");   // tear meter (27 Dec)
-    // the title over a top fade (black to clear), the grid scrolling under it
+    // the title on the panel's black, and a short fade (black to clear) the grid slides under
     lv_obj_t *fade = lv_obj_create(panel);
     lv_obj_remove_style_all(fade);
-    lv_obj_set_size(fade, 466, GALLERY_TOP);   // solid to the title's bottom, clear by the first row: tiles slide under it
+    lv_obj_set_pos(fade, 0, GALLERY_GRID_Y);
+    lv_obj_set_size(fade, 466, GALLERY_TOP - GALLERY_GRID_Y);   // black at the title's bottom, clear by the first row
     lv_obj_set_style_bg_color(fade, lv_color_black(), 0);
     lv_obj_set_style_bg_grad_color(fade, lv_color_black(), 0);
     lv_obj_set_style_bg_grad_dir(fade, LV_GRAD_DIR_VER, 0);
     lv_obj_set_style_bg_main_opa(fade, LV_OPA_COVER, 0);
     lv_obj_set_style_bg_grad_opa(fade, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_bg_main_stop(fade, 255 * (GALLERY_TITLE_Y + GALLERY_TITLE_H) / GALLERY_TOP, 0);
     lv_obj_set_style_bg_opa(fade, LV_OPA_COVER, 0);
     lv_obj_remove_flag(fade, LV_OBJ_FLAG_CLICKABLE);
     _Static_assert(GALLERY_TITLE_Y == UI_SHEET_TOP, "the title sits where every sheet's does");
-    lv_obj_t *t = lv_label_create(panel);
+    lv_obj_t *t = s_title = lv_label_create(panel);
     lv_obj_set_style_text_font(t, &inter_semibold_26, 0);
     lv_obj_set_style_text_color(t, lv_color_white(), 0);
     lv_label_set_text(t, "Gallery");
@@ -1243,7 +2183,11 @@ void gallery_shown(void)
 
 void gallery_hidden(void)
 {
+    out_final("Gallery closed");   // (before s_on: the worker's last look finds it)
+    slide_stop();
     s_on = false;
+    gallery_menu_drop();   // nothing deleted
+    give_end();
     arena_lend(SPR_LEND_GALLERY, false);   // the panel's hold (nav.c panel_opened): back, unless another holds
     view_close();
     for (int i = 0; i < s_tiles; i++) drop_thumb(i);
@@ -1252,15 +2196,17 @@ void gallery_hidden(void)
     s_w1 = -1;
     unlock();
     if (s_task) xTaskNotifyGive(s_task);
+    mem_note("gallery closed");   // once, with everything given back
 }
 
 // The screen pass (22 Dec): the newest drawing opened as a tap opens it (the grow), and closed; no touch, nothing changed
-bool gallery_test_open(void)
+bool gallery_test_open(void) { return gallery_test_open_kind(true); }
+bool gallery_test_open_kind(bool moving)
 {
     if (s_tiles <= 0 || !s_tile[0]) return false;
     // an animated drawing first, as a tap opens it, so each pass proves one plays
     int i = 0;
-    for (int k = 0; k < s_tiles; k++) if (s_tile[k] && item_anim(s_tile_id[k])) { i = k; break; }
+    for (int k = 0; k < s_tiles; k++) if (s_tile[k] && item_anim(s_tile_id[k]) == moving) { i = k; break; }
     s_hold_full = s_thumb[i] != NULL;
     view_show(i);
     if (s_thumb[i] && !s_full) grow_from(s_tile[i]);
@@ -1270,4 +2216,50 @@ bool gallery_test_open(void)
             s_growing ? "growing" : s_full ? "full picture there" : "full picture asked for", s_on ? "shown" : "not shown");
     return true;
 }
+bool gallery_back(void)
+{
+    bsp_display_lock(-1);
+    bool up = gallery_menu_up();
+    gallery_menu_back();
+    bsp_display_unlock();
+    return up;
+}
 void gallery_test_close(void) { view_close(); ui_meas_for("gallery close", 300); }   // (at once: no motion of its own)
+
+// The talk practice's own two drawings (gallery_talk.c), made from the drawing test's sample by draw.c: while it runs the
+// Gallery shows these and none of the real ones, so no screenshot of it has one; nothing else lists them. off: gone, and
+// "this" is what it was. Any task but LVGL's, no lock
+bool gallery_sample(bool on)
+{
+    static uint32_t was_id;
+    static bool was_open;
+    static int64_t was_us;
+    if (!storage_ready()) return false;
+    lock();
+    bool indexed = s_indexed;
+    unlock();
+    if (!indexed) build_index();
+    char p[64];
+    if (on && (!gallery_file(GALLERY_SAMPLE_STILL, false, p, sizeof(p)) || !gallery_file(GALLERY_SAMPLE_MOVING, false, p, sizeof(p)))) return false;
+    lock();
+    int k = 0;
+    for (int i = 0; i < s_n; i++) if (!gallery_sample_id(s_items[i].id)) { if (k != i) s_items[k] = s_items[i]; k++; }
+    s_n = k;
+    if (on) {
+        memmove(s_items + 2, s_items, s_n * sizeof(s_items[0]));
+        s_items[0] = (gitem_t){ .id = GALLERY_SAMPLE_STILL, .name = "Practice" };
+        s_items[1] = (gitem_t){ .id = GALLERY_SAMPLE_MOVING, .name = "Practice, moving", .anim = true };
+        s_n += 2;
+        if (!s_sample) { was_id = s_seen_id; was_open = s_seen_open; was_us = s_seen_us; }
+    } else if (s_sample) {
+        if (gallery_sample_id(s_seen_id)) { s_seen_id = was_id; s_seen_open = was_open; s_seen_us = was_us; }
+        if (gallery_sample_id(s_seen_call)) s_seen_call = 0;
+    }
+    s_sample = on;
+    unlock();
+    bsp_display_lock(-1);
+    if (s_on && s_grid) { view_close(); make_tiles(); }
+    bsp_display_unlock();
+    if (!on) sample_files_gone();
+    return true;
+}

@@ -55,8 +55,8 @@ class StageWithFrames(unittest.TestCase):
         body = body[:body.index("\n}\n")]
         # The stage is STAGE_BYTES for every face, kept; made here if it's missing, before the new size is set
         self.assertIn("if (!s_stage) s_stage = heap_caps_malloc(STAGE_BYTES, MALLOC_CAP_SPIRAM);", body)
-        self.assertIn("s_span[i] = heap_caps_malloc(nh * 4", body)
-        self.assertLess(body.index("s_stage = heap_caps_malloc(STAGE_BYTES"), body.index("s_w = nw;"))
+        self.assertIn("s_span[i] = heap_caps_malloc(SPAN_BYTES", body)
+        self.assertLess(body.index("s_stage = heap_caps_malloc(STAGE_BYTES"), body.index("s_w = s_fw = nw;"))
 
     def test_stage_make_frees_stills(self):
         s = self.s

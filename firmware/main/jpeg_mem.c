@@ -36,7 +36,7 @@ static void uncount(void *p)
 
 static bool inside(size_t n)
 {
-    if (!calm_iram_take_ok(calm_call_live(live_state()))) return false;   // a call live: the tables in PSRAM (28 Dec, 11 KB left)
+    if (!calm_iram_take_ok(calm_call_live(live_mem_state()))) return false;   // a call live: the tables in PSRAM (28 Dec, 11 KB left)
     return iram_room(heap_caps_get_free_size(MALLOC_CAP_INTERNAL), heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
                      n, IRAM_JPEG_FLOOR);
 }

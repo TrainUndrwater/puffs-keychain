@@ -157,9 +157,34 @@ static inline void uc_decode_line(const uint16_t *op, uint16_t *col, uint8_t *al
 // The pictures are a convenience and must never compete with a voice ask or a short heap
 // (owner, 13 Dec, beta build in real use: black chat backdrop, slow replies, a restart). While
 // this says true every picture is given back and none is made; rows draw themselves.
-#define UC_YIELD_PS  (300 * 1024)   // free PSRAM under this
+#define UC_YIELD_PS  (400 * 1024)   // free PSRAM under this (29 Dec: never less left in a talk)
 #define UC_YIELD_INT (24 * 1024)    // free internal RAM under this
-static inline bool uc_must_yield(bool ask_in_flight, size_t ps_free, size_t int_free)
+// The same line, give or take UC_STEP of a pixel's 32 or 64 levels: two soft edges on top of each other (a tail under its bubble's
+// corner) round once as a picture and twice as LVGL draws them, which nobody can see
+#define UC_STEP 1
+static inline bool uc_same_line(const uint16_t *a, const uint16_t *b, int w)
 {
-    return ask_in_flight || ps_free < UC_YIELD_PS || int_free < UC_YIELD_INT;
+    for (int x = 0; x < w; x++) {
+        if (a[x] == b[x]) continue;
+        const int r = (a[x] >> 11) - (b[x] >> 11), g = (a[x] >> 5 & 63) - (b[x] >> 5 & 63), l = (a[x] & 31) - (b[x] & 31);
+        if (r > UC_STEP || r < -UC_STEP || g > 2 * UC_STEP || g < -2 * UC_STEP || l > UC_STEP || l < -UC_STEP) return false;
+    }
+    return true;
+}
+
+// A talk's first seconds take its big pieces: nothing of ours is held then. After that it scrolls with pictures too (29 Dec: Messages
+// ran at 19-20 fps in a call, nearly all of it drawing text and bubbles again), made only while there's far more room than that
+#define UC_TALK_MS 3000
+#define UC_FLOOR_TALK (600 * 1024)
+#define UC_BUDGET_TALK (300 * 1024)
+#define UC_STILL_MS 300              // a list that moved less long ago gets no new picture: making one holds the screen up
+static inline bool uc_talk_begins(bool talk, int64_t now, int64_t *since)
+{
+    if (!talk) *since = 0;
+    else if (!*since) *since = now;
+    return talk && now - *since < UC_TALK_MS;
+}
+static inline bool uc_must_yield(bool talk_begins, size_t ps_free, size_t int_free)
+{
+    return talk_begins || ps_free < UC_YIELD_PS || int_free < UC_YIELD_INT;
 }

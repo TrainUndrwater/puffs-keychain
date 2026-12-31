@@ -44,7 +44,7 @@ class Presence(unittest.TestCase):
         s = self.s
         self.assertIn("esp_timer_get_time() - s_pick.stopped_us > PICK_KEEP_US)\n            pick_free();", s)
         self.assertIn("else if (pal[0] && strcmp(pal, s_pick.pal)) pick_free();", s)   # another face in Faces
-        rel = s[s.index("if (s_rel_req && !s_rel_gone) {"):]
+        rel = s[s.index("if ((s_rel_req || wd_release) && !s_rel_gone) {"):]
         self.assertLess(rel.index("pick_free();"), rel.index("frames_release();"))      # the camera player
         close = s[s.index("idle_cache_drop();   // the pal is being replaced"):]
         self.assertLess(close.index("pick_free();"), close.index("s_closed = true;"))  # files renamed
@@ -80,8 +80,8 @@ class Presence(unittest.TestCase):
 
     def test_box_kept_from_the_preview(self):
         s = self.s
-        self.assertIn("if (ok && g_frame == vc_still_frame(g_h.frames)) meas_keep(g_pal, slot, s_w, s_h);", s)
-        m = fn(s, "bool sprites_measure(")
+        self.assertIn("if (ok && g_frame == vc_still_frame(g_h.frames)) meas_keep(g_pal, slot, s_fw, s_fh);", s)
+        m = fn(s, "static bool measure(const char *pal, int *w, int *h, int box[4])\n{")
         self.assertLess(m.index("s_meas_kept.pal, pal"), m.index("open(path, O_RDONLY)"))
 
     def test_bake_waits_for_the_face(self):

@@ -51,8 +51,8 @@ class Logic(unittest.TestCase):
 
 class Presence(unittest.TestCase):
     def test_faces_preview_waits_for_a_shot(self):
-        i = SPR.index("if (g_f) {\n            if (s_paused)")
-        guest = SPR[i:i + 400]
+        i = SPR.index("if (g_f) {\n            if (s_guest_still || shot_held())")
+        guest = SPR[i:i + 700]
         self.assertIn("if (shot_held()) {", guest)
         self.assertIn("continue; }", guest[guest.index("shot_held()"):])
         # before the frame is read or shown
@@ -82,6 +82,14 @@ class Presence(unittest.TestCase):
         self.assertLess(loop.index("sprites_hold(SPRITES_HOLD_SHOT, true)"), loop.index("shot_strip_lvgl("))
         self.assertIn("sprites_hold(SPRITES_HOLD_SHOT, false)", t)
         self.assertEqual(int(re.search(r"#define SHOT_PART_ROWS (\d+)", SYNC).group(1)), 60)
+
+    def test_a_late_strip_never_ends_them_for_good(self):   # 29 Dec: every shot failed till a restart, 112 KB lost a try
+        f = body(SYNC, "static bool shot_strip_lvgl(")
+        self.assertIn("if (stuck && xSemaphoreTake(done, 0) == pdTRUE) { stuck = false; lv_draw_buf_destroy(j.buf); }", f)
+        self.assertIn("!= pdTRUE) { lv_draw_buf_destroy(buf); return false; }", f)
+        self.assertIn("else if (!ok) lv_draw_buf_destroy(buf);", f)
+        h = body(SYNC, "static esp_err_t h_screen(httpd_req_t *req)")
+        self.assertLess(h.index('nav_show("awake");'), h.index("lv_draw_buf_create("))
 
 
 if __name__ == "__main__":

@@ -26,7 +26,8 @@ class Cost(unittest.TestCase):
         src = (Path(__file__).resolve().parents[1] / "puffs_bridge.py").read_text()
         b = src[src.index('if self.path == "/batlog":'):]
         b = b[:b.index('if self.path == "/ota/report":')]
-        self.assertIn("usd = drawing_usd(body.decode(", b)
+        self.assertIn("usd = drawing_usd(lines)", b)
+        self.assertIn("lines = body.decode(", b)
         self.assertIn("DRAW_LEDGER.spend(usd)", b)
         self.assertIn("DRAW_LEDGER = puffs_live.ledger(cfg, log)", src)
 

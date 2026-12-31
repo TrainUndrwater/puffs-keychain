@@ -46,7 +46,7 @@ class NoGlow(unittest.TestCase):
         self.assertIn("return atomic_load(&s_drawing) || atomic_load(&s_job_draw) != 0 || atomic_load(&s_pending) != 0;",
                       body(d, "bool draw_busy(void)"))
         s = read("ui_status.c")
-        self.assertIn('lv_label_set_text(l, drawing == 2 ? "Updating" : "Drawing");', s)   # (28 Dec: "Updating" shares it)
+        self.assertIn('what == UI_BAR_UPDATING ? "Updating\\nUpdate" : "Drawing"', s)   # (28 Dec: "Updating" shares it)
         self.assertIn("s_dots_n = s_dots_n % 3 + 1;", body(s, "static void dots_tick(lv_timer_t *t)"))   # the three dots
         self.assertIn("void ui_status_drawing(bool on)", read("ui_status.h"))
 
@@ -137,11 +137,10 @@ class RevealsByItself(unittest.TestCase):
         one = body(self.D, "static void draw_one(uint32_t seq)")
         rv = body(self.D, "static void reveal_now(uint32_t seq)")
         self.assertLess(rv.index("event(seq, DE_PICTURE, DRAW_OK);"), rv.index("s_first_r = full_show(seq, true);"))
-        f = one.index("else { reveal_now(seq); r = s_first_r; }")
-        b = one.index("show_card_picture(seq);")
-        self.assertLess(f, b)   # the bubble's picture only if full screen couldn't open
-        self.assertIn("if (r > 0) { atomic_store(&s_full, seq); return; }", one)
-        self.assertIn("if (r == 0) atomic_store(&s_nofull, seq);", one)
+        self.assertIn("if (s_first_r == -2) { reveal_now(seq); shown(seq, s_first_r); }", one)
+        sh = body(self.D, "static void shown(uint32_t seq, int r)   //")
+        self.assertLess(sh.index("if (r > 0) { atomic_store(&s_full, seq); return; }"), sh.index("show_card_picture(seq);"))   # the bubble's picture only if full screen couldn't open
+        self.assertIn("if (r == 0) atomic_store(&s_nofull, seq);", sh)
         self.assertIn("cam_alert_reveal(id, subject, px, side);", self.FULL)
         self.assertIn('" in the call" : ""', self.FULL)
         # no bubble decode while it opens; none twice: a reveal asked for by nav goes later if there was no room
@@ -156,7 +155,6 @@ class RevealsByItself(unittest.TestCase):
         self.assertLess(f.index("cam_alert_make_room(true);"), f.index("full_px(&side);"))
         lad = body(self.D, "static uint16_t *full_px(int *side)")
         self.assertIn("camplay_fits(free_now, largest, CAM_ALERT_PX, 1) ? CAM_ALERT_PX : CAM_STILL_PX", lad)   # 464, else 352
-        self.assertIn("if (!waited) watch_warm_free_keep();", lad)
         self.assertIn("if (waited >= FULL_WAIT_MS) return NULL;", lad)
         self.assertIn("#define FULL_WAIT_MS 1000", self.D)
         nr = f[f.index("if (!px) {"):]

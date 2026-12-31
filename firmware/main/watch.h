@@ -13,6 +13,8 @@
 void watch_init(void);             // after Wi-Fi: starts polling the bridge
 void watch_tick(void);             // main loop, ~10x a second (takes the display lock)
 void watch_open_list(void);        // the Watching app
+void watch_open_alerts(void);      // the Alerts app
+void watch_open_now(void);         // Now, as a quick pull down on home (display lock held)
 void watch_open_card(int index);   // the item card over home
 void watch_propose_gone(void);               // it was answered by voice: the buttons go
 void watch_answer(const char *id, bool yes);  // Cancel / Watch it, straight to the Mac
@@ -23,8 +25,7 @@ void watch_idle_close(const char *why);   // the lift up and away; why: one word
 bool watch_alerts_open(void);   // the Alerts page is up (not the Watching app)
 void watch_rest_close(void);    // the screen resting: Alerts closes at once (takes the lock)
 void watch_backdrop_lift(void);   // LVGL task: Alerts' gradient back to the top layer (something of the screen's own comes in)
-void watch_warm_free_keep(void);   // the same, its picture's block left for a taker of that size (bigbuf)
-void watch_warm_free(void);   // any task: the Alerts picture made ahead on home is freed (a voice ask starts)
+void watch_warm_free(void);   // any task: pooled picture blocks go back to the heap (a voice ask, a drawing starts)
 void watch_show_stack(void);         // /api/show "alerts"
 void watch_drag_test(void);          // /api/show "alertdrag": frames while a card is dragged         // a minute untouched: slides away to home (nav)
 bool watch_just_closed(void);           // a card, draft or list is up: no asks, no hands-free
@@ -48,7 +49,6 @@ void watch_camera(const char *what);           // /api/show "camera <id>": the b
 void watch_open_alert_id(const char *id);      // that alert, in Messages (display lock held)
 void watch_open_alert_listen(const char *id);
 void watch_open_alert_messages(const char *id);   // that alert in Messages, not listening (display lock held)
-void watch_open_alert_list(void);
 void watch_camera_prefetch(const char *id);   // the camera card's still from the SD card, for Messages opening (any task)
 // The pull down from home (nav.c drag_cb, LVGL task): begin on the first move down, move with the finger's dy,
 // end open (springs in) or not (springs back up and closes); v px/ms, + = down
@@ -85,7 +85,7 @@ int watch_bridge_get(const char *path, uint8_t *out, int cap, int timeout_ms, in
 // The Watch home screen's Smart Stack (home_watch.c, owner 18 Dec 8:37 PM): the alerts waiting on you,
 // copied out under the lock. t1/t2 are the card's two lines (the title and the question, or the
 // question and where it came from). Returns how many (at most max).
-typedef struct { char id[24], t1[48], t2[96], type[10], source[12]; bool cam; int64_t at; int age; } watch_alert_t;
+typedef struct { char id[24], t1[48], t2[96], type[10], source[12]; int64_t at; int age; } watch_alert_t;
 int watch_alerts_copy(watch_alert_t *out, int max);
 const char *watch_alert_kind(const char *type, const char *source);   // "invite", "reply", "todo", "watch" or "question"
-lv_obj_t *watch_alert_tile_icon(lv_obj_t *parent, const char *type, const char *source, bool cam);   // the kind's glyph, white, 22 px
+lv_obj_t *watch_alert_tile_icon(lv_obj_t *parent, const char *type, const char *source);   // the kind's glyph, white, 22 px

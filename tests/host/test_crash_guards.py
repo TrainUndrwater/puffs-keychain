@@ -36,7 +36,7 @@ class CrashGuards(unittest.TestCase):
 
     def test_main_stack_has_room(self):   # 9d3339a overflowed main 22 s after boot (7:22 PM) and was rolled back
         d = (FW.parent / "sdkconfig.defaults").read_text()
-        self.assertIn("\nCONFIG_ESP_MAIN_TASK_STACK_SIZE=8192\n", d)
+        self.assertIn("\nCONFIG_ESP_MAIN_TASK_STACK_SIZE=7168\n", d)   # 6.5 KB since 27 Dec (iram-1): 4.7 KB used at worst
         self.assertIn("static EXT_RAM_BSS_ATTR char line[240];", rd("main.c"))
 
     def test_volume_bar_not_drawn_on_main(self):

@@ -36,7 +36,7 @@ class PsramStacksAndFlash(unittest.TestCase):
         if not (FW / "main" / "sonos_find.c").exists():
             self.skipTest("no Sonos search in this build")
         f = (FW / "main" / "sonos_find.c").read_text()
-        for fn in ("static void kit_ask(void)", "static void kit_task(void *arg)", "static find_t pass(", "find_t sonos_find("):
+        for fn in ("static void kit_ask(void)", "static void kit_task(void *arg)", "static find_t pass(", "static find_t find_run(", "find_t sonos_find_if("):
             body = f[f.index(fn):]
             body = body[:body.index("\n}\n")]
             self.assertNotIn("nvs_set", body, fn)

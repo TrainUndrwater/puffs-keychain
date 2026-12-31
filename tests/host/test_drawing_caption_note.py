@@ -54,34 +54,34 @@ class Logic(unittest.TestCase):
 
     def test_landed_note_is_json_no_reply(self):
         b = ctypes.create_string_buffer(512)
-        self.assertTrue(self.L.draw_landed_note(b, 512, 'a fox "quoted"\\n'.encode(), True))
+        self.assertTrue(self.L.draw_landed_note(b, 512, 'a fox "quoted"\\n'.encode(), True, False))
         j = json.loads(b.value.decode())
         self.assertEqual(j["type"], "session.thinking.append")   # GPT-Live: no conversation.item.create
         self.assertIsNone(j["delegation_id"])
         self.assertIn("finished", j["content"])
         self.assertNotIn("response.create", b.value.decode())
-        self.assertTrue(self.L.draw_landed_note(b, 512, b"a fox", False))
+        self.assertTrue(self.L.draw_landed_note(b, 512, b"a fox", False, False))
         self.assertIn("could not be made", json.loads(b.value.decode())["content"])
 
 
 class Source(unittest.TestCase):
     def test_card_fits_its_lines(self):
         n = read("nav.c")
-        fit = body(n, "static void camcard_wait_fit(lv_obj_t *rbox, lv_obj_t *rline)")
+        fit = body(n, "static void camcard_wait_fit(lv_obj_t *wait, lv_obj_t *rline, lv_obj_t *rstep)")
         self.assertIn("draw_wait_lines(sz.y, lh, CAMCARD_WAIT_LINES)", fit)
-        self.assertIn("lv_obj_center(rbox);", fit)
+        self.assertIn("draw_wait_badge_y(wait, y);", fit)   # badge, words and step centred together
         self.assertIn("#define CAMCARD_WAIT_LINES 4", n)
-        self.assertIn("camcard_wait_fit(rbox, rline);", body(n, "static void camcard_wait_make("))
-        self.assertIn("camcard_wait_fit(s_camcards[k].rbox, s_camcards[k].rline);", n)
-        # four lines and the ring fit the bubble's height (274): 74 + 12 + 4 x 27
-        self.assertLess(74 + 12 + 4 * 27, 274)
+        self.assertIn("camcard_wait_fit(wait, rline, rstep);", body(n, "static void camcard_wait_make("))
+        self.assertIn("camcard_wait_fit(s_camcards[k].wait, s_camcards[k].rline, s_camcards[k].rstep);", n)
+        # four lines, the pencil and its step fit the bubble's height (274): 68 + 12 + 4 x 27 + 4 + 25
+        self.assertLess(68 + 12 + 4 * 27 + 4 + 25, 274)
 
     def test_landing_tells_the_call(self):
         lf = body(read("draw.c"), "static void landed(uint32_t seq, const char *how)")
-        self.assertLess(lf.index("if (!atomic_compare_exchange_strong(&s_pending, &e, 0)) return;"), lf.index("live_draw_landed(subj, true);"))
+        self.assertLess(lf.index("if (!atomic_compare_exchange_strong(&s_pending, &e, 0)) return;"), lf.index("live_draw_landed(subj, true, fell);"))
         d = read("draw.c")
-        self.assertLess(d.index("live_draw_landed(said, false);"), d.index("else { reveal_now(seq); r = s_first_r; }"))   # the final failure only
-        self.assertGreater(d.index("live_draw_landed(said, false);"), d.index("draw_cut_retry("))
+        self.assertLess(d.index("live_draw_landed(said, false, false);"), d.index("if (s_first_r == -2) { reveal_now(seq); shown(seq, s_first_r); }"))   # the final failure only
+        self.assertGreater(d.index("live_draw_landed(said, false, false);"), d.index("draw_cut_retry("))
         lv = read("live.c")
         self.assertIn("if (atomic_load(&s_note_due) && !atomic_load(&s_tool_due) && live_rtc_send(s_note_out))", lv)
-        self.assertIn("static inline void live_draw_landed(const char *subject, bool ok)", read("live.h"))
+        self.assertIn("static inline void live_draw_landed(const char *subject, bool ok, bool from_words)", read("live.h"))

@@ -13,8 +13,6 @@ M = ROOT / "firmware" / "main"
 class BatteryTest(unittest.TestCase):
     def test_switches(self):
         k = (M / "Kconfig.projbuild").read_text()
-        i = k.index("choice PUFFS_REST_MODE")
-        self.assertIn("default PUFFS_REST_BOTH", k[i:i + 200])   # owner, 18 Dec 9:10 AM
         d = k.index("config PUFFS_BATTERY_DEEP_SLEEP")
         self.assertIn("default n", k[d:d + 300])   # no deep sleep after a long rest (6:19 PM)
         m = (M / "main.c").read_text()
@@ -27,17 +25,10 @@ class BatteryTest(unittest.TestCase):
         j = k.index("config PUFFS_REST_WIFI_OFF")
         self.assertIn("default n", k[j:j + 200])
 
-    def test_rest_follows_the_switch(self):
-        m = (M / "main.c").read_text()
-        self.assertIn("if (REST_ONLY == 1 || !s_on_battery) {", m)
-        self.assertIn("if ((REST_ONLY == 2 || cam_dot) && s_on_battery) {   // the dot only (battery test), or back to the dot; never on the charger", m)
-        self.assertIn("} else if (REST_ONLY == 0 && s_on_battery && s_screen == SCREEN_DOZING", m)
-        self.assertIn("cam_rest_wifi(!p.usb, stage, quiet, REST_WIFI_OFF)", m)
-
     def test_log_lines(self):
         m = (M / "main.c").read_text()
         for s in ('"tick %d%% %dmV usb %d chg %d stage %s wifi %d rssi %d cpu %d bright %d mic %d amp %d iram %u low %u blk %u ble %s psram %u pblk %u nap %u taps %u mstk %u"',
-                  'batlog("wake");', 'batlog("rest: zzz");', 'batlog("rest: dot");',
+                  'batlog("wake");', 'batlog("rest: time");', 'screen_off("rest: off");',
                   'if (now_ms() - s_batlog_flushed >= 300000) batlog_flush();',
                   'storage_append("battery.log", s_batlog);'):
             self.assertIn(s, m)

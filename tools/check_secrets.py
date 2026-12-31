@@ -36,6 +36,7 @@ PATTERNS = [
     ("Google access token", re.compile(r"\bya29\.[A-Za-z0-9_\-]{20,}")),
     ("Google refresh token", re.compile(r"\b1//0[A-Za-z0-9_\-]{30,}")),
     ("Slack token", re.compile(r"\bxox[abprs]-[A-Za-z0-9-]{10,}")),
+    ("Mapbox token", re.compile(r"\b[ps]k\.[A-Za-z0-9_\-]{20,}\.[A-Za-z0-9_\-]{10,}")),
     ("private key", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")),
     ("API key assignment", re.compile(r"(?i)(anthropic_api_key|api[_-]?key|secret|password|token|x-puffs-token)\s*[=:]\s*['\"]?([A-Za-z0-9_\-]{16,})")),
     ("Mac home folder", re.compile(r"/Users/(?!Shared\b|you\b|me\b|<)[A-Za-z0-9._-]+")),

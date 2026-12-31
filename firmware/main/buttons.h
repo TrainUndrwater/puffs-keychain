@@ -13,5 +13,7 @@
 
 esp_err_t buttons_start(void);
 void buttons_poke(void);   // look now (the light dot polls slowly)
+bool buttons_mark(bool on);                // Force's Teach: the lower button only marks (no rest, no volume, no buzz); false: it can't
+unsigned buttons_marks(int64_t *at_us);    // marks since then, and the last one's time (esp_timer), taken in the interrupt
 bool buttons_boot_down(void);
 bool buttons_pwr_down(void);

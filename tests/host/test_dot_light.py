@@ -60,6 +60,24 @@ class DotLight(unittest.TestCase):
             self.assertIn(back, off)
         self.assertIn("pwrsleep_light(false);", s[s.index("void pwrsleep_now(void)"):][:80])   # deep sleep from the light dot
 
+    def test_the_time_sleeps_between_its_minutes(self):   # 30 Dec: it was 0% asleep, up to ten minutes after each use
+        m = src("main.c")
+        i = m.index("bool timed = false;")
+        t = m[i:m.index("if (light != pwrsleep_light_on()) pwrsleep_light(light);", i)]
+        late = t[t.index("else if (now_ms() >= light_hold)"):]
+        order = [late.index(x) for x in ("pwrsleep_light(false);", 'screen_lock("time")', "vcface_rest_turn();", "TIME_LIGHT_HOLD_MS")]
+        self.assertEqual(order, sorted(order))                       # LVGL runs again before it is asked to draw
+        self.assertIn("if (!vcface_rest_late()) timed = vcface_rest_drawn();", t)
+        self.assertIn("s_screen == SCREEN_DOZING && on_battery && !s_ramp", t)
+        self.assertIn("(s_dot_light || timed) && sync_connected()", t)
+        self.assertIn("dot_nap_ok(s_screen == SCREEN_OFF || timed,", t)
+        self.assertIn("!sonos_test_on() &&", t)                      # awake while the silent test watches the mutes
+        f = src("voicechat_face.c")
+        self.assertIn("s_shown_min != tm.tm_hour * 60 + tm.tm_min", f)
+        self.assertIn("lv_timer_ready(s_clock_t);", f[f.index("void vcface_rest_turn(void)"):][:90])
+        off = m[m.index("static void rest_level_tick(void)"):][:400]
+        self.assertLess(off.index("pwrsleep_light(false);"), off.index("panel_pct("))
+
     def test_a_jolt_alone_does_not_bring_it_all_up(self):
         s = src("pwrsleep.c")
         pin = s[s.index("bool pwrsleep_light_pin(void)"):][:420]
@@ -82,6 +100,13 @@ class DotLight(unittest.TestCase):
         for k in ("CONFIG_PM_ENABLE=y", "CONFIG_FREERTOS_USE_TICKLESS_IDLE=y", "CONFIG_PM_LIGHT_SLEEP_CALLBACKS=y"):
             self.assertIn(k, d)
         self.assertIn("wc.sta.listen_interval = 3;", src("sync.c"))
+
+    def test_an_app_left_open_in_the_dark_keeps_nothing_awake(self):   # 30 Dec: Music under the dark screen, 65% asleep where home had 85
+        s = src("sprites.c")
+        gone = s[s.index("        if (s_rel_gone) {\n            if (s_rel_req) {"):][:400]
+        self.assertIn("ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(pwrsleep_light_on() ? 1000 : 30));", gone)
+        self.assertNotIn("vTaskDelay", gone[:gone.index("continue;")])
+        self.assertIn("if (!s_open || (!app_screen_awake() && now_ms() >= s_fast_until)) continue;", src("music.c"))
 
     def test_log_says_what_it_costs(self):
         self.assertIn("light dot: %u%% asleep, %u sleeps, Wi-Fi %s, Mac %s", src("main.c"))

@@ -57,7 +57,7 @@ class BrakeSignedWithKick(unittest.TestCase):
         self.assertIn('if (i && q->s[i].level < 0 && !sm) {', h)
         self.assertIn('wr(DA_TOP_CFG1, base & ~DA_CFG1_ACCEL);', h)
         self.assertIn('    wr(DA_TOP_CFG1, base);   // at rest', h)
-        self.assertIn('if (uxQueueMessagesWaiting(s_q)) { done = i + 1; break; }   // a newer pattern cuts this one short', h)
+        self.assertIn('if (CUT_IN()) { done = i + 1; break; }   // a newer pattern (or a stop) cuts this one short', h)
 
 
 class SameTapEveryTime(unittest.TestCase):
@@ -74,7 +74,7 @@ class EverySliderClicks(unittest.TestCase):
     def test_helper(self):
         u, h = rd('ui_micro.c'), rd('ui_micro.h')
         self.assertIn('#define UI_DETENT_GAP_MS 26', h)
-        self.assertIn('#define UI_DETENT_MAX 2', h)
+        self.assertIn('#define UI_DETENT_MAX 1', h)
         self.assertIn('haptic_click("detent", false);', u)
         self.assertIn('void ui_detent_end(void) { s_det_pend = 0; }', u)
 
@@ -133,8 +133,9 @@ class HapticStackAndReprobe(unittest.TestCase):
     on a wanted buzz every 3 s, not once."""
     def test_stack(self):
         h = rd('haptic.c')
-        self.assertIn('xTaskCreatePinnedToCore(haptic_task, "haptic", 10240,', h)
-        self.assertIn('if (s_bus || (tried_at && now - tried_at < 3000000)) return false;', h)
+        self.assertIn('xTaskCreatePinnedToCoreWithCaps(haptic_task, "haptic", 10240,', h)
+        # a missing motor is looked for again on the haptic_probe task (haptic_bus_logic.h hp_late_due), never from the caller
+        self.assertIn('bool look = hp_late_due(&s_late, ms);', h)
 
 
 class NoSuchPatternIsSafe(unittest.TestCase):
@@ -159,4 +160,4 @@ class HapticLogOffTheCard(unittest.TestCase):
     def test(self):
         h = rd('haptic.c')
         self.assertIn('(haptic_quick(name) ? haptic_log_serial : storage_event)("haptic: %s steps', h)
-        self.assertIn('"haptic", 10240, NULL, 11, NULL, 1);', h)
+        self.assertIn('"haptic", 10240, NULL, 11, &s_task, 1, MALLOC_CAP_SPIRAM)', h)

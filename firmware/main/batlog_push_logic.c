@@ -10,6 +10,13 @@ int batlog_push_drop(char *buf, int n, int k)
     return n - k;
 }
 
+static int lines(const char *s, int n)
+{
+    int k = 0;
+    for (int i = 0; i < n; i++) k += s[i] == '\n';
+    return k;
+}
+
 int batlog_push_add(char *buf, int n, int cap, const char *text)
 {
     int t = (int)strlen(text);
@@ -44,5 +51,13 @@ int batlog_push_flush(char *buf, int n, int cap, const char *text, int sent, boo
         for (const char *p = text; *p; p++) if (*p == '\n') (*skipped)++;
         return n;
     }
-    return batlog_push_add(buf, n, cap, text);
+    int before = lines(buf, n) + lines(text, t);
+    n = batlog_push_add(buf, n, cap, text);
+    *skipped += before - lines(buf, n);   // the oldest that had to go: counted too (28 Dec: a whole minute went unsaid)
+    return n;
+}
+
+bool batlog_push_due(int waiting, int cap, int64_t since_ms, bool last_ok)
+{
+    return since_ms >= BATLOG_PUSH_EVERY_MS || (last_ok && waiting > cap / 2 && since_ms >= BATLOG_PUSH_FULL_MS);
 }

@@ -103,6 +103,10 @@ int hl_dots(const hl_seq_t *q, const hl_dot_style_t *st, hl_dot_t *out, int max,
 int hl_ramp_level(int step);
 // Volume feel: clicks waiting after a drag crossed `steps` more 1 % steps, at most `cap`
 int hl_detent_pending(int pending, int steps, int cap);
+// A detent tick (27 Dec 20:03, Music's ring): one per step crossed, played at once, or dropped if a buzz is still
+// playing: never queued behind it. Clears what's pending either way.
+enum { HL_DET_IDLE = 0, HL_DET_PLAY = 1, HL_DET_DROP = 2 };
+int hl_detent_tick(int *pending, int busy);
 // the Haptics app's Taps groups (owner, 17 Dec 9:30 AM mock-up): a preset's group, by name
 enum { HL_GRP_UI, HL_GRP_SILENT, HL_GRP_MUSIC, HL_GRP_CHAT, HL_GRP_PURR, HL_GRP_N };
 int hl_group(const char *name);

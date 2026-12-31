@@ -186,17 +186,30 @@ void vc_capsule(uint16_t *rgb, uint8_t *a, int w, int h, float x0, float y0, flo
     float dx = x1 - x0, dy = y1 - y0, len2 = dx * dx + dy * dy;
     float sr, sg, sb;
     rgb_split(col, &sr, &sg, &sb);
+    // Only the edge needs a square root and a blend (29 Dec: the voice message's fold, 252 x 52 every frame, spent about
+    // as long here as in drawing). Inside, a pixel is the colour; outside, nothing
+    float ix = dx != 0 ? 1 / dx : 0, iy = dy != 0 ? 1 / dy : 0;
+    float far = r + 0.5f, near = r - 0.5f, far2 = far * far, near2 = near > 0 ? near * near : -1;
+    uint8_t in_a = (uint8_t)((alpha > 1 ? 1 : alpha) * 255.0f + 0.5f);
     for (int y = ya; y <= yb; y++) {
         float py = y + 0.5f;
         for (int x = xa; x <= xb; x++) {
-            float px = x + 0.5f;
-            float t = len2 > 0 ? ((px - x0) * dx + (py - y0) * dy) / len2 : 0;
+            float px = x + 0.5f, t = 0;
+            if (dx == 0) t = (py - y0) * iy;
+            else if (dy == 0) t = (px - x0) * ix;
+            else t = ((px - x0) * dx + (py - y0) * dy) / len2;
             t = clampf(t, 0, 1);
-            float qx = px - (x0 + t * dx), qy = py - (y0 + t * dy);
-            float cov = r + 0.5f - sqrtf(qx * qx + qy * qy);
+            float qx = px - (x0 + t * dx), qy = py - (y0 + t * dy), q2 = qx * qx + qy * qy;
+            if (q2 >= far2) continue;
+            size_t k = (size_t)y * w + x;
+            if (q2 <= near2 && (alpha >= 1 || (a && !a[k]))) {   // all of it, over anything; or see-through over nothing
+                rgb[k] = col;
+                if (a) a[k] = in_a;
+                continue;
+            }
+            float cov = far - sqrtf(q2);
             if (cov <= 0) continue;
             float sa = (cov > 1 ? 1 : cov) * alpha;
-            size_t k = (size_t)y * w + x;
             float dr, dg, db;
             rgb_split(rgb[k], &dr, &dg, &db);
             if (!a) {   // over black (opaque picture)
@@ -242,6 +255,13 @@ void vc_downscale565(const uint16_t *src, int stride, int sw, int sh, uint16_t *
             dst[(size_t)y * dw + x] = (uint16_t)(((r / n) << 11) | ((g / n) << 5) | (b / n));
         }
     }
+}
+
+bool vc_bar_away(bool away, bool in_chat, bool leaving, bool all_up, bool going)
+{
+    if (!in_chat) return away;
+    if (leaving) return true;
+    return away && (going || !all_up);
 }
 
 bool vc_can_pause(bool on, bool phase_idle, bool talk_busy, bool listen_raw, bool handsfree,

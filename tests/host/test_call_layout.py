@@ -26,6 +26,7 @@ PROG = """#include "lvgl.h"
 #include "voicechat.h"
 #include "ui_motion.h"
 static uint32_t T; static uint32_t tick(void) { return T; }
+void ui_frost_motion(void) {}
 void ui_meas_begin(const char *n) {} void ui_meas_end(const char *n) {}
 static uint8_t fb[466 * 466 * 2];
 static void flush(lv_display_t *d, const lv_area_t *a, uint8_t *p) { lv_display_flush_ready(d); }

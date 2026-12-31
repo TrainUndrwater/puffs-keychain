@@ -78,7 +78,6 @@ LV_FONT_DECLARE(inter_semibold_27);      // the cards' two lines
 #define COL_CAL   0xFF6B5E
 #define COL_MAIL  0x4DA3FF
 #define COL_TODO  0x30C75E
-#define COL_CAM   0xFF5FC8
 #define COL_WATCH 0xC08CFF
 #define COL_ASK   0xFFB340
 #define COL_WX    0x3A8CFF
@@ -100,7 +99,6 @@ typedef struct {
     char id[24];
     char t1[64], t2[96];
     char type[10], source[12];
-    bool cam;
     uint32_t col;
 } hw_card_t;
 EXT_RAM_BSS_ATTR static hw_card_t s_deck[HW_MAX_CARDS];   // PSRAM (19 Dec: internal RAM)
@@ -385,7 +383,7 @@ static lv_draw_buf_t *card_picture(const hw_card_t *c)
     lv_obj_t *tile = mk(o, TILE_D, TILE_D, LV_RADIUS_CIRCLE, c->col, LV_OPA_COVER);
     lv_obj_align(tile, LV_ALIGN_LEFT_MID, CARD_PAD, 0);
     if (c->kind == HW_CARD_ALERT) {
-        lv_obj_t *ic = watch_alert_tile_icon(tile, c->type, c->source, c->cam);   // the alerts' own glyphs, white
+        lv_obj_t *ic = watch_alert_tile_icon(tile, c->type, c->source);   // the alerts' own glyphs, white
         lv_obj_set_style_transform_scale(ic, 384, 0);   // 22 -> 33 px (drawn once, into the picture)
         lv_obj_set_style_transform_pivot_x(ic, 11, 0);
         lv_obj_set_style_transform_pivot_y(ic, 11, 0);
@@ -727,7 +725,6 @@ static uint32_t sig_add(uint32_t h, const char *s) { while (*s) h = (h ^ (uint8_
 
 static uint32_t alert_col(const watch_alert_t *a)
 {
-    if (a->cam) return COL_CAM;
     const char *k = watch_alert_kind(a->type, a->source);
     if (!strcmp(k, "invite")) return COL_CAL;
     if (!strcmp(k, "reply")) return COL_MAIL;
@@ -769,7 +766,6 @@ static bool deck_gather(hw_card_t *deck, int *n_out, uint32_t *sig_out)
             strlcpy(c->t2, a->t2, sizeof(c->t2));
             strlcpy(c->type, a->type, sizeof(c->type));
             strlcpy(c->source, a->source, sizeof(c->source));
-            c->cam = a->cam;
             c->col = alert_col(a);
         } else if (c->kind == HW_CARD_WEATHER) {
             strlcpy(c->id, "weather", sizeof(c->id));

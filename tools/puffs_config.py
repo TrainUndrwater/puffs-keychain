@@ -22,7 +22,6 @@ SWITCHES = {
     "cameras": (("cameras", "enabled"), False),
     "watch": (("watch",), True),
     "sonos": (("sonos",), True),
-    "long_jobs": (("long_jobs",), True),
     "away": (("away",), True),
     # what OpenAI may have (the panel's "What OpenAI can see"); off until the owner says yes
     "live_voice": (("live_voice",), False),
@@ -30,6 +29,8 @@ SWITCHES = {
     "voice_private": (("voice_private",), False),
     "voice_cameras": (("voice_cameras",), False),
     "gpt_pictures": (("gpt_pictures",), False),
+    # the Puffs notes copied to its memory card (puffs_mynotes.py); off: the keychain erases its copy
+    "notes_on_puffs": (("notes_on_puffs",), True),
 }
 
 
@@ -46,6 +47,7 @@ def get(cfg: dict) -> dict:
         out[name] = bool(v)
     out["away_set"] = bool(cfg.get("away_key"))
     out["cameras_set"] = isinstance(cfg.get("cameras"), dict)
+    out["long_jobs"] = False   # Mac jobs are gone (30 Dec); an app from before that can't read this without it
     out["tts"] = cfg.get("tts", "say")
     return out
 

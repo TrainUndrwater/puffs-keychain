@@ -129,6 +129,9 @@ int haptic_click_is_buzz(const char *as);
 int haptic_quick(const char *name);
 // Did a buzz go wrong? 0 no, 'c' cut short by a newer one, 'f' the chip's fault bits, 's' over 20 ms longer than asked
 int haptic_buzz_odd(int done, int n, int want_ms, int took_ms, int fault);
+// The minute's count (27 Dec 20:04: 8 buzzes an I2C timeout dropped showed as "cut", the summary saying 0 dropped):
+// 'd' a buzz the bus dropped comes first, else as haptic_buzz_odd
+int haptic_buzz_kind(int done, int n, int want_ms, int took_ms, int fault, int dropped);
 // One tap, one buzz (owner, 20 Dec 1:49 PM: Messages taps felt hard and long, then short): for
 // HAPTIC_TAP_QUIET_US after a tap's buzz no other buzz starts (a mic tap's equalizer Thinking, a text tick)
 #define HAPTIC_TAP_QUIET_US 300000

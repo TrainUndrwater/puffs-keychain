@@ -410,6 +410,7 @@ typedef struct {
     ui_detent_t det;    // its 1 % clicks (owner, 17 Dec 1:04 PM)
     bool quiet;         // no 1 % clicks: the Experimental Intensity / Sharpness (owner's rule, 1:10 PM), whose
                         // done plays the event itself at the new values
+    bool vol;           // a volume: moved by the finger, never to it; a tap or a pull from the top edge does nothing (29 Dec)
     bool dec;           // shows the value as 0.00-1.00 (it runs 0-100)
 } slider_t;
 #define SLIDERS 6
@@ -436,11 +437,12 @@ static void slider_cb(lv_event_t *e)
     // scroll past all the sliders): the first 8 px decide; a tap still sets the value where it lands.
     static lv_point_t p0;
     static int mode;   // 0 undecided, 1 the slider's, 2 the page's
+    static drag_val_t dv;
     lv_point_t p;
     lv_indev_get_point(lv_indev_active(), &p);
-    if (code == LV_EVENT_PRESSED) { p0 = p; mode = 0; s->start = *s->v; if (!s->quiet) ui_detent_begin(&s->det, *s->v, s->min, s->max); return; }
+    if (code == LV_EVENT_PRESSED) { p0 = p; mode = s->vol && drag_from_top(p.y) ? 2 : 0; s->start = *s->v; if (!s->quiet) ui_detent_begin(&s->det, *s->v, s->min, s->max); return; }
     if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
-        bool tap = code == LV_EVENT_RELEASED && mode == 0;
+        bool tap = code == LV_EVENT_RELEASED && mode == 0 && !s->vol;
         int was = mode;
         mode = 0;
         lv_obj_add_flag(s_scroll, LV_OBJ_FLAG_SCROLLABLE);
@@ -455,11 +457,12 @@ static void slider_cb(lv_event_t *e)
             mode = d > 0 ? 1 : 2;
             if (mode == 2) return;
             lv_obj_remove_flag(s_scroll, LV_OBJ_FLAG_SCROLLABLE);   // the finger drives the slider now
+            drag_val_begin(&dv, *s->v, s->min, s->max, SLIDER_W, p.x);
         }
     }
     lv_area_t a;
     lv_obj_get_coords(s->track, &a);
-    int v = s->min + (int)((long)(p.x - a.x1) * (s->max - s->min) / SLIDER_W);
+    int v = s->vol ? drag_val_move(&dv, p.x) : s->min + (int)((long)(p.x - a.x1) * (s->max - s->min) / SLIDER_W);
     v = v < s->min ? s->min : v > s->max ? s->max : v;
     if (v != *s->v) {
         *s->v = v;
@@ -625,7 +628,9 @@ static void click_vol_done(void) { audio_click_at(false); }
 static void click_vol_slider(lv_obj_t *pg)
 {
     s_click_vol_ui = audio_click_volume();
-    slider(pg, "Click volume", &s_click_vol_ui, 0, 100, " %", click_vol_changed)->done = click_vol_done;
+    slider_t *s = slider(pg, "Click volume", &s_click_vol_ui, 0, 100, " %", click_vol_changed);
+    s->done = click_vol_done;
+    s->vol = true;
 }
 static void sharp_slider(lv_obj_t *pg, int *v, void (*changed)(void))
 {
@@ -770,16 +775,15 @@ static void x_row_cb(lv_event_t *e)
 static void x_glyph(lv_obj_t *c, const hx_event_t *ev, int n)
 {
     lv_obj_t *g = plain(c);
-    lv_obj_set_size(g, LV_SIZE_CONTENT, 30);
-    lv_obj_set_flex_flow(g, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(g, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_column(g, 5, 0);
     lv_obj_remove_flag(g, LV_OBJ_FLAG_CLICKABLE);
+    int x = 0;   // placed here, the box as wide as they are: a content-sized flex came out one dot wide and cut the rest (29 Dec)
     for (int k = 0; k < n && k < 6; k++) {
         int d = 6 + ev[k].i * 12 / 100;
         int w = ev[k].kind == HX_CONTINUOUS ? d + (ev[k].dur_ms > 300 ? 40 : ev[k].dur_ms / 8) : d;
-        box(g, w, d, LV_RADIUS_CIRCLE, x_mix(ev[k].s));
+        lv_obj_align(box(g, w, d, LV_RADIUS_CIRCLE, x_mix(ev[k].s)), LV_ALIGN_LEFT_MID, x, 0);
+        x += w + 5;
     }
+    lv_obj_set_size(g, x > 5 ? x - 5 : 1, 30);
     lv_obj_align(g, LV_ALIGN_RIGHT_MID, -22, 0);
 }
 static const char *x_use(const char *name)

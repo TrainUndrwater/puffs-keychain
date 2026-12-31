@@ -19,12 +19,27 @@ class Lib(unittest.TestCase):
         cls.lib = ctypes.CDLL(str(so))
         cls.lib.drag_settle_open.argtypes = [ctypes.c_float] * 4
         cls.lib.drag_settle_open.restype = ctypes.c_bool
-        cls.lib.watch_swipe_ours.argtypes = [ctypes.c_bool, ctypes.c_int, ctypes.c_int]
-        cls.lib.watch_swipe_ours.restype = ctypes.c_bool
         cls.lib.watch_pull_y.argtypes = [ctypes.c_int]
         cls.lib.watch_pull_y.restype = ctypes.c_int
         cls.lib.list_refill_needed.argtypes = [ctypes.c_bool, ctypes.c_int, ctypes.c_int, ctypes.c_bool, ctypes.c_bool, ctypes.c_longlong]
         cls.lib.list_refill_needed.restype = ctypes.c_bool
+
+
+class DragVal(ctypes.Structure):
+    _fields_ = [("v", ctypes.c_float), ("lo", ctypes.c_int), ("hi", ctypes.c_int), ("px", ctypes.c_int), ("p", ctypes.c_int)]
+
+
+class VolumeSlider(Lib):
+    """29 Dec 2:45 PM: a volume moves by the finger, never to it, and never from the top edge."""
+    def test_by_the_finger_and_back_at_once(self):
+        L, d = self.lib, DragVal()
+        L.drag_val_begin(ctypes.byref(d), 40, 10, 100, 166, 200)
+        self.assertEqual(L.drag_val_move(ctypes.byref(d), 200), 40)      # wherever it landed: as it was
+        self.assertEqual(L.drag_val_move(ctypes.byref(d), 283), 85)      # half its travel: half its range
+        self.assertEqual(L.drag_val_move(ctypes.byref(d), 460), 100)
+        self.assertLess(L.drag_val_move(ctypes.byref(d), 440), 100)      # past the end and back: at once
+        L.drag_from_top.restype = ctypes.c_bool
+        self.assertEqual([L.drag_from_top(y) for y in (0, 69, 70, 200)], [True, True, False, False])
 
 
 class AlertsPull(Lib):
@@ -80,19 +95,6 @@ class SettleOpen(Lib):
 
 
 class SwipeOurs(Lib):
-    def test_bottom_zone_no_longer_steals_a_scroll(self):
-        ours = self.lib.watch_swipe_ours
-        for y in (300, 360, 380, 399):
-            self.assertFalse(ours(True, 300, y), y)   # the list can still scroll: it's the list's
-        self.assertTrue(ours(True, 300, 400))         # the home bar's strip
-        self.assertTrue(ours(True, 300, 465))
-
-    def test_at_the_end_the_swipe_takes_over_anywhere(self):
-        for y in (40, 200, 380):
-            self.assertTrue(self.lib.watch_swipe_ours(True, 2, y))
-            self.assertTrue(self.lib.watch_swipe_ours(True, 0, y))
-        self.assertFalse(self.lib.watch_swipe_ours(True, 3, 200))
-
     def test_strip_matches_the_home_bar(self):
         w = (FW / "watch.c").read_text()
         self.assertIn("lv_obj_set_pos(s_list_strip, 0, 400);", w)
@@ -102,7 +104,6 @@ class SwipeOurs(Lib):
 class Wiring(unittest.TestCase):
     def test_watch_uses_the_touch_down_point(self):
         w = (FW / "watch.c").read_text()
-        self.assertIn("watch_swipe_ours(true, lv_obj_get_scroll_bottom(s_list), p0.y)", w)   # the list scrolls first
         t = body((FW / "ui_sheet_pull.c").read_text(), "static void tick(lv_timer_t *t)")
         self.assertIn("if (!ui_fps_down_point(&s_p0)) s_p0 = p;", t)
         self.assertIn("ui_drag_begin(&s_g, s_p0.y);", t)

@@ -14,9 +14,9 @@ LV_FONT_DECLARE(inter_semibold_26);
 LV_FONT_DECLARE(inter_regular_26);
 LV_FONT_DECLARE(inter_regular_22);
 
-static const struct { const char *id, *name; } VOICES[] = {   // the owner's three (21 Dec, 10:04 AM)
-    { "marin", "Marin" }, { "gleam", "Gleam" }, { "meridian", "Meridian" } };
-#define VOICES_N 3
+static const struct { const char *id, *name; } VOICES[] = {   // the owner's picks. The place in this list is what's saved: new ones go at the end
+    { "marin", "Marin" }, { "gleam", "Gleam" }, { "meridian", "Meridian" }, { "pearl", "Pearl" }, { "cedar", "Cedar" } };
+#define VOICES_N ((int)(sizeof(VOICES) / sizeof(VOICES[0])))   // Settings > Voice has room for 6 (nav.c, VOICE_ROWS)
 
 static lv_obj_t *s_title, *s_text, *s_btn, *s_btn_l, *s_voice_b, *s_voice_l;
 static lv_timer_t *s_timer;

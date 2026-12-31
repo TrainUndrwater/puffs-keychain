@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""The drawer's 8 icons and the sleep z's, deflated into the app image (27 Dec): 311 KB of pixels were
+"""The drawer's 9 icons , deflated into the app image (27 Dec): 311 KB of pixels were
 copied from flash into PSRAM at every boot (CONFIG_SPIRAM_RODATA) and stayed there; now ~65 KB of deflate streams do,
-and icons_inflate.c inflates them (the ESP32-S3 ROM's tinfl) only while the drawer or the z's show.
+and icons_inflate.c inflates them (the ESP32-S3 ROM's tinfl) only while the drawer shows.
 
 The pixels' sources stay where the icon makers write them (tools/make_drawer_icons.py and friends write
-firmware/main/icon_*.c, app_icons.c; zzz.c); those files are no longer compiled. After remaking an icon, run this.
+firmware/main/icon_*.c, app_icons.c); those files are no longer compiled. After remaking an icon, run this.
 
   deflate_icons.py            write firmware/main/icons_z.c and icons_z.h
   deflate_icons.py --check    exit 1 if they're stale: every stream must inflate to its source's pixels (sha256) and
@@ -32,10 +32,11 @@ ICONS = [
     ("guide", "icon_guide.c", "icon_guide_px"),
     ("gallery", "icon_gallery.c", "icon_gallery_px"),
     ("notes", "icon_notes.c", "icon_notes_px"),
+    ("force", "icon_force.c", "icon_force_px"),
+    ("alerts", "icon_alerts.c", "icon_alerts_px"),
 ]
 ICON_W = ICON_H = 100
 ICON_BYTES = ICON_W * ICON_H * 3   # RGB565 then 8-bit alpha (LV_COLOR_FORMAT_RGB565A8)
-ZZZ = ["zzz0", "zzz1", "zzz2"]     # ARGB8888, pre-tilted (zzz.c)
 
 
 def array_bytes(text: str, name: str) -> bytes:
@@ -43,13 +44,6 @@ def array_bytes(text: str, name: str) -> bytes:
     if not m:
         raise SystemExit(f"deflate_icons: no array {name}")
     return bytes(int(v, 0) for v in re.findall(r"0x[0-9a-fA-F]+|\d+", m.group(1)))
-
-
-def zzz_size(text: str, name: str) -> tuple[int, int]:
-    m = re.search(r"const int " + name + r"_w = (\d+), " + name + r"_h = (\d+);", text)
-    if not m:
-        raise SystemExit(f"deflate_icons: no size for {name}")
-    return int(m.group(1)), int(m.group(2))
 
 
 def deflate(raw: bytes) -> bytes:
@@ -89,12 +83,6 @@ def sources() -> dict:
         if len(raw) != ICON_BYTES:
             raise SystemExit(f"deflate_icons: {arr} has {len(raw)} bytes, not {ICON_BYTES}")
         out[name] = (raw, tint(raw))
-    for name in ZZZ:
-        w, h = zzz_size(t("zzz.c"), name)
-        raw = array_bytes(t("zzz.c"), name)
-        if len(raw) != w * h * 4:
-            raise SystemExit(f"deflate_icons: {name} has {len(raw)} bytes, not {w}x{h}x4")
-        out[name] = (raw, (w, h))
     return out
 
 
@@ -112,16 +100,10 @@ def render(src: dict) -> tuple[str, str]:
          f"#define IZ_ICON_BYTES {ICON_BYTES}   // RGB565A8",
          "extern const iz_blob_t iz_icon[IZ_ICON_N];",
          "extern const uint32_t iz_icon_tint[IZ_ICON_N];   // mean colour (RGB888): the plain tile without room",
-         "",
-         "#define IZ_ZZZ_N 3",
-         "extern const iz_blob_t iz_zzz[IZ_ZZZ_N];          // ARGB8888, pre-tilted",
-         "extern const uint16_t iz_zzz_w[IZ_ZZZ_N], iz_zzz_h[IZ_ZZZ_N];"]
-    zzz_total = sum(len(src[n][0]) for n in ZZZ)
-    h.append(f"#define IZ_ZZZ_BYTES {zzz_total}   // all three, one after another")
-    h.append("")
+         ""]
     c = [head, '#include "icons_z.h"', ""]
     blobs = []
-    for name in [n for n, _, _ in ICONS] + ZZZ:
+    for name, _, _ in ICONS:
         raw = src[name][0]
         z = deflate(raw)
         blobs.append((name, raw, z))
@@ -133,11 +115,6 @@ def render(src: dict) -> tuple[str, str]:
     c += [f"    {{ z_{n}, sizeof z_{n}, {len(src[n][0])} }}," for n, _, _ in ICONS]
     c.append("};")
     c.append("const uint32_t iz_icon_tint[IZ_ICON_N] = { " + ", ".join(f"0x{src[n][1]:06X}" for n, _, _ in ICONS) + " };")
-    c.append("const iz_blob_t iz_zzz[IZ_ZZZ_N] = {")
-    c += [f"    {{ z_{n}, sizeof z_{n}, {len(src[n][0])} }}," for n in ZZZ]
-    c.append("};")
-    c.append("const uint16_t iz_zzz_w[IZ_ZZZ_N] = { " + ", ".join(str(src[n][1][0]) for n in ZZZ) + " };")
-    c.append("const uint16_t iz_zzz_h[IZ_ZZZ_N] = { " + ", ".join(str(src[n][1][1]) for n in ZZZ) + " };")
     total_raw = sum(len(r) for _, r, _ in blobs)
     total_z = sum(len(z) for _, _, z in blobs)
     c.append(f"// {len(blobs)} pictures: {total_raw} bytes of pixels in {total_z} bytes")
@@ -158,7 +135,7 @@ def check() -> list[str]:
     if not OUT_C.exists() or not OUT_H.exists():
         return ["icons_z.c / icons_z.h missing"]
     have = generated_streams(OUT_C.read_text())
-    for name in [n for n, _, _ in ICONS] + ZZZ:
+    for name, _, _ in ICONS:
         raw = src[name][0]
         if name not in have:
             bad.append(f"{name}: not in icons_z.c")

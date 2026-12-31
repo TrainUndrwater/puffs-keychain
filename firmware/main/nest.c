@@ -423,7 +423,7 @@ static bool picture_in(const char *id, const char *device, uint8_t **ai, int *ai
     if (e == STILL_OK) {
         int n;
         if (pic.w >= CAM_STILL_PX && pic.h >= CAM_STILL_PX) {
-            uint8_t *j = jpeg(&pic, (pic.w - CAM_STILL_PX) / 2, (pic.h - CAM_STILL_PX) / 2, CAM_STILL_PX, CAM_STILL_PX, 85, &n);
+            uint8_t *j = jpeg(&pic, nest_crop_x(&s_kit, device, pic.w, CAM_STILL_PX), (pic.h - CAM_STILL_PX) / 2, CAM_STILL_PX, CAM_STILL_PX, 85, &n);
             saved = j && camplay_still_save(id, j, n);
             heap_caps_free(j);
         }
@@ -535,27 +535,33 @@ static bool seen(const char *id)
     return false;
 }
 
+static bool held_back(const alert_t *a)   // nothing is said until its picture was looked at
+{
+    return s_kit.deliveries_only || (nest_people_only(&s_kit, a->e.device) && !a->e.chime);
+}
+
 static void finish(const alert_t *a)   // the words are up already: its picture, then OpenAI's line
 {
     const char *where = nest_where(&s_kit, a->e.device);
     uint8_t *jpg = NULL;
     int n = 0;
     nest_said_t said = { 0 };
+    const bool people = nest_people_only(&s_kit, a->e.device) && !a->e.chime, held = held_back(a);
     bool pic = nest_may_live(&s_limits, a->cam, now_ms()) && picture(a->id, a->e.device, &jpg, &n);
     int pic_ms = now_ms() - a->in;
-    if (pic && !s_kit.deliveries_only) watch_cam_local_more(a->id, NULL, true);
+    if (pic && !held) watch_cam_local_more(a->id, NULL, true);
     time_t t = time(NULL);
     struct tm lt;
     localtime_r(&t, &lt);
-    if (jpg && !give_up() && nest_may_look(&s_limits, a->cam, now_ms(), lt.tm_yday, a->e.chime)) look(where, a->e.chime, jpg, n, &said);
+    if (jpg && !give_up() && nest_may_look(&s_limits, a->cam, now_ms(), lt.tm_yday, a->e.chime || people)) look(where, a->e.chime, jpg, n, &said);
     heap_caps_free(jpg);
     char plain[48];
     nest_plain(plain, sizeof(plain), where, a->e.chime);
-    nest_verdict_t v = nest_decide(&said, a->e.person, a->e.chime, s_kit.deliveries_only);
+    nest_verdict_t v = nest_decide(&said, a->e.person, a->e.chime, s_kit.deliveries_only, people);
     if (v == NEST_TAKE_BACK) watch_cam_local_drop(a->id);
     else {
-        if (s_kit.deliveries_only) watch_cam_local(a->id, where, v == NEST_SHOW ? said.line : plain, a->e.at, true);
-        if (v == NEST_SHOW || s_kit.deliveries_only || !pic) watch_cam_local_more(a->id, v == NEST_SHOW ? said.line : NULL, pic);
+        if (held) watch_cam_local(a->id, where, v == NEST_SHOW ? said.line : plain, a->e.at, true);
+        if (v == NEST_SHOW || held || !pic) watch_cam_local_more(a->id, v == NEST_SHOW ? said.line : NULL, pic);
     }
     use_log("nest: alert done: event %d s old when heard, picture at %d ms, all at %d ms, %s", (int)(a->e.at ? a->in / 1000 + (t - now_ms() / 1000) - a->e.at : 0),
             pic_ms, (int)(now_ms() - a->in), v == NEST_TAKE_BACK ? "taken back" : v == NEST_SHOW ? "OpenAI's words" : "Google's words");
@@ -593,7 +599,8 @@ static void take_events(esp_http_client_handle_t c)   // s_buf: a pull's answer
     char *body = msgs ? cJSON_PrintUnformatted(acks) : NULL, url[280];
     cJSON_Delete(acks);
     // the words at once, for all of them (Google's own, as the Mac: words first)
-    for (int i = 0; i < n && !s_kit.deliveries_only; i++) {
+    for (int i = 0; i < n; i++) {
+        if (held_back(&got[i])) continue;
         char plain[48];
         const char *where = nest_where(&s_kit, got[i].e.device);
         nest_plain(plain, sizeof(plain), where, got[i].e.chime);

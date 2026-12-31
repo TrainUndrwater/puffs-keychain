@@ -66,6 +66,7 @@ int sync_rssi_min(void);
 // A look as soon as nothing's busy, whatever the gaps (after a call nobody heard on a weak signal: ROAM_LOOK_UNHEARD)
 void sync_look_soon(int kind);
 void sync_bridge_checkin(bool ok);   // mac_status: a check-in's result (keeps or drops the Mac's address)
+const char *sync_bridge_url_call(int *way);   // a talk's address for the Mac, 1.5 s at most (bridge_way_t; BA_NONE: not found, the name)
 void sync_bridge_forget(void);       // a request to the Mac failed: its name is looked up again   // dBm of the access point, 0 when not connected
 #include <stdint.h>
 uint32_t sync_screen_crc(void (*row)(const uint8_t *px, int y, int bytes), int *w, int *h);   // perf runs: a checksum of the screen

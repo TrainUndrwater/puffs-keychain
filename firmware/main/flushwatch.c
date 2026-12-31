@@ -1,5 +1,6 @@
 #include "flushwatch.h"
 #include "sdkconfig.h"
+#include "lcd_strip_logic.h"   // ROT_BUF_BYTES: one draw strip
 #include <string.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -94,7 +95,7 @@ esp_err_t __wrap_esp_lcd_panel_io_register_event_callbacks(esp_lcd_panel_io_hand
 // Measured 16 Dec, chat scroll: six small windows a strip, each waiting for the one before, 59 ms
 // a frame (14 fps; 28.5 before the turn); one PSRAM window, 364 ms (PSRAM is no source for this bus).
 // Touch follows by itself: LVGL turns pointer input by the same display rotation.
-#define ROT_BUF_BYTES ((size_t)466 * CONFIG_PUFFS_LCD_BUF_LINES * 2)
+#define ROT_BUF_BYTES lcd_strip_bytes(CONFIG_PUFFS_LCD_BUF_LINES)   // one draw strip (lcd_strip_logic.h)
 static uint16_t *s_rot_buf;
 
 bool flushwatch_rot_init(void)   // board.c, before LVGL takes its draw buffer

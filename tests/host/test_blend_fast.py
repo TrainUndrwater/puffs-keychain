@@ -61,6 +61,22 @@ int main(void)
         puffs_fill_mask_opa(a, w, h, 96, c, m, ms, opa);
         if (memcmp(a, b, 48 * 6 * 2)) { printf("mask+opa differs: round %d\n", round); return 1; }
     }
+    // rows as they are on Puffs: a few colours in a pattern under a card with one opacity and soft ends (the last pairs are remembered)
+    static uint8_t lm[4 * 210 + 4];
+    for (int round = 0; round < 20000; round++) {
+        int w = 1 + rnd() % 200, h = 1 + rnd() % 4, off = rnd() % 4, at = rnd() % 4, ms = w + rnd() % 6, soft = rnd() % 20, per = 1 + rnd() % 6;
+        uint16_t c = cols[rnd() % (sizeof(cols) / 2)], pat[6];
+        uint8_t opa = (uint8_t)(rnd() % 256);
+        for (int i = 0; i < 6; i++) pat[i] = (uint16_t)(rnd() % 3 ? 0x3186 + i % 2 : rnd());
+        for (int i = 0; i < 4 * 210; i++) a[i] = b[i] = rnd() % 40 ? pat[i % per] : (uint16_t)rnd();
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) lm[off + y * ms + x] = x < soft || x >= w - soft ? (uint8_t)(rnd() % (opa + 1)) : opa;
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) b[at + y * 210 + x] = ref_mix(c, b[at + y * 210 + x], lm[off + y * ms + x]);
+        puffs_fill_mask(a + at, w, h, 420, c, lm + off, ms);
+        if (memcmp(a, b, 4 * 420)) { printf("card rows differ: round %d\n", round); return 1; }
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) b[at + y * 210 + x] = ref_mix(c, b[at + y * 210 + x], opa);
+        puffs_fill_opa(a + at, w, h, 420, c, opa);
+        if (memcmp(a, b, 4 * 420)) { printf("card middle differs: round %d\n", round); return 1; }
+    }
     printf("same\n");
     return 0;
 }
@@ -73,9 +89,13 @@ class BlendFast(unittest.TestCase):
             src = Path(d) / "t.c"
             src.write_text(C)
             exe = Path(d) / "t"
-            subprocess.run(["cc", "-O2", "-Wall", "-Werror", "-I", str(HDR), "-o", str(exe), str(src)], check=True)
+            subprocess.run(["cc", "-O2", "-fsanitize=address,undefined", "-fno-sanitize-recover=undefined", "-Wall", "-Werror", "-I", str(HDR), "-o", str(exe), str(src)], check=True)
             out = subprocess.run([str(exe)], capture_output=True, text=True)
             self.assertEqual(out.stdout.strip(), "same", out.stdout)
+
+    def test_a_cards_pairs_are_remembered(self):   # 30 Dec: the Speakers tiles
+        h = (HDR / "puffs_blend.h").read_text()
+        self.assertEqual(h.count("puffs_opa_run(d"), 2)
 
     def test_hooked_through_lvgl_config(self):
         cfg = (ROOT / "firmware/sdkconfig.defaults").read_text()

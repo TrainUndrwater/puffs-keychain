@@ -683,6 +683,23 @@ def batlog_overlap(tail: str, text: str) -> int:
     return best
 
 
+def fetch_text(cfg: dict, name: str) -> str:
+    """One text file of the keychain's /puffs folder, "" if it isn't there. Raises if the keychain can't be reached."""
+    if not (cfg.get("device") and cfg.get("token")):
+        return ""
+    tmp = BATTERY_LOG.with_name(f"puffs-{name}.part")
+    tmp.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        Device(cfg["device"], cfg["token"], timeout=20).download(name, tmp)
+        return tmp.read_text("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        if e.code != 404:
+            raise
+        return ""
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 def fetch_battery_log(cfg: dict) -> Path | None:
     """Copies the keychain's battery.log (and its older half) to ~/Documents/Puffs/Logs/puffs-battery.log,
     so the battery test can be read without the card (18 Dec). Best effort: None if unreachable."""

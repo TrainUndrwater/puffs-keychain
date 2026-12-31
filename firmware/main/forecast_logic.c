@@ -69,13 +69,14 @@ int wx_url(char *out, size_t n, const wx_place_t *p)
     if (!p->ok) return -1;
     char tz[3 * sizeof(p->tz)];
     url_escape(tz, sizeof(tz), p->tz);
-    // only the hours and days used: about 2 KB back (the Mac's own ask is 8)
+    // only the hours and days used: about 2 KB back (the Mac's own ask is 8);
+    // 27: at 8 AM, and 3 h later still, to the end of the coming night (wx_now)
     int k = snprintf(out, n,
                      "https://api.open-meteo.com/v1/forecast?latitude=%.2f&longitude=%.2f"
                      "&current=temperature_2m,weather_code,is_day,wind_speed_10m"
-                     "&hourly=temperature_2m,weather_code"
+                     "&hourly=temperature_2m,weather_code,precipitation_probability,is_day"
                      "&daily=temperature_2m_max,temperature_2m_min,weather_code,wind_speed_10m_max"
-                     "&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=%s&forecast_days=5&forecast_hours=13",
+                     "&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=%s&forecast_days=5&forecast_hours=27",
                      p->lat, p->lon, tz);
     return k > 0 && (size_t)k < n ? k : -1;
 }
@@ -322,4 +323,92 @@ bool wx_build(const char *json, const char *city, char *card, size_t cn, char *w
     add(&w, "%s: now %d\xC2\xB0" "F and %s, today high %d\xC2\xB0 low %d\xC2\xB0. Coming hours: %s. Next days: %s.", city, temp, low(cond),
         hi, lo, next, week);
     return !c.full && !w.full && !dl.full;
+}
+
+// ---- Now's line
+#define WX_AHEAD 12                          // hours looked at for a change
+enum { WET_NO, WET_RAIN, WET_SNOW };
+static int wet(const char *hourly, int i)
+{
+    double c = 0, p = 0, t = 50;
+    num(item(get(hourly, "weather_code"), i), &c);
+    num(item(get(hourly, "precipitation_probability"), i), &p);
+    num(item(get(hourly, "temperature_2m"), i), &t);
+    if ((c >= 71 && c <= 77) || c == 85 || c == 86) return WET_SNOW;
+    if (c >= 51) return WET_RAIN;
+    return p < 50 ? WET_NO : t <= 32 ? WET_SNOW : WET_RAIN;
+}
+static int hour_of(const char *iso) { return strlen(iso) >= 13 ? atoi(iso + 11) : 0; }
+bool wx_now(const char *json, const char *at, wx_now_t *out)
+{
+    static const struct { const char *kind, *word; } SAY[] = {
+        { "sun", "Sunny" }, { "partly", "Partly cloudy" }, { "fog", "Foggy" }, { "drizzle", "Drizzle" }, { "rain", "Rainy" },
+        { "heavy_rain", "Heavy rain" }, { "sleet", "Sleet" }, { "snow", "Snowy" }, { "storm", "Stormy" }, { "wind", "Windy" } };
+    memset(out, 0, sizeof(*out));
+    double sky_now, light;
+    const char *cur = get(json, "current");
+    out->code = num(get(cur, "weather_code"), &sky_now) ? (int)sky_now : -1;
+    out->is_day = num(get(cur, "is_day"), &light) ? (int)light : -1;
+    const char *hourly = get(json, "hourly"), *daily = get(json, "daily"), *ht = get(hourly, "time"), *dt = get(daily, "time");
+    const char *kind, *words;
+    char t[24];
+    if (strlen(at) < 13) return false;
+    int h0 = -1, d0 = -1, n = 0;
+    for (; str(item(ht, n), t, sizeof(t)); n++) if (h0 < 0 && strncmp(t, at, 13) >= 0) h0 = n;
+    for (int i = 0; d0 < 0 && str(item(dt, i), t, sizeof(t)); i++) if (strncmp(t, at, 10) == 0) d0 = i;
+    if (h0 < 0 || d0 < 0) return false;
+
+    int was = wet(hourly, h0), turn = -1, to = was;   // the first change
+    for (int i = h0 + 1; i < n && i <= h0 + WX_AHEAD && turn < 0; i++) {
+        int w = wet(hourly, i);
+        if (!was && w) { turn = i; to = w; }
+        else if (was && !w && !(i + 1 < n && wet(hourly, i + 1))) { turn = i; to = WET_NO; }   // one dry hour isn't the end
+    }
+    int now = hour_of(at);
+    bool evening = now >= 18, tonight = false;
+    if (turn >= 0) {
+        str(item(ht, turn), t, sizeof(t));
+        tonight = !strncmp(t, at, 10);                // before midnight
+        int h = hour_of(t);
+        snprintf(out->title, sizeof(out->title), "%s%s at %d %s", (to ? to : was) == WET_SNOW ? "Snow" : "Rain", to ? "" : " stops", h % 12 ? h % 12 : 12, h < 12 ? "AM" : "PM");
+    } else if (was) snprintf(out->title, sizeof(out->title), "%s all %s", was == WET_SNOW ? "Snow" : "Rain", evening ? "night" : "day");
+    else snprintf(out->title, sizeof(out->title), "Dry today");
+
+    double day = 1, mn = 0, mx = 0;
+    int see = turn >= 0 ? turn : was ? h0 : h0 + 3 < n ? h0 + 3 : h0;   // the icon: what's coming
+    num(item(get(hourly, "is_day"), see), &day);
+    sky(item(get(hourly, "weather_code"), see), day != 0, NULL, &kind, &words);
+    int look = turn >= 0 ? to : was;
+    bool shows = strcmp(kind, "sun") && strcmp(kind, "moon") && strcmp(kind, "partly") && strcmp(kind, "partly_night") && strcmp(kind, "cloud") && strcmp(kind, "fog");
+    if (look && !shows) kind = look == WET_SNOW ? "snow" : "rain";   // wet by its chance alone
+    if (!look && shows) kind = "cloud";
+    snprintf(out->kind, sizeof(out->kind), "%s", kind);
+
+    const char *code = item(get(daily, "weather_code"), d0 + 1);
+    double hi = 0, lo = 0;
+    const bool today = num(item(get(daily, "temperature_2m_max"), d0), &hi) && num(item(get(daily, "temperature_2m_min"), d0), &lo);
+    const bool next = num(item(get(daily, "temperature_2m_max"), d0 + 1), &mx) && num(item(get(daily, "temperature_2m_min"), d0 + 1), &mn);
+    const char *say = "Cloudy";
+    if (today) snprintf(out->mid, sizeof(out->mid), "High %d\xC2\xB0, low %d\xC2\xB0", whole(hi), whole(lo));
+    if (next) {
+        sky(code, true, item(get(daily, "wind_speed_10m_max"), d0 + 1), &kind, &words);
+        for (size_t i = 0; i < sizeof(SAY) / sizeof(*SAY); i++) if (!strcmp(SAY[i].kind, kind)) say = SAY[i].word;
+    }
+    if (evening && next) {
+        if (tonight) { snprintf(out->sub, sizeof(out->sub), "%s tomorrow, %d\xC2\xB0", say, whole(mx)); return true; }
+        snprintf(out->title, sizeof(out->title), "%s tomorrow", strcmp(kind, "partly") ? say : "Some sun");   // ("Partly cloudy tomorrow" is wider than Now's row)
+        snprintf(out->mid, sizeof(out->mid), "High %d\xC2\xB0, low %d\xC2\xB0", whole(mx), whole(mn));
+        snprintf(out->kind, sizeof(out->kind), "%s", kind);
+    }
+    bool any = false;                             // the low from this evening (or now) to 8 in the morning
+    double low = 0, v;
+    int from = now < 8 || evening ? h0 : h0 + 18 - now;
+    for (int i = from; i < n; i++) {
+        if (!str(item(ht, i), t, sizeof(t)) || (i > from && hour_of(t) == 9)) break;
+        if (num(item(get(hourly, "temperature_2m"), i), &v) && (!any || v < low)) { low = v; any = true; }
+    }
+    const bool told = *out->mid && any && whole(low) == whole(evening && next ? mn : lo);   // that low is in the line above
+    if (told && !evening && next) snprintf(out->sub, sizeof(out->sub), "%s tomorrow, %d\xC2\xB0", say, whole(mx));
+    else if (any && !told) snprintf(out->sub, sizeof(out->sub), low <= 45 ? "Cold tonight, %d\xC2\xB0" : "Tonight %d\xC2\xB0", whole(low));
+    return true;
 }

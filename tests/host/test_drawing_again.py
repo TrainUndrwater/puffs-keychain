@@ -32,6 +32,15 @@ class Kind(unittest.TestCase):
         self.assertEqual(added, "mirror ball")
         self.assertEqual(self.kind("a red fox in the snow", "a red fox in the snow at night, purple sky")[0], CHANGE)
 
+    def test_a_long_description_keeps_its_newest_change(self):   # 29 Dec: 160 bytes cut it off the end
+        base = ("a fluffy corgi doing the twist, disco style, wearing a red hat and tiny sunglasses, on a sandy beach at sunset "
+                "with palm trees, a purple surfboard and three seagulls watching from a wooden fence")
+        self.L.draw_subject_clean.argtypes = [ctypes.c_char_p, ctypes.c_size_t, ctypes.c_char_p]
+        cut = ctypes.create_string_buffer(321)
+        self.L.draw_subject_clean(cut, 321, (base + ", holding a balloon").encode())
+        self.assertTrue(cut.value.endswith(b"holding a balloon"))
+        self.assertEqual(self.kind(base, cut.value.decode()), (CHANGE, "holding balloon"))
+
     def test_same_left_alone(self):
         self.assertEqual(self.kind("a fluffy corgi dancing", "fluffy corgi dancing")[0], SAME)
         self.assertEqual(self.kind("a fluffy corgi dancing", "Draw a fluffy Corgi dancing, please")[0], SAME)
@@ -69,7 +78,9 @@ class Wired(unittest.TestCase):
         self.assertIn('if (added[0]) draw_ring_line(d->line, sizeof(d->line), "Adding", added);', self.D)
 
     def test_queue_one_at_most(self):
-        self.assertIn("bool full = s_q.on;", self.D)
+        self.assertIn("bool full = s_q.on && !newer;", self.D)
+        # 29 Dec: a change to the one waiting takes its place, so a third change in a row isn't turned away
+        self.assertIn("bool newer = qs[0] && draw_kind(qs, s, qa, sizeof(qa)) != DK_NEW;", self.D)
         self.assertIn("draw_reply_text(s_reply, sizeof(s_reply), full ? DR_FULL : DR_QUEUED, s);", self.D)
         self.assertIn("if (go) start_as(qs, qanim, false, qa[0] ? qa : NULL);", self.D)   # once the last has landed
 

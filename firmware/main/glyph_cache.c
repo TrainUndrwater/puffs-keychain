@@ -13,10 +13,13 @@
 #include "src/draw/lv_draw_buf_private.h"
 #include "src/font/lv_font_fmt_txt.h"
 #include "glyph_cache_logic.h"
+#include "psram_top.h"
 
 const void *__real_lv_font_get_bitmap_fmt_txt(lv_font_glyph_dsc_t *g_dsc, lv_draw_buf_t *draw_buf);
 
-static void *gc_psram(size_t n) { return heap_caps_malloc(n, MALLOC_CAP_SPIRAM); }
+// its 32 KB pieces are kept for good and taken as letters are first drawn (28 Dec: two of three by 8:34, mid-memory):
+// at PSRAM's top, so none of them cuts the big free piece in two
+static void *gc_psram(size_t n) { return psram_top_alloc(n); }
 static gc_t s_gc = { .alloc = gc_psram };
 static uint32_t s_hits, s_misses, s_unkept;   // unkept: a miss the store had no room for (full, or PSRAM short)
 

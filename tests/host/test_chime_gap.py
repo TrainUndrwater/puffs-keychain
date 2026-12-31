@@ -54,7 +54,7 @@ class Gap(unittest.TestCase):
         p = body(a, "static void chime_play_counted(const int16_t *m, int n)")
         self.assertIn("chime_gap_piece(&g, atomic_exchange(&s_ovf_run, 0));", p)
         self.assertLess(p.index("chime_gap_piece("), p.index("esp_codec_dev_write("))
-        self.assertIn('use_log("chime: %d pieces, gaps %d, worst %d ms"', p)
+        self.assertIn('use_log("chime: %d pieces, gaps %d, worst %d ms, written in %d of %d ms"', p)
         self.assertIn("s_cushion_at = esp_timer_get_time() / 1000;", p)
         self.assertIn("else chime_play_counted(buf, n);", a)
         self.assertIn("static bool IRAM_ATTR tx_ovf_cb(", a)

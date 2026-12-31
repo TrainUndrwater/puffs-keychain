@@ -329,7 +329,7 @@ def home_handler(Handler, guard: Guard, plain_token="home", on_ok=None, on_clock
 
 
 # What the away port may serve: an ALLOW list (review, 22 Dec: a deny list had missed /ble/next and
-# /api/screen-pass). Everything else answers 404 away: Mac tools, tests, OTA, the keys (/live/kit, /camera/kit).
+# /api/screen-pass). Everything else answers 404 away: Mac tools, tests, OTA, the keys (/live/kit, /camera/kit, /mail/kit).
 # The music and camera lists match puffs_bridge.MUSIC_GET etc. (test_away.AllowList checks).
 AWAY_GET = ("/status", "/partial", "/voices", "/watch", "/watch/say", "/place/map",
             "/music", "/music/recents", "/music/rooms", "/music/art", "/music/limits",

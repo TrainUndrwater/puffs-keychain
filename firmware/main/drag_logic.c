@@ -10,11 +10,6 @@ bool drag_settle_open(float start, float pos, float v, float d)
     return pos + v * r / (1.0f - r) > d / 2;
 }
 
-bool watch_swipe_ours(bool list, int scroll_bottom, int y)
-{
-    return (list && scroll_bottom <= 2) || y >= DRAG_HOME_STRIP_Y;
-}
-
 #include <math.h>
 float drag_rubber(float x)
 {
@@ -79,4 +74,18 @@ bool close_swipe_ok(int dx, int dy)
 bool drag_pull_is_app(int y0, int band, bool on_list, int list_scroll_y)
 {
     return y0 < band || !on_list || list_scroll_y <= 0;
+}
+
+bool drag_from_top(int y0) { return y0 < DRAG_TOP_PX; }
+void drag_val_begin(drag_val_t *d, int v, int lo, int hi, int px, int p)
+{
+    *d = (drag_val_t){ .v = v < lo ? lo : v > hi ? hi : v, .lo = lo, .hi = hi, .px = px > 0 ? px : 1, .p = p };
+}
+int drag_val_move(drag_val_t *d, int p)
+{
+    d->v += (float)(p - d->p) * (d->hi - d->lo) / d->px;
+    d->p = p;
+    if (d->v < d->lo) d->v = d->lo;
+    if (d->v > d->hi) d->v = d->hi;
+    return (int)(d->v + 0.5f);   // (every slider's range is 0 or more)
 }

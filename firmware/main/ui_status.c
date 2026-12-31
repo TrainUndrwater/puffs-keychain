@@ -12,6 +12,7 @@
 #include <string.h>
 #include <time.h>
 #include "lvgl.h"
+#include "misc/lv_text_private.h"               // lv_text_encoded_next
 #include "misc/cache/instance/lv_image_cache.h"   // lv_image_cache_drop
 #include "bsp/esp-bsp.h"
 
@@ -48,12 +49,11 @@ static int s_d_min = -2;   // the minute drawn (-1: clock not set)
 
 // Voice strip's status pill (owner, 19 Dec 12:46-12:47 PM, option A, status-pill.png): on every screen
 // while Voice strip is on, in place of the strip. One glass pill at the top centre, y 16, 30 px tall:
-// the orange dot and "N alerts", a divider, then the battery (its fill only: no percent, no time, no
-// Wi-Fi). No alerts: the battery alone. Display only, no tap (19 Dec 2:29 PM; the pull down on home opens Alerts). It is one picture, made again only when
+// what is live, a divider, then the battery (its fill only: no percent, no time, no Wi-Fi); on home only what is live
+// (29 Dec). Display only, it takes no touch (19 Dec 2:29 PM). It is one picture, made again only when
 // the count or the battery's state changes (rung 2); the frost is a tint baked into it (no blur).
 #define PILL_Y      16
 #define PILL_H      30
-#define PILL_PADX   14
 #define PILL_TINT_A 179   // ~70%: flat semi-transparent grey (owner, 19 Dec 1:11 PM: no bevel, no glass)
 // On home it goes bare: the icons and text only, no grey (owner, 19 Dec 3:57 PM: "visual clutter"); every
 // other screen keeps the grey. So the grey is its own rounded box under the picture (s_pill_bg), shown or not,
@@ -66,15 +66,16 @@ static int s_d_home = -1, s_pill_w;
 static lv_image_dsc_t s_pill_dsc;
 static uint8_t *s_pill_buf;
 static volatile bool s_w_pillmode;
-static volatile int s_w_alerts;
-static volatile bool s_w_drawing;   // a picture is being made: "Drawing" in place of the alerts (22 Dec 8:29 AM)
-static volatile bool s_w_updating;  // an install coming in: "Updating" the same way (28 Dec; "Drawing" first)
-static void (*volatile s_open_alerts)(void);
-static int s_d_alerts = -1, s_d_pillmode = -1, s_d_drawing = -1;
+static void (*volatile s_home_tap)(int what);
+static int s_d_bar;                 // what home's pill shows (ui_bar_t)
+static volatile bool s_w_drawing;   // a picture is being made: "Drawing" (22 Dec 8:29 AM)
+static volatile bool s_w_updating;  // an install coming in: "Updating" the same way (28 Dec)
+static int s_d_pillmode = -1, s_d_look = -1, s_d_pct = -1;   // look: what it shows, and home or not
 // music's words (27 Dec): copied in under s_music_mux, any task; s_w_music_v counts the changes
 #define MUSIC_TEXT_MAX 48
 static portMUX_TYPE s_music_mux = portMUX_INITIALIZER_UNLOCKED;
 static char s_w_music[MUSIC_TEXT_MAX];
+static bool s_w_music_room;         // ... and they're only where it plays
 static volatile unsigned s_w_music_v;
 static void (*volatile s_music_tap)(void);
 static unsigned s_d_music_v;
@@ -85,6 +86,7 @@ static bool s_d_music_tap;
 #define DOT_DIM  70
 static lv_obj_t *s_dots, *s_dot[3];
 static lv_timer_t *s_dots_timer;
+static bool s_dots_fit;   // the pill had room for them
 static int s_dots_x, s_dots_y, s_dots_n;   // where the gap is in the pill's picture; how many are lit
 static ui_status_batt_t s_d_pbat = { -1, false, false, false };
 static bool s_d_psilent;
@@ -122,58 +124,77 @@ static lv_obj_t *pill_box(lv_obj_t *par, int w, int h, uint32_t col, lv_opa_t op
     return o;
 }
 
-// The pill's picture: its row of contents laid out by LVGL off screen and pictured, over the glass
-static bool pill_bake(int n, ui_status_batt_t b, bool sil, int drawing, const char *music)   // drawing: 1 Drawing, 2 Updating
+static int text_w(const char *t)
 {
+    lv_point_t z;
+    lv_text_get_size(&z, t, &inter_semibold_16, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+    return z.x;
+}
+// Only what the font has: a room called with an emoji shows without it, not with a box
+static void drawable(char *t)
+{
+    uint32_t i = 0, was = 0;
+    char *to = t;
+    for (uint32_t c; (c = lv_text_encoded_next(t, &i)) != 0; was = i) {
+        lv_font_glyph_dsc_t g;
+        if (c != '\n' && (!lv_font_get_glyph_dsc(&inter_semibold_16, &g, c, 0) || g.is_placeholder)) continue;
+        memmove(to, t + was, i - was);
+        to += i - was;
+    }
+    *to = 0;
+}
+static lv_obj_t *badge(lv_obj_t *row, uint32_t col, const char *sign)
+{
+    lv_obj_t *bd = pill_box(row, 20, 20, col, LV_OPA_COVER, LV_RADIUS_CIRCLE);
+    lv_obj_t *g = lv_label_create(bd);
+    lv_obj_set_style_text_font(g, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_color(g, lv_color_hex(C_WHITE), 0);
+    lv_label_set_text(g, sign);
+    lv_obj_center(g);
+    return bd;
+}
+
+// The pill's picture: its row of contents laid out by LVGL off screen and pictured, over the glass. Every text goes
+// through ui_status_fit, so none runs off the round glass
+static bool pill_bake(int what, ui_status_batt_t b, bool sil, const char *words)   // what: ui_bar_t; b.known false: no battery
+{
+    char say[MUSIC_TEXT_MAX] = "";
+    bool drawing = what == UI_BAR_DRAWING || what == UI_BAR_UPDATING;
+    if (drawing) strlcpy(say, what == UI_BAR_UPDATING ? "Updating\nUpdate" : "Drawing", sizeof(say));
+    else strlcpy(say, words, sizeof(say));   // music's, the camera's, or the low battery's percent
+    drawable(say);
+    lv_point_t bolt = { 0, 0 };
+    if (b.known && b.charging) lv_text_get_size(&bolt, LV_SYMBOL_CHARGE, &lv_font_montserrat_14, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+    ui_status_fit_t f;
+    ui_status_fit(say, (ui_status_parts_t){ .head = what != UI_BAR_NOTHING && what != UI_BAR_LOW ? 20 : 0, .bolt = bolt.x, .dots = drawing, .bell = sil, .batt = b.known },
+                  ui_status_max_w(466, PILL_Y), text_w, &f);
     lv_obj_t *dots = NULL;
     lv_obj_t *row = bare(s_park);
     lv_obj_set_size(row, LV_SIZE_CONTENT, PILL_H);
     lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(row, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_column(row, 8, 0);
-    if (drawing) {   // the purple pencil badge, "Drawing" and three dots: the one sign a drawing is on its way
-        lv_obj_t *bd = pill_box(row, 20, 20, C_DRAW, LV_OPA_COVER, LV_RADIUS_CIRCLE);
-        lv_obj_t *g = lv_label_create(bd);
-        lv_obj_set_style_text_font(g, &lv_font_montserrat_14, 0);
-        lv_obj_set_style_text_color(g, lv_color_hex(C_WHITE), 0);
-        lv_label_set_text(g, drawing == 2 ? LV_SYMBOL_DOWNLOAD : LV_SYMBOL_EDIT);
-        lv_obj_center(g);
+    lv_obj_set_style_pad_column(row, f.gap, 0);
+    if (drawing) badge(row, C_DRAW, what == UI_BAR_UPDATING ? LV_SYMBOL_DOWNLOAD : LV_SYMBOL_EDIT);   // the purple pencil: a drawing is on its way
+    else if (what == UI_BAR_MUSIC) badge(row, C_MUSIC, LV_SYMBOL_AUDIO);   // the green note and music's words (27 Dec)
+    if (*f.text) {
         lv_obj_t *l = lv_label_create(row);
         lv_obj_set_style_text_font(l, &inter_semibold_16, 0);
-        lv_obj_set_style_text_color(l, lv_color_hex(C_WHITE), 0);
-        lv_label_set_text(l, drawing == 2 ? "Updating" : "Drawing");
-        dots = bare(row);   // a gap the dots' size: they're s_dot, over the picture, so they can move
-        lv_obj_set_size(dots, 3 * 4 + 2 * 3, 4);
-        lv_obj_set_style_margin_left(dots, -4, 0);
-        lv_obj_t *dv = pill_box(row, 1, 16, C_WHITE, 64, 0);   // the divider, 25% white
-        lv_obj_set_style_margin_hor(dv, 2, 0);
-    } else if (*music) {   // the green note badge and music's words (27 Dec)
-        lv_obj_t *bd = pill_box(row, 20, 20, C_MUSIC, LV_OPA_COVER, LV_RADIUS_CIRCLE);
-        lv_obj_t *g = lv_label_create(bd);
-        lv_obj_set_style_text_font(g, &lv_font_montserrat_14, 0);
-        lv_obj_set_style_text_color(g, lv_color_hex(C_WHITE), 0);
-        lv_label_set_text(g, LV_SYMBOL_AUDIO);
-        lv_obj_center(g);
-        lv_obj_t *l = lv_label_create(row);
-        lv_obj_set_style_text_font(l, &inter_semibold_16, 0);
-        lv_obj_set_style_text_color(l, lv_color_hex(C_WHITE), 0);
-        lv_label_set_text(l, music);
-        lv_obj_t *dv = pill_box(row, 1, 16, C_WHITE, 64, 0);   // the divider, 25% white
-        lv_obj_set_style_margin_hor(dv, 2, 0);
-    } else if (n > 0) {
-        pill_box(row, 10, 10, C_ORANGE, LV_OPA_COVER, LV_RADIUS_CIRCLE);
-        lv_obj_t *l = lv_label_create(row);
-        lv_obj_set_style_text_font(l, &inter_semibold_16, 0);
-        lv_obj_set_style_text_color(l, lv_color_hex(C_WHITE), 0);
-        if (n == 1) lv_label_set_text(l, "1 alert");
-        else lv_label_set_text_fmt(l, "%d alerts", n > 99 ? 99 : n);
-        lv_obj_t *dv = pill_box(row, 1, 16, C_WHITE, 64, 0);   // the divider, 25% white
-        lv_obj_set_style_margin_hor(dv, 2, 0);
+        lv_obj_set_style_text_color(l, lv_color_hex(what == UI_BAR_LOW ? C_RED : C_WHITE), 0);
+        lv_label_set_text(l, f.text);
     }
-    if (sil) {   // Silent: the orange bell with a slash, only while on (as the strip had it)
+    if (f.dots) {
+        dots = bare(row);   // a gap the dots' size: they're s_dot, over the picture, so they can move
+        lv_obj_set_size(dots, UI_STATUS_DOTS_W, 4);
+        lv_obj_set_style_margin_left(dots, 4 - f.gap, 0);
+    }
+    if (f.div >= 0 && (f.bell || b.known)) {   // between the words and what follows them, if anything does
+        lv_obj_t *dv = pill_box(row, 1, 16, C_WHITE, 64, 0);   // the divider, 25% white
+        lv_obj_set_style_margin_hor(dv, f.div, 0);
+    }
+    if (f.bell) {   // Silent: the orange bell with a slash, only while on (as the strip had it)
         lv_obj_t *bell = lv_image_create(row);
         lv_image_set_src(bell, &icon_bell_slash_20);
-        lv_obj_set_size(bell, 20, 20);
+        lv_obj_set_size(bell, UI_STATUS_BELL_W, 20);
         lv_obj_set_style_image_recolor(bell, lv_color_hex(C_ORANGE), 0);
         lv_obj_set_style_image_recolor_opa(bell, LV_OPA_COVER, 0);
     }
@@ -186,16 +207,16 @@ static bool pill_bake(int n, ui_status_batt_t b, bool sil, int drawing, const ch
         lv_obj_set_style_border_width(bo, 2, 0);
         lv_obj_set_style_border_color(bo, lv_color_hex(c), 0);
         lv_obj_set_style_radius(bo, 4, 0);
-        lv_obj_t *f = pill_box(bo, ui_status_fill_px(b, BAT_W - 6), BAT_H - 6, c, LV_OPA_COVER, 1);
-        lv_obj_align(f, LV_ALIGN_LEFT_MID, 1, 0);
+        lv_obj_t *fill = pill_box(bo, ui_status_fill_px(b, BAT_W - 6), BAT_H - 6, c, LV_OPA_COVER, 1);
+        lv_obj_align(fill, LV_ALIGN_LEFT_MID, 1, 0);
         lv_obj_t *nub = pill_box(bw, 2, 6, c, LV_OPA_COVER, 0);
         lv_obj_align(nub, LV_ALIGN_RIGHT_MID, 0, 0);
         if (b.charging) {
-            lv_obj_t *bolt = lv_label_create(row);
-            lv_obj_set_style_text_font(bolt, &lv_font_montserrat_14, 0);
-            lv_obj_set_style_text_color(bolt, lv_color_hex(C_WHITE), 0);
-            lv_label_set_text(bolt, LV_SYMBOL_CHARGE);
-            lv_obj_set_style_margin_left(bolt, -4, 0);
+            lv_obj_t *sign = lv_label_create(row);
+            lv_obj_set_style_text_font(sign, &lv_font_montserrat_14, 0);
+            lv_obj_set_style_text_color(sign, lv_color_hex(C_WHITE), 0);
+            lv_label_set_text(sign, LV_SYMBOL_CHARGE);
+            lv_obj_set_style_margin_left(sign, 4 - f.gap, 0);
         }
     }
     lv_obj_update_layout(row);
@@ -210,15 +231,16 @@ static bool pill_bake(int n, ui_status_batt_t b, bool sil, int drawing, const ch
     lv_draw_buf_t *snap = rw > 0 ? lv_snapshot_take(row, LV_COLOR_FORMAT_ARGB8888) : NULL;
     lv_obj_delete(row);
     if (!snap) return false;
-    s_dots_x = GL_PAD + PILL_PADX + dx;
+    s_dots_fit = dots != NULL;
+    s_dots_x = GL_PAD + f.pad + dx;
     s_dots_y = GL_PAD + (PILL_H - (int)snap->header.h) / 2 + dy;
-    int w = rw + 2 * PILL_PADX, pw = w + 2 * GL_PAD, ph = PILL_H + 2 * GL_PAD;
+    int w = rw + 2 * f.pad, pw = w + 2 * GL_PAD, ph = PILL_H + 2 * GL_PAD;
     size_t np = (size_t)pw * ph;
     uint8_t *buf = heap_caps_malloc(np * 3, MALLOC_CAP_SPIRAM);
     if (!buf) { lv_draw_buf_destroy(snap); ESP_LOGW("status", "no PSRAM for the pill"); return false; }
     memset(buf, 0, np * 3);   // clear: the grey is s_pill_bg, under it on every screen but home
     gl_put_argb((uint16_t *)buf, buf + np * 2, pw, ph, snap->data, snap->header.stride, snap->header.w, snap->header.h,
-                GL_PAD + PILL_PADX + (rw - (int)snap->header.w) / 2, GL_PAD + (PILL_H - (int)snap->header.h) / 2);
+                GL_PAD + f.pad + (rw - (int)snap->header.w) / 2, GL_PAD + (PILL_H - (int)snap->header.h) / 2);
     lv_draw_buf_destroy(snap);
     lv_image_set_src(s_pill, NULL);
     if (s_pill_buf) { lv_image_cache_drop(&s_pill_dsc); heap_caps_free(s_pill_buf); }
@@ -237,25 +259,30 @@ static bool pill_bake(int n, ui_status_batt_t b, bool sil, int drawing, const ch
 static void pill_apply(bool pm, ui_status_batt_t b, bool sil, int hold)
 {
     if (!s_pill) return;
-    int n = s_w_alerts;
-    int dr = s_w_drawing ? 1 : s_w_updating ? 2 : 0;
     char mu[MUSIC_TEXT_MAX];
+    bool home = s_w_home;
     portENTER_CRITICAL(&s_music_mux);
     unsigned mv = s_w_music_v;
     memcpy(mu, s_w_music, sizeof(mu));
     portEXIT_CRITICAL(&s_music_mux);
+    bool low = b.known && b.low;
+    int what = ui_status_home_bar(s_w_updating, s_w_drawing, *mu, home && low), pct = what == UI_BAR_LOW ? s_w_pct : -1;
+    int look = what * 2 + home;
+    if (home && what != UI_BAR_LOW) b = (ui_status_batt_t){ -1, false, false, false };   // home: one thing, the battery only when it's low
+    if (what == UI_BAR_LOW) snprintf(mu, sizeof(mu), "%d%%", pct);
     // a picture that couldn't be made (no room) is tried again at the next change or battery reading
-    if (pm && (n != s_d_alerts || !ui_status_batt_same(b, s_d_pbat) || sil != s_d_psilent || (int)pm != s_d_pillmode ||
-               dr != s_d_drawing || mv != s_d_music_v)
-        && pill_bake(n, b, sil, dr, mu)) {
-        s_d_alerts = n;
+    bool any = what != UI_BAR_NOTHING || b.known || sil;
+    if (pm && any && (look != s_d_look || pct != s_d_pct || !ui_status_batt_same(b, s_d_pbat) || sil != s_d_psilent || mv != s_d_music_v)
+        && pill_bake(what, b, sil, mu)) {
+        s_d_look = look;
+        s_d_pct = pct;
         s_d_pbat = b;
         s_d_psilent = sil;
-        s_d_drawing = dr;
         s_d_music_v = mv;
     }
-    bool on = pm && hold == 0 && s_pill_buf && (n > 0 || b.known || sil || dr || *mu), home = s_w_home;
-    s_d_music_tap = on && *mu && s_music_tap;   // a tap on it means something only now (music_touch)
+    bool on = pm && hold == 0 && s_pill_buf && any && s_d_look == look;   // (never the last screen's picture)
+    s_d_bar = on && home ? what : -1;
+    s_d_music_tap = on && ((home && s_home_tap) || (what == UI_BAR_MUSIC && s_music_tap));   // a tap on it means something only now (pill_touch)
     if (s_pill_buf && (int)home != s_d_home) {
         int pw = s_pill_w + 2 * GL_PAD, y = PILL_Y;   // the same on home and in every app: no jump as a sheet comes
         lv_obj_set_pos(s_pill, (466 - pw) / 2, y - GL_PAD);
@@ -266,7 +293,7 @@ static void pill_apply(bool pm, ui_status_batt_t b, bool sil, int hold)
     }
     show(s_pill, on);
     show(s_pill_bg, on && !home);
-    bool dots = on && s_d_drawing > 0;
+    bool dots = on && (what == UI_BAR_DRAWING || what == UI_BAR_UPDATING) && s_dots_fit;
     show(s_dots, dots);
     if (dots) lv_timer_resume(s_dots_timer);
     else lv_timer_pause(s_dots_timer);
@@ -355,11 +382,8 @@ void ui_status_hold(int why, bool on)
 
 void ui_status_home(bool on) { if (s_w_home != on) { s_w_home = on; if (s_w_pillmode) kick(); } }
 void ui_status_pill(bool on) { if (s_w_pillmode != on) { s_w_pillmode = on; kick(); } }
-void ui_status_alerts(int n, void (*open)(void))
-{
-    s_open_alerts = open;
-    if (s_w_alerts != n) { s_w_alerts = n; if (s_w_pillmode) kick(); }   // Classic: nothing to redraw
-}
+void ui_status_home_tap(void (*tap)(int what)) { s_home_tap = tap; }
+void ui_status_battery_now(int *pct, bool *charging) { *pct = s_w_pct; *charging = s_w_chg; }
 
 static void dots_tick(lv_timer_t *t)   // LVGL's task: one more dot lit, round again after three
 {
@@ -369,18 +393,45 @@ static void dots_tick(lv_timer_t *t)   // LVGL's task: one more dot lit, round a
 }
 void ui_status_drawing(bool on) { if (s_w_drawing != on) { s_w_drawing = on; if (s_w_pillmode) kick(); } }
 void ui_status_updating(bool on) { if (s_w_updating != on) { s_w_updating = on; if (s_w_pillmode) kick(); } }
-void ui_status_music(const char *text, void (*tap)(void))
+// The one thing home's bar would say, for the bubble in Music (status_bubble.h): not the room there, it's under it
+static const char *says(int what, const char *music, char *pct, size_t n)
+{
+    switch (what) {
+    case UI_BAR_UPDATING: return "Updating...";
+    case UI_BAR_DRAWING:  return "Drawing...";
+    case UI_BAR_MUSIC:    return music;
+    case UI_BAR_LOW:      snprintf(pct, n, "%d%%", s_w_pct); return pct;
+    }
+    return "";
+}
+ui_bar_t ui_status_says(char *out, size_t n, unsigned *version)
+{
+    char mu[MUSIC_TEXT_MAX], pct[8];
+    portENTER_CRITICAL(&s_music_mux);
+    unsigned v = s_w_music_v;
+    memcpy(mu, s_w_music, sizeof(mu));
+    if (s_w_music_room) mu[0] = 0;
+    portEXIT_CRITICAL(&s_music_mux);
+    ui_status_batt_t b = ui_status_batt(s_w_pct, s_w_chg);
+    int what = ui_status_home_bar(s_w_updating, s_w_drawing, *mu, b.known && b.low);
+    snprintf(out, n, "%s", says(what, mu, pct, sizeof(pct)));
+    if (version) *version = v;
+    return what;
+}
+
+void ui_status_music(const char *text, bool room, void (*tap)(void))
 {
     char t[MUSIC_TEXT_MAX];
     strlcpy(t, text ? text : "", sizeof(t));
     bool same;
     portENTER_CRITICAL(&s_music_mux);
-    same = !strcmp(t, s_w_music) && s_music_tap == tap;
-    if (!same) { memcpy(s_w_music, t, sizeof(t)); s_music_tap = tap; s_w_music_v++; }
+    same = !strcmp(t, s_w_music) && s_music_tap == tap && s_w_music_room == room;
+    if (!same) { memcpy(s_w_music, t, sizeof(t)); s_w_music_room = room; s_music_tap = tap; s_w_music_v++; }
     portEXIT_CRITICAL(&s_music_mux);
     if (!same && s_w_pillmode) kick();
 }
-// A tap on music's pill (27 Dec). The pill itself still takes no touch (19 Dec 1:10 PM, critical): this only watches
+// A tap on music's pill (27 Dec), and on home on whatever the bar shows (29 Dec: music, its app;
+// the rest, Now). The pill itself still takes no touch (19 Dec 1:10 PM, critical): this only watches
 // the finger, which goes on to the screen under it as always, so a pull down from the top works the same. A press
 // that starts on the shown pill and lifts within MT_SLOP px and MT_MS is a tap. LVGL's task
 #define MT_SLOP 12
@@ -388,7 +439,7 @@ void ui_status_music(const char *text, void (*tap)(void))
 static lv_point_t s_mt_at;
 static uint32_t s_mt_t;
 static bool s_mt_on;
-static void music_touch(lv_event_t *e)
+static void pill_touch(lv_event_t *e)
 {
     lv_indev_t *in = (lv_indev_t *)lv_event_get_target(e);   // an indev's own event: the indev (its param is the object)
     lv_point_t p;
@@ -404,7 +455,11 @@ static void music_touch(lv_event_t *e)
     if (!s_mt_on) return;
     s_mt_on = false;
     void (*tap)(void) = s_music_tap;
-    if (s_d_music_tap && tap && LV_ABS(p.x - s_mt_at.x) <= MT_SLOP && LV_ABS(p.y - s_mt_at.y) <= MT_SLOP && lv_tick_elaps(s_mt_t) <= MT_MS) tap();
+    void (*home)(int) = s_home_tap;
+    int what = s_d_bar;
+    if (s_d_music_tap && (what >= 0 ? home != NULL : tap != NULL) && LV_ABS(p.x - s_mt_at.x) <= MT_SLOP && LV_ABS(p.y - s_mt_at.y) <= MT_SLOP && lv_tick_elaps(s_mt_t) <= MT_MS) {
+        if (what >= 0) home(what); else tap();
+    }
 }
 void ui_status_init(void)
 {
@@ -489,10 +544,10 @@ void ui_status_init(void)
     // never pressable (owner, 19 Dec 1:10 PM, critical: a swipe down from the top landed on the pill
     // and opened Alerts, so Settings couldn't be closed): every touch goes to the screen under it
     lv_obj_remove_flag(s_pill, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_CLICK_FOCUSABLE | LV_OBJ_FLAG_SCROLLABLE);
-    for (lv_indev_t *in = lv_indev_get_next(NULL); in; in = lv_indev_get_next(in))   // music's tap: watched, never taken
+    for (lv_indev_t *in = lv_indev_get_next(NULL); in; in = lv_indev_get_next(in))   // a tap on it: watched, never taken
         if (lv_indev_get_type(in) == LV_INDEV_TYPE_POINTER) {
-            lv_indev_add_event_cb(in, music_touch, LV_EVENT_PRESSED, NULL);
-            lv_indev_add_event_cb(in, music_touch, LV_EVENT_RELEASED, NULL);
+            lv_indev_add_event_cb(in, pill_touch, LV_EVENT_PRESSED, NULL);
+            lv_indev_add_event_cb(in, pill_touch, LV_EVENT_RELEASED, NULL);
         }
     s_dots = bare(lv_layer_top());   // "Drawing"'s dots, over the pill's picture
     lv_obj_set_size(s_dots, 3 * 4 + 2 * 3, 4);

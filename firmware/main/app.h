@@ -26,7 +26,7 @@ typedef enum {
     MOOD_TALKING,       // Claude's reply is playing: mouth moves
     MOOD_WORKING,       // a job is running on the Mac: orbiting dots
     MOOD_SLEEP,         // idle for a while: dozing, screen dimmed
-    MOOD_WAKE,          // just woke from dozing or sleep: z's fade, head shake, a wave
+    MOOD_WAKE,          // just woke from dozing or sleep: head shake, a wave
     MOOD_COUNT
 } mood_t;
 
@@ -68,6 +68,7 @@ void app_post(app_event_type_t type, int arg);
 int64_t app_idle_ms(void);   // since the last press, tap, raise or ask
 bool app_screen_awake(void); // full brightness, not dozing or dark
 bool app_on_battery(void);   // not on USB power
-bool app_screen_dark(void);  // the screen's off (or dark with the battery's green dot): nothing to draw
+bool app_alert_only(void);  // awake for a camera alert alone, untouched: nothing else opens or is made
+bool app_screen_dark(void);  // the screen's off: nothing to draw
 // Wait for the next event. Returns false on timeout.
 bool app_get_event(app_event_t *ev, TickType_t wait);

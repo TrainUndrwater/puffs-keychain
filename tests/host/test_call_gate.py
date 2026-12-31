@@ -194,7 +194,7 @@ class CallGate(unittest.TestCase):
     def test_live_task_waits_before_its_pieces(self):
         task = LIVE[LIVE.index("static void live_task(void *arg)"):]
         task = task[:task.index("vTaskDeleteWithCaps(NULL);")]
-        mic, gate = task.index("audio_live(on_mic);"), task.index("bool room = call_room(live_gate_block(early_keep, ring_keep, sdp_keep,")
+        mic, gate = task.index("audio_live(on_mic);"), task.index("bool room = call_room(live_gate_block(big ? big : early_keep, ring_keep, sdp_keep,")
         self.assertLess(task.index("early_keep = psram_top_alloc"), mic)   # the words are kept through the wait
         self.assertLess(mic, gate)
         self.assertLess(gate, task.index("sdp_keep = psram_top_alloc"))
@@ -283,7 +283,7 @@ int main(void) {
         for f in ("static void settle_done(void *obj)", "static void stop_settle(int which)", "static void fold_end(void *o)"):
             body = NAV[NAV.index(f):]
             self.assertRegex(body[:body.index("\n}\n")], r"atomic_fetch_and\(&s_sheet_busy, ~SB_MOVING")
-        self.assertIn("big >= OPEN_SHOT_KB * 1024 && !live_busy() ? 1", NAV)   # in a call: the floor is kept
+        self.assertEqual(NAV.count("ui_slide_bands(live_busy())"), 3)   # in a call: the floor is kept
 
 
 if __name__ == "__main__":

@@ -16,7 +16,7 @@ class MacOffline(unittest.TestCase):
         body = t[i:]
         first = body.index("if (sync_connected() && mac_known_offline() && !mac_probe(CONNECT_MS)) {")
         self.assertLess(first, body.index("if (*s_typed) {"))   # before any upload or recording wait
-        self.assertIn('fail_why("mac-offline", MAC_OFFLINE_MSG);\n        goto done;', body)
+        self.assertIn('fail_why("mac-offline", MAC_UNSENT_MSG);\n        goto done;', body)
 
     def test_short_connect_then_long_wait(self):
         t = rd("talk.c")

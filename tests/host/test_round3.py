@@ -45,22 +45,22 @@ class Cards(unittest.TestCase):
         for t, c in (("invite", "0xFF6B5E"), ("reply", "0x4DA3FF"), ("todo", "0x4CD97B"), ("watch", "0xC08CFF")):
             self.assertIn(c, cols)
         self.assertIn("return 0xFFB340;", cols)   # a question
-        card = body(WATCH, "static void alert_card(")
+        card = (body(WATCH, "static lv_obj_t *alert_slot(") + body(WATCH, "static void alert_card_in("))
         # Apple Watch style (owner, 18 Dec 7:37 PM "Ship it", watch-alerts.png): the kind's icon white
         # on a tile in its colour over the card's corner, the age top right, title bold, words under
         for v in ("box(slot, CARD_W, LV_SIZE_CONTENT, UI_CARD_RADIUS + 2, AW_FILL)",
-                  "alert_icon_in(tile, w->type, w->source, 0xFFFFFF)", "camera_icon_in(tile, 0xFFFFFF)",
-                  "uint32_t tc = w->cam ? CAM_PINK : alert_colour(w->type);",
+                  "alert_icon_in(tile, w->type, w->source, 0xFFFFFF)",
+                  "box(c, AW_TILE, AW_TILE, AW_TILE_R, alert_colour(w->type));",
                   "alert_age(w->age, w->at, age_s, sizeof(age_s))",
-                  "aw_text(col, &inter_semibold_24, 0xFFFFFF, title, tw, AW_TITLE_MAX)",
-                  "aw_text(col, &inter_regular_23, AW_BODY_COL, w->question, tw, AW_BODY_MAX)",
-                  "aw_text(col, &inter_semibold_24, 0xFFFFFF, w->question, tw, AW_TITLE_MAX + 1)"):
+                  "aw_text(c, &inter_semibold_24, 0xFFFFFF, title, tw, AW_TITLE_MAX)",
+                  "aw_text(c, &inter_regular_23, AW_BODY_COL, w->question, tw, AW_BODY_MAX)",
+                  "aw_text(c, &inter_semibold_24, 0xFFFFFF, w->question, tw, AW_TITLE_MAX + 1)"):
             self.assertIn(v, card)
         self.assertNotIn("static const char *alert_source(", WATCH)   # no source line: the tile says it
 
     def test_red_pill_never_past_the_card(self):
         # its own rounded pill in the gap, 8 px short of the card: no red corner past the card's curve
-        card = body(WATCH, "static void alert_card(")
+        card = (body(WATCH, "static lv_obj_t *alert_slot(") + body(WATCH, "static void alert_card_in("))
         self.assertIn("box(slot, 0, 0, UI_CARD_RADIUS, COL_DEL)", card)
         self.assertIn("lv_obj_add_flag(slot, LV_OBJ_FLAG_OVERFLOW_VISIBLE);", card)   # the card isn't cut at the slot's edge
         # 10:35 screenshot: LV_PCT(100) of a content-sized slot is 0 px, so no red showed
@@ -81,7 +81,7 @@ class Cards(unittest.TestCase):
         rs = body(WATCH, "static void reveal_set(")
         self.assertIn("lv_obj_align(rv, reveal_bin_left(dx) ? LV_ALIGN_LEFT_MID : LV_ALIGN_RIGHT_MID, 0, 0);", rs)
         self.assertIn("lv_obj_align(bin, reveal_bin_left(dx) ? LV_ALIGN_LEFT_MID : LV_ALIGN_RIGHT_MID", rs)
-        self.assertEqual(body(WATCH, "static void alert_card(").count("LV_SYMBOL_TRASH"), 1)   # one bin, not two
+        self.assertEqual((body(WATCH, "static lv_obj_t *alert_slot(") + body(WATCH, "static void alert_card_in(")).count("LV_SYMBOL_TRASH"), 1)   # one bin, not two
 
     def test_cards_below_slide_up(self):
         gone = body(WATCH, "static void card_gone(")
@@ -109,7 +109,7 @@ class Cards(unittest.TestCase):
         self.assertNotIn("ui_backdrop_free", body(WATCH, "static void stack_backdrop_off(void)   //"))
         self.assertNotIn("avatar_pal_blur", WATCH)
         lo = body(WATCH, "static void list_open(int page)\n{")
-        self.assertLess(lo.index("stack_backdrop(page == 3 || page == 0);"), lo.index("avatar_cover(true);"))
+        self.assertLess(lo.index("stack_backdrop(page != P_NOW);"), lo.index("avatar_cover(true);"))
         self.assertIn("stack_backdrop_off();", body(WATCH, "static void close_all(void)\n{"))
         keep = lambda v, k: (v * 256 * 256 * k) >> 24   # the scale step, as written, for a flat colour v
         self.assertEqual(keep(255, 128), 127)
@@ -128,7 +128,7 @@ class Cards(unittest.TestCase):
 
     def test_test_alerts_are_tagged(self):   # 6:32: tell tests from real alerts
         self.assertIn('static bool is_test_alert(const char *id) { return !strncmp(id, "test-", 5); }', WATCH)
-        card = body(WATCH, "static void alert_card(")
+        card = (body(WATCH, "static lv_obj_t *alert_slot(") + body(WATCH, "static void alert_card_in("))
         self.assertIn('is_test_alert(w->id) ? " \\xc2\\xb7 TEST" : ""', card)   # beside the age now
         self.assertIn('is_test_alert(s_d.items[i].id) ? "TEST: " : ""', body(WATCH, "static void post_alerts("))
         seed = (ROOT / "tools/seed_test_watches.py").read_text()
@@ -136,7 +136,7 @@ class Cards(unittest.TestCase):
 
     def test_brightness_like_volume(self):   # 6:30: bigger touch area, a live percentage
         self.assertIn("lv_obj_set_ext_click_area(pl->track, 20);", body(NAV, "static void m_slider("))
-        self.assertIn('if (s_bright_val) lv_label_set_text_fmt(s_bright_val, "%d%%", pct);', body(NAV, "static void bright_apply("))
+        self.assertIn('if (s_bright_val) lv_label_set_text_fmt(s_bright_val, "%d%%", pct);', body(NAV, "static void bright_same(int pct)     //"))
         self.assertIn("s_bright_val = m_value(r, bt, false);", NAV)
 
     def test_arc_shadow_under_the_equalizer(self):   # 6:33: the shadow stayed; gone 17 Dec (#10, no background)
@@ -152,7 +152,7 @@ class Cards(unittest.TestCase):
         self.assertEqual(WATCH.count('post_job(J_SAY, id, "q&chat=1")'), 1)   # and only it reads one out
         self.assertEqual(WATCH.count("strlcpy(s_open_alert, id"), 1)   # set by open_alert alone
         # open_alert runs after a tap on a card (s_open_after), never on arrival
-        self.assertIn("open_alert(id); }", body(WATCH, "static void card_open_timer("))
+        self.assertIn("open_alert_messages(id); }", body(WATCH, "static void card_open_timer("))
 
     def test_pal_bottom_edge_clean(self):   # 6:28: bright lines under the fox and the monster
         spr = (ROOT / "firmware/main/sprites.c").read_text()
@@ -213,7 +213,7 @@ class IdleHome(unittest.TestCase):
 
     def test_watching_swipes_itself_away(self):
         c = body(WATCH, "void watch_idle_close(const char *why)")
-        self.assertIn("gp_spring(&s_sw_y, sw_apply, sw_done_close, 0, -466, 0, 0.40f, 0.90f);", c)
+        self.assertIn("gp_spring(&s_sw_y, sw_apply, sw_done_close, 0, s_list_page == P_NOW ? -466 : 466, 0, 0.40f, 0.90f);", c)
 
 
 if __name__ == "__main__":

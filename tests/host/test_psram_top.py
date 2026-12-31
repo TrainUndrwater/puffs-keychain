@@ -236,16 +236,14 @@ class Presence(unittest.TestCase):
         self.assertEqual(live.count("ring_keep = psram_top_alloc(RING * sizeof(int16_t));"), 2)
         self.assertEqual(live.count("sdp_keep = psram_top_alloc(LIVE_SDP_MAX + 1);"), 2)
         self.assertIn("psram_top_alloc(MEM_RESCUE_KB * 1024)", rd("mem_rescue.c"))
-        self.assertIn("s_big_z_px = psram_top_alloc(bytes);", rd("avatar.c"))
-        for f in ("sprites.c", "live.c", "mem_rescue.c", "avatar.c"):
+        for f in ("sprites.c", "live.c", "mem_rescue.c"):
             self.assertIn('#include "psram_top.h"', rd(f), f)
 
-    def test_filler_miss_is_not_a_failure(self):
-        self.assertIn("psram_top_filling()) return;", rd("mem_rescue.c"))
+    def test_filler_never_seen(self):
         top = rd("psram_top.c")
-        for inc in ('"esp_heap_caps.h"', '"freertos/FreeRTOS.h"', '"freertos/task.h"', "<stdatomic.h>"):
-            self.assertIn("#include " + inc, top)
-        self.assertIn('"psram_top.c" "psram_top_logic.c"', rd("CMakeLists.txt"))
+        self.assertIn("psram_top_take(h->heap, t.at, &plan, n)", top)
+        self.assertNotIn("plan.fill, MALLOC_CAP", top)   # no filler outside the heap's lock
+        self.assertIn('"psram_top.c" "psram_top_logic.c" "psram_top_take.c"', rd("CMakeLists.txt"))
 
 
 if __name__ == "__main__":

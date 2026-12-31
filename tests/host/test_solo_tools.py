@@ -5,6 +5,7 @@ import ctypes
 import datetime as dt
 import json
 import pathlib
+import struct
 import subprocess
 import sys
 import tempfile
@@ -53,7 +54,7 @@ class Compiled(unittest.TestCase):
         subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-Wall", "-Wextra", "-Werror", "-o", str(so),
                         *(str(FW / f) for f in ("forecast_logic.c", "live_tools_logic.c", "vnotes_logic.c", "music_logic.c")), "-lm"], check=True)
         cls.c = ctypes.CDLL(str(so))
-        for f in ("wx_place_set", "wx_place_read", "wx_place_line", "wx_town_pick", "wx_build", "lt_output"):
+        for f in ("wx_place_set", "wx_place_read", "wx_place_line", "wx_town_pick", "wx_build", "wx_now", "lt_output"):
             getattr(cls.c, f).restype = ctypes.c_bool
         cls.c.wx_place_set.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_double, ctypes.c_double, ctypes.c_char_p]
         cls.c.lt_output.argtypes = [ctypes.c_char_p, ctypes.c_size_t, ctypes.c_char_p, ctypes.c_char_p]
@@ -67,6 +68,79 @@ class Compiled(unittest.TestCase):
         js = data if isinstance(data, bytes) else json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode()
         ok = self.c.wx_build(js, city.encode(), card, ctypes.c_size_t(640), words, ctypes.c_size_t(1000))
         return (json.loads(card.value), words.value.decode()) if ok else None
+
+    # ---- Now's line (29 Dec)
+    def now_line(self, at, codes=None, chance=None, temps=None, n=27, start=None, daily=None, mid=False):
+        t = dt.datetime.fromisoformat(start or at).replace(minute=0)
+        hours = [t + dt.timedelta(hours=i) for i in range(n)]
+        d = forecast(start or at, hours=hours)
+        d["hourly"].update(weather_code=(codes or []) + [1] * (n - len(codes or [])), precipitation_probability=(chance or []) + [0] * (n - len(chance or [])),
+                           temperature_2m=temps or [50.0] * n, is_day=[int(7 <= h.hour < 17) for h in hours])
+        if daily:
+            d["daily"].update(daily)
+        out = ctypes.create_string_buffer(144)
+        ok = self.c.wx_now(json.dumps(d).encode(), at.encode(), out)
+        cut = lambda a, b: out.raw[a:b].split(b"\0")[0].decode()  # noqa: E731
+        return (cut(0, 16), cut(16, 56), cut(56, 96), cut(104, 144))[:4 if mid else 3] if ok else None
+
+    def test_now_says_what_is_coming(self):
+        at = "2026-12-29T14:05"
+        self.assertEqual(self.now_line(at), ("moon", "Dry today", "Tonight 50°"))
+        self.assertEqual(self.now_line(at, [1, 1, 61])[:2], ("rain", "Rain at 4 PM"))
+        self.assertEqual(self.now_line(at, [3, 3, 73])[:2], ("snow", "Snow at 4 PM"))
+        self.assertEqual(self.now_line(at, [3, 3], [0, 49, 50])[:2], ("rain", "Rain at 4 PM"))      # by its chance alone
+        self.assertEqual(self.now_line(at, [], [0, 0, 60], [30.0] * 27)[:2], ("snow", "Snow at 4 PM"))
+        self.assertEqual(self.now_line(at, [61, 61, 1, 61, 61, 61, 1, 1])[1], "Rain stops at 8 PM")  # one dry hour isn't the end
+        self.assertEqual(self.now_line(at, [71] * 6)[1], "Snow stops at 8 PM")
+        self.assertEqual(self.now_line(at, [61] * 27)[:2], ("rain", "Rain all day"))
+        self.assertEqual(self.now_line(at, [1] * 12 + [61])[1], "Rain at 2 AM")                     # the 12th hour
+        self.assertEqual(self.now_line(at, [1] * 13 + [61])[1], "Dry today")                         # the 13th
+        self.assertEqual(self.now_line("2026-12-29T11:59", [1, 61])[1], "Rain at 12 PM")
+
+    def test_now_the_night(self):
+        at = "2026-12-29T14:05"
+        cold = lambda v, i: [v if k == i else 60.0 for k in range(27)]  # noqa: E731
+        self.assertEqual(self.now_line(at, temps=cold(38.4, 15))[2], "Cold tonight, 38°")            # 5 AM
+        self.assertEqual(self.now_line(at, temps=cold(45.0, 18))[2], "Cold tonight, 45°")            # 8 AM: still the night
+        self.assertEqual(self.now_line(at, temps=cold(20.0, 19))[2], "Tonight 60°")                  # 9 AM isn't
+        self.assertEqual(self.now_line(at, temps=cold(20.0, 2))[2], "Tonight 60°")                   # nor this afternoon
+        self.assertEqual(self.now_line("2026-12-29T17:10", start=at, temps=cold(31.0, 12))[2], "Cold tonight, 31°")   # 3 h old
+        self.assertEqual(self.now_line("2026-12-29T02:10", temps=cold(33.0, 3))[2], "Cold tonight, 33°")
+
+    def test_now_from_six_tomorrow(self):
+        at = "2026-12-29T18:00"
+        sunny = dict(weather_code=[3, 0, 3, 0, 0], temperature_2m_max=[40, 52.2, 1, 1, 1], temperature_2m_min=[30, 37, 1, 1, 1], wind_speed_10m_max=[1] * 5)
+        self.assertEqual(self.now_line(at, daily=sunny), ("sun", "Sunny tomorrow", "Tonight 50°"))
+        self.assertEqual(self.now_line(at, [1, 1, 61], daily=sunny), ("rain", "Rain at 8 PM", "Sunny tomorrow, 52°"))
+        self.assertEqual(self.now_line(at, [61, 61, 1, 1], daily=sunny)[1:], ("Rain stops at 8 PM", "Sunny tomorrow, 52°"))
+        self.assertEqual(self.now_line(at, [1] * 6 + [61], daily=sunny)[1], "Sunny tomorrow")        # midnight is tomorrow
+        self.assertEqual(self.now_line("2026-12-29T17:59", daily=sunny)[1], "Dry today")
+        wet = dict(sunny, weather_code=[3, 61, 3, 0, 0])
+        self.assertEqual(self.now_line(at, daily=wet)[:2], ("rain", "Rainy tomorrow"))
+
+    def test_now_high_and_low(self):   # 30 Dec 7:14 AM
+        day = dict(weather_code=[3, 61, 3, 0, 0], temperature_2m_max=[54.2, 48, 1, 1, 1], temperature_2m_min=[41, 37, 1, 1, 1], wind_speed_10m_max=[1] * 5)
+        go = lambda at, temps, **k: self.now_line(at, temps=[temps] * 27, daily=dict(day, **k), mid=True)[1:]  # noqa: E731
+        self.assertEqual(go("2026-12-29T14:05", 47.0), ("Dry today", "Tonight 47°", "High 54°, low 41°"))
+        self.assertEqual(go("2026-12-29T14:05", 41.3), ("Dry today", "Rainy tomorrow, 48°", "High 54°, low 41°"))     # the low once
+        self.assertEqual(go("2026-12-29T19:00", 47.0), ("Rainy tomorrow", "Tonight 47°", "High 48°, low 37°"))       # tomorrow's, under its name
+        self.assertEqual(go("2026-12-29T19:00", 37.0), ("Rainy tomorrow", "", "High 48°, low 37°"))
+        self.assertEqual(go("2026-12-29T14:05", 41.3, temperature_2m_max=[None, 48, 1, 1, 1]), ("Dry today", "Cold tonight, 41°", ""))
+
+    def test_now_knows_the_sky(self):   # the weather code and day or night of this hour, for the card's picture
+        at, out = "2026-12-29T14:05", ctypes.create_string_buffer(144)
+        t = dt.datetime.fromisoformat(at).replace(minute=0)
+        d = forecast(at, hours=[t + dt.timedelta(hours=i) for i in range(27)])
+        d["hourly"].update(weather_code=[73] + [1] * 26, precipitation_probability=[0] * 27, temperature_2m=[50.0] * 27, is_day=[1] * 27)
+        d["current"].update(weather_code=73, is_day=1)
+        self.assertTrue(self.c.wx_now(json.dumps(d).encode(), at.encode(), out))
+        self.assertEqual(struct.unpack("ii", out.raw[96:104]), (73, 1))
+
+    def test_now_without_an_answer(self):
+        self.assertIsNone(self.now_line("2026-12-31T14:05", start="2026-12-29T14:05"))               # days old
+        for bad in (b"", b"{}", b"[]", b'{"hourly":{"time":[]}}'):
+            self.assertFalse(self.c.wx_now(bad, b"2026-12-29T14:05", ctypes.create_string_buffer(144)))
+        self.assertFalse(self.c.wx_now(b"{}", b"", ctypes.create_string_buffer(144)))
 
     # ---- the weather
     def test_same_card_and_words_as_the_mac(self):
@@ -150,7 +224,7 @@ class Compiled(unittest.TestCase):
             self.assertNotEqual(self.c.lt_kind(t["name"].encode()), 0)
         self.assertEqual(self.c.lt_kind(b"draw"), 0)                          # draw.c's own
         for a in tools[1]["parameters"]["properties"]["action"]["enum"]:
-            self.assertIn(f'"{a}"', read("music.c"))
+            self.assertIn(f'"{a}"', read("music.c") + read("live_tools.c"))   # (include and leave_out: live_tools.c, to music_include)
 
     def test_results_are_escaped(self):
         out = ctypes.create_string_buffer(2256)
@@ -181,10 +255,10 @@ class Hooks(unittest.TestCase):
     def test_in_a_call_by_itself_only(self):
         lv = read("live.c")
         self.assertIn("if (on_puffs() && type && what", body(lv, "static void on_tool(cJSON *j)"))
-        run = body(lv, "static void run_solo(const char *offer, int64_t began)")
+        run = body(lv, "static bool run_solo(const char *offer, int64_t began)")
         self.assertIn("{ DRAW_TOOL_JSON, LT_WEATHER_JSON, LT_MUSIC_JSON, LT_SHOW_TEXT_JSON, LT_SHOW_PLACE_JSON,", body(lv, "static bool puffs_tools(cJSON *rs, const char *hint)"))
         self.assertLess(run.index("puffs_tools("), run.index("body = cJSON_PrintUnformatted(req);"))
-        solo = body(lv, "static void carry_on(const char *sid, const char *key, int64_t began, int64_t talk_at, int most_ms, bool carry, const char *end)")   # run_solo's loop, shared with a carried call
+        solo = body(lv, "static bool carry_on(const char *sid, const char *key, int64_t began, int64_t talk_at, int most_ms, bool carry, const char *end)")   # run_solo's loop, shared with a carried call
         # busy is read before the result is taken, so GPT is never told to carry on with one still behind
         self.assertLess(solo.index("bool looking = live_tools_busy();"), solo.index("result = live_tools_result(&more);"))
         self.assertIn("if (owed && !result && !looking && !atomic_load(&s_tool_due) && live_rtc_send(DRAW_TOOL_CONTINUE))", solo)
@@ -202,14 +276,14 @@ class Hooks(unittest.TestCase):
     def test_music_waits_off_the_ui(self):
         m = read("music.c")
         self.assertIn("case J_VOICE:\n                voice_job(buf);", m)
-        self.assertIn('xSemaphoreTake(s_voice_done, pdMS_TO_TICKS(!strcmp(action, "heard") ? HEARD_WAIT_MS : VOICE_WAIT_MS))', m)   # never for good
+        self.assertIn('xSemaphoreTake(s_voice_done, pdMS_TO_TICKS(!strcmp(action, "heard") || !strcmp(action, "order") || !strcmp(action, "find") ? HEARD_WAIT_MS : VOICE_WAIT_MS))', m)   # never for good
         self.assertIn("sp_vol_clamp(want, s_vol_cap)", body(m, "static void voice_job(char *buf)"))   # the 25% cap (owner, 15 Dec)
         self.assertIn("live_busy() ? HEAP_FLOOR_CALL : HEAP_FLOOR", read("sonos_direct.c"))
 
     def test_covers_without_the_mac(self):
-        f = body(read("music.c"), "static bool fetch_pic(")
+        f = body(read("music.c"), "static uint16_t *fetch_px(")
         self.assertLess(f.index("cover_kept(key, n, &len)"), f.index("request(path, HTTP_METHOD_GET"))   # the SD card first
-        self.assertLess(f.index("request(path, HTTP_METHOD_GET"), f.index("cover_from_speaker(id, &got)"))
+        self.assertLess(f.index("request(path, HTTP_METHOD_GET"), f.index("cover_from_speaker(from, &got)"))
         s = body(read("music.c"), "static uint8_t *cover_from_speaker(")
         self.assertIn("!sp_is_ip(ip)", s)                  # the speaker itself, never an address from a song's metadata
         self.assertIn(".disable_auto_redirect = true", s)

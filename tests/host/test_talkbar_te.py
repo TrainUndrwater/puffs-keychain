@@ -89,7 +89,7 @@ class BakedRim(unittest.TestCase):
                         self.lib.uf_capture(g, under, w, 0, 0, w - 1, h - 1)
                         self.lib.uf_blur(g, ctypes.byref(LOOK))
                 bg = self.noise(w, h, 10 + step)
-                for strip, cols in ((48, None), (7, None), (84, (w // 5, w - w // 3))):
+                for strip, cols in ((48, None), (40, None), (7, None), (84, (w // 5, w - w // 3))):
                     self.assertEqual(list(self.comp(a, bg, w, h, show_w, strip, cols)),
                                      list(self.comp(b, bg, w, h, show_w, strip, cols)), (w, step, strip, cols))
                 self.assertEqual(self.lib.uf_test_baked(b), int(show_w == w), (w, step))

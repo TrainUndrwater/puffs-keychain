@@ -107,7 +107,7 @@ class Presence(unittest.TestCase):
 
     def test_faces_guest_still_plays(self):
         # the guest (Faces' preview) plays in its own branch, before the home hold: the sheet hold never reaches it
-        g = SPR.index("if (g_f) {\n            if (s_paused)")
+        g = SPR.index("if (g_f) {\n            if (s_guest_still || shot_held())")
         self.assertLess(g, SPR.index("sheet_defers_one_off("))
 
     def test_home_frames_counted(self):
@@ -122,7 +122,7 @@ class Presence(unittest.TestCase):
 
     def test_glass_reused_while_moving(self):
         cb = body(FROST, "static void frost_cb(lv_event_t *e)")
-        i = cb.index("if (s_motion && !g->fresh) holed = true;")   # no capture, no blur: as a holed frame
+        i = cb.index("if ((s_motion || s->once == ONCE_KEPT) && !g->fresh) holed = true;")   # no capture, no blur: as a holed frame
         self.assertLess(i, cb.index("bool hold = s_blur_frozen"))
         self.assertLess(i, cb.index("if (!holed && uf_capture("))
         mc = body(FROST, "static void motion_cb(lv_timer_t *t)")

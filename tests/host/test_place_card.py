@@ -206,7 +206,7 @@ class Source(unittest.TestCase):
         w = body(self.NAV, "void nav_chat_weather(const char *json)")
         self.assertIn("s_said_by_card = true", w)                               # that turn's words: spoken only
         self.assertIn("s_card_json = strdup(json)", w)                          # kept with the answer ("W" in the history)
-        self.assertIn("!place_is_json(json)) home_watch_weather(json)", w)      # never the Watch face's weather
+        self.assertIn("!place_is_json(json) && !event_is_json(json)) home_watch_weather(json)", w)      # never the Watch face's weather
         self.assertIn("place_cards_release();", body(self.NAV, "static void camcards_release(bool all)   //"))
 
     def test_tap_opens_full_screen_and_closes(self):   # tap -> full screen -> close
@@ -227,7 +227,7 @@ class Source(unittest.TestCase):
 
     def test_one_map_at_a_time(self):
         c = self.CARD
-        cm = body(c, "static void card_map(const char *id)")
+        cm = body(c, "static void card_map(const char *id, int r, bool foot)")
         self.assertIn("unbind_all(true);\n    s_top = c.top;", cm)               # the old map goes as the new one lands
         self.assertIn("heap_caps_free(jpg);   // decoded", cm)
         self.assertIn("camplay_decode_rows(jpg, n, PLACE_MAP_W, PLACE_MAP_H, put_row, &c)", cm)   # straight to size

@@ -35,7 +35,7 @@ class Base(unittest.TestCase):
         self.addCleanup(d.cleanup)
         self.tmp = Path(d.name)
         self.cfg = {**puffs_bridge.BRIDGE_DEFAULTS, "vault": d.name, "folder": "", "token": "t" * 32}
-        for keep in (puffs_panel._mail, puffs_panel._since, puffs_panel._cache, puffs_vnotes.FAILED):
+        for keep in (puffs_panel._since, puffs_panel._cache, puffs_vnotes.FAILED):
             keep.clear()
             self.addCleanup(keep.clear)
         for obj, name, value in ((puffs_sync, "BATTERY_LOG", self.tmp / "puffs-battery.log"), (puffs_vnotes, "on_puffs", None)):
@@ -63,18 +63,8 @@ class Warnings(Base):
     def keys(self, **kw):
         return [w["key"] for w in puffs_panel.warnings(self.cfg, **kw)]
 
-    def test_mail_warns_at_the_second_check_that_fails_and_goes_away(self):
-        w = types.SimpleNamespace(state={"last_check": 1000, "notes": ["fastmail: couldn't read mail (HTTPError)",
-                                                                       "gmail: can only make drafts (no permission to read mail)"]})
-        self.assertEqual(self.keys(watcher=w), [])
-        self.assertEqual(self.keys(watcher=w), [])          # looked at twice is not checked twice
-        w.state["last_check"] = 1900
-        got = puffs_panel.warnings(self.cfg, watcher=w)
-        self.assertEqual([(g["key"], g["title"], g["since"]) for g in got],
-                         [("mail:fastmail", "Puffs can't read Fastmail mail", 1000)])
-        w.state = {"last_check": 2800, "notes": []}
-        self.assertEqual(self.keys(watcher=w), [])
-        self.assertEqual(puffs_panel._since, {})
+    def test_mail_that_cant_be_read_is_no_warning_anymore(self):
+        self.assertFalse(hasattr(puffs_panel, "_mail_down"))   # nothing on the Mac reads new mail (30 Dec)
 
     def test_cameras_and_the_months_limit(self):
         self.assertEqual(self.keys(cameras=types.SimpleNamespace(signin_told=True)), ["cameras"])
@@ -178,6 +168,21 @@ class AppSide(unittest.TestCase):
             self.assertEqual(set(h["openai_sees"]), set(puffs_panel.consents({})))
             self.assertEqual(set(s["switches"]), set(puffs_config.get({})))
         self.assertIn("Snapshot.runIfAsked()", (APP / "PuffsBarApp.swift").read_text())
+
+    def test_the_slimmer_panel(self):
+        """Music, Mac jobs, and mail and to-dos left the panel (30 Dec); nor does the app read them, so the
+        bridge can drop them later. An app from before that reads long_jobs: /health and the switches keep it, off."""
+        b, p = (APP / "Bridge.swift").read_text(), (APP / "PanelView.swift").read_text()
+        for gone in ("Mac jobs", "Mail and to-dos", "Sonos", "long_jobs", '"watch"', '"sonos"'):
+            self.assertNotIn(gone, p)
+        for gone in ("let watch:", "let sonos:", "long_jobs", "var watch:", "var sonos:"):
+            self.assertNotIn(gone, b)
+        for stays in ("Camera alerts", "Voice notes", "What OpenAI can see", "This month"):
+            self.assertIn(stays, p)
+        sys.path.insert(0, str(ROOT / "tools"))
+        import puffs_config
+        self.assertIs(puffs_bridge.features({})["long_jobs"], False)
+        self.assertIs(puffs_config.get({"long_jobs": True})["long_jobs"], False)
 
     def test_panel_presence(self):
         b, p = (APP / "Bridge.swift").read_text(), (APP / "PanelView.swift").read_text()

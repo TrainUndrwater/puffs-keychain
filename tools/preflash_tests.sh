@@ -12,7 +12,8 @@ if [ "$1" = "--reuse" ] && [ "$clean" = y ] && [ -f "$STAMP" ] && [ "$(cat "$STA
     echo "tests: passed for this tree earlier in this build (stamp $tree)"; exit 0
 fi
 rm -f "$STAMP"
-MODS="test_claude_limit test_chat_draft test_chat_alerts test_weather_place test_seed_test_watches test_alert_buttons test_alert_context test_bridge test_tools test_retry test_handoff test_mail test_jobs test_sync test_music test_music_features test_answer_budget test_paths test_mac_app test_fw_lock test_audit_fixes test_bridge_sandbox test_voice_sandbox test_ble test_model_switch test_openai_brain test_chatgpt_auth test_live test_live_draw_rule test_selftest test_camera_bursts test_live_link test_live_memory test_sonos_find test_sonos_rooms test_llm test_draw test_household test_place test_caldav test_collect_recordings test_vnotes test_daily test_tell_puffs_whole test_away test_draw_cost test_panel test_picture"
+MODS=$(cd companion/tests && ls test_*.py | sed 's/\.py$//')
+[ -n "$MODS" ] || { echo "FAIL: no bridge tests found"; exit 1; }
 LOGD=$(mktemp -d)
 run() {   # one job: "host" or a companion module; its output to its own file, its result as the exit code
     if [ "$1" = host ]; then companion/.venv-voice/bin/python -I -m unittest discover -s tests/host > "$LOGD/host" 2>&1

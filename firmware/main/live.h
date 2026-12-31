@@ -10,7 +10,7 @@
 typedef enum { LIVE_OFF, LIVE_CONNECTING, LIVE_LISTENING, LIVE_LOOKING, LIVE_ENDED } live_state_t;
 
 bool live_start(const char *voice, const char *from, const char *about);   // from: "talk" or "app", for the log; about: a camera video's id, or NULL
-//   // "marin", "gleam" or "meridian"; false if a call is on, Silent is on or memory is short
+//   // one of live_app.c's voices; false if a call is on, Silent is on or memory is short
 #if CONFIG_PUFFS_LIVE_VOICE
 void live_stop(void);                 // hangs up; returns at once
 void live_stop_by(const char *who);   // the same, saying what hung up ("the stop square") in the log
@@ -27,26 +27,35 @@ static inline int live_unsent_ms(void) { return -1; }
 static inline int live_kept_ms(void) { return 0; }
 #endif
 live_state_t live_state(void);
+int live_mem_state(void);             // for who may take fast memory: live_state, a practice call counted as live
 #if CONFIG_PUFFS_LIVE_VOICE
+void live_you_said(char *out, size_t n);   // your latest words, in a call Puffs hears itself; "" with none
 bool live_busy(void);                 // from the start until everything it used is given back
+bool live_sim_start_for(int ms);       // ...held this long, or till live_stop
+bool live_sim_start_full(int ms, int leave_kb);   // ...with slow memory taken down to leave_kb meanwhile (0: as it is)
 bool live_sim_start(void);            // "callsim": a call's memory, silent, no network (false: busy)
 bool live_keep_free(void);            // not in a call: the call's kept buffers (~176 KB) back to the heap (true: freed)
 void live_keep_tick(void);            // every few s (mem_rescue): the kept buffers back LIVE_KEEP_GRACE_MS after a call
-void live_draw_landed(const char *subject, bool ok);   // a drawing landed (or failed for good): in a call, GPT is told (no reply asked)
+void live_draw_landed(const char *subject, bool ok, bool from_words);   // a drawing landed (or failed for good): in a call, GPT is told (no reply asked)
+bool live_on_puffs(void);             // Puffs runs this call: it started it, or carries it on without the Mac
 bool live_solo(void);                 // this call was started by Puffs itself: the Mac was off (live_kit.h)
 // A POST to OpenAI with the kept key, the calls' own client (TLS checked against the bundle, never redirected, the
 // header line zeroed at once): a drawing uses it too (draw.c). An esp_http_client_handle_t, or NULL
 struct esp_http_client;
 struct esp_http_client *live_openai_post(const char *url, const char *key, int timeout_ms);
 void live_show_card(const char *json);   // any task, in a call: a weather card for Messages (live_card hands it on)
+void live_show_draft(const char *text);   // any task, in a call: an email draft Puffs saved, whole, for Messages (live_draft)
+void live_show_line(const char *text);    // any task, in a call: one line in Messages, whatever GPT says (live_saved)
 void live_show_text(const char *md);     // any task, in a call: a list for Messages (show_text; live_text hands it on)
 #else
 static inline bool live_busy(void) { return false; }
 static inline bool live_sim_start(void) { return false; }
 static inline bool live_keep_free(void) { return false; }
 static inline void live_keep_tick(void) {}
-static inline void live_draw_landed(const char *subject, bool ok) { (void)subject; (void)ok; }
+static inline void live_draw_landed(const char *subject, bool ok, bool from_words) { (void)subject; (void)ok; (void)from_words; }
+static inline bool live_on_puffs(void) { return false; }
 static inline bool live_solo(void) { return false; }
+static inline void live_you_said(char *out, size_t n) { if (n) out[0] = 0; }
 #endif
 void live_why(char *out, size_t n);
 // the link watch (live_chat): ms since anything came in (the Mac's beat, OpenAI's sound or events; from the start

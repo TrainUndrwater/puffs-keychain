@@ -157,7 +157,7 @@ class Redesign21Dec(unittest.TestCase):
         self.assertIn("heap_caps_free(s_pal_row_px);", bake)   # the old pal's picture goes
         self.assertIn("pal_head_bake(", bake)                  # the head found by one rule (pals_logic.c)
         self.assertLess(bake.index("pal_head_bake("), bake.index("heap_caps_free(scratch);"))   # its scratch freed at once
-        self.assertIn("if (s_pal_row_px && !strcmp(s_pal_row_for, sprites_pal())) return;", bake)   # once per pal
+        self.assertIn("if (s_pal_row_px && !strcmp(s_pal_row_for, sprites_face())) return;", bake)   # once per pal
         self.assertIn("lv_timer_create(pal_row_bake_cb, PAL_ROW_BAKE_MS, NULL)", part(s, "static void pal_pick_home(lv_timer_t *t)"))
         self.assertIn("lv_timer_create(pal_row_bake_cb, PAL_ROW_BAKE_MS, NULL)", part(s, "static void tile_open(int which)\n{"))   # no warm: at the open
         # never from an event or draw callback
@@ -174,7 +174,7 @@ class Redesign21Dec(unittest.TestCase):
         self.assertNotIn("m_group(", disp[:disp.index('"Dark mode"')])   # one card for both
 
     def test_remote_show_commands(self):
-        show = part(self.s, "bool nav_show(const char *what)")
+        show = part(self.s, "static bool show_do(const char *what)")
         self.assertIn('else if (!strcmp(what, "settings:sound")) { tile_open(TILE_SETTINGS); m_show_sound(); }', show)
         self.assertIn("m_show(MP_SOUND);", show)
         self.assertNotIn("m_show(3", show)

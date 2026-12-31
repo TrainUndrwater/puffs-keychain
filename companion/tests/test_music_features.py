@@ -18,7 +18,7 @@ class BridgeMusicFeatures(unittest.TestCase):
         self.assertEqual((ps.SONOS_VOL_MAX, ps.SONOS_VOL_CEIL), (45, 60))
         self.assertIn('"volume_max": self.vol_max(), "volume_limits": self.limits_line()', SRC)
         self.assertIn('rooms = self.cfg.get("sonos_volume_max_rooms")', SRC)              # a room's own limit
-        self.assertIn("new = vol_plan(had, [self.room_cap(m[\"name\"]) for m in ms], v)", SRC)   # each group member by its own
+        self.assertIn("caps = [self.room_cap(m[\"name\"]) for m in ms]", SRC)   # each group member by its own
         self.assertNotIn('"SetGroupVolume"', SRC)
         self.assertIn('v = self.vol_clamp(v, m["name"])', SRC)                           # the Volume panel's speaker
         self.assertIn("def speaker_volume(self, name: str, v: int) -> int:", SRC)
@@ -26,7 +26,7 @@ class BridgeMusicFeatures(unittest.TestCase):
     def test_limits_on_their_own(self):   # Puffs asks for them alone: the config's line, no speaker asked
         self.assertIn('"/music/limits")', BRIDGE)   # in MUSIC_GET: a token, like the rest
         self.assertIn('if path == "/music/limits":', BRIDGE)
-        self.assertIn('return js({"volume_limits": sonos.limits_line()})', BRIDGE)
+        self.assertIn('"volume_limits": sonos.limits_line(), "groups": ', BRIDGE)
         s = ps.Sonos({"sonos_volume_max_rooms": {"Den": 60}}, lambda *a: None, http=lambda *a, **k: 1 / 0,
                      discover=lambda *a, **k: [])
         self.assertEqual(s.limits_line(), "45;Den=60")   # from the config alone: the http above would fail
@@ -37,7 +37,7 @@ class BridgeMusicFeatures(unittest.TestCase):
     def test_resume_the_loaded_group(self):   # 16 Dec: "hit play", Bedroom + 5
         self.assertEqual(ps.fast_command("can you go ahead and play some music"), "resume")
         self.assertEqual(ps.fast_command("resume"), "resume")
-        self.assertIn("def resume(self, room: str = \"\") -> dict:", SRC)
+        self.assertIn("def resume(self, room: str = \"\", ", SRC)
 
     def test_chat_card_fields(self):   # 16 Dec: the chat music card
         c = ps.card({"title": "T", "artist": "A", "svc": "Spotify", "rooms_label": "Bedroom + 5",

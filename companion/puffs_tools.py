@@ -206,7 +206,9 @@ class FileVault:
     def write(self, rel: str, text: str) -> None:
         p = self._path(rel)
         p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(text if text.endswith("\n") else text + "\n")
+        part = p.with_name(f".{p.name}.part")   # whole, or the old one stays
+        part.write_text(text if text.endswith("\n") else text + "\n")
+        os.replace(part, p)
 
     def append(self, rel: str, text: str) -> None:
         p = self._path(rel)
@@ -631,11 +633,17 @@ def _tool(name, description, props, required):
 S = {"type": "string"}
 DRAW_DESCRIPTION = ("Draw a quick, simple picture of something on Puffs' screen. Use it for any ask to draw, sketch, "
                     "paint, illustrate or make a picture or image of something, the weather included: then draw only, "
-                    "with no weather report. If they change or refine a picture still being drawn, call draw again with the "
-                    "whole new description: the keychain drops the old one and draws the newest. "
+                    "with no weather report. If they change or refine a picture, still being drawn or already drawn, call draw again each time with the "
+                    "whole new description, every earlier change kept, the newest change first, under 300 characters. "
                     # animated drawings (23 Dec): a moving picture is the same tool (firmware draw.c, draw_logic.h)
                     "It can also make a short moving picture, a looping animation like a GIF: set animated true when they ask for it to move, dance, wave or be animated. It can't make a picture already drawn move: offer to draw it again, moving.")
 DRAW_ANIMATED = {"type": "boolean", "description": "true when they want it to move: animated, a GIF, dancing, waving"}
+# 29 Dec: a talk that began over a drawing (firmware gallery_talk.c): the picture itself is changed. The keychain's own words
+DRAW_CHANGE = {"type": "string", "description": ("only when this talk began over a drawing and they ask to change it or the one it "
+               "became: just the change, such as give the dragon a red hat. Else empty")}
+DRAW_CHANGE_MAX = 160   # firmware draw_logic.h
+DRAW_CHANGE_SAID = ("Changing their drawing itself now; the new one shows in Messages in about a minute. Tell them in a few words. "
+                    "The next change is made to that one.")
 # owner, 21 Dec 8:17 PM: "it shouldn't tell me to look in messages since I'm already in messages"
 DRAW_SAID = ("Drawing it now. The picture appears right here on their screen by itself: just say you're drawing it, "
              "and never tell them to look in Messages or anywhere else.")
@@ -644,7 +652,7 @@ VNOTE_DESCRIPTION = ("Start recording a voice note or a meeting on Puffs. Call i
                      "voice note, voice memo or meeting. Not for reminders, and not for questions about past notes.")
 VNOTE_SAID = ("Recording starts as soon as you stop talking. Say exactly: Recording. I'll write it up when you stop. "
               "Nothing more.")
-DRAW_SUBJECT_MAX = 160   # firmware draw_logic.h: the keychain cuts it there too
+DRAW_SUBJECT_MAX = 320   # firmware draw_logic.h: the keychain cuts it there too
 
 TOOL_DEFS = [
     _tool("vault_search", "Search the user's notes. Paths under Conversations/ are past keychain chats, often the "
@@ -703,12 +711,12 @@ TOOL_DEFS = [
           {"days": {"type": "integer", "description": "How many days, from 1"}}, ["days"]),
     # your own watches (owner, 9 Dec): any wording; Puffs picks the source and schedule
     _tool("create_watch", "Set up something to keep an eye on when the user asks you to watch for, track, "
-          "monitor or tell them when something happens (a reply, an email from someone, a price, stock, news, "
-          "a to-do coming due). It is only a proposal: the user confirms it with Watch it. After calling it, say "
-          "ONLY the plan line, nothing else. Mail and to-do are checked every 15 minutes; web things (prices, "
+          "monitor or tell them when something happens (a price, stock, news, a to-do coming "
+          "due). Never new email: that isn't checked, so say so. It is only a proposal: the user confirms it with Watch it. After calling it, say "
+          "ONLY the plan line, nothing else. To-do is checked every 15 minutes; web things (prices, "
           "stock, news) daily unless the user asks otherwise. Never buys, orders or sends anything.",
           {"title": {"type": "string", "description": "2-5 words, e.g. 'Lego calendar price'"},
-           "source": {"type": "string", "enum": ["mail", "todo", "web"]},
+           "source": {"type": "string", "enum": ["todo", "web"]},
            "what": {"type": "string", "description": "Precise description for the checker: who/what, the condition"},
            "every": {"type": "string", "enum": ["15min", "hourly", "daily"]},
            "until": {"type": "string", "description": "YYYY-MM-DD when to stop, or empty"},
@@ -750,7 +758,7 @@ TOOL_DEFS = [
           {"action": {"type": "string", "enum": ["resume", "play", "pause", "next", "previous", "volume_up", "volume_down",
                                                   "set_volume", "shuffle_on", "shuffle_off", "repeat_off",
                                                   "repeat_all", "repeat_one", "play_recent", "move", "everywhere",
-                                                  "whats_playing", "define_group", "cancel"]},
+                                                  "whats_playing", "define_group", "cancel", "include", "leave_out"]},
            "room": {"type": "string", "description": "One room name the user said (or a group name they set up), or empty for the current room"},
            "query": {"type": "string", "description": "For play_recent: the playlist or album name as said, else empty"},
            "volume": {"type": "integer", "description": "For set_volume: 0-60 (each room has its own limit, 45% unless set; Puffs stops it there), else 0"},
@@ -765,7 +773,7 @@ TOOL_DEFS = [
     _tool("alert_done", "Take an alert off the user's waiting list: after its reply draft is written, or "
           "when they say no or that it's handled.", {"id": S}, ["id"]),
     # Puffs draws it itself (firmware draw.c): the bridge only passes the subject on, in an R or L frame
-    _tool("draw", DRAW_DESCRIPTION, {"subject": S, "animated": DRAW_ANIMATED}, ["subject"]),
+    _tool("draw", DRAW_DESCRIPTION, {"subject": S, "animated": DRAW_ANIMATED, "change": DRAW_CHANGE}, ["subject"]),
     # voice notes: Puffs records by itself; what was recorded is Markdown here (puffs_vnotes.py)
     _tool("voice_note", VNOTE_DESCRIPTION, {}, []),
     _tool("voice_notes", "Read the user's voice notes and recorded meetings: what was said, the summary, the to-dos. Use it for "
@@ -871,11 +879,6 @@ class Tools:
                          "helps, never recite it unprompted). If they ask what you remember, say it in one short "
                          "spoken sentence: the full list is shown on their screen for you.\n"
                          + "\n".join("- " + m for m in mem[-60:]))
-        jobs = getattr(self, "jobs", None)
-        if jobs:
-            jl = jobs.for_brain()
-            if jl:
-                parts.append(jl)
         watcher = getattr(self, "watcher", None)
         if watcher:
             wl = watcher.list_for_brain()
@@ -986,6 +989,8 @@ class Tools:
 
     # ---- memory
     MEMORY_FILE = "Memory.md"
+    MEMORY_HEAD = ("# Memory\n\nThings Puffs picked up in conversation. Edit or delete "
+                   "freely; saying \"forget that\" removes one.\n\n")
 
     def memories(self) -> list[str]:
         try:
@@ -1000,8 +1005,7 @@ class Tools:
         return [m for m in out if m]
 
     def _save_memories(self, lines: list[str]) -> None:
-        self.files.write(self.MEMORY_FILE, "# Memory\n\nThings Puffs picked up in conversation. Edit or delete "
-                         "freely; saying \"forget that\" removes one.\n\n" + "".join(l + "\n" for l in lines))
+        self.files.write(self.MEMORY_FILE, self.MEMORY_HEAD + "".join(l + "\n" for l in lines))
 
     def _memory_lines(self) -> list[str]:
         try:
@@ -1011,7 +1015,9 @@ class Tools:
 
     # never kept, whatever the model thinks: passwords, codes and long numbers
     SECRET_RE = re.compile(r"(?i)\b(password|passcode|pin|ssn|social security|security code|cvv|"
-                           r"api key|token|login|routing|account number|card number)\b|\d[\d -]{5,}\d")
+                           r"api key|token|login|routing|account number|card number)\b|"
+                           # seven digits or more, but not a day ("May 12 2015", "2015-05-12": a birthday is worth keeping)
+                           r"(?<![\d-])(?!(?:19|20)\d\d-\d\d-\d\d(?!\d))\d(?:[ -]*\d){6,}")
 
     def t_remember(self, fact):
         fact = " ".join(self._str(fact, "fact").split())[:200].rstrip(".")
@@ -1031,6 +1037,36 @@ class Tools:
         self.log_activity(f"Remembered: {fact}"[:120], "done")
         return "Remembered."
 
+    def take_asks(self, asks: list[tuple[str, str, str]]) -> tuple[int, int]:
+        """What the keychain was asked to remember or forget while this Mac was off (puffs_mynotes.py), in order. Each is
+        one whole line, so the same ones again change nothing. How many were added, and how many went."""
+        try:
+            text = self.files.read(self.MEMORY_FILE)
+        except ToolError as e:
+            if not str(e).startswith("no note at"):   # it is there but couldn't be read: never written over
+                raise
+            text = self.MEMORY_HEAD
+        lines = text.splitlines()   # all of it: what was written in by hand stays as it is
+
+        def bare(line):
+            line = line.strip()
+            return re.sub(r"\s*\(\d{4}-\d{2}-\d{2}\)$", "", line[2:]).strip().rstrip(".").strip().lower() if line.startswith("- ") else None
+        kept = gone = 0
+        for do, text, day in asks:
+            text = " ".join(text.split())[:200].rstrip(". ")
+            at = next((i for i in range(len(lines) - 1, -1, -1) if bare(lines[i]) == text.lower()), None)
+            if do == "forget" and at is not None:
+                lines.pop(at)
+                gone += 1
+            elif do == "remember" and at is None and text and not self.SECRET_RE.search(text):
+                day = day if re.fullmatch(r"\d{4}-\d{2}-\d{2}", day) else dt.date.today().isoformat()
+                lines.append(f"- {text} ({day})")
+                kept += 1
+        if kept or gone:
+            self.files.write(self.MEMORY_FILE, "\n".join(lines) + "\n")
+            self.log_activity(f"From Puffs, asked while the Mac was off: {kept} remembered, {gone} forgotten", "done")
+        return kept, gone
+
     def t_forget(self, what=""):
         what = " ".join(str(what or "").split()).lower()
         lines = self._memory_lines()
@@ -1046,6 +1082,8 @@ class Tools:
             best, i = max(scored)
             if best == 0:
                 return "Nothing remembered matches that."
+            if sum(n == best for n, _ in scored) > 1:
+                return "More than one thing remembered matches that, so nothing was changed. Ask which one, in more of its words."
         gone = re.sub(r"\s*\(\d{4}-\d{2}-\d{2}\)$", "", lines.pop(i)[2:]).strip()
         self._save_memories(lines)
         self.log_activity(f"Forgot: {gone}"[:120], "done")
@@ -1093,12 +1131,26 @@ class Tools:
         room = room.strip() if isinstance(room, str) else ""
         if sonos is None or not (rooms or except_rooms or group_name or room):
             return None
-        if not (rooms or except_rooms or group_name or single or sonos.group_named(room)):
+        if not (rooms or except_rooms or group_name or single or sonos.group_named(room) or sonos.phrase(room)):
             return None
         res = sonos.resolve(room=room, rooms=rooms, except_rooms=except_rooms, group_name=group_name)
         if not (res["group"] or rooms or except_rooms or single):
             return None
         return res
+
+    def named_place(self, room, rooms, except_rooms, group_name) -> bool:
+        """They said where, themselves. (A model may add a room to a bare "play".)"""
+        heard = getattr(self, "music_heard", None)
+        all_ = [n for n in [room, group_name, *(rooms or []), *(except_rooms or [])] if isinstance(n, str) and n]
+        return bool(all_) and (not heard or any(puffs_sonos.room_heard(heard, n) for n in all_))
+
+    def play_goes_on(self) -> str:
+        """In a talk: "play" while the keychain starts music they asked for, or that just failed, is that music, never the old
+        queue. What to say, and the keychain is told (30 Dec)."""
+        if getattr(self, "music_lately", False) is not True:
+            return ""
+        self.music_go_on = True
+        return "The music you asked for is on its way."
 
     def music_find_room(self, args: dict) -> tuple[str, str, str]:
         """A call's "play X" that Puffs finds itself: the rooms are grouped here first, so the keychain starts it on
@@ -1106,12 +1158,20 @@ class Tools:
         about the rooms, where it plays). Raises ToolError."""
         import puffs_sonos
         try:
-            res = self.music_rooms(args.get("room", ""), args.get("rooms"), args.get("except_rooms"),
-                                   args.get("group_name", ""), single=True)
+            four = [args.get(k) for k in ("room", "rooms", "except_rooms", "group_name")]
+            if getattr(self, "sonos", None) is not None:
+                four = self.sonos.only_room(*four, heard=getattr(self, "music_heard", None))
+            res = self.music_rooms(four[0] or "", four[1], four[2], four[3] or "", single=True)
+            self.sonos.offer = None
+            self.music_take = False
             if res is None:
                 return args.get("room") if isinstance(args.get("room"), str) else "", "", ""
-            res = self.sonos.spare_tv(res)
-            formed = self.sonos.form_group(res["zones"])
+            heard = getattr(self, "music_heard", None)
+            res = self.sonos.spare_tv(self.sonos.split_first(res, heard), new=True, heard=heard)
+            apart = self.sonos.keep_apart(res["asks"], res["zones"], res["out"])
+            formed = self.sonos.form_group(res["zones"], apart, res["take"])
+            self.music_take = formed["lead"]["name"] in res["take"]   # the keychain leaves a TV alone unless it is told
+            self.sonos.offer_rooms(res["asks"], "puffs", formed["lead"]["name"])   # the keychain keeps them out, and asks
         except puffs_sonos.NotGrouped as e:
             raise ToolError(f"Not played: {e}.")
         except puffs_sonos.SonosError as e:
@@ -1133,6 +1193,21 @@ class Tools:
         if action == "cancel":   # "never mind": in a call it is the keychain's waiting request (puffs_live_memory.CallTools)
             self.music_said = None
             return "Nothing was waiting to start. Nothing changed."
+        if action in ("include", "leave_out"):   # "Include the Den too?"
+            unclear = sonos.clear_answer(action == "include", getattr(self, "music_heard", None) or "")
+            if unclear:
+                them = puffs_sonos.the_rooms(sonos.offer["rooms"]) if sonos.offer else ""
+                self.music_said = "I didn't hear a clear answer, so it stays out for now." + (f" Include {them} too?" if action == "include" and them else "")
+                return unclear
+            self.music_said = sonos.answer_first(action == "include")
+            return self.music_said
+        if action == "pause":
+            self.music_off = True                # the keychain drops what failed or waits, too (puffs_bridge.py)
+        if action in ("play", "resume") and not self.named_place(room, rooms, except_rooms, group_name):
+            go_on = self.play_goes_on()
+            if go_on:
+                self.music_said = go_on
+                return go_on + " Nothing else changed."
         if action == "define_group":
             try:
                 g = sonos.define_group(group_name or room, rooms or [], except_rooms or [])
@@ -1143,24 +1218,47 @@ class Tools:
             self.log_activity("Sonos: group", g["name"])
             return f"Kept: {g['name']} is {what}. Now do what they asked with group_name \"{g['name']}\"."
         try:
+            if action in ("play_recent", "play", "resume", "move", "next", "previous"):   # one room only, and one to ask about first
+                room, rooms, except_rooms, group_name = sonos.only_room(room, rooms, except_rooms, group_name, getattr(self, "music_heard", None),
+                                                                        playing_ok=action in ("play", "resume", "next", "previous"))
             res = self.music_rooms(room, rooms, except_rooms, group_name, single=action == "play_recent")
-            if res and action in ("play_recent", "play", "resume", "move"):
-                res = sonos.spare_tv(res)
+            starts = action in ("play_recent", "play", "resume", "move", "everywhere")
+            if starts:
+                sonos.offer = None               # another request: the last question is over
+            if action == "everywhere":
+                res = sonos.split_first(sonos.resolve("everywhere", rooms or [], except_rooms or []), getattr(self, "music_heard", None))
+                here = sonos.zone(room) if room else sonos.room()
+                if here and here["name"] not in [z["name"] for z in res["zones"]]:
+                    raise puffs_sonos.SonosError(f"the music is in {puffs_sonos.the_rooms([here['name']])}, so nothing changed. Ask in one short question which rooms they mean, by name")
+            elif res and starts:
+                heard = getattr(self, "music_heard", None)
+                res = sonos.spare_tv(sonos.split_first(res, heard), new=action in ("play_recent", "move"), heard=heard)
+            apart = []
+            if res and action == "play_recent":  # new music: another room can lead it
+                apart = sonos.keep_apart(res["asks"], res["zones"], res["out"])
+            elif res and starts:
+                sonos.leave_out(res["asks"], res["zones"], res["out"])
             want = res["zones"] if res else None
             entry = None
             if action == "play_recent" and want:
-                entry, now = sonos.play_recent(query=query, want=want)
+                entry, now = sonos.play_recent(query=query, want=want, apart=apart, take=res["take"])
             elif action == "play_recent":
                 entry, now = sonos.play_recent(query=query, room=room)
             elif want and action == "move":
-                now = sonos.move_rooms(want)
+                now = sonos.move_rooms(want, res["take"])
             elif want and action in ("play", "resume"):
                 action = "resume"
                 formed = sonos.form_group(want)
-                now = sonos.resume(room=formed["lead"]["name"])
+                now = sonos.resume(room=formed["lead"]["name"], formed=True)
                 now["formed"] = formed
+            elif action == "everywhere":
+                now = sonos.act(action, room=room, only=[z["name"] for z in want])
             elif want and action == "whats_playing":
                 now = sonos.now_playing(want[0])
+            elif action in ("next", "previous"):
+                at = want[0] if want else sonos.zone(room) if room else None
+                now = sonos.skip(action, at["name"] if at else room, res["named"] if want else [at["name"]] if at else [],
+                                 getattr(self, "music_heard", None))
             elif want:
                 now = sonos.act_rooms(action, want, volume if action == "set_volume" else None)
             elif action == "move":
@@ -1169,7 +1267,7 @@ class Tools:
                 now = sonos.now_playing(sonos.zone(room) if room else None)
             elif action in ("play", "resume"):   # Play on what's loaded, the whole group (owner, 16 Dec)
                 action = "resume"
-                now = sonos.resume(room=room)
+                now = sonos.resume(room=room, heard=getattr(self, "music_heard", None))
             else:
                 now = sonos.act(action, volume if action == "set_volume" else None, room=room)
         except puffs_sonos.SonosError as e:
@@ -1193,6 +1291,9 @@ class Tools:
         if res:   # and what left the group or didn't answer
             more = puffs_sonos.group_said(res, now.get("formed"))
             self.music_said += (" " + more) if more else ""
+        asks = now.get("asks") or ((res or {}).get("asks") if starts else None)
+        if asks:                                 # out for now: asked, and only a yes brings them in
+            self.music_said += sonos.ask_include(asks, now)
         self.music_card = puffs_sonos.card(now) if now.get("ok") and puffs_sonos.wants_card(action) else None
         self.log_activity(f"Sonos: {action}", self.music_said)
         return self.music_said
@@ -1223,12 +1324,13 @@ class Tools:
         import puffs_vnotes
         return puffs_vnotes.told(self.cfg, query)
 
-    def t_draw(self, subject, animated=False):
+    def t_draw(self, subject, animated=False, change=""):
         """The keychain makes the picture; this only says what to draw (last_draw, sent after the turn), and whether it
         moves (last_draw_anim)."""
         subject = " ".join(self._str(subject, "subject").split())[:DRAW_SUBJECT_MAX]
         self.last_draw = subject
         self.last_draw_anim = animated is True
+        self.last_draw_change = " ".join(change.split())[:DRAW_CHANGE_MAX] if isinstance(change, str) else ""
         self.log_activity(f"Drawing: {subject}"[:120], "done")
         return DRAW_SAID
 

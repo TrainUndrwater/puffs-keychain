@@ -197,7 +197,7 @@ class Logic(unittest.TestCase):
         tool = json.loads("".join(json.loads(x) for x in re.findall(r'"(?:[^"\\]|\\.)*"', m.group(1))))
         self.assertEqual(tool["type"], "function")
         self.assertEqual(tool["name"], "draw")
-        self.assertEqual(tool["parameters"]["required"], ["subject", "animated"])   # strict: all of them (animated: 23 Dec)
+        self.assertEqual(tool["parameters"]["required"], ["subject", "animated", "change"])   # strict: all of them (animated: 23 Dec)
         self.assertFalse(tool["parameters"]["additionalProperties"])
 
 
@@ -230,7 +230,7 @@ class SeenAtOnce(unittest.TestCase):
         self.assertLess(o.index("nav_chat_drawing_drop_all();"), o.index("full_px(&side);"))
 
 
-ASK = "static int ask(uint32_t seq, const char *key, int body_n, bool anim, bool *unsent, bool *got, int *bytes)"
+ASK = "static int ask(uint32_t seq, const char *key, int body_n, bool anim, const edit_t *ed, bool *unsent, bool *got, int *bytes)"
 
 
 class Memory(unittest.TestCase):
@@ -254,11 +254,11 @@ class Memory(unittest.TestCase):
         self.assertIn("for (int k = 0; k < CAMCARDS; k++) if (drop >> k & 1u) {\n            camcard_drop_px(k);", body(n, "bool nav_chat_drawing_look(char *want, size_t n)"))
         # streamed: the answer is never held whole, only CHUNK bytes at a time
         self.assertIn("#define CHUNK    2048", d)
-        self.assertIn("draw_scan_feed(&sc, s_chunk, k);", body(d, ASK))
+        self.assertIn("draw_scan_feed(&d->sc, s_chunk, d->k);", body(d, "static bool dl_more(dl_t *d)"))
 
     def test_own_task_in_psram(self):
         d = read("draw.c")
-        self.assertIn('xTaskCreatePinnedToCoreWithCaps(draw_task, "draw", 8192, NULL, DRAW_TASK_PRIO, NULL, DRAW_TASK_CORE, MALLOC_CAP_SPIRAM)', d)
+        self.assertIn('xTaskCreatePinnedToCoreWithCaps(draw_task, "draw", DRAW_STACK, NULL, DRAW_TASK_PRIO, NULL, DRAW_TASK_CORE, MALLOC_CAP_SPIRAM)', d)
         self.assertIn("vTaskDeleteWithCaps(NULL);", body(d, "static void draw_task(void *arg)"))
 
     def test_scaled_with_the_camera_decoder(self):
@@ -290,10 +290,10 @@ class Logs(unittest.TestCase):
 
     def test_key_zeroed(self):
         d = read("draw.c")
-        self.assertIn("static EXT_RAM_BSS_ATTR char s_chunk[CHUNK + 1], s_body[DRAW_ANIM_BODY_MAX], s_key[KIT_KEY_MAX + 1];", d)
+        self.assertIn("static EXT_RAM_BSS_ATTR char s_chunk[CHUNK + 1], s_body[DRAW_EDIT_BODY_MAX], s_key[KIT_KEY_MAX + 1];", d)
         one = body(d, "static void draw_one(uint32_t seq)")
         self.assertLess(one.index("status = ask(seq, s_key, body_n"), one.index("memset(s_key, 0, sizeof(s_key));"))
-        self.assertIn("live_openai_post(DRAW_URL, key, DRAW_READ_MS)", d)   # the calls' own client: bundle, no redirects
+        self.assertIn("live_openai_post(ed ? DRAW_EDIT_URL : DRAW_URL, key, DRAW_READ_MS)", d)   # the calls' own client: bundle, no redirects
         self.assertIn("return openai_client(url, key, timeout_ms);", read("live.c"))
 
 
@@ -306,18 +306,18 @@ class Hooks(unittest.TestCase):
     def test_awake_while_drawing(self):
         m = read("main.c")
         self.assertIn("if (draw_busy()) { screen_wake(); return; }", body(m, "static void screen_maybe_sleep(bool busy)"))
-        self.assertIn("cam_alert_tick();\n        draw_tick();", m)
-        solo = body(read("live.c"), "static void carry_on(const char *sid, const char *key, int64_t began, int64_t talk_at, int most_ms, bool carry, const char *end)")   # (run_solo's loop)
+        self.assertIn("cam_alert_tick();\n        STAGE(\"draw\");\n        draw_tick();", m)
+        solo = body(read("live.c"), "static bool carry_on(const char *sid, const char *key, int64_t began, int64_t talk_at, int most_ms, bool carry, const char *end)")   # (run_solo's loop)
         self.assertIn("if (draw_busy()) heard = now_ms();", solo)   # a call's quiet minute waits for the picture
         self.assertLess(solo.index("if (draw_busy()) heard = now_ms();"), solo.index("live_solo_check(now_ms(), began, heard"))
 
     def test_triggers(self):
         lv = read("live.c")
-        solo = body(lv, "static void run_solo(const char *offer, int64_t began)")
+        solo = body(lv, "static bool run_solo(const char *offer, int64_t began)")
         tools = body(lv, "static bool puffs_tools(cJSON *rs, const char *hint)")
         self.assertIn("{ DRAW_TOOL_JSON, LT_WEATHER_JSON, LT_MUSIC_JSON, LT_SHOW_TEXT_JSON, LT_SHOW_PLACE_JSON,", tools)
         self.assertLess(solo.index("puffs_tools("), solo.index("body = cJSON_PrintUnformatted(req);"))
-        self.assertIn("live_rtc_send(DRAW_TOOL_CONTINUE);", body(lv, "static void carry_on(const char *sid, const char *key, int64_t began, int64_t talk_at, int most_ms, bool carry, const char *end)"))
+        self.assertIn("live_rtc_send(DRAW_TOOL_CONTINUE);", body(lv, "static bool carry_on(const char *sid, const char *key, int64_t began, int64_t talk_at, int most_ms, bool carry, const char *end)"))
         ev = body(lv, "static void on_event(const char *json, size_t n)")
         self.assertLess(ev.index("on_tool(t);"), ev.index("if (!on_puffs()) return;"))   # Mac or no Mac
         self.assertIn('const char *draw = cJSON_GetStringValue(cJSON_GetObjectItem(j, "draw"));', body(lv, "static void on_frame("))
@@ -344,7 +344,8 @@ class StopsAtThePicturesEnd(unittest.TestCase):
 
     def test_the_read_loop_breaks_once_the_picture_is_whole(self):
         a = (FW / "draw.c").read_text()
-        self.assertIn("if (draw_scan_complete(&sc)) { left = clen > 0 ? clen - rx : -1; break; }", a)
+        self.assertIn("if (draw_scan_complete(&d->sc)) { d->left = d->clen > 0 ? d->clen - d->rx : -1; d->over = true; }", a)
+        self.assertIn("if (d->over) return false;", body(a, "static bool dl_more(dl_t *d)"))
         self.assertIn("bool draw_scan_complete(const draw_scan_t *s) { return s->st == SC_DONE; }", (FW / "draw_logic.c").read_text())
 
     def test_the_log_line_fits_the_use_log(self):
@@ -365,18 +366,18 @@ class FailureSaysWhy(unittest.TestCase):   # 22 Dec 6:49 AM: "failed, 200 ... 0 
         for why in ('", cut off"', '", not a picture"', '", no picture in the answer"', '", couldn\'t write it"'):
             self.assertIn(why, lg)
         self.assertIn('", couldn\'t write it to the SD card"', src)   # a write failure says where
-        self.assertIn("draw_scan_why(&sc, k < 0)", body(src, ASK))
-        self.assertIn('u KB%s", anim ? " (animated)" : "", said', src)
+        self.assertIn("draw_scan_why(&d->sc, k < 0)", body(src, ASK))
+        self.assertIn('u KB%s", s_nokeep ? " (practice)" : ed ? (anim ? " (changed, animated)" : " (changed)") : anim ? " (animated)" : "", said', src)
         self.assertIn("#define DRAW_COMPRESSION 40", read("draw_logic.h"))
 
 
 class AnswerLogged(unittest.TestCase):   # coordinator, 22 Dec: is OpenAI ignoring jpeg/compression sometimes?
     def test_per_drawing_line(self):
         a = body(read("draw.c"), ASK)
-        self.assertIn("long long clen = esp_http_client_get_content_length(c);", a)
-        self.assertIn("draw_fmt_feed(&fmt, s_chunk, k);", a)
+        self.assertIn("d->clen = esp_http_client_get_content_length(c);", a)
+        self.assertIn("draw_fmt_feed(&d->fmt, s_chunk, d->k);", body(read("draw.c"), "static bool dl_more(dl_t *d)"))
         self.assertIn('use_log("drawing answer: %lld KB long, read %lld KB (%lld left), %u B decoded, %02X%02X%02X%02X %s, format %s"', a)
-        self.assertIn("draw_magic(&sc)", a)
+        self.assertIn("draw_magic(&d->sc)", a)
         self.assertNotIn("key", a[a.index('use_log("drawing answer'):a.index('use_log("drawing answer') + 300])
 
 
@@ -392,12 +393,13 @@ class StreamedToTheCard(unittest.TestCase):   # 22 Dec: the answer's JPEG goes t
     def test_part_file_renamed_when_whole(self):
         a = body(read("draw.c"), ASK)
         self.assertIn('snprintf(tmp, sizeof(tmp), "%s.part", p);', a)   # the same path and naming as before
-        self.assertIn("sk.f = fopen(tmp, \"wb\");", a)
+        self.assertIn("d->sk.f = fopen(tmp, \"wb\");", a)
         self.assertIn("uint8_t *out = heap_caps_malloc(DRAW_OUT_BUF, MALLOC_CAP_SPIRAM);", a)
-        self.assertIn("draw_scan_init(&sc, out, DRAW_OUT_BUF, sink_write, &sk);", a)
-        self.assertLess(a.index("*got = draw_scan_done(&sc);"), a.index("heap_caps_free(out);"))
+        self.assertIn("draw_scan_init(&d->sc, out, DRAW_OUT_BUF, dl_sink, d);", a)
+        self.assertIn("sink_write(&d->sk, p, n)", body(read("draw.c"), "static bool dl_sink(void *ctx, const uint8_t *p, size_t n)"))
+        self.assertLess(a.index("*got = draw_scan_done(&d->sc);"), a.rindex("heap_caps_free(out);"))
         self.assertLess(a.index("unlink(p);"), a.index("if (rename(tmp, p) != 0)"))   # FAT won't rename onto a file
-        self.assertIn("if (sk.f && !*got) unlink(tmp);", a)   # a half answer never becomes a drawing
+        self.assertIn("if (d->sk.f && !*got) unlink(tmp);", a)   # a half answer never becomes a drawing
         self.assertIn('#define DRAWDIR  STORAGE_ROOT "/puffs/draw"', read("draw.c"))
         self.assertIn('DRAWDIR "/%u.jpg", (unsigned)(seq % DRAW_KEEP)', read("draw.c"))
 
@@ -408,8 +410,8 @@ class StreamedToTheCard(unittest.TestCase):   # 22 Dec: the answer's JPEG goes t
         self.assertIn("if (cap > DRAW_RAM_MAX) cap = DRAW_RAM_MAX;", w)
         self.assertIn("#define DRAW_RAM_MAX     (512 * 1024)", read("draw_logic.h"))
         a = body(d, ASK)
-        self.assertIn("s_ram = heap_caps_realloc(sk.ram, sc.n, MALLOC_CAP_SPIRAM);", a)   # shrunk to its own size
-        self.assertIn("} else heap_caps_free(sk.ram);", a)
+        self.assertIn("s_ram = heap_caps_realloc(d->sk.ram, d->sc.n, MALLOC_CAP_SPIRAM);", a)   # shrunk to its own size
+        self.assertIn("} else heap_caps_free(d->sk.ram);", a)
 
     def test_read_back_sized_and_freed(self):
         d = read("draw.c")

@@ -8,7 +8,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 class ShippedConfig(unittest.TestCase):
     def test_shipped_cfg_has_the_hand_set_values(self):
         c = (ROOT / "firmware" / "config" / "shipped.cfg").read_text()
-        for line in ("CONFIG_PUFFS_MILESTONE_5=y", "CONFIG_PUFFS_LCD_BUF_LINES=48", "CONFIG_PUFFS_REST_BOTH=y",
+        for line in ("CONFIG_PUFFS_MILESTONE_5=y", "CONFIG_PUFFS_LCD_BUF_LINES=40",
                      "CONFIG_LWIP_TCP_SND_BUF_DEFAULT=32768", "CONFIG_LWIP_TCP_WND_DEFAULT=16384",
                      "CONFIG_SR_WN_WN10_HIMUSE=y"):
             self.assertIn(line + "\n", c)

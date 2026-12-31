@@ -12,14 +12,21 @@ import re
 from pathlib import Path
 
 FILE = Path.home() / ".config" / "puffs" / "household.json"
-LINES, LINE_MAX = 24, 120             # house_notes_logic.h's
+LINES, LINE_MAX = 30, 120             # house_notes_logic.h's (24 lasting, and the one-offs)
+ONCE = "~ "                           # in front of a one-off, in the file and to and from Puffs: only Puffs needs it
 
 
 def _tidy(line) -> str:
-    return " ".join(str(line).split()).encode()[:LINE_MAX].decode(errors="ignore").strip()
+    line = " ".join(str(line).split())
+    once = ONCE if line.startswith(ONCE) else ""
+    return once + line[len(once):].encode()[:LINE_MAX].decode(errors="ignore").strip()
 
 
 def lines(path: Path | None = None) -> list[str]:
+    return [x.removeprefix(ONCE) for x in _kept(path)]
+
+
+def _kept(path: Path | None = None) -> list[str]:
     try:
         return [str(x) for x in json.loads((path or FILE).read_text())["lines"]][:LINES]
     except (OSError, ValueError, KeyError, TypeError):
@@ -52,14 +59,14 @@ def take(body: bytes, notes=None) -> tuple[int, bytes]:
     if not known:                         # told to the Mac before there was a list on Puffs
         back = [_tidy(f"{n['label']}: {n['note']}") for n in reversed(notes.items)] if notes else []
     elif got.get("new") is True:
-        back = lines()
+        back = _kept()
     elif notes:
-        for line in set(lines()) - set(new):
+        for line in set(lines()) - {x.removeprefix(ONCE) for x in new}:
             for n in [n for n in notes.items if not n.get("person") and _names(n["label"], line)
                       and not any(_names(n["label"], x) for x in new)]:
                 notes.remove(n)
-    have = {x.lower() for x in new}
-    back = [x for x in back if x.lower() not in have][:max(0, LINES - len(new))]
+    have = {x.removeprefix(ONCE).lower() for x in new}
+    back = [x for x in back if x.removeprefix(ONCE).lower() not in have][:max(0, LINES - len(new))]
     _write(FILE, {"lines": new + back})
     return 200, json.dumps({"lines": back} if back else {}, ensure_ascii=False).encode()
 

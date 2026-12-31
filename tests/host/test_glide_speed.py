@@ -16,6 +16,7 @@ GLIDE = r"""#include "lvgl.h"
 #include <string.h>
 #include "ui_motion.h"
 static uint32_t T; static uint32_t tick(void) { return T; }
+void ui_frost_motion(void) {}
 void ui_meas_begin(const char *n) {} void ui_meas_end(const char *n) {}
 static uint8_t fb[466 * 466 * 2];
 static void flush(lv_display_t *d, const lv_area_t *a, uint8_t *p) { lv_display_flush_ready(d); }
@@ -212,14 +213,15 @@ class PictureInBands(unittest.TestCase):
     def test_messages_opens_with_it(self):
         take = N[N.index("static void open_shot_take(void)     //"):]
         take = take[:take.index("\n}\n")]
-        self.assertIn("int bands = big >= OPEN_SHOT_KB * 1024 && !live_busy() ? 1", take)   # one piece when it's there (in a call: bands, floor kept)
-        self.assertIn("OPEN_SHOT_FLOOR_KB * 1024);", take)
-        self.assertIn("ui_shot_take(&s_open_pic, s_chat_sheet, bands)", take)
-        d = N[N.index("static void open_draw_cb(lv_event_t *e)"):]
-        self.assertIn("ui_shot_row(&s_open_pic, y - o->y1 + ext)", d[:d.index("\n}\n")])
-        self.assertIn("ui_shot_free(&s_open_pic);", N)
+        self.assertIn("int bands = ui_slide_bands(live_busy());", take)
+        self.assertIn("ui_slide_take(&s_open_pic, s_chat_sheet, lv_obj_get_parent(s_chat_sheet), bands)", take)
+        S = (H.FW / "ui_slide.c").read_text()      # the one way every screen's picture is taken and shown (29 Dec)
+        self.assertIn("return big >= UI_SLIDE_ONE_KB * 1024 && !call ? 1", S)   # one piece when it's there (in a call: bands, floor kept)
+        self.assertIn("UI_SLIDE_FLOOR_KB * 1024);", S)
+        self.assertIn("ui_shot_row(&s->pic, y - o->y1 + ext)", S)
+        self.assertIn("ui_slide_drop(&s_open_pic);", N)
         self.assertIn('"ui_shot.c"', (H.FW / "CMakeLists.txt").read_text())
-        self.assertTrue(re.search(r"#define OPEN_SHOT_FLOOR_KB 3\d\d\b", N))
+        self.assertTrue(re.search(r"#define UI_SLIDE_FLOOR_KB 3\d\d\b", (H.FW / "ui_slide.h").read_text()))
 
 
 if __name__ == "__main__":

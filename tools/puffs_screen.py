@@ -8,11 +8,13 @@ import argparse, json, os, struct, sys, urllib.request, zlib
 from pathlib import Path
 import sys as _sys
 _sys.path.insert(0, str(__import__('pathlib').Path(__file__).resolve().parent))
+import alert_guard  # noqa: E402
 import puffs_sign  # noqa: E402  (signed requests to the keychain)
+import puffs_host  # noqa: E402  (the saved address first)
 
 ap = argparse.ArgumentParser()
 ap.add_argument("out", nargs="?")
-ap.add_argument("--host", default="puffs.local")
+ap.add_argument("--host", default=None)
 ap.add_argument("--round", action="store_true", help="black outside the round glass")
 ap.add_argument("--via-bridge", action="store_true", help="ask through the bridge: Puffs sends it at its next check-in")
 ap.add_argument("--screen", default="", help="with --via-bridge: wake Puffs and open this screen first (home, pals, gallery, "
@@ -20,6 +22,9 @@ ap.add_argument("--screen", default="", help="with --via-bridge: wake Puffs and 
                 "drawing, after tools/puffs_draw_test.py); never 9:30 PM-7 AM")
 ap.add_argument("--fb", action="store_true", help="what was flushed to the panel (needs show \"fbtrace on\" first)")
 a = ap.parse_args()
+a.host = a.host or puffs_host.keychain_host()
+if alert_guard.hold():   # a real alert is up: never hidden by --screen, never in a test picture (28 Dec)
+    sys.exit(alert_guard.hold())
 cfg = json.loads(Path("~/.config/puffs/config.json").expanduser().read_text())
 token = os.environ.get("PUFFS_TOKEN") or cfg.get("token", "")
 ROOT = Path(__file__).resolve().parents[1]

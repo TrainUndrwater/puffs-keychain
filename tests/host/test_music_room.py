@@ -25,7 +25,7 @@ class InstallerPieces(unittest.TestCase):
 
     def test_bigbuf_never_frees_a_frame_block(self):
         bb = (FW / "bigbuf.c").read_text()
-        self.assertIn("if (!bigfix_give(&s_fx, p)) bigpool_drop(&s_pool, p);", bb)   # a frame block back to its slot
+        self.assertIn("if (!fixed && drop) bigpool_drop(&s_pool, p);", bb)   # a frame block back to its slot
         lg = (FW / "bigbuf_logic.c").read_text()
         self.assertIn("return n >= BB_MIN && (f->lent || !f->face_on);", lg)   # installer pieces: frame-sized, while lent
 

@@ -41,9 +41,9 @@ class Paced(unittest.TestCase):
         self.assertEqual((self.c.draw_read_chunk(False, 2048), self.c.draw_read_gap_ms(False)), (2048, 0))   # full speed otherwise
         self.assertEqual(self.c.draw_read_chunk(True, 512), 512)
         self.assertLessEqual(1024 * 1000 / 25, 41 * 1024)   # about 40 KB/s at most: 200 KB in ~5 s, the picture took ~30 s anyway
-        ask = body(read("draw.c"), "static int ask(")
-        self.assertIn("(k = esp_http_client_read(c, s_chunk, draw_read_chunk(call, CHUNK))) > 0", ask)
-        self.assertIn("if (call && (call = live_busy())) vTaskDelay(pdMS_TO_TICKS(draw_read_gap_ms(true)));", ask)
+        ask = body(read("draw.c"), "static bool dl_more(dl_t *d)")   # every piece of a drawing comes through here
+        self.assertIn("esp_http_client_read(d->c, s_chunk, draw_read_chunk(d->call, CHUNK))", ask)
+        self.assertIn("if (d->call && (d->call = live_busy())) vTaskDelay(pdMS_TO_TICKS(draw_read_gap_ms(true)));", ask)
 
     def test_draw_task_below_the_sound(self):
         prio = define("DRAW_TASK_PRIO")
@@ -54,7 +54,7 @@ class Paced(unittest.TestCase):
         self.assertLess(prio, int(re.search(r'"livetools", \d+, NULL, (\d+)', read("live_tools.c")).group(1)))
         self.assertEqual(define("DRAW_TASK_CORE"), 1)   # off core 0 (Wi-Fi, LVGL)
         dc = read("draw.c")
-        self.assertIn('xTaskCreatePinnedToCoreWithCaps(draw_task, "draw", 8192, NULL, DRAW_TASK_PRIO, NULL, DRAW_TASK_CORE, MALLOC_CAP_SPIRAM)', dc)
+        self.assertIn('xTaskCreatePinnedToCoreWithCaps(draw_task, "draw", DRAW_STACK, NULL, DRAW_TASK_PRIO, NULL, DRAW_TASK_CORE, MALLOC_CAP_SPIRAM)', dc)
         self.assertNotIn("xTaskCreateWithCaps(draw_task", dc)
 
 
@@ -65,6 +65,8 @@ class Refine(unittest.TestCase):
     def test_a_newer_ask_replaces_the_one_being_drawn(self):
         st = body(self.dc, "bool draw_start(const char *subject)")
         self.assertNotIn("|| draw_busy()) return false;", st)   # no longer refused while one is drawn
+        self.assertIn("return begin(s, animated || draw_anim_intent(s), test, added, cur != 0, 0, \"\");", st)
+        st = body(self.dc, "// The drawing begins, in place of one waiting")
         self.assertIn("uint32_t waiting = atomic_exchange(&s_job_draw, 0), asking = atomic_load(&s_now);", st)
         self.assertIn("if (waiting) replaced(waiting);", st)
         self.assertIn("atomic_store(&s_cancel, asking);", st)
@@ -77,21 +79,22 @@ class Refine(unittest.TestCase):
         cut = one.index("if (cancelled(seq)) {")
         self.assertLess(cut, one.index("event(seq, o == DRAW_REFUSED ? DE_REFUSED : DE_FAIL, o);"))   # not even a failed card
         self.assertLess(cut, one.index("anim_frames(seq, said)"))   # frame 0 shown from in there (reveal_now)
-        self.assertLess(cut, one.index("else { reveal_now(seq); r = s_first_r; }"))
+        self.assertLess(cut, one.index("if (s_first_r == -2) { reveal_now(seq); shown(seq, s_first_r); }"))
+        self.assertIn("d->k = cancelled(d->seq) ? 0 :", body(self.dc, "static bool dl_more(dl_t *d)"))   # nor a frame 0 from the rest of it
         rp = body(self.dc, "static void replaced(uint32_t seq)")
         self.assertIn("if (d && !d->card) *d = (drawing_t){ 0 };", rp)
         self.assertIn('use_log("drawing %u: replaced by a newer ask", (unsigned)seq);', rp)
         self.assertLess(len("drawing 4294967295: replaced by a newer ask"), 112)
         ask = body(self.dc, "static int ask(")
-        self.assertIn("while (!cancelled(seq) && (k = esp_http_client_read(", ask)
-        self.assertLess(ask.index("sock_set(-1);\n    esp_http_client_cleanup(c);"), len(ask))   # never shut after it's closed
+        self.assertIn("d->k = cancelled(d->seq) ? 0 : esp_http_client_read(", body(self.dc, "static bool dl_more(dl_t *d)"))
+        self.assertLess(ask.index("sock_set(-1);\n    if (s_tail != c) esp_http_client_cleanup(c);"), len(ask))   # never shut after it's closed
         self.assertIn("if (!held) s_sock = fd;", body(self.dc, "static void sock_set(int fd)"))
 
     def test_both_tools_say_the_newest_wins(self):
-        self.assertIn("the newest \" \\\n    \"replaces it", read("draw_logic.h"))
+        self.assertIn("every earlier change kept, the newest change first", read("draw_logic.h"))
         tools = (FW.parents[1] / "companion" / "puffs_tools.py").read_text()
-        self.assertIn("the keychain drops the old one and draws the newest", tools)
-        self.assertIn('if (draw && *draw) draw_start_anim(draw, cJSON_IsTrue(cJSON_GetObjectItem(j, "animated")));', read("live.c"))   # the Mac's draw goes through draw_start too
+        self.assertIn("every earlier change kept, the newest change first", tools)
+        self.assertIn('if (draw && *draw) draw_start_change(draw, cJSON_IsTrue(cJSON_GetObjectItem(j, "animated")), cJSON_GetStringValue(cJSON_GetObjectItem(j, "change")));', read("live.c"))   # the Mac's draw goes through draw_start too
 
 
 if __name__ == "__main__":

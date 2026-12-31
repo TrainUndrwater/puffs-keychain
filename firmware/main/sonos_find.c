@@ -239,6 +239,7 @@ void sonos_find_later(const char *room, const char *query)
     xSemaphoreGive(s_mu);
     use_log("sonos find: waits for the call's end");
 }
+bool sonos_find_later_on(void) { return atomic_load(&s_later_on); }
 bool sonos_find_later_drop(void) { return atomic_exchange(&s_later_on, false); }
 bool sonos_find_later_due(char *room, char *query)
 {
@@ -355,12 +356,15 @@ static find_t pass(char *got, int cap, int64_t end)
     return r;
 }
 
-static find_t find_run(const char *query, const char *group, int wait_ms)
+static atomic_uint s_title;
+unsigned sonos_find_title(void) { return atomic_load(&s_title); }
+static find_t find_run(const char *query, const char *group, int wait_ms, bool (*still_ok)(void))
 {
     int64_t t0 = now_ms(), end = t0 + wait_ms;
+    atomic_store(&s_title, 0);
     if (!s_mu || !atomic_load(&s_have)) return FIND_NO_SIGNIN;
     if (atomic_load(&s_ended)) return FIND_SIGNIN_ENDED;
-    if (live_busy()) return FIND_IN_CALL;    // before anything is opened or taken
+    if (live_busy() || !*group) return FIND_IN_CALL;   // before anything is opened or taken. No group: asked in a call, the rooms are grouped after it
     if (!have_room()) {
         use_log("sonos find: no memory for it (internal %u, PSRAM %u, largest %u KB)", (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
                 (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024), (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
@@ -375,14 +379,14 @@ static find_t find_run(const char *query, const char *group, int wait_ms)
     sf_ran_t ran = SF_UNSURE;
     js_t out = { NULL, NULL };
     int st1 = 0, st2 = 0, n = 0, listed = 0, ms1 = 0;
-    bool sent = false, went = false;
+    bool sent = false, went = false, again = false;
     if (!got || !body || !key) { r = FIND_NO_MEMORY; goto done; }   // no block that big in one piece
     if (!live_kit_key(key, KIT_KEY_MAX + 1)) goto done;
     if ((r = pass(got, ANSWER_MAX, end)) != FIND_STARTED) goto done;
     r = FIND_IN_CALL;                        // a call that starts meanwhile goes first, until Sonos has been told to play
     if (live_busy()) goto done;
     r = FIND_FAILED;
-    if (!sf_ask_body(body, BODY_MAX, query, group, s_access) || !(c = live_openai_post(RESPONSES, key, 10000))) goto done;
+    if (!sf_ask_body(body, BODY_MAX, query, group, s_access, false) || !(c = live_openai_post(RESPONSES, key, 10000))) goto done;
     int64_t t1 = now_ms();
     int len = (int)strlen(body);
     st1 = post(c, (const char *const[]){ body }, &len, 1, got, ANSWER_MAX, end, true, &sent, &n);
@@ -392,9 +396,26 @@ static find_t find_run(const char *query, const char *group, int wait_ms)
     if (st1 != 200) goto done;
     v = sf_vet(got, n, group, approval, sizeof(approval), &out);
     if (v == SF_NO_TOOLS) s_access[0] = 0;   // maybe the pass: a new one next time
+    if (v == SF_OK && sf_station_unasked(got, n, query) && end - now_ms() > ms1 + ms1 / 2 + 5000) {   // time enough for that, and the order
+        again = true;
+        use_log("sonos find: a station, and none was asked for: asked once more");
+        if (!sf_ask_body(body, BODY_MAX, query, group, s_access, true)) goto done;
+        len = (int)strlen(body);
+        sent = false;
+        st1 = post(c, (const char *const[]){ body }, &len, 1, got, ANSWER_MAX, end, true, &sent, &n);
+        if (live_busy()) { r = FIND_IN_CALL; goto done; }
+        if (st1 != 200) goto done;
+        v = sf_vet(got, n, group, approval, sizeof(approval), &out);
+        use_log("sonos find: it picked %s, %d ms for both", v != SF_OK ? "nothing" : sf_station_unasked(got, n, query) ? "a station again" : "something else", (int)(now_ms() - t1));
+        if (v == SF_NO_PICK || v == SF_REFUSED) goto done;   // (it had something the first time: tried again)
+    }
     if (v != SF_OK) { r = v == SF_NO_PICK || v == SF_REFUSED ? FIND_NOT_FOUND : FIND_FAILED; goto done; }
     if (end - now_ms() < 3000) goto done;    // too late to hear how it went: nothing started
-    if (!sf_go_body(body, BODY_MAX, tail, sizeof(tail), query, group, s_access, approval)) goto done;
+    if (!sf_go_body(body, BODY_MAX, tail, sizeof(tail), query, group, s_access, again, approval)) goto done;
+    if (still_ok) {
+        if (!still_ok()) { r = FIND_DROPPED; goto done; }
+        if (end - now_ms() < 3000) goto done;
+    }
     // the same connection when it is still open; the first answer's output is sent from where it lies, then written over
     st2 = post(c, (const char *const[]){ body, out.p + 1, tail }, (const int[]){ (int)strlen(body), (int)(out.e - out.p - 2), (int)strlen(tail) },
                3, got, ANSWER_MAX, end, false, &went, &n);
@@ -404,8 +425,12 @@ static find_t find_run(const char *query, const char *group, int wait_ms)
         ran = sf_ran(got, n, approval);
         int said = sf_said(got, n, approval, tool, sizeof(tool), &trouble);
         use_log("sonos find: %s ran, its answer %d B%s", tool, said, trouble ? ", sounds like trouble" : "");
+        atomic_store(&s_title, sf_title(got, n, approval));
+        char shape[200];
+        sf_shape(got, n, approval, shape, sizeof(shape));
+        use_log("sonos find: sent %s", shape);
     }
-    r = !went || (st2 >= 400 && st2 < 500) ? FIND_FAILED : ran == SF_RAN ? FIND_STARTED : ran == SF_FAILED ? FIND_NOT_FOUND : FIND_UNSURE;
+    r = !went || (st2 >= 400 && st2 < 500) ? FIND_FAILED : ran == SF_RAN ? FIND_STARTED : ran == SF_FAILED ? FIND_DIDNT : FIND_UNSURE;
 done:
     if (c) esp_http_client_cleanup(c);
     if (key) memset(key, 0, KIT_KEY_MAX + 1);
@@ -422,11 +447,12 @@ done:
 // a search under way (roaming's after-stop look waits for it, 28 Dec)
 static atomic_int s_finding;
 bool sonos_find_busy(void) { return atomic_load(&s_finding) > 0; }
-find_t sonos_find(const char *query, const char *group, int wait_ms)
+find_t sonos_find_if(const char *query, const char *group, int wait_ms, bool (*still_ok)(void))
 {
     atomic_fetch_add(&s_finding, 1);
-    find_t r = find_run(query, group, wait_ms);
+    find_t r = find_run(query, group, wait_ms, still_ok);
     atomic_fetch_sub(&s_finding, 1);
     return r;
 }
+find_t sonos_find(const char *query, const char *group, int wait_ms) { return sonos_find_if(query, group, wait_ms, NULL); }
 #endif

@@ -66,3 +66,15 @@ int camplay_time_line(char *out, size_t cap, int frames, int fetch_ms, int decod
 
 bool camplay_pair_gives_up(int waited_ms) { return waited_ms >= CAMPLAY_PAIR_WAIT_MS; }
 bool camplay_pair_futile(bool pal_active, bool pal_released) { return !pal_active || pal_released; }
+
+void camplay_ahead_was(camplay_ahead_t *a, int waited_ms)
+{
+    if (waited_ms < CAMPLAY_AHEAD_LATE_MS) { a->late = 0; return; }
+    if (++a->late >= 2) { a->late = 1; a->skip = CAMPLAY_AHEAD_SKIP; }   // (tried again after that: one more late one is enough)
+}
+bool camplay_ahead_ask(camplay_ahead_t *a)
+{
+    if (a->skip <= 0) return true;
+    a->skip--;
+    return false;
+}

@@ -88,6 +88,11 @@ class EarlyBig(unittest.TestCase):
         s = (FW / "live.c").read_text()
         task = s[s.index("static void live_task"):s.index("bool live_start(")]
         self.assertLess(task.index("live_early_big_ok(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)"), task.index("audio_live(on_mic);"))
+        # the big one is asked for before the small one is taken, which then isn't (30 Dec 8:41 AM: 803 KB free, the 128 KB one first, 3 s lost)
+        self.assertLess(task.index("live_early_big_ok("), task.index("if (!big && !early_keep) early_keep = psram_top_alloc("))
+        self.assertEqual(task.count("early_keep = psram_top_alloc("), 1)
+        self.assertTrue(self.L.live_early_big_ok(803 * 1024, 589 * 1024))
+        self.assertFalse(self.L.live_early_big_ok((803 - 128) * 1024, (589 - 128) * 1024))
         self.assertIn(": (live_early_t){ .buf = early_keep, .cap = LIVE_EARLY_CAP };", task)   # fails softly to 4 s
         self.assertIn("heap_caps_free(atomic_exchange(&s_early_big, NULL));", task)
         self.assertIn('"live early: %u ms said while connecting, %u ms lost, buffer %u KB"', task)

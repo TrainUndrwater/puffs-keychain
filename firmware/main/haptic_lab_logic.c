@@ -344,3 +344,9 @@ int hl_detent_pending(int pending, int steps, int cap)
     int n = pending + (steps > 0 ? steps : 0);
     return n > cap ? cap : n < 0 ? 0 : n;
 }
+int hl_detent_tick(int *pending, int busy)
+{
+    if (*pending <= 0) return HL_DET_IDLE;
+    *pending = 0;   // one tick per step at most, and never kept for later
+    return busy ? HL_DET_DROP : HL_DET_PLAY;
+}

@@ -1,6 +1,6 @@
 """Every kind of motion can alert. A burst from one camera is one alert that
-updates in place; a person, delivery or the bell in it takes the title and buzzes once; motion-only alerts are
-capped per camera per hour; quiet hours never buzz."""
+updates in place; a person, delivery or the bell in it takes the title and buzzes once; no burst is held back
+for coming too often, only motion's live views are; quiet hours never buzz."""
 import sys
 import tempfile
 import unittest
@@ -84,16 +84,11 @@ class Bursts(unittest.TestCase):
         self.ev(["motion"], desc("animal", "A dog"), dev=DEV + "2", dt=5)
         self.assertEqual(len(self.pokes), 2)
 
-    def test_motion_cap_per_camera_per_hour(self):
-        for i in range(puffs_cameras.MOTION_PER_HOUR + 3):
+    def test_every_burst_buzzes_however_many_an_hour(self):   # 24 Dec
+        for i in range(25):
             self.ev(["motion"], desc("animal", f"Motion {i}"), dt=puffs_cameras.BURST_S + 1)
-        self.assertEqual(len(self.pokes), puffs_cameras.MOTION_PER_HOUR)
-        self.assertTrue(self.cards()[-1][1].startswith("More motion at the"))
-        self.ev(["person"], desc("visitor", "A person"), dt=10)   # a person still buzzes past the cap
-        self.assertEqual(len(self.pokes), puffs_cameras.MOTION_PER_HOUR + 1)
-        self.t[0] += 3600
-        self.ev(["motion"], desc("animal", "Later"), dt=puffs_cameras.BURST_S + 1)
-        self.assertEqual(len(self.pokes), puffs_cameras.MOTION_PER_HOUR + 2)
+        self.assertEqual(len(self.pokes), 25)
+        self.assertEqual(self.cards()[-1][1], "Motion 24")       # its own words, never "More motion"
 
     def test_quiet_hours_never_buzz(self):
         self.c.settings["quiet"] = True

@@ -8,6 +8,8 @@
 #include "nvs.h"
 #include <math.h>
 #include "sprites.h"
+#include "home_drawing.h"   // a drawing on home
+#include <sys/lock.h>
 #include "sprites_lend.h"
 #include "bigbuf.h"
 #include "mem_rescue.h"
@@ -16,6 +18,7 @@
 #include "mem_note.h"
 #include "voicechat_logic.h"   // vc_still_frame
 #include "lock_fair_logic.h"
+#include "face_clip_logic.h"   // two states that play the same clip
 #include "face_pace_logic.h"   // the frame clock, stored change boxes, the per-loop timing line
 #include "flushwatch.h"        // flushwatch_mark: when a face refresh's last strip is on the panel
 #include "board.h"             // board_te_take: the TE hold's counts (27 Dec)
@@ -53,7 +56,13 @@
 #include "use_log.h"
 #include "iram_logic.h"
 #include "face_pal8.h"   // version 3: 8-bit indexed frames (27 Dec)
-#include "face_watch_logic.h"   // the face tries again till it's back; the watchdog (27 Dec)
+#include "face_watch_logic.h"   // the face tries again till it's back; the face watch (28 Dec)
+#include "ota.h"        // ota_pulling: the face watch never during an install
+#include "audio.h"      // audio_note_active: ...a recording
+#include "camplay.h"    // camplay_busy: ...a clip
+#include "cam_alert.h"  // cam_alert_showing: ...the camera
+#include "talk.h"       // talk_busy: ...a quick ask
+#include "avatar.h"     // avatar_rest_stage: at rest the frames stop by design
 #include "live.h"   // live_keep_free: the call's kept buffers, room for the face to come back
 #include "calm_call_logic.h"   // a call live under Messages: the face's return and internal RAM wait (28 Dec)
 #include "ui_frost.h"   // ui_frost_face_hole: the talking bar's glass hides the face under its middle (27 Dec)
@@ -231,7 +240,7 @@ static size_t read_all_inner(int fd, uint8_t *dst, size_t n, bool use_bounce)
     // taken only with IRAM_BOUNCE_FLOOR left over (22 Dec 11:21 AM: each "pal: back" after the camera player took
     // these 8 KB again, with a call closing and the JPEG decoder open; internal fell to 6 KB). Without: straight in.
     // A call live: not taken anew (28 Dec 19:06, internal at 11 KB as the face came back mid-call); one held stays
-    if (!bounce && calm_iram_take_ok(calm_call_live(live_state())) && iram_room(heap_caps_get_free_size(MALLOC_CAP_INTERNAL), heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+    if (!bounce && calm_iram_take_ok(calm_call_live(live_mem_state())) && iram_room(heap_caps_get_free_size(MALLOC_CAP_INTERNAL), heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
                              BOUNCE_BYTES, IRAM_BOUNCE_FLOOR))
         bounce = heap_caps_malloc(BOUNCE_BYTES, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
     if (!bounce) return read(fd, dst, n);
@@ -252,12 +261,13 @@ void sprites_log_loops_for(int ms) { s_loops_until = esp_timer_get_time() + (int
 // the card is busy (syncing, recording). Kept only with PSRAM_KEEP_FREE left
 // over for Wi-Fi, chat and the rest; otherwise idle streams as before.
 #define PSRAM_KEEP_FREE (1536 * 1024)
-static char s_pal[16];          // the chosen pal (see "pals" below)
-static char s_prev_pal[16];     // the pal before a size switch (its frames are rebuilt if the new ones don't fit)
+static char s_pal[24];          // the chosen pal (see "pals" below)
+static EXT_RAM_BSS_ATTR char s_real_face[24];   // the last real face, while a drawing is on home (sprites_face)
+static char s_prev_pal[24];     // the pal before a size switch (its frames are rebuilt if the new ones don't fit)
 static uint16_t s_prev_w, s_prev_h;
 static uint8_t *s_idle_mem;     // the whole idle .bin, header included
 static size_t s_idle_size, s_idle_pos;
-static char s_idle_pal[16];
+static char s_idle_pal[24];
 static bool s_from_mem;         // this loop reads from s_idle_mem
 
 static void idle_cache_drop(void)
@@ -273,6 +283,7 @@ static void idle_cache_try(int fd, const char *pal)
 {
     if (s_idle_mem && !strcmp(s_idle_pal, pal)) return;
     idle_cache_drop();
+    if (sprites_is_drawing(pal)) return;   // (a still is read once, a moving one five times a second: the card does)
     off_t size = lseek(fd, 0, SEEK_END);
     size_t psram = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
     if (size <= 0 || (size_t)size + PSRAM_KEEP_FREE > psram) {
@@ -321,7 +332,7 @@ static void aligned_seek(int fd, off_t off)
 static uint8_t *bounce_ready(void)   // the same rules as read_all_inner: none while lean, only with the floor left over
 {
     if (s_lean) return NULL;
-    if (!bounce && calm_iram_take_ok(calm_call_live(live_state())) && iram_room(heap_caps_get_free_size(MALLOC_CAP_INTERNAL), heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+    if (!bounce && calm_iram_take_ok(calm_call_live(live_mem_state())) && iram_room(heap_caps_get_free_size(MALLOC_CAP_INTERNAL), heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
                              BOUNCE_BYTES, IRAM_BOUNCE_FLOOR))
         bounce = heap_caps_malloc(BOUNCE_BYTES, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
     return bounce;
@@ -601,7 +612,8 @@ static unsigned ra_ahead_kb(void)   // read and not yet taken
 static size_t src_read(int fd, void *dst, size_t n)
 {
     if (!s_from_mem) return s_ra_on ? ra_read(dst, n) : aligned_read(fd, dst, n);
-    if (s_idle_pos + n > s_idle_size) n = s_idle_size - s_idle_pos;
+    if (s_idle_pos >= s_idle_size) return 0;   // (a loop cut short on the card, or one that says it has more frames than it holds)
+    if (n > s_idle_size - s_idle_pos) n = s_idle_size - s_idle_pos;
     memcpy(dst, s_idle_mem + s_idle_pos, n);
     s_idle_pos += n;
     return n;
@@ -611,6 +623,8 @@ static size_t src_read(int fd, void *dst, size_t n)
 // that many RGB565 pixels; everything else is black (pixels off). A frame is
 // u32 byte count + rows. About 40% of a full frame, so it reads faster.
 static uint16_t *s_span[2];   // per frame buffer, per row: [x0, x1) last drawn there
+#define SPAN_BYTES (466 * 4)   // rows for any face, so a guest of another size fits (home_picker.c, 29 Dec)
+static uint16_t s_fw, s_fh;    // the size of the frames in the two buffers now: home's (s_w, s_h), or the guest's
 
 static bool unpack_rows(const uint8_t *p, size_t len, int slot, uint16_t w, uint16_t h);
 static size_t read_all_fn(int fd, void *dst, size_t n) { return read_all_b(fd, dst, n, true); }   // (read_all is a macro)
@@ -881,7 +895,7 @@ static void bottom_clean(int slot, uint16_t w, uint16_t h)
     uint16_t *px = (uint16_t *)s_buf[slot];
     face_box_t *cl = &s_clean[slot & 1];
     *cl = (face_box_t){ 0, 0, 0, 0 };
-    if (!span || !px) return;
+    if (!span || !px || sprites_is_drawing(s_pal)) return;   // (a drawing's edge is the glass's)
     #define LIT(y) (span[2 * (y) + 1] > span[2 * (y)])
     #define CLEANED(y) face_box_join(cl, &(face_box_t){ (int16_t)span[2 * (y)], (int16_t)(y), (int16_t)span[2 * (y) + 1], (int16_t)((y) + 1) })
     int b = h - 1;
@@ -1490,13 +1504,6 @@ static void measure_head(void)
     heap_caps_free(px);
     head_push();
 }
-bool sprites_head_corner(int *x, int *y)   // on the screen
-{
-    if (s_head_x < 0 || !s_w) return false;
-    *x = (466 - s_w) / 2 + pal_dx() + s_head_x;
-    *y = 466 - s_h + pal_dy() + s_head_y;
-    return true;
-}
 
 #define STILLS_AFTER_PICK_US 4000000   // a picked face plays this long before its quick-ask stills are read
 static void load_talk_stills(void)
@@ -1535,7 +1542,7 @@ static EXT_RAM_BSS_ATTR int s_fr_tag[2];
 static void spans_full(int slot)   // the next unpack into this buffer clears whole rows
 {
     s_fr_tag[slot & 1] = 0;
-    for (int y = 0; s_span[slot] && y < s_h; y++) { s_span[slot][2 * y] = 0; s_span[slot][2 * y + 1] = s_w; }
+    for (int y = 0; s_span[slot] && y < s_fh; y++) { s_span[slot][2 * y] = 0; s_span[slot][2 * y + 1] = s_fw; }
 }
 
 // Redraw only what moved (16 Dec, speed): the pal's frames are full-screen pictures, and handing
@@ -1547,20 +1554,21 @@ static void spans_full(int slot)   // the next unpack into this buffer clears wh
 static lv_image_dsc_t s_live;
 static int s_live_slot = -1;
 static volatile int64_t s_frame_ms;      // the last face frame shown (ms since boot)
-static volatile bool s_wd_kick;          // the face watchdog asks for room and a reload
+static volatile bool s_wd_kick;          // the face watch asks for room and a reload
+static volatile bool s_wd_take;          // ...and the face's own frame pair back (nothing lends it: face_wd_tick)
 static volatile bool s_wd_nofile, s_wd_readfail;   // the player's last try: no file / a frame wouldn't read
 
 static bool changed_box(int slot, lv_area_t *box)   // false: nothing changed
 {
     const uint16_t *nw = (const uint16_t *)s_buf[slot], *od = (const uint16_t *)s_buf[slot ^ 1];
     const uint16_t *sn = s_span[slot], *so = s_span[slot ^ 1];
-    int x0 = s_w, x1 = 0, y0 = s_h, y1 = -1;
-    for (int y = 0; y < s_h; y++) {
+    int x0 = s_fw, x1 = 0, y0 = s_fh, y1 = -1;
+    for (int y = 0; y < s_fh; y++) {
         int a0 = sn[2 * y], a1 = sn[2 * y + 1], b0 = so[2 * y], b1 = so[2 * y + 1];
         if (a1 <= a0 && b1 <= b0) continue;   // black in both
         int u0 = a1 <= a0 ? b0 : b1 <= b0 ? a0 : (a0 < b0 ? a0 : b0);
         int u1 = a1 <= a0 ? b1 : b1 <= b0 ? a1 : (a1 > b1 ? a1 : b1);
-        size_t r = (size_t)y * s_w;
+        size_t r = (size_t)y * s_fw;
         if (a0 == b0 && a1 == b1 && !memcmp(nw + r + u0, od + r + u0, (size_t)(u1 - u0) * 2)) continue;
         if (u0 < x0) x0 = u0;
         if (u1 > x1) x1 = u1;
@@ -1749,13 +1757,30 @@ static lv_obj_t *s_guest_img;
 // else the frames compared), scaled onto the glass, and the refresh flagged for the TE hold (board.c, kind TE_K_PALS).
 // Display lock held.
 static EXT_RAM_BSS_ATTR lv_image_dsc_t s_gdsc;
+// the picker on home (home_picker.c, 29 Dec): it draws the frames itself, so it takes a face of any size, is told which
+// part changed (NULL: all of it), and may freeze the guest on the frame it shows
+static void (*s_guest_box)(const face_box_t *);
+static volatile bool s_guest_still;
+static bool s_guest_any;            // the guest's frames may be another size than home's (it said so)
+static volatile bool g_own_back;    // home's own frame isn't back in the buffers yet
+static volatile int s_guest_ran;    // the last ask the player has acted on
+static lv_image_dsc_t guest_dsc(int slot)
+{
+    lv_image_dsc_t d = s_dsc[slot];
+    d.header.w = s_fw;
+    d.header.h = s_fh;
+    d.header.stride = s_fw * 2;
+    d.data_size = (uint32_t)s_fw * s_fh * 2;
+    return d;
+}
 static void guest_show(int slot, bool first)
 {
     refr_cb_once();
-    s_gdsc = s_dsc[slot];
+    s_gdsc = guest_dsc(slot);
     lv_image_cache_drop(&s_gdsc);   // (the same descriptor, new pixels: never a kept copy of the last)
     if (first || lv_image_get_src(s_guest_img) != &s_gdsc || !s_span[0] || !s_span[1] || s_buf[0] == s_buf[1]) {
         lv_image_set_src(s_guest_img, &s_gdsc);
+        if (s_guest_box) s_guest_box(NULL);
         s_guest_inv = true;
         return;
     }
@@ -1766,6 +1791,7 @@ static void guest_show(int slot, bool first)
     lv_area_t c, a;
     lv_obj_get_coords(s_guest_img, &c);
     face_box_t b = { (int16_t)box.x1, (int16_t)box.y1, (int16_t)(box.x2 + 1), (int16_t)(box.y2 + 1) };
+    if (s_guest_box) { s_guest_box(&b); s_guest_inv = true; return; }
     int x1, y1, x2, y2;
     face_box_scaled(&b, c.x1, c.y1, lv_image_get_scale(s_guest_img), 2, &x1, &y1, &x2, &y2);
     a = (lv_area_t){ x1, y1, x2, y2 };
@@ -1779,8 +1805,19 @@ void sprites_guest(const char *pal, lv_obj_t *img, void (*first)(const lv_image_
     strlcpy(s_guest_pal, pal && img ? pal : "", sizeof(s_guest_pal));
     s_guest_img = pal ? img : NULL;
     s_guest_first = first;
+    s_guest_box = NULL;
+    s_guest_any = false;
+    s_guest_still = false;
     s_guest_gen++;
 }
+void sprites_guest_drawn(const char *pal, lv_obj_t *img, void (*box)(const face_box_t *b))
+{
+    sprites_guest(pal, img, NULL);   // (under the display lock, as the caller holds it: the player reads all of it there)
+    s_guest_box = pal ? box : NULL;
+    s_guest_any = pal != NULL;
+}
+void sprites_guest_freeze(bool on) { s_guest_still = on; }   // display lock: no frame lands after this
+bool sprites_guest_over(void) { return !s_guest_img && s_guest_ran == s_guest_gen && !g_own_back && !s_face_new; }
 // dst = dst * (32 - k) / 32 + old * k / 32, per RGB565 channel
 static void blend565(uint16_t *dst, const uint16_t *old, size_t n, int k)
 {
@@ -1799,7 +1836,8 @@ static bool resize_buffers(int nw, int nh);
 // Camera player mode (memory audit 19 Dec, #5): the pal's two frame buffers, its packed-frame stage,
 // the row spans and the quick-ask stills go back to PSRAM (up to ~1.7 MB for a 466 px pal) while
 // the full-screen camera player covers everything. Player task only.
-static bool s_rel_failed;   // one perf note per failed rebuild, not one every 250 ms
+static bool s_rel_failed;   // its pair wasn't whole at the first try (one line, not one every try)
+static bool s_rel_said;     // no room said, once per return
 static void frames_release(void)
 {
     bsp_display_lock(-1);   // nothing may draw from them once they're gone
@@ -1840,6 +1878,20 @@ static bool face_back_held(void)
     }
     return held;
 }
+// ...and until nothing has moved for a while (calm_back_waits, 29 Dec): a slide, a scroll, a sheet, a talk connecting. Another
+// screen opening counts as a movement, so the wait starts over. Player task
+static int64_t s_back_ms, s_back_moved_ms;   // given back; last seen moving since
+static bool s_back_still;                    // back with its one picture, which it stays on
+#define HOLDS_MOVING  7u   // nav.c's HOLD_DRAG, HOLD_SHEET, HOLD_PANEL: a finger or a spring has something
+#define HOLD_APP_OVER 8u   // ...and its HOLD_COVER
+static bool face_back_waits(void)
+{
+    int64_t now = esp_timer_get_time() / 1000;
+    if (ui_meas_busy() || nav_sheet_busy() || (s_hold & HOLDS_MOVING) || calm_connecting(live_state())) s_back_moved_ms = now;
+    return calm_back_waits(s_back_ms, s_back_moved_ms, now);
+}
+// How long each part of the handover took (29 Dec), one line each way
+static struct { int64_t t0, blocks, opened; int wait, lock, tries; } s_ho;
 static int64_t s_rel_fail_since;
 static int64_t s_compact_at;
 // No room for the face's frames on the way back (27 Dec 2:15 PM: home with no face after a call): what else can go,
@@ -1868,9 +1920,11 @@ static void frames_compact(void)
 static bool frames_rebuild(void)
 {
     bool was_out = !s_buf[0] || !s_buf[1];
-    if (was_out && s_rel_failed) frames_compact();
     // its own pair (arena, 27 Dec): only those for 2 s (a borrower giving one back), then the pool too
     bool pool_ok = s_rel_failed && esp_timer_get_time() - s_rel_fail_since > 2000000;
+    // room is made only once the pool may serve it: until then only the pair will do, and no freed room brings it sooner
+    // (28 Dec 8:44: a clip closed mid-frame; Alerts' picture and the read-ahead went for nothing)
+    if (was_out && pool_ok) frames_compact();
     for (int i = 0; i < 2; i++)
         if (!s_buf[i]) s_buf[i] = bigbuf_face_get((size_t)s_w * s_h * 2, true, pool_ok);   // the clip's blocks, as they are
     // 23 Dec 7:01 PM ("background missing"): PSRAM in pieces (largest 296 KB) after the camera player, so the
@@ -1881,16 +1935,23 @@ static bool frames_rebuild(void)
         use_log("pal: back with one frame buffer (PSRAM largest %u KB)", (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
     }
     if (!s_buf[0] || !s_buf[1]) {
-        if (!s_rel_failed)
+        unsigned blk = (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024);
+        if (!s_rel_failed) {
+            s_rel_fail_since = esp_timer_get_time();
+            s_rel_said = false;
+            use_log("pal: a frame block of its own is still out (a clip's last frame): back as soon as it is");
+        } else if (pool_ok && !s_rel_said) {   // past 2 s, and the pool had none either: really no room
+            s_rel_said = true;
             perf_note("{\"k\":\"playermode_rebuild_fail\",\"psram_free_kb\":%u,\"psram_largest_kb\":%u}",
-                      (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
-                      (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
-        if (!s_rel_failed) use_log("pal: no room to come back yet (PSRAM largest %u KB)", (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
-        if (!s_rel_failed) s_rel_fail_since = esp_timer_get_time();
+                      (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024), blk);
+            use_log("pal: no room to come back yet (PSRAM largest %u KB)", blk);
+        }
         s_rel_failed = true;
         return false;
     }
+    int64_t l0 = esp_timer_get_time();
     bsp_display_lock(-1);
+    s_ho.lock = (int)((esp_timer_get_time() - l0) / 1000);
     for (int i = 0; i < 2; i++) s_dsc[i].data = s_buf[i];
     bsp_display_unlock();
     if (was_out) { mem_note("face frames back"); mem_map("face frames back"); }
@@ -2059,9 +2120,45 @@ static void meas_keep(const char *pal, int slot, uint16_t w, uint16_t h)
     bsp_display_unlock();
 }
 
+// a guest of another size: both of the face's blocks hold a frame of it (its own pair holds any face's)
+static bool guest_fits(const sprite_hdr_t *g)
+{
+    size_t n = (size_t)g->w * g->h * 2;
+    return s_buf[0] && s_buf[1] && s_buf[0] != s_buf[1] && g->w <= 466 && g->h <= 466 && bigbuf_cap(s_buf[0]) >= n && bigbuf_cap(s_buf[1]) >= n;
+}
+
+// Which states play the same clip on this face (29 Dec 6:04 PM: picked up, it played 2.6 s of its "wake" row, faded, and began
+// again: one-loop faces have no such row, or a copy, so idle's own loop was opened twice). Looked at once a face, at its first
+// change of state, never at a pick
+static char s_clips_dir[64];
+static int8_t s_clip[SPR_COUNT];
+static void clips_look(void)
+{
+    if (!strcmp(s_clips_dir, s_dir)) return;
+    static EXT_RAM_BSS_ATTR face_clip_id_t id[SPR_COUNT];
+    char dir[64];
+    strlcpy(dir, s_dir, sizeof(dir));
+    for (int i = 0; i < SPR_COUNT; i++) {
+        memset(&id[i], 0, sizeof(id[i]));
+        sprite_hdr_t hh;
+        FILE *f = open_state((sprite_state_t)i, &hh);
+        if (!f) continue;                 // missing: idle's (as the player opens it)
+        struct stat sb;
+        rewind(f);
+        id[i].n = (uint16_t)fread(id[i].head, 1, sizeof(id[i].head), f);
+        id[i].size = !fstat(fileno(f), &sb) ? (uint32_t)sb.st_size : 0;
+        fclose(f);
+    }
+    int own = face_clips(id, SPR_COUNT, SPR_IDLE, s_clip);
+    if (strcmp(dir, s_dir)) return;       // another face was picked meanwhile
+    strlcpy(s_clips_dir, dir, sizeof(s_clips_dir));
+    use_log("pal: %d clip%s for its %d states", own, own == 1 ? "" : "s", SPR_COUNT);
+}
+
 static void player_task(void *arg)
 {
     s_player_th = xTaskGetCurrentTaskHandle();
+    bigbuf_fixed_on_back(sprites_poke);   // a frame block given back late (a clip closed mid-frame): awake at once
     sprite_state_t cur = SPR_COUNT;
     bool cur_low = false;
     bool sleep_dim = false;   // sleep plays the idle loop (a one-loop face): dimmed here, as the converter's copy was
@@ -2079,7 +2176,8 @@ static void player_task(void *arg)
     sprite_hdr_t pre_h;
     sprite_state_t pre_want = SPR_IDLE;
     bool pre_idle = false;
-    int pre_fails = 0, open_fails = 0, read_fails = 0;
+    int pre_fails = 0, open_fails = 0, read_fails = 0, gone = 0;
+    bool still_on = false;       // a drawing of one frame is on: nothing more to read till something changes
     size_t frame_bytes = (size_t)s_w * s_h * 2;
     for (;;) {
         bigbuf_trim();   // big blocks nobody took in 3 s go back
@@ -2095,13 +2193,28 @@ static void player_task(void *arg)
             pick_free();   // Faces closed without a pick (or another face was picked): its start frame goes
         if (s_meas_kept.pal[0] && s_guest_off_us && esp_timer_get_time() - s_guest_off_us > 10000000)
             s_meas_kept.pal[0] = 0;   // only for a pick from that Faces visit (a face uploaded later is measured again)
-        if (s_wd_kick) {   // the face watchdog: room, then the face opened again (s_reopen, set with it)
+        bool wd_release = false;   // the face watch: the pair taken back whole (a block of it missing, nothing lending)
+        if (s_wd_kick) {   // the face watch: room, then the face opened again (s_reopen, set with it)
             s_wd_kick = false;
             s_compact_at = 0;
             frames_compact();
+            if (s_wd_take) {   // nothing lends the face's pair (face_wd_tick checked): what's still out is stale
+                s_wd_take = false;
+                bsp_display_lock(-1);   // (the lend state's own lock: sprites_release_frames_for, sprites_lend_one)
+                if (!s_rel_req && !s_one_req) {
+                    bigbuf_fixed_lend(false);   // no borrower may take the pair now
+                    s_one_no = false;
+                    wd_release = !s_rel_gone && !s_one_gone &&   // (those two come back on their own paths below)
+                                 (!s_buf[0] || !s_buf[1] || !s_dsc[0].data || !s_dsc[1].data);
+                }
+                bsp_display_unlock();
+                if (wd_release) use_log("face watch: a frame block missing with nothing lent: the pair taken back");
+            }
         }
         // ---- camera player mode: everything this task holds in PSRAM goes back while it plays
-        if (s_rel_req && !s_rel_gone) {
+        // (and the face watch's taking back: let go whole, then rebuilt from the face's own blocks just below)
+        if ((s_rel_req || wd_release) && !s_rel_gone) {
+            int64_t h0 = esp_timer_get_time();
             pick_free();
             ra_stop();   // the read-ahead off this file before it closes
             if (f) fclose(f);
@@ -2111,7 +2224,12 @@ static void player_task(void *arg)
             bigbuf_drop(fade_from);
             fade_from = NULL;
             fade_left = 0;
+            int64_t h1 = esp_timer_get_time();
             frames_release();   // (a block lent alone is already out: NULL)
+            s_ho.t0 = 0;
+            s_back_still = false;
+            use_log("pal: handover: let go in %d ms (its file %d, blocks and lock %d)", (int)((esp_timer_get_time() - h0) / 1000),
+                    (int)((h1 - h0) / 1000), (int)((esp_timer_get_time() - h1) / 1000));
             s_one_gone = s_one_req = false;
             s_one_back_since = 0;
             s_one_back_said = false;
@@ -2120,14 +2238,29 @@ static void player_task(void *arg)
             s_rel_gone = true;
         }
         if (s_rel_gone) {
-            if (s_rel_req) { vTaskDelay(pdMS_TO_TICKS(30)); continue; }
+            if (s_rel_req) {
+                s_ho.t0 = 0;
+                ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(pwrsleep_light_on() ? 1000 : 30));   // screen off over an app: 30 ms looks kept the chip up twice as long (30 Dec). Leaving that sleep pokes it
+                continue;
+            }
+            if (!s_ho.t0) {
+                s_ho.t0 = esp_timer_get_time();
+                s_ho.tries = 0;
+                s_back_ms = s_ho.t0 / 1000;
+                s_back_moved_ms = 0;
+            }
+            // covered: all of it waits for the movement's end. In sight (the app is going down over it): its one picture now
+            if (face_back_waits() && ((s_hold & HOLD_APP_OVER) || nav_sheet_covers_home())) { vTaskDelay(pdMS_TO_TICKS(20)); continue; }
+            if (!s_ho.tries++) s_ho.wait = (int)((esp_timer_get_time() - s_ho.t0) / 1000);
             if (face_back_held()) { vTaskDelay(pdMS_TO_TICKS(30)); continue; }   // a call under Messages: after it (28 Dec)
             // a pal of another size chosen meanwhile (the one shown was hidden, 23 Dec 7:01 PM): the re-size below
             // makes the new pal's frames; rebuilding the old size first could wait for room forever
-            if (!s_resize_w && !frames_rebuild()) { vTaskDelay(pdMS_TO_TICKS(250)); continue; }   // no room yet: the pal waits, never a crash
+            if (!s_resize_w && !frames_rebuild()) { ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(FACE_RETRY_MS)); continue; }   // no room yet: the pal waits, never a crash
             frame_bytes = (size_t)s_w * s_h * 2;
             s_rel_gone = false;
             s_rebuilt_show = true;
+            s_ho.blocks = esp_timer_get_time();
+            s_ho.opened = 0;
         }
         // ---- a camera alert's still (27 Dec): one frame block lent, the face held on the frame it shows
         if (s_one_req && !s_one_gone) {
@@ -2154,7 +2287,8 @@ static void player_task(void *arg)
             }
         }
         if (s_one_gone) {
-            if (s_one_req || s_rel_req || face_back_held()) { ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(30)); continue; }   // held on the shown frame (or all of it goes, above; a call under Messages: after it)
+            if (s_one_req) s_back_ms = esp_timer_get_time() / 1000;
+            if (s_one_req || s_rel_req || face_back_held() || face_back_waits()) { ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(30)); continue; }   // held on the shown frame (or all of it goes, above; a call under Messages: after it)
             if (!s_one_back_since) s_one_back_since = esp_timer_get_time();
             uint8_t *b = bigbuf_face_get((size_t)s_w * s_h * 2, false, false);   // its own block back, never a new one
             // as frames_rebuild: past 2 s with no block (the still keeps it), one buffer serves both
@@ -2165,7 +2299,7 @@ static void player_task(void *arg)
             if (!b) {
                 if (!s_one_back_said) use_log("pal: its lent frame block isn't free yet: holding its frame");
                 s_one_back_said = true;
-                vTaskDelay(pdMS_TO_TICKS(100));
+                ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(100));   // (the block back wakes it)
                 continue;
             }
             bsp_display_lock(-1);
@@ -2267,13 +2401,17 @@ static void player_task(void *arg)
         static sprite_hdr_t g_h;
         static int g_gen, g_frame;
         static TickType_t g_pace_t0;   // frame k due k * loop_ms / frames after this, as home's (27 Dec)
-        static bool g_shown, g_own_back;
+        static bool g_shown;
         static EXT_RAM_BSS_ATTR char g_pal[24];
         if (s_guest_gen != g_gen) {
             char pal[24];
             bsp_display_lock(-1);
             g_gen = s_guest_gen;
+            bool any = s_guest_any;
             strlcpy(pal, s_guest_pal, sizeof(pal));
+#if defined(CONFIG_PUFFS_TEAR_METER) && CONFIG_PUFFS_TEAR_METER
+            ui_meas_drop_idle();   // the preview stopped or changed before its loop's end
+#endif
             bsp_display_unlock();
             strlcpy(g_pal, pal, sizeof(g_pal));
             s_guest_off_us = pal[0] ? 0 : esp_timer_get_time();
@@ -2281,14 +2419,16 @@ static void player_task(void *arg)
             else if (pal[0] && strcmp(pal, s_pick.pal)) pick_free();   // another face: the room goes back at once
             if (g_f) { fclose(g_f); g_f = NULL; g_own_back = true; }   // home's frame comes back once
             s_fr_tag[0] = s_fr_tag[1] = 0;   // the guest's frame numbers aren't home's
+            if (s_fw != s_w || s_fh != s_h) { s_fw = s_w; s_fh = s_h; spans_full(0); spans_full(1); }   // home's size again
             g_frame = 0;
             g_shown = false;
+            s_guest_ran = g_gen;   // (g_own_back is set above when home's frame is owed)
             if (pal[0]) {
                 char path[96];
                 snprintf(path, sizeof(path), "/sdcard/puffs/sprites/%s/idle.bin", pal);
                 g_f = fopen(path, "rb");
                 if (g_f && (fread(&g_h, sizeof(g_h), 1, g_f) != 1 || memcmp(g_h.magic, "PSPR", 4) || !hdr_kind_ok(&g_h) ||
-                            g_h.w != s_w || g_h.h != s_h || g_h.frames == 0)) {
+                            ((g_h.w != s_w || g_h.h != s_h) && !(any && guest_fits(&g_h))) || g_h.frames == 0)) {
                     ESP_LOGI(TAG, "switcher: %s isn't %dx%d frames, its still stays", pal, s_w, s_h);
                     fclose(g_f);
                     g_f = NULL;
@@ -2300,6 +2440,8 @@ static void player_task(void *arg)
                     bigbuf_drop(fade_from);
                     fade_from = NULL;
                     fade_left = 0;
+                    s_fw = g_h.w;
+                    s_fh = g_h.h;
                     spans_full(0);
                     spans_full(1);
                     boxes_load(fileno(g_f), &g_h);   // its stored boxes (home's file is closed; reopened, it loads its own)
@@ -2311,6 +2453,11 @@ static void player_task(void *arg)
             }
         }
         if (g_f) {
+            if (s_guest_still || shot_held()) {   // the picker holds it: from here on when it lets go
+                vTaskDelay(pdMS_TO_TICKS(15));
+                g_pace_t0 = xTaskGetTickCount() - pdMS_TO_TICKS(face_due_ms(g_frame, g_h.loop_ms, g_h.frames));
+                continue;
+            }
             if (s_paused) { vTaskDelay(pdMS_TO_TICKS(100)); continue; }
             if (shot_held()) { vTaskDelay(pdMS_TO_TICKS(20)); continue; }   // a screenshot: one frame for all its strips (27 Dec)
             int gfd = fileno(g_f);
@@ -2320,6 +2467,10 @@ static void player_task(void *arg)
                 board_te_counts_t tc = {0};
                 bsp_display_lock(-1);
                 bool te = board_te_take_kind(TE_K_PALS, &tc);
+#if defined(CONFIG_PUFFS_TEAR_METER) && CONFIG_PUFFS_TEAR_METER
+                ui_meas_end_as("faces preview", g_pal, NULL);   // the tear meter (28 Dec): a line a loop, as "pals: TE"
+                if (g_shown && s_guest_gen == g_gen) ui_meas_begin_idle("faces preview");
+#endif
                 bsp_display_unlock();
                 if (te)   // the preview's TE hold: over 5% too slow means it isn't working
                     use_log("pals: TE %u held (avg %u us), %u at once, %u too slow (%d%%), %u small, %u finger; %u us/row",
@@ -2335,30 +2486,35 @@ static void player_task(void *arg)
                 if (!s_stage) s_stage = heap_caps_malloc(STAGE_BYTES, MALLOC_CAP_SPIRAM);
                 for (int i = 0; i < 2; i++)
                     if (!s_span[i]) {
-                        s_span[i] = heap_caps_malloc(s_h * 4, MALLOC_CAP_SPIRAM);
-                        for (int y = 0; s_span[i] && y < s_h; y++) { s_span[i][2 * y] = 0; s_span[i][2 * y + 1] = s_w; }
+                        s_span[i] = heap_caps_malloc(SPAN_BYTES, MALLOC_CAP_SPIRAM);
+                        for (int y = 0; s_span[i] && y < 466; y++) { s_span[i][2 * y] = 0; s_span[i][2 * y + 1] = s_fw; }
                     }
-                ok = s_stage && s_span[0] && s_span[1] && read_all(gfd, (uint8_t *)&len, 4) == 4 && len <= (size_t)s_w * s_h * 2 + s_h * 4 &&
-                     (g_h.version == 3 ? unpack8_stream(read_all_fn, gfd, len, slot, s_w, s_h, s_p8, s_p8_rows)
-                                       : unpack_stream(read_all_fn, gfd, len, slot, s_w, s_h));
-                if (ok && g_frame == vc_still_frame(g_h.frames)) meas_keep(g_pal, slot, s_w, s_h);   // before bottom_clean, as the card's rows
-                if (ok) bottom_clean(slot, s_w, s_h);
+                ok = s_stage && s_span[0] && s_span[1] && read_all(gfd, (uint8_t *)&len, 4) == 4 && len <= (size_t)s_fw * s_fh * 2 + s_fh * 4 &&
+                     (g_h.version == 3 ? unpack8_stream(read_all_fn, gfd, len, slot, s_fw, s_fh, s_p8, s_p8_rows)
+                                       : unpack_stream(read_all_fn, gfd, len, slot, s_fw, s_fh));
+                if (ok && g_frame == vc_still_frame(g_h.frames)) meas_keep(g_pal, slot, s_fw, s_fh);   // before bottom_clean, as the card's rows
+                if (ok) bottom_clean(slot, s_fw, s_fh);
             } else {
-                ok = read_all(gfd, s_buf[slot], frame_bytes) == frame_bytes;
+                ok = read_all(gfd, s_buf[slot], (size_t)s_fw * s_fh * 2) == (size_t)s_fw * s_fh * 2;
                 s_clean[slot] = (face_box_t){ 0, 0, 0, 0 };   // (no bottom_clean for whole frames)
             }
             if (!ok) { fclose(g_f); g_f = NULL; g_own_back = true; s_fr_tag[0] = s_fr_tag[1] = 0; continue; }
             s_fr_tag[slot] = g_frame + 1;
             bsp_display_lock(-1);
-            if (s_guest_gen == g_gen && s_guest_img) {   // still wanted (a swipe stops it under this lock)
+            bool still = s_guest_still || shot_held();   // (a screenshot, read strip by strip, holds it too: 29 Dec, a card sliced)
+            if (s_guest_gen == g_gen && s_guest_img && !still) {   // still wanted (a swipe stops it under this lock)
                 bool first = !g_shown;
-                if (first && s_guest_first) s_guest_first(&s_dsc[slot]);
+                if (first && s_guest_first) { lv_image_dsc_t gd = guest_dsc(slot); s_guest_first(&gd); }
                 g_shown = true;
                 guest_show(slot, first);
+#if defined(CONFIG_PUFFS_TEAR_METER) && CONFIG_PUFFS_TEAR_METER
+                if (first) ui_meas_begin_idle("faces preview");   // to its loop's end
+#endif
             }
+            bool kept = still;   // held meanwhile: this frame never showed, so the next one goes in its place
             bsp_display_unlock();
             pick_step(gfd, g_pal, &g_h, g_frame + 1);   // this face's start frame, a piece at a time
-            slot ^= 1;
+            if (!kept) slot ^= 1;
             g_frame++;
             // frame k due k * loop_ms / frames after the loop's start, one clock (27 Dec: was the whole-tick period
             // from each frame's start); behind, from now (as home's)
@@ -2400,6 +2556,8 @@ static void player_task(void *arg)
             vTaskDelay(pdMS_TO_TICKS(20));
             continue;
         }
+        if (s_back_still && (!face_back_waits() || listen_anim || s_face_new || face_pending)) s_back_still = false;
+        if (s_back_still && !s_paused && !held()) { vTaskDelay(pdMS_TO_TICKS(20)); continue; }   // (held anyway: below)
         if ((s_paused || held()) && !listen_anim && !g_own_back && !s_rebuilt_show && !s_face_new && !face_pending) {
             // a persistent hold (a panel, the chat, a quick ask): no card reads
             // for a while, so the internal DMA read buffer goes back to Wi-Fi
@@ -2436,6 +2594,12 @@ static void player_task(void *arg)
         if (!s_rebuilt_show) load_talk_stills();   // once per pal, while the card is free (after the pal is back)
         sprite_state_t want = s_want;
         bool low = s_low_color;
+        if (want == SPR_SLEEP && !low) want = SPR_IDLE;   // asleep it's under the rest cover: nothing of its own to show
+        // One rule for every change of state: the same clip plays on, no fade and no start again
+        if (want != cur && cur != SPR_COUNT && f && !vid && !s_reopen && !s_face_new && !low) {
+            clips_look();
+            if (face_same_clip(s_clip, cur, want)) cur = want;
+        }
         if (want != cur || !f || (want == SPR_SLEEP && low != cur_low) || s_reopen) {
             if (s_face_new) face_pending = true;   // this opening is the new face's: its first frame shows everywhere
             s_reopen = false;
@@ -2450,6 +2614,7 @@ static void player_task(void *arg)
                 if (!fade_from) fade_from = bigbuf_get_if_room((size_t)s_w * s_h * 2, 64 * 1024);
                 if (fade_from) { memcpy(fade_from, s_buf[slot ^ 1], (size_t)s_w * s_h * 2); fade_left = FADE_FRAMES; }
             }
+            still_on = false;
             ra_stop();   // the read-ahead off this file before it closes
             if (f) fclose(f);
             vplay_close(vid);
@@ -2489,11 +2654,18 @@ static void player_task(void *arg)
             }
 #endif
             s_wd_nofile = !f;
+            if (f) gone = 0;
+            if (!f && sprites_is_drawing(s_pal) && ++gone > 3 && s_real_face[0]) {   // its file is gone: the last face
+                use_log("pal: the drawing's file is gone: %s again", s_real_face);
+                gone = 0;
+                if (sprites_preview_pal(s_real_face)) continue;
+            }
             if (!f) {
                 if (s_rebuilt_show) frames_compact();   // coming back short of room (27 Dec): room, and soon again
                 vTaskDelay(pdMS_TO_TICKS(s_rebuilt_show ? FACE_RETRY_MS : 1000));
                 continue;
             }
+            if (s_rebuilt_show) s_ho.opened = esp_timer_get_time();
             if (cur == SPR_IDLE && want == SPR_IDLE) idle_cache_try(fileno(f), s_pal);
             s_ra_end = boxes_load(fileno(f), &h);   // (the read-ahead is stopped: frame 0 seeks below)
             if (!pal8_load(fileno(f), &h, sleep_dim))   // version 3's palettes (27 Dec); its frames won't unpack without
@@ -2505,6 +2677,11 @@ static void player_task(void *arg)
             pick_use = face_pending && cur == SPR_IDLE && !vid && !sleep_dim && pick_ready(s_pal, &h) && (h.version == 2 || s_p8_rows);
             if (pick_use) start_at = 0;
             else start_at = face_pending && cur == SPR_IDLE && !vid ? voicechat_face_start(s_pal, h.frames) : 0;
+        }
+        if (still_on && !g_own_back && !s_rebuilt_show && !face_pending && !s_face_new && !s_ov_on && !s_r2_on && !s_voice_on && !s_ov_reset) {
+            s_frame_ms = esp_timer_get_time() / 1000;   // (it's on: the face watch has nothing to mend)
+            vTaskDelay(pdMS_TO_TICKS(50));
+            continue;
         }
         TickType_t t0 = xTaskGetTickCount();
         int fd = fileno(f);   // frames are read with read(): stdio would fetch them in small pieces
@@ -2523,7 +2700,13 @@ static void player_task(void *arg)
             // the tear meter (27 Dec): one "tear: face loop <pal>" line a loop on settled home, and the next loop
             // begun; any other movement takes its place (ui_meas_begin_idle)
             ui_meas_end_as("face loop", s_pal, NULL);
-            if (cur == SPR_IDLE && nav_on_home() && !voicechat_on()) ui_meas_begin_idle("face loop");
+            // (28 Dec: it asked !voicechat_on(), which is always true since Classic went, so no loop was ever measured;
+            // now it is the talking bar itself. One loop a minute, every loop during a "face" show: two lines each)
+            static int64_t s_tear_loop;
+            int64_t tl_now = esp_timer_get_time();
+            if (cur == SPR_IDLE && nav_on_home() && !voicechat_moving() &&
+                (!s_tear_loop || tl_now - s_tear_loop > 60000000LL || tl_now < s_loops_until) &&
+                ui_meas_begin_idle("face loop")) s_tear_loop = tl_now;
 #endif
             bsp_display_unlock();
             if (te[0]) ESP_LOGI(TAG, "%s (period %u us)", te, (unsigned)tc.period_us);
@@ -2554,6 +2737,9 @@ static void player_task(void *arg)
             pace_t0 = t0;   // the frame clock's start (frame k due k * loop_ms / frames after it)
             loop_read_us = n_loop_read = 0;
             bsp_display_lock(-1);   // the timing line's counts start again (draw and glass are the LVGL task's)
+#if defined(CONFIG_PUFFS_TEAR_METER) && CONFIG_PUFFS_TEAR_METER
+            if (frame == 0) ui_meas_drop_idle();   // a row begun afresh (rest, a wake, a new face): not the loop being measured
+#endif
             memset(s_ft, 0, sizeof(s_ft));
             bsp_display_unlock();
             s_ft_late = s_ft_gap_ms = 0;
@@ -2569,7 +2755,7 @@ static void player_task(void *arg)
                 if (o > 0) { at = o; frame = start_at; pace_t0 = t0 - pdMS_TO_TICKS(face_due_ms(start_at, h.loop_ms, h.frames)); }   // the clock as if from frame 0
                 start_at = 0;
             }
-            src_seek(fd, at, sizeof(h) + s_p8_len, !vid && !s_from_mem);   // aligned; read ahead unless a clip or memory plays
+            src_seek(fd, at, sizeof(h) + s_p8_len, !vid && !s_from_mem && h.frames > 1);   // aligned; read ahead unless a clip or memory plays
             s_idle_pos = at;
         }
         int64_t r0 = esp_timer_get_time();
@@ -2587,7 +2773,7 @@ static void player_task(void *arg)
             if (!s_stage) s_stage = stage_make();
             for (int i = 0; i < 2; i++)   // spans start "whole row", so the first frames clear any old picture
                 if (!s_span[i]) {
-                    s_span[i] = heap_caps_malloc(s_h * 4, MALLOC_CAP_SPIRAM);
+                    s_span[i] = heap_caps_malloc(SPAN_BYTES, MALLOC_CAP_SPIRAM);
                     for (int y = 0; s_span[i] && y < s_h; y++) { s_span[i][2 * y] = 0; s_span[i][2 * y + 1] = s_w; }
                 }
             if (s_ov_reset && s_span[0] && s_span[1]) {   // overlay just went off: clear whole rows twice (both buffers)
@@ -2668,6 +2854,7 @@ static void player_task(void *arg)
         bsp_display_unlock();
         g_own_back = false;
         s_home_frames++;   // (nav.c's "face held" per Messages motion)   // home's own picture is back after the switcher's pal
+        still_on = h.frames == 1 && !vid && fade_left == 0 && s_live_slot == slot;
         int draw_ms = (int)((esp_timer_get_time() - d0) / 1000);
         {   // a "face" command's window: every frame that came 1.3x late (frame, gap, read), at most 40 a window
             static int64_t last_shown;
@@ -2702,7 +2889,13 @@ static void player_task(void *arg)
         }
         if (s_rebuilt_show) {
             s_rebuilt_show = false;
+            s_back_still = true;   // (its loop, read-ahead and small pictures once nothing moves)
             use_log("pal: back (camera player closed %d ms ago)", (int)((esp_timer_get_time() - s_rel_back_at) / 1000));
+            if (s_ho.t0 && s_ho.opened)
+                use_log("pal: handover: back, waited %d ms, its blocks %d (%d tries, lock %d), file %d, picture %d (card %d, unpack %d), shown %d",
+                        s_ho.wait, (int)((s_ho.blocks - s_ho.t0) / 1000) - s_ho.wait, s_ho.tries, s_ho.lock, (int)((s_ho.opened - s_ho.blocks) / 1000),
+                        read_ms, card_ms, unpack_ms, draw_ms);
+            s_ho.t0 = 0;
         }
         slot ^= 1;
         frame++;
@@ -2742,6 +2935,7 @@ bool sprites_pal_present(const char *pal)
 }
 
 const char *sprites_pal(void) { return s_pal; }
+const char *sprites_face(void) { return sprites_is_drawing(s_pal) && s_real_face[0] ? s_real_face : s_pal; }
 
 // Runs in the player task with no file open: frees everything sized to the old pal (both frame
 // buffers, the spans, the packed-frame stage, the talk stills, the idle cache), then takes the
@@ -2774,12 +2968,12 @@ static bool resize_buffers(int nw, int nh)
     if (!s_stage) s_stage = heap_caps_malloc(STAGE_BYTES, MALLOC_CAP_SPIRAM);   // (the same size for every face: kept)
     if (!s_stage) return false;
     for (int i = 0; i < 2; i++) {
-        s_span[i] = heap_caps_malloc(nh * 4, MALLOC_CAP_SPIRAM);
+        s_span[i] = heap_caps_malloc(SPAN_BYTES, MALLOC_CAP_SPIRAM);
         if (!s_span[i]) return false;
         for (int y = 0; y < nh; y++) { s_span[i][2 * y] = 0; s_span[i][2 * y + 1] = nw; }
     }
-    s_w = nw;
-    s_h = nh;
+    s_w = s_fw = nw;
+    s_h = s_fh = nh;
     for (int i = 0; i < 2; i++)
         s_dsc[i] = (lv_image_dsc_t){
             .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565, .w = s_w, .h = s_h, .stride = s_w * 2 },
@@ -2862,11 +3056,13 @@ static bool set_pal(const char *pal, bool save)
     s_face_new = true;
     use_log("pal: %s %s (hold %x, paused %d%s)", s_pal, save ? "chosen" : "shown, not saved", (unsigned)s_hold, (int)s_paused,
             resize ? ", new size" : "");
+    if (!sprites_is_drawing(s_pal)) strlcpy(s_real_face, s_pal, sizeof(s_real_face));
     if (save) {
         strlcpy(s_saved_pal, s_pal, sizeof(s_saved_pal));
         nvs_handle_t n;
         if (nvs_open("puffs", NVS_READWRITE, &n) == ESP_OK) {
-            nvs_set_str(n, "pal", s_pal);
+            nvs_set_str(n, sprites_is_drawing(s_pal) ? "draw" : "pal", s_pal);
+            if (!sprites_is_drawing(s_pal)) nvs_erase_key(n, "draw");   // (none: nothing to do)
             nvs_commit(n);
             nvs_close(n);
         }
@@ -2957,8 +3153,17 @@ static uint8_t *load_still_file(const char *path, int *w, int *h, bool player)
 // indexed (version 3, 27 Dec) sets only.
 // 27 Dec: a version 3 face's palettes for measuring (4 KB of PSRAM's bss, no block to find) and a row of its indexes.
 // One caller (voicechat.c's bake, on the LVGL task).
+static _lock_t s_meas_lock;   // two callers since 29 Dec: home's placing (the LVGL task) and the picker's (its own)
 static EXT_RAM_BSS_ATTR uint16_t s_meas_p8[P8_BANDS_MAX * 256 + 234];
+static bool measure(const char *pal, int *w, int *h, int box[4]);
 bool sprites_measure(const char *pal, int *w, int *h, int box[4])
+{
+    _lock_acquire(&s_meas_lock);
+    bool ok = measure(pal, w, h, box);
+    _lock_release(&s_meas_lock);
+    return ok;
+}
+static bool measure(const char *pal, int *w, int *h, int box[4])
 {
     if (!storage_ready() || !pal || !*pal) return false;
     if (!strcmp(s_meas_kept.pal, pal)) {   // measured as it played in Faces (meas_keep): no card at the pick
@@ -3101,23 +3306,36 @@ static bool pal_fallback_open(FILE **f, char *path, size_t path_n)
     return *f != NULL;
 }
 
-// The face watchdog (27 Dec, face_watch_logic.h): LVGL task. Home settled (the face's image shown, nothing holding,
-// covering or borrowing it, the screen not a dot) with no face picture for FACE_WD_MS: why, in the log, and a reload
-static int64_t s_wd_since, s_wd_fired;
+// The face watch (28 Dec, face_watch_logic.h face_wd_step), rewritten for the arena: LVGL task, display lock held.
+// Only when nothing borrows the face (no arena holder, no one-block lend, not the Pals picker), home settled with no
+// app, sheet, hold or player over it, and no install, call, recording, quick ask, clip or camera: no face frame for
+// FACE_WD_MS takes the face's own pair back (the player task, s_wd_take) and reloads it, at most every 30 s; three
+// in 5 min and it stops till an app closes
+static face_wd_t s_wd;
+static bool s_wd_app_was;
+static unsigned s_rel_who;   // (defined with the lends below)
 static void face_wd_tick(lv_timer_t *tm)
 {
     (void)tm;
     int64_t now = esp_timer_get_time() / 1000;
-    bool settled = s_active && s_img && !s_paused && !s_hold && !s_rel_req && !s_one_req && !s_one_gone && !s_lend &&
-                   !s_guest_img && !pwrsleep_light_on() && lv_obj_is_visible(s_img);
-    const lv_image_dsc_t *src = settled ? lv_image_get_src(s_img) : NULL;
-    bool missing = settled && (!src || !((const lv_image_dsc_t *)src)->data);   // (frames_release left it empty)
-    if (!face_wd_due(missing, now, &s_wd_since, &s_wd_fired)) return;
-    use_log("face watchdog: no face %d s (%s, last frame %d s); PSRAM %u, largest %u KB: reload",
-            (int)((now - s_wd_since) / 1000), face_wd_reason(s_rel_gone, s_rel_failed, s_wd_nofile, s_wd_readfail),
+    const char *app = nav_app_name();   // Music, Settings, the drawer...: never over one
+    bool closed = s_wd_app_was && !app;
+    s_wd_app_was = app != NULL;
+    bool unlent = !s_rel_who && !s_rel_req && !s_one_req && !s_lend;   // the arena lends nothing (an install's included)
+    bool busy = ota_pulling() || live_busy() || calm_call_live(live_state()) || audio_note_active() || camplay_busy() ||
+                talk_busy() || cam_alert_showing();
+    bool eligible = s_active && s_img && !app && unlent && !busy && !s_paused && !s_hold && !s_guest_img && !s_wd_take &&
+                    !pwrsleep_light_on() && !avatar_rest_stage() && lv_obj_is_visible(s_img) && nav_home_settled();
+    int r = face_wd_step(&s_wd, eligible, closed, now, s_frame_ms);
+    if (r == FACE_WD_WAIT) return;
+    use_log("face watch: %s — reloaded (last frame %d s; PSRAM %u, largest %u KB)",
+            face_wd_reason(s_rel_gone || s_one_gone, s_rel_failed, s_wd_nofile, s_wd_readfail),
             s_frame_ms ? (int)((now - s_frame_ms) / 1000) : -1,
             (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
             (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
+    if (r == FACE_WD_FIRE_LAST)
+        use_log("face watch: %d reloads in %d min, no more tries till an app closes", FACE_WD_MAX, FACE_WD_WINDOW_MS / 60000);
+    s_wd_take = true;
     s_reopen = true;
     s_wd_kick = true;
     sprites_poke();
@@ -3133,10 +3351,16 @@ bool sprites_start(lv_obj_t *img)
     strlcpy(s_pal, CONFIG_PUFFS_SPRITE_SET, sizeof(s_pal));
     nvs_handle_t n;
     if (!s_safe_mode && nvs_open("puffs", NVS_READONLY, &n) == ESP_OK) {
-        char saved[16];
+        char saved[24];
         size_t len = sizeof(saved);
         sprite_hdr_t hd;
         if (nvs_get_str(n, "pal", saved, &len) == ESP_OK && read_hdr(saved, &hd)) strlcpy(s_pal, saved, sizeof(s_pal));
+        strlcpy(s_real_face, s_pal, sizeof(s_real_face));
+        len = sizeof(saved);
+        if (nvs_get_str(n, "draw", saved, &len) == ESP_OK && sprites_is_drawing(saved)) {   // a drawing on home (29 Dec)
+            if (home_drawing_there(saved) && read_hdr(saved, &hd)) strlcpy(s_pal, saved, sizeof(s_pal));
+            else use_log("pal: the drawing on home is gone: %s again", s_pal);
+        }
         nvs_close(n);
     }
     snprintf(s_dir, sizeof(s_dir), "/sdcard/puffs/sprites/%s", s_pal);
@@ -3145,7 +3369,7 @@ bool sprites_start(lv_obj_t *img)
     FILE *f = fopen(path, "rb");
     // one freeze: the built-in face, if it's on the card; if not, the saved one rather than a blank home
     if (!f && s_safe_mode == 1 && nvs_open("puffs", NVS_READONLY, &n) == ESP_OK) {
-        char saved[16];
+        char saved[24];
         size_t len = sizeof(saved);
         sprite_hdr_t hd;
         bool got = nvs_get_str(n, "pal", saved, &len) == ESP_OK && read_hdr(saved, &hd);
@@ -3176,8 +3400,8 @@ bool sprites_start(lv_obj_t *img)
         ESP_LOGW(TAG, "%s is not a Puffs sprite file", path);
         return false;
     }
-    s_w = h.w;
-    s_h = h.h;
+    s_w = s_fw = h.w;
+    s_h = s_fh = h.h;
     for (int i = 0; i < 2; i++) {
         s_buf[i] = bigbuf_face_get((size_t)s_w * s_h * 2, false, true);
         if (!s_buf[i]) return false;
@@ -3193,7 +3417,7 @@ bool sprites_start(lv_obj_t *img)
     single_check();
     bsp_display_lock(-1);
     lv_timer_create(single_tick, 33, NULL);
-    lv_timer_create(face_wd_tick, FACE_RETRY_MS, NULL);   // the face watchdog (27 Dec)
+    lv_timer_create(face_wd_tick, FACE_RETRY_MS, NULL);   // the face watch (28 Dec)
     bsp_display_unlock();
     // the new pals (380 px, head and shoulders) sit on the bottom edge so the
     // bust runs off the round glass instead of ending in a straight cut (owner 9 Dec)
@@ -3241,6 +3465,7 @@ bool sprites_release_files(int timeout_ms)
 void sprites_reload(void)
 {
     s_talk_still_dir[0] = 0;   // re-read the talk stills from the new files
+    s_clips_dir[0] = 0;
     s_reopen = true;
 }
 

@@ -21,8 +21,8 @@ def program():
 LV_FONT_DECLARE(inter_semibold_26) LV_FONT_DECLARE(inter_regular_22)
 typedef void *SemaphoreHandle_t;
 static SemaphoreHandle_t xSemaphoreCreateMutex(void) { return (void *)1; }
-static SemaphoreHandle_t s_mu; static lv_obj_t *s_panel, *s_grid, *s_empty;
-static void grid_scroll_cb(lv_event_t *e) {}
+static SemaphoreHandle_t s_mu; static lv_obj_t *s_panel, *s_grid, *s_title, *s_empty;
+static void grid_scroll_cb(lv_event_t *e) {} static void grid_scroll_end_cb(lv_event_t *e) {}
 static void ui_meas_scroll(lv_obj_t *o, const char *n) {}   // the tear meter (27 Dec): not measured here
 ''', H.func(GAL, "void gallery_build(lv_obj_t *panel)"), H.func(DRAG, "void ui_sheet_grabber(lv_obj_t *sheet, int y)"), '''
 static uint8_t fb[466 * 466 * 2];
@@ -42,7 +42,7 @@ int main(int argc, char **argv)
         lv_obj_t *t = lv_obj_create(s_grid);
         lv_obj_remove_style_all(t);
         lv_obj_set_size(t, GALLERY_TILE, GALLERY_TILE);
-        lv_obj_set_pos(t, gallery_tile_x(i), gallery_tile_y(i));
+        lv_obj_set_pos(t, gallery_tile_x(i), gallery_tile_y(i) - GALLERY_GRID_Y);
         lv_obj_set_style_bg_opa(t, LV_OPA_COVER, 0);
         lv_obj_set_style_bg_color(t, lv_color_hex(0x3050A0 + i * 0x101010), 0);
     }

@@ -111,6 +111,8 @@ class ClipTimeLine(unittest.TestCase):
     def test_logged_each_clip(self):
         play = (FW / "camplay.c").read_text()
         cl = fn(play, "static void clip_log(void)")
+        self.assertIn('", replay %.1f fps"', cl)        # the harness reads it (30 Dec)
+        self.assertIn("if (s.again && ++s.re_n == 2) s.re_at = s.last_at;", play)
         self.assertIn("camplay_time_line(line, sizeof(line), s.t_n, s.t_fetch, s.t_dec, s.t_lock, s.shown, ms);", cl)
         self.assertIn('use_log("%s; %u read ahead", line, s_pf_hits);', cl)
         fd = fn(play, "static void frame_done(")
@@ -152,8 +154,8 @@ class ClipPlayerOnCoreOne(unittest.TestCase):
 
     def test_player_reads_the_card_and_hands_back(self):
         p = fn(self.play, "static int player_step(void)")
-        self.assertIn("int n = player_read(id, i);", p)
-        self.assertIn("decode_ms(s_pj, n, px, side, &fside, &dec)", p)
+        self.assertIn("int n = idx ? 0 : player_read(id, i, gen);", p)   # (a drawing's own frames aren't JPEGs: test_clip8.py)
+        self.assertIn("decode_ms(s_pj, n, px, side, &fside, &dec, gen)", p)
         self.assertIn("if (!stale) s.worker = true;", p)        # not on the card: the worker asks the Mac
         self.assertIn("if (s_wake) s_wake();", p)
         self.assertIn("behind && s.next >= s_have", p)           # behind the download, never ahead of it
@@ -167,12 +169,12 @@ class ClipPlayerOnCoreOne(unittest.TestCase):
     def test_next_frame_read_while_this_one_decodes(self):
         # 24 Dec (after-christmas): real use 21-23 Dec, each frame's card read (50-60 ms) then its decode (~105 ms)
         # one after the other, 6.1 fps at best; the reader (core 0) reads frame i+1 while frame i decodes
-        r = fn(self.play, "static int player_read(const char *id, int i)")
-        self.assertIn("if (n > 4) pf_ask(id, i + 1);", r)
+        r = fn(self.play, "static int player_read(const char *id, int i, int gen)")
+        self.assertIn("if (n > 4 && camplay_ahead_ask(&ahead)) pf_ask(id, i + 1);", r)
         self.assertIn("got = n > 4;   // not there yet when it was read (its clip still coming): read again now", r)
         self.assertIn("else n = file_read(id, i, &s_pj, &s_pj_cap);", r)
         self.assertIn('xTaskCreatePinnedToCoreWithCaps(pf_task, "camread", 4096, NULL, 2, &s_pf_th, 0, MALLOC_CAP_SPIRAM)', self.play)
-        self.assertIn("pf_free(); }", fn(self.play, "static int player_step(void)"))
+        self.assertIn("pf_free(); clip8_read_free(); }", fn(self.play, "static int player_step(void)"))
         self.assertIn('use_log("%s; %u read ahead", line, s_pf_hits);', self.play)
         t = fn(self.play, "static void player_task(void *arg)\n{")
         self.assertIn("if (ms == 0) continue;", t)

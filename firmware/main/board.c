@@ -287,6 +287,7 @@ void board_set_rotation(int quarters)
 // written shifted by a pixel: a seam through the mic, a clipped first letter,
 // a stray line at the bottom (owner, 9 Dec). Round every redraw out to even.
 #include "esp_lv_adapter_display.h"
+#include "lcd_strip_logic.h"   // the draw strips' size (CONFIG_PUFFS_LCD_BUF_LINES)
 static void round_even(lv_area_t *a, void *ud)
 {
     (void)ud;
@@ -559,15 +560,16 @@ lv_display_t *__wrap_esp_lv_adapter_register_display(const esp_lv_adapter_displa
     esp_lv_adapter_display_config_t fast = *cfg;
     fast.profile.use_psram = false;
     // Internal RAM is shared with audio, Wi-Fi and file locks (milestone 2
-    // aborted in fopen with 40 lines here). 24 lines = 2 x 466 x 24 x 2 = ~44 KB.
-    // (One 48-line strip instead scrolled the chat a little faster, 20.8 ->
-    // 22 fps, but left a doubled strip of the pal's coat at the bottom of the
-    // glass, 10 Dec: back to two.)
+    // aborted in fopen with 40 lines here). Size: lcd_strip_logic.h (2 x 466 x lines x 2 bytes;
+    // 40 lines since 28 Dec, ~73 KB). (One tall strip instead scrolled the chat a little faster,
+    // 20.8 -> 22 fps, but left a doubled strip of the pal's coat at the bottom of the glass,
+    // 10 Dec: back to two.)
     fast.profile.buffer_height = CONFIG_PUFFS_LCD_BUF_LINES;
+    bool rot_buf = false;   // the turn buffer stands in for LVGL's second strip (same size, internal)
 #if CONFIG_PUFFS_ROTATION == 0
     // the picture is turned in flushwatch.c into a strip-sized internal buffer, which works as LVGL's
     // second buffer: LVGL keeps one (16 Dec, chat scroll 59 ms a frame with two and small pieces)
-    if ((CONFIG_PUFFS_ROTATE_START & 1) && flushwatch_rot_init()) fast.profile.require_double_buffer = false;
+    if ((CONFIG_PUFFS_ROTATE_START & 1) && flushwatch_rot_init()) { fast.profile.require_double_buffer = false; rot_buf = true; }
 #endif
 #if CONFIG_PUFFS_LCD_BUF_SINGLE
     fast.profile.require_double_buffer = false;   // an experiment (perf/30fps): one strip twice as tall in the same RAM
@@ -611,7 +613,12 @@ lv_display_t *__wrap_esp_lv_adapter_register_display(const esp_lv_adapter_displa
 #if defined(CONFIG_PUFFS_TEAR_METER) && CONFIG_PUFFS_TEAR_METER
         tm_start(d);   // after the TE hold's hooks: its hold is known by our first strip
 #endif
-        ESP_LOGI(TAG, "LVGL draw buffers: %d x %d lines in %s", fast.profile.require_double_buffer ? 2 : 1, fast.profile.buffer_height, fast.profile.use_psram ? "PSRAM" : "internal RAM");
+        int bufs = (fast.profile.require_double_buffer ? 2 : 1) + (rot_buf ? 1 : 0);
+        if (fast.profile.use_psram)
+            ESP_LOGI(TAG, "lvgl: draw buffers in PSRAM (%d lines asked, TE sync)", CONFIG_PUFFS_LCD_BUF_LINES);
+        else
+            ESP_LOGI(TAG, "lvgl: draw buffers %d x %dx%d (%u KB internal)", bufs, LCD_W, (int)fast.profile.buffer_height,
+                     (unsigned)(lcd_strips_internal(bufs, (int)fast.profile.buffer_height) / 1024));
     } else {
         ESP_LOGW(TAG, "not enough internal RAM for draw buffers, using PSRAM");
         s_draw_in_psram = true;   // main.c puts it into events.log once the card is up

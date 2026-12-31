@@ -1,4 +1,4 @@
-"""27 Dec: the drawer's 8 icons and the sleep z's are kept deflated in the app image (icons_z.c, written by
+"""27 Dec: the drawer's 8 icons are kept deflated in the app image (icons_z.c, written by
 tools/deflate_icons.py) and inflated by the ROM's tinfl only while they show: 311 KB of pixels no longer sit in PSRAM
 from boot (CONFIG_SPIRAM_RODATA copies all of .rodata there). Checks: every stream inflates to its maker's pixels
 (sha256), the generator's --check passes, the plain-tile fallback, the log lines, and the pixels going at close."""
@@ -30,7 +30,7 @@ class Generator(unittest.TestCase):
     def test_round_trip_sha(self):   # each stream in icons_z.c inflates to exactly its source's pixels
         src = D.sources()
         have = D.generated_streams((FW / "icons_z.c").read_text())
-        self.assertEqual(set(have), {n for n, _, _ in D.ICONS} | set(D.ZZZ))
+        self.assertEqual(set(have), {n for n, _, _ in D.ICONS})
         for name, (z, sha) in have.items():
             raw = src[name][0]
             back = zlib.decompress(z, -15)   # raw deflate, as tinfl reads it (no zlib header)
@@ -51,7 +51,7 @@ class Generator(unittest.TestCase):
         self.assertLess(total, 80 * 1024)   # 311 KB of pixels before
 
     def test_sources_not_built_pack_is(self):
-        for f in ("app_icons.c", "icon_music.c", "icon_cameras.c", "icon_guide.c", "icon_gallery.c", "icon_notes.c", "zzz.c"):
+        for f in ("app_icons.c", "icon_music.c", "icon_cameras.c", "icon_guide.c", "icon_gallery.c", "icon_notes.c", "icon_force.c"):
             self.assertNotIn(f'"{f}"', CM, f)
             self.assertTrue((FW / f).exists(), f)   # the makers' output stays: the generator's source
         self.assertIn('"icons_z.c" "icons_inflate.c"', CM)
@@ -75,7 +75,6 @@ class Runtime(unittest.TestCase):
 
     def test_log_lines(self):
         self.assertIn('"drawer icons: inflated %d in %d ms into %s%s (open %d ms)"', RT)
-        self.assertIn('"zzz: inflated in %d ms"', RT)
 
     def test_release_at_close(self):
         end = func(RT, "void drawer_icons_end(void)")
@@ -104,18 +103,7 @@ class Runtime(unittest.TestCase):
         self.assertIn("lv_obj_set_size(t, APP_ICON, APP_ICON);", func(NAV, "static lv_obj_t *icon_tile("))
         self.assertIn("ic && ic->data && ic->header.cf", NAV)   # the wiggle's picture without pixels: its name alone
         tints = re.search(r"iz_icon_tint\[IZ_ICON_N\] = \{([^}]*)\}", (FW / "icons_z.c").read_text()).group(1)
-        self.assertEqual(len(re.findall(r"0x[0-9A-F]{6}", tints)), 8)
-
-    def test_zzz_inflated_while_they_play(self):
-        self.assertIn("if (!zzz_on(true)) { hide(s_zz, false); break; }", AV)   # no room: the plain "z Z"
-        self.assertIn("if (mood != MOOD_SLEEP || s_rest_stage >= 2) zzz_on(false);", AV)
-        self.assertIn("zzz_on(false);", func(AV, "void avatar_rest(int stage)"))
-        bz = func(AV, "static void big_z(bool on)")
-        self.assertLess(bz.index("zzz_use(ZU_BIG, true)"), bz.index("big_z_scale(z0, zzz0_w, zzz0_h, s_big_z_px, BIG_Z_W, BIG_Z_H);"))
-        self.assertIn("zzz_use(ZU_BIG, false);", bz)
-        use = func(RT, "const uint8_t *zzz_use(unsigned who, bool on)")
-        self.assertIn("heap_caps_free(s_zpx)", use)   # the last user gone: freed
-        self.assertIn("psram_malloc_if_room(IZ_ZZZ_BYTES", use)
+        self.assertEqual(len(re.findall(r"0x[0-9A-F]{6}", tints)), 10)
 
 
 if __name__ == "__main__":

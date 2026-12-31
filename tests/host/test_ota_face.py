@@ -221,8 +221,8 @@ class WiredIn(unittest.TestCase):
 
     def test_updating_in_the_pill(self):
         u = (FW / "ui_status.c").read_text()
-        self.assertIn('lv_label_set_text(l, drawing == 2 ? "Updating" : "Drawing");', u)
-        self.assertIn("int dr = s_w_drawing ? 1 : s_w_updating ? 2 : 0;", u)
+        self.assertIn('what == UI_BAR_UPDATING ? "Updating\\nUpdate" : "Drawing"', u)
+        self.assertIn("ui_status_home_bar(s_w_updating, s_w_drawing, *mu,", u)
         self.assertIn("void ui_status_updating(bool on);", (FW / "ui_status.h").read_text())
         self.assertNotIn("haptic", body(self.o, "static void pull_task(void *arg)"))   # no buzz, no sound
 

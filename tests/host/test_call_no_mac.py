@@ -19,7 +19,7 @@ EV_DELEGATED = 6
 
 
 class Route(ctypes.Structure):
-    _fields_ = [("kind", ctypes.c_int), ("a", ctypes.c_char * 12), ("b", ctypes.c_char * 64), ("c", ctypes.c_char * 80),
+    _fields_ = [("kind", ctypes.c_int), ("a", ctypes.c_char * 12), ("b", ctypes.c_char * 128), ("c", ctypes.c_char * 80),
                 ("v", ctypes.c_int)]
 
 
@@ -78,6 +78,11 @@ class Compiled(unittest.TestCase):
         self.assertEqual(self.route("set the volume to 30"), (LT_MUSIC, "volume", "", "", 30))
         self.assertEqual(self.route("What's playing?")[:2], (LT_MUSIC, "now"))
         self.assertEqual(self.route("Play jazz in the kitchen"), (LT_MUSIC, "play", "kitchen", "jazz", 0))
+        for said, rooms in (("play jazz everywhere but the den, the attic", "everywhere but the den, the attic"),   # never a part of them
+                            ("play jazz upstairs, please", "upstairs"), ("Play jazz upstairs and in the den.", "upstairs and in the den"),
+                            ("play jazz in the den and the attic now", "den and the attic"), ("play jazz in all the rooms", "in all the rooms")):
+            self.assertEqual(self.route(said), (LT_MUSIC, "play", rooms, "jazz", 0), said)
+        self.assertEqual(self.route("play up there and everywhere")[2:4], ("", "up there and everywhere"))   # a title's own word
         self.assertEqual(self.route("play some music")[:4], (LT_MUSIC, "play", "", ""))
         self.assertEqual(self.route("Draw me a picture of the weather")[0], LT_DRAW)   # a drawing, never the forecast
 
@@ -118,7 +123,7 @@ class Hooks(unittest.TestCase):
         self.lv = read("live.c")
 
     def test_mac_lost_mid_call_carries_on(self):
-        run = body(self.lv, "static void run_call(char *sdp)")
+        run = body(self.lv, "static bool run_link(char *sdp, int64_t began)")
         carry = run.index("if (k <= 0 && live_carry_on(s_ms_answer > 0, atomic_load(&s_stop), atomic_load(&s_down))) { carry = true; break; }")
         self.assertLess(carry, run.index('why("Lost your Mac, so I ended the call.")'))   # only before OpenAI answered
         self.assertIn("carry_from_mac(began, talking ? s_t0 + s_ms_up : 0);", run)
@@ -127,9 +132,9 @@ class Hooks(unittest.TestCase):
         self.assertIn('live_rtc_send("{\\"type\\":\\"session.close\\"}");   // ended here', run)
 
     def test_tools_route_to_puffs(self):
-        cm = body(self.lv, "static void carry_from_mac(int64_t began, int64_t talk_at)")
+        cm = body(self.lv, "static bool carry_from_mac(int64_t began, int64_t talk_at)")
         self.assertIn("atomic_store(&s_carry, true);", cm)
-        self.assertNotIn("s_solo", cm)                 # no "Mac is off" line in Messages (live_chat.c SOLO_LINE)
+        self.assertNotIn("s_solo", cm)                 # no "Mac is off" line in Messages
         self.assertNotIn("why(", cm)                   # and no reason: the call goes on
         self.assertIn("puffs_tools(cJSON_GetObjectItem(dl, \"responses\"), DRAW_TOOL_HINT \" \" LT_CARRY_HINT)", cm)
         self.assertIn('cJSON_AddStringToObject(up, "type", "session.update");', cm)
@@ -141,7 +146,7 @@ class Hooks(unittest.TestCase):
         self.assertIn('(atomic_load(&s_carry) && name && strcmp(name, "draw") && live_tools_refuse(call_id))', tool)
         ev = body(self.lv, "static void on_event(const char *json, size_t n)")
         self.assertIn("if (e == EV_DELEGATED && atomic_load(&s_carry)) {", ev)
-        loop = body(self.lv, "static void carry_on(")
+        loop = body(self.lv, "static bool carry_on(")
         self.assertIn("deleg_tick();", loop)
         self.assertIn("live_tools_delegate(id, said, draw_intent(said));", body(self.lv, "static void deleg_tick(void)"))
         self.assertIn("if (looking || owed || deleg_waiting()) heard = now_ms();", loop)   # the quiet minute waits for them
@@ -151,14 +156,14 @@ class Hooks(unittest.TestCase):
     def test_mac_only_never_ends_the_call(self):
         lt = read("live_tools.c")
         self.assertIn("else strlcpy(text, a.lookup ? LT_NO_LOOKUP_TEXT : LT_NO_MAC_TEXT, sizeof(text));   // never ends the call", lt)
-        self.assertIn("a.deleg ? lt_commentary(out, LT_OUT_MAX, a.id, text) : lt_output(out, LT_OUT_MAX, a.id, text)", lt)
+        self.assertIn("a.deleg ? lt_commentary(out, most, a.id, text) : lt_output(out, most, a.id, text)", lt)
         self.assertNotIn("live_stop", lt)
 
     def test_log_lines(self):
         for line in ("live: Mac lost mid-call, carrying on by itself (tools on Puffs)", "live: Mac back"):
-            self.assertIn(f'use_log("{line}");', self.lv)
+            self.assertIn(f'use_log_keep("{line}");', self.lv)
             self.assertLess(len(line), 112)
-        loop = body(self.lv, "static void carry_on(")
+        loop = body(self.lv, "static bool carry_on(")
         self.assertIn("if (carry && !back && mac_status_checks() != checks) {", loop)   # once, and the tools stay on Puffs
         self.assertLess(len("live carried on: 600 s, closed with the hang-up, time limit"), 112)
 
@@ -168,7 +173,7 @@ class Hooks(unittest.TestCase):
         self.assertIn("if (s_online && mac_gone(wifi_gone, now - wifi_since, live_busy())) {", ms)   # a Wi-Fi blip too
         self.assertEqual(ms.count("s_online = false;"), 2)   # only those two ways
         lc = read("live_chat.c")
-        self.assertIn("if (!s_solo_said && live_solo() && !live_hung() && !home_hold())", lc)   # the grey line is for calls begun without the Mac
+        self.assertNotIn("live_solo()", lc)   # no line for calls begun without the Mac either (29 Dec)
         self.assertIn("bool live_solo(void) { return atomic_load(&s_solo); }", self.lv)
 
 

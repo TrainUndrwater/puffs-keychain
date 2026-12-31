@@ -205,6 +205,21 @@ class ClipTest(unittest.TestCase):
         self.assertGreater(f, 0.75)
         self.assertEqual(puffs_cameras.convert(mp4, self.tmp / "right", 160)["crop_x"], 280)
 
+    def test_a_camera_can_always_show_its_right_side(self):   # 29 Dec 3:29 PM: half of one view is blocked
+        mp4 = self._blob_clip("tarp.mp4", "10+6*n")            # what moves is at the far left
+        meta = puffs_cameras.convert(mp4, self.tmp / "fixed", 160, crop="right")
+        self.assertEqual((meta["crop_x"], meta["crop_f"], meta["frames"]), (280, 1.0, 16))
+        want = self.tmp / "want.jpg"                           # the still is that very square, not stretched
+        n = puffs_cameras.STILL_PX
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-i", str(mp4), "-vf", f"crop=360:360:280:0,scale={n}:{n}:flags=area,unsharp=5:5:0.6",
+                        "-frames:v", "1", "-q:v", "3", str(want)], check=True)
+        self.assertEqual((self.tmp / "fixed" / "still.jpg").read_bytes(), want.read_bytes())
+        self.assertEqual(puffs_cameras.convert(mp4, self.tmp / "asked", 160, crop="up")["crop_x"], 0)   # no such side: as before
+        cams = puffs_cameras.Cameras({"cameras": {"crop": {"Side Gate": "right", "Porch": "sideways"}}}, None, google=mock.Mock())
+        self.assertEqual(cams.crop, {"side gate": "right"})
+        src = Path(puffs_cameras.__file__).read_text()
+        self.assertIn('crop=self.crop.get(place.lower(), "")', src)   # every event's pictures
+
     def test_old_alert_gets_a_still_from_its_frames(self):
         # owner, 18 Dec 6:42 PM: an alert cached before the still existed showed a black square
         ev = self.tmp / "cold1"
@@ -666,12 +681,12 @@ class TeachTest(unittest.TestCase):
 
     def test_a_thing_is_remembered_privately_and_replaced_when_said_again(self):
         self.said["that's the mail truck"] = {"teach": True, "label": "mail truck", "note": "USPS truck, most days at 11",
-                                              "person": False, "skip": False, "reply": "Got it, I'll remember the mail truck."}
+                                              "person": False, "skip": False}
         self.said["that's the mail truck, don't tell me"] = {"teach": True, "label": "Mail truck", "note": "USPS truck",
                                                             "person": False, "skip": True}
         self.assertTrue(self.c.knows("c1"))
         self.assertFalse(self.c.knows("w123"))
-        self.assertEqual(self.c.teach("c1", "that's the mail truck"), "Got it, I'll remember the mail truck.")
+        self.assertEqual(self.c.teach("c1", "that's the mail truck"), puffs_cameras.NOTE_SAVED)
         self.assertEqual(self.c.notes.for_claude(), [("mail truck: USPS truck, most days at 11", None)])
         self.assertEqual((self.tmp / "camera-notes.json").stat().st_mode & 0o777, 0o600)
         self.c.teach("c1", "that's the mail truck, don't tell me")
@@ -682,9 +697,9 @@ class TeachTest(unittest.TestCase):
         # owner, 20 Dec 6:57 PM: it heard wrong, and "no, that was ..." had nothing to do with the video any more
         self.said["that's a stranger"] = {"teach": True, "label": "a stranger", "note": "at the mailbox", "person": False}
         fixed = "no, that's Alex (putting right what they said just before: that's a stranger)"
-        self.said[fixed] = {"teach": True, "label": "Alex", "note": "lives here", "person": False, "reply": "Got it, that's Alex."}
+        self.said[fixed] = {"teach": True, "label": "Alex", "note": "lives here", "person": False}
         self.c.teach("c1", "that's a stranger")
-        self.assertEqual(self.c.teach("c1", "no, that's Alex", fix="that's a stranger"), "Got it, that's Alex.")
+        self.assertEqual(self.c.teach("c1", "no, that's Alex", fix="that's a stranger"), puffs_cameras.NOTE_SAVED)
         self.assertEqual([n["label"] for n in self.c.notes.items], ["Alex"])
         self.assertEqual(self.c.about("c1"), '(about the camera video "Someone in a uniform at the mailbox", 2. Front Yard Camera)')
         self.assertEqual(self.c.about("c9"), "")
@@ -709,7 +724,7 @@ class TeachTest(unittest.TestCase):
 
     def test_a_person_is_never_sent_to_claude_and_waits_for_the_face_matcher(self):
         self.said["that's Sam from next door"] = {"teach": True, "label": "Sam", "note": "neighbour", "person": True,
-                                                  "skip": False, "reply": "Got it, that's Sam."}
+                                                  "skip": False}
         self.c.faces.helper = self.c.faces.lib = None   # a Mac without a face matcher (on GF's Mac it's installed)
         got = self.c.teach("c1", "that's Sam from next door")
         self.assertIn("face matching", got)
@@ -831,7 +846,7 @@ class TeachTest(unittest.TestCase):
         heard says so. One count-only line per call."""
         import puffs_live_memory as mem
         self.said["That was the meter reader checking the gas meter"] = {"teach": True, "label": "meter reader", "note": "checks the gas meter",
-                                                       "person": False, "skip": False, "reply": "Got it."}
+                                                       "person": False, "skip": False}
         self.said["who is that?"] = {"teach": False}
 
         def call(said):
@@ -956,7 +971,7 @@ class LateLiveTry(unittest.TestCase):
             return None
         self.c._live = live
         self.late_ok = True
-        self.ev = {"session": "fy1", "device": "enterprises/p/devices/fy", "where": "2. Front Yard Camera",
+        self.ev = {"session": "fy1", "device": "enterprises/p/devices/fy", "where": "1. Driveway camera",
                    "kinds": ["person"], "live": True}
         self.addCleanup(puffs_cameras.wait_converts)
 

@@ -12,7 +12,10 @@
 #include "drag_logic.h"
 #include "cam_alert.h"   // cam_quiet_now: no text ticks 9:30 PM to 7 AM
 #include "talk_home_logic.h"   // tw_tick_ok: the text tick's rule, host-tested
+#include "use_log.h"
+#include "nvs.h"
 #include "esp_timer.h"
+#include <stdio.h>
 #include "bsp/esp-bsp.h"
 #include <stdlib.h>
 #include <string.h>
@@ -71,6 +74,90 @@ bool ui_micro_hold_click(void)
 {
     if (haptic_strength() == 0 || cam_quiet_now()) return false;
     return tap_now();
+}
+// THE pop: a push, or a hold, took (press_force.h). One of four, felt and
+// picked in Force > Feel, under the same rules as a Click (haptics off, quiet hours), no sound. All within the motor's rating: the
+// driver's own ceiling is its 2.26 V peak.
+//   DOUBLE  Experimental's row "silent.on" with its saved edits: two taps of one cycle each, 95 ms apart, a little off resonance
+//   HARD    12 ms (two cycles) at resonance and full drive, then the brake
+//   CLICK   that, and a lighter one as the finger lifts, like a trackpad
+//   TICK    a light tick half way to the push, then that
+#define EV(kind_, i_, s_, at_, ms_) { (kind_), (i_), (s_), (at_), (ms_), 0, 0, NULL, 0, NULL, 0 }
+static const hx_event_t HARD[] = { EV(HX_CONTINUOUS, 100, 50, 0, 12) };
+static const hx_event_t LIFT[] = { EV(HX_TRANSIENT, 60, 50, 0, 0) };
+static const hx_event_t HALF[] = { EV(HX_TRANSIENT, 40, 90, 0, 0) };
+static const hx_event_t HALF_HARD[] = { EV(HX_TRANSIENT, 40, 90, 0, 0), EV(HX_CONTINUOUS, 100, 50, 200, 12) };   // (Feel: the two together)
+static int8_t s_pop = -1;
+static bool s_pop_new;                // not in flash yet
+static bool s_up_due;                 // CLICK's second half
+int ui_micro_pop(void)
+{
+    if (s_pop < 0) {
+        nvs_handle_t h;
+        uint8_t v = UI_POP_DOUBLE;
+        if (nvs_open("press", NVS_READONLY, &h) == ESP_OK) { nvs_get_u8(h, "pop", &v); nvs_close(h); }
+        s_pop = v < UI_POPS ? v : UI_POP_DOUBLE;
+    }
+    return s_pop;
+}
+void ui_micro_pop_set(int pop)
+{
+    if (pop < 0 || pop >= UI_POPS || pop == ui_micro_pop()) return;
+    s_pop = (int8_t)pop;
+    s_pop_new = true;
+}
+void ui_micro_pop_keep(void)          // as Feel closes: a write to flash stops everything a moment, a buzz too
+{
+    if (!s_pop_new) return;
+    s_pop_new = false;
+    nvs_handle_t h;
+    esp_err_t e = nvs_open("press", NVS_READWRITE, &h);
+    if (e == ESP_OK) { e = nvs_set_u8(h, "pop", (uint8_t)s_pop); if (e == ESP_OK) e = nvs_commit(h); nvs_close(h); }
+    use_log("press: the pop is now %d%s", s_pop, e == ESP_OK ? "" : ", not kept");
+}
+bool ui_micro_pop_quiet(void) { return haptic_strength() == 0 || cam_quiet_now(); }
+static bool pop_play(const char *name, const hx_event_t *ev, int n)
+{
+    if (ui_micro_pop_quiet()) return false;
+    hx_pattern_t p = { name, HX_SOUND_NONE, (uint8_t)n, ev };
+    if (haptic_busy()) haptic_stop();
+    s_tap_at = esp_timer_get_time();
+    return haptic_play_events(&p);
+}
+// DOUBLE's row, read a moment before, so it comes with the zoom's first frame
+static hx_event_t s_card_ev[HX_EV_MAX];
+static int s_card_n;
+void ui_micro_hold_card_ready(void)
+{
+    s_card_n = 0;
+    if (ui_micro_pop() != UI_POP_DOUBLE) return;
+    int i = hx_named_index("silent.on");
+    const hx_pattern_t *d = hx_named(i);
+    if (!d) return;
+    hx_edit_t ed[HX_EV_MAX];
+    haptic_hx_edits(i, ed);
+    s_card_n = hx_apply(d, ed, s_card_ev);
+}
+bool ui_micro_hold_card(void)
+{
+    s_up_due = false;
+    if (ui_micro_pop() != UI_POP_DOUBLE) {
+        bool ok = pop_play("pop", HARD, 1);
+        s_up_due = ok && s_pop == UI_POP_CLICK;
+        return ok;
+    }
+    if (!s_card_n) ui_micro_hold_card_ready();
+    int n = s_card_n;
+    s_card_n = 0;   // (the next one reads the row again)
+    return n ? pop_play("silent.on", s_card_ev, n) : pop_play("pop", HARD, 1);
+}
+void ui_micro_pop_lift(void) { if (s_up_due) { s_up_due = false; pop_play("pop.up", LIFT, 1); } }
+void ui_micro_pop_half(void) { if (ui_micro_pop() == UI_POP_TICK) pop_play("pop.half", HALF, 1); }
+void ui_micro_pop_try(int pop)        // Feel: this one, now (CLICK's second half as the finger lifts)
+{
+    ui_micro_pop_set(pop);
+    if (pop == UI_POP_TICK) pop_play("pop", HALF_HARD, 2);
+    else ui_micro_hold_card();
 }
 // a held control opened its own mode (Music's volume ring): a firm buzz the finger can feel, every time. It's the
 // person's own act, so quiet hours and Silent don't stop it (Silent mutes sounds; this has none), nor the tap gate:
@@ -874,9 +961,11 @@ static int det_step(int v, int lo, int hi) { return hi > lo ? (int)((long)(v - l
 static void detent_tick(void *arg)
 {
     (void)arg;
-    if (s_det_pend <= 0) { esp_timer_stop(s_det_t); s_det_running = false; return; }
-    if (haptic_busy()) return;   // the last one still playing: next tick
-    s_det_pend--;
+    int pend = s_det_pend;
+    int act = hl_detent_tick(&pend, haptic_busy());   // one tick per step; one still playing: this one dropped, never queued
+    s_det_pend = pend;
+    if (act == HL_DET_IDLE) { esp_timer_stop(s_det_t); s_det_running = false; return; }
+    if (act == HL_DET_DROP) { haptic_skipped(); return; }
     haptic_click("detent", false);   // Selection's tap (owner, 17 Dec 2:01 PM), vibration only, no clack
 }
 void ui_detent_begin(ui_detent_t *d, int v, int lo, int hi) { d->last = det_step(v, lo, hi); }

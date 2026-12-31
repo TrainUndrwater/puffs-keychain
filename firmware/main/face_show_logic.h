@@ -3,6 +3,7 @@
 // saved face after FACE_SHOW_MS, at any touch, or with "face back" (26 Dec).
 #pragma once
 #include <stdbool.h>
+#include <stddef.h>
 
 #define FACE_SHOW_MS 60000
 typedef struct {
@@ -10,6 +11,10 @@ typedef struct {
     char shown[24];      // the face shown (unsaved)
     long long at_ms;     // when
 } face_show_t;
+
+// A face's name on screen, from its card folder's: the first letter a capital, a dash as a space with a capital
+// after it ("fishy-otter" -> "Fishy Otter"; folder names can't hold a space, sync.c safe_word). out: always ended.
+void face_title(const char *dir, char *out, size_t n);
 
 // The name a "face <name>" may show: a card folder's name (no '/', no '.', not empty, < 24), on the card in the
 // sprites folder (hidden faces are moved out to sprites-retired), and not one of the retired pals.

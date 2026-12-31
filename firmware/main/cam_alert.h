@@ -45,6 +45,8 @@ void cam_alert_make_room(bool on);
 // block (enough for a CAM_ALERT_PX picture). false: it can't, and the whole room was made as cam_alert_make_room(true).
 // Given back by cam_alert_make_room(false), the 5 s rule or the player's own room. Wait for sprites_one_state()
 bool cam_alert_make_room_still(size_t need);
+// The same block borrowed whenever the face can lend it (28 Dec), room or not; false: nothing changed, ask the pool
+bool cam_alert_borrow_still(size_t need);
 // Puffs' own Google picture (nest.c, 27 Dec): as cam_alert_make_room(true), held while on; off starts the 5 s rule
 void cam_alert_make_room_long(bool on);
 bool cam_alert_waiting(void);   // one is on its way to the screen (the light dot stays up for it)

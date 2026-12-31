@@ -12,8 +12,13 @@ class DarkUpdateBoot(unittest.TestCase):
         self.up = MAIN[i:MAIN.index('mem_note("after boot");', i)]
 
     def test_only_a_software_restart_in_the_quiet_hours(self):
-        self.assertIn("bool dark_boot = esp_reset_reason() == ESP_RST_SW && time(NULL) > 1700000000 && cam_quiet_now();",
+        self.assertIn("bool dark_boot = esp_reset_reason() == ESP_RST_SW && (rested || (time(NULL) > 1700000000 && cam_quiet_now()));",
                       self.up)
+
+    def test_and_where_it_rested_as_the_update_came(self):   # 30 Dec
+        self.assertIn("bool rested = s_rest_boot == REST_BOOT;", self.up)
+        self.assertLess(self.up.index("s_rest_boot == REST_BOOT"), self.up.index("s_rest_boot = 0;"))
+        self.assertIn("s_rest_boot = s_screen != SCREEN_AWAKE ? REST_BOOT : 0;\n                    esp_restart();", MAIN)
 
     def test_left_dark_as_at_the_dot_and_lit_otherwise(self):
         self.assertIn("if (dark_boot) s_screen = SCREEN_OFF;", self.up)
@@ -24,7 +29,8 @@ class DarkUpdateBoot(unittest.TestCase):
     def test_a_touch_lights_it_from_off(self):
         w = MAIN[MAIN.index("static void screen_wake(void)"):]
         w = w[:w.index("\n}\n")]
-        self.assertIn("if (s_screen == SCREEN_OFF) bsp_display_backlight_on();", w)
+        self.assertIn("panel_power_on();", w)
+        self.assertIn("ramp_start(s_screen == SCREEN_OFF);", w)
 
     def test_every_way_of_waking_still_lights_it(self):
         # (coordinator, 26 Dec 8:27 AM) a touch, the raise or a tap of the case, both buttons, a camera alert

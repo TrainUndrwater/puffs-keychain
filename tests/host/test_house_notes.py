@@ -31,10 +31,20 @@ int main(int argc, char **argv) {
     house_read(&g, ""); assert(g.n == 0); house_read(&g, "\n\none\n\ntwo"); assert(g.n == 2 && !strcmp(g.t[1], "two"));
     /* full: the oldest goes */
     memset(&h, 0, sizeof(h));
-    for (int i = 0; i < HOUSE_LINES + 3; i++) { snprintf(c, sizeof(c), "line %d", i); assert(house_add(&h, c)); }
-    assert(h.n == HOUSE_LINES && !strcmp(h.t[0], "line 3"));
-    for (int i = 0; i < h.n; i++) { memset(h.t[i], 'x', HOUSE_LINE_MAX); h.t[i][0] = 'a' + i; h.t[i][HOUSE_LINE_MAX] = 0; }
-    assert(house_write(&h, b, sizeof(b)) == HOUSE_FILE_MAX - 1); house_read(&g, b); assert(g.n == HOUSE_LINES);
+    for (int i = 0; i < HOUSE_LASTING + 3; i++) { snprintf(c, sizeof(c), "line %d", i); assert(house_add(&h, c)); }
+    assert(h.n == HOUSE_LASTING && !strcmp(h.t[0], "line 3"));
+    /* one-offs: only ever in each other's place, the oldest first; kept as such in the file */
+    for (int i = 0; i < 20; i++) { snprintf(c, sizeof(c), "once %d", i); assert(house_add_kind(&h, c, true)); }
+    assert(h.n == HOUSE_LINES && !strcmp(h.t[0], "line 3") && !strcmp(h.t[HOUSE_LASTING - 1], "line 26"));
+    assert(!strcmp(h.t[HOUSE_LASTING], "once 14") && !strcmp(h.t[HOUSE_LINES - 1], "once 19"));
+    assert(house_write(&h, b, sizeof(b)) == strlen(b)); house_read(&g, b); assert(!memcmp(&g, &h, sizeof(h)));
+    assert(house_add(&h, "Kim: new here") && h.n == HOUSE_LINES && !strcmp(h.t[0], "line 4") && !h.once[HOUSE_LINES - 1]);
+    assert(!house_add(&h, "once 17")); int o = 0; for (int i = 0; i < h.n; i++) o += h.once[i];   /* told as a lasting one */
+    assert(o == 5 && !strcmp(h.t[0], "line 5"));
+    house_op_t p[] = { { 'c', 1, "line 5, and by the shed today", true } }; assert(house_apply(&h, p, 1) == 1 && !h.once[0]);
+    while (h.n < HOUSE_LINES) { snprintf(c, sizeof(c), "more %d", h.n); assert(house_add_kind(&h, c, true)); }
+    for (int i = 0; i < h.n; i++) { memset(h.t[i], 'x', HOUSE_LINE_MAX); h.t[i][0] = 'A' + i; h.t[i][HOUSE_LINE_MAX] = 0; }
+    assert(house_write(&h, b, sizeof(b)) < HOUSE_FILE_MAX); house_read(&g, b); assert(g.n == HOUSE_LINES);
     /* a call's changes: numbers are the list's as it was sent */
     house_read(&h, "one\ntwo\nthree\nfour");
     house_op_t ops[] = { { 'r', 1, "" }, { 'c', 3, "three, put right" }, { 'a', 0, "five" }, { 'r', 1, "" }, { 'r', 9, "" }, { 'c', 0, "no" } };
@@ -85,7 +95,7 @@ class Logic(unittest.TestCase):
 
 class Hooks(unittest.TestCase):
     def test_most_calls_ask_nothing(self):
-        self.assertIn("if (!s_mu || !house_worth_asking(&s_said, s_about)) return;", body(read("house_notes.c"), "void house_notes_call_end(void)"))
+        self.assertIn("house_worth_asking(w, s_about)", body(read("house_notes.c"), "static char *call_words(void)"))
 
     def test_nothing_said_is_kept_by_openai_or_logged(self):
         h = read("house_notes.c")
@@ -99,8 +109,8 @@ class Hooks(unittest.TestCase):
         lv = read("live.c")
         self.assertIn("house_notes_heard(you, t);", body(lv, "static void words(bool you, const char *t)"))   # both kinds of call
         self.assertIn("house_notes_call_begin(s_about);", lv)
-        self.assertIn("house_notes_call_end();", body(lv, "static void live_task(void *arg)"))
-        self.assertIn("house_notes_for_call()", body(lv, "static void run_solo(const char *offer, int64_t began)"))
+        self.assertIn("house_notes_call_end(!mailcal_read_private());", body(lv, "static void live_task(void *arg)"))
+        self.assertIn("house_notes_for_call()", body(lv, "static bool run_solo(const char *offer, int64_t began)"))
         m = read("main.c")
         self.assertIn("house_notes_init();", m)
         self.assertIn("house_notes_tick();", m)

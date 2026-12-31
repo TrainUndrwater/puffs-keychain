@@ -21,6 +21,7 @@
 
 void voicechat_init(void);            // nav_init, display lock held: reads the saved choice
 bool voicechat_on(void);              // Voice strip (beta) is the chosen style
+bool voicechat_face_profile(const char *pal, char *line, size_t n);   // its profile's line on the card (any task; 2 KB of stack)
 int voicechat_face_start(const char *pal, int frames);   // a picked face's first frame: its profile's start=N (27 Dec)
 void voicechat_set(bool on);          // Settings: saved in NVS ("chat_style"), applied at once (lock held)
 
@@ -38,6 +39,7 @@ lv_obj_t *voicechat_wave_bubble(lv_obj_t *bubble);   // nav: your voice message 
 bool voicechat_wave_fold(void);                      // nav: it folds out of the strip into that bubble; false: no motion
 void voicechat_words_in(lv_obj_t *label);            // nav: your words replace it, fading in as the bubble grows
 void voicechat_call_home(bool on);   // a call pressed on home (before voicechat_live): the bar on home till words come
+int voicechat_bar_fps(void);   // the last bar's frames a second, once it has gone (0: still up)
 void voicechat_demo(bool on);        // nav_show "talkbar"/"talkdemo": the bar with a made-up voice, no mic, no sound
 void voicechat_demo_wave(bool on);   // nav_show "talkbar wave 0/1": the strip held still / moving again (the bar stays)
 void voicechat_hang(void);      // Stop in a call: the bar and its square go now (live_chat_stop)

@@ -32,7 +32,7 @@ static bool row(void *c, int f, int y, const uint8_t *p) { (void)c; (void)f; (vo
 static bool fe(void *c, int f) { (void)c; (void)f; return true; }
 int main(int argc, char **argv) {
     in = fopen(argv[1], "rb"); out = fopen(argv[2], "wb");
-    static gif_t g; gif_io_t io = { rd, fb, row, fe, NULL };
+    static gif_t g; gif_io_t io = { .read = rd, .frame_begin = fb, .row = row, .frame_end = fe };
     uint16_t *cv = argc > 3 && !strcmp(argv[3], "canvas") ? malloc(GIF_MAX_SIDE * GIF_MAX_SIDE * 2) : NULL;
     if (argc > 4) stop_at = atoi(argv[4]);
     gif_err_t r = gif_decode(&g, &io, cv, GIF_MAX_FRAMES);
@@ -246,7 +246,7 @@ class Request(unittest.TestCase):
         tool = json.loads(lines[-2])
         props = tool["parameters"]["properties"]
         self.assertEqual(props["animated"]["type"], "boolean")
-        self.assertEqual(sorted(tool["parameters"]["required"]), ["animated", "subject"])   # strict: every property required
+        self.assertEqual(sorted(tool["parameters"]["required"]), ["animated", "change", "subject"])   # strict: every property required
 
 
 class ShownAtFrameZero(unittest.TestCase):
@@ -259,17 +259,20 @@ class ShownAtFrameZero(unittest.TestCase):
         e = e[:e.index("\n}\n")]
         self.assertLess(e.index("c->r->frames = frame + 1;"), e.index("c->first(c->arg);"))   # after it's on the card
         self.assertIn("if (frame == 0) {", e)
-        self.assertIn("out->ms = (int)((esp_timer_get_time() - t0) / 1000) - out->first_cb_ms;", a)
+        self.assertIn("return ok || s_first_r != -2;", read("draw.c"))   # shown already: never turned into a failure
+        self.assertIn("out->ms = (int)((esp_timer_get_time() - c->t0) / 1000) - out->first_cb_ms;", a)
 
     def test_yields_every_20_ms_not_every_block(self):
         a = read("draw_anim.c")
         self.assertIn("#define YIELD_EVERY_US 20000", a)
         self.assertIn("if (t2 - c->last_yield >= YIELD_EVERY_US) {", a)
+        self.assertIn("if (!(y & 15)) { low_mark(c); breathe(c); }", a)   # (a frame with no JPEG to make too)
 
     def test_shown_then_moves(self):
         d = read("draw.c")
-        self.assertIn("static void anim_first(void *arg) { reveal_now((uint32_t)(uintptr_t)arg); }", d)
-        self.assertIn("if (anim && s_first_r != -2) r = s_first_r;   // shown already, at its frame 0", d)
+        f = d[d.index("static void anim_first(void *arg)\n"):]
+        self.assertLess(f.index("reveal_now(seq);"), f.index("shown(seq, s_first_r);"))   # its bubble too, not after the last frame
+        self.assertIn("if (s_first_r == -2) { reveal_now(seq); shown(seq, s_first_r); }", d)   # once
         self.assertIn("cam_alert_anim_late(id, clip);", d)
         self.assertIn("frame 0 shown at %d ms", d)
         c = read("cam_alert.c")
@@ -280,9 +283,10 @@ class Hooks(unittest.TestCase):
     def test_draw_task_makes_frames_and_falls_back(self):
         d = read("draw.c")
         self.assertIn("draw_body_anim(s_body, sizeof(s_body), subject)", d)
-        self.assertIn("sc.gif = anim;", d)
+        self.assertIn("d->sc.gif = anim;", d)
         self.assertIn("bool anim = d && d->anim && storage_ready();", d)   # frames need the SD card
-        self.assertIn("draw_anim_convert(ANIM_GIF, ANIM_DIR, still, &a, anim_first, (void *)(uintptr_t)seq)", d)
+        self.assertIn("draw_anim_stream(gif_in, d, ANIM_DIR, still, &s_anim, anim_first, (void *)(uintptr_t)seq)", d)
+        self.assertIn("draw_anim_convert(ANIM_GIF, ANIM_DIR, still, &a, s_first_r == -2 ? anim_first : NULL, (void *)(uintptr_t)seq)", d)
         self.assertIn("unlink(ANIM_GIF);", d)   # the GIF goes
         self.assertIn('", its GIF didn\'t convert"', d)   # not even frame 0: a failure, never a blank card
         self.assertIn('STORAGE_ROOT "/puffs/gallery/a%08u"', d)   # frames live with the drawing
@@ -295,25 +299,25 @@ class Hooks(unittest.TestCase):
         # 23 Dec: the fox's 9 frames took 84 s: the GIF is read 32 KB at a time, and the log says where the time went
         self.assertIn("setvbuf(c.in, vbuf, _IOFBF, READ_BUF);", a)
         self.assertIn("#define READ_BUF (32 * 1024)", a)
-        self.assertIn('"drawing frames: card read %d ms, JPEG encode %d ms, card write %d ms, yields %d ms', (FW / "draw.c").read_text())
+        self.assertIn('"drawing frames: %s %d ms, JPEG encode %d ms, card write %d ms, yields %d ms', (FW / "draw.c").read_text())
         self.assertIn("vTaskDelay(1);", a)   # yields a block at a time
-        self.assertIn('"%lld %d %d\\n"', a)   # done: when, frames, ms a frame
+        self.assertIn('"%lld %d %d %d\\n"', a)   # done: when, frames, ms a frame, a byte-a-pixel frame's side
         self.assertIn("JPEG_PIXEL_FORMAT_RGB888", a)
-        self.assertIn("e == GIF_NEEDS_CANVAS && out->frames == 0", a)
+        self.assertIn("if (e == GIF_NEEDS_CANVAS) {", a)
         self.assertNotIn("lv_gif", a + d)
         cm = read("CMakeLists.txt")
         self.assertIn('"draw_anim.c" "gif_logic.c"', cm)
 
     def test_player_plays_from_the_card_at_its_own_pace(self):
         c = read("camplay.c")
-        self.assertIn('snprintf(p, n, GALDIR "/a%s/%s", id + 1, leaf);', c)
+        self.assertIn('snprintf(p, n, STORAGE_ROOT "/puffs/%s/a%s/%s", gallery_folder(strtoul(id + 1, NULL, 10)), id + 1, leaf);', c)
         self.assertIn("s.due = t0 + s.gap;", c)
-        self.assertIn('fscanf(f, "%lld %d %d", &t, &n, &gap)', c)
+        self.assertIn('fscanf(f, "%lld %d %d %d", &t, &n, &gap, &side)', c)
         self.assertIn("else if (camplay_gallery_clip(id)) got = -1;", c)   # never asks the Mac for a drawing's frame
         prune = c[c.index("void camplay_cache_prune(void)"):]
         prune = prune[:prune.index("\n}\n")]
         self.assertIn("opendir(CAMDIR)", prune)
-        self.assertNotIn("GALDIR", prune)   # the 48 h prune never touches a drawing's frames
+        self.assertNotIn("gallery", prune)   # the 48 h prune never touches a drawing's frames
         a = read("cam_alert.c")
         self.assertIn("s_clip_wait = !s_still_only || s_clip_id[0];", a)
         self.assertIn("camplay_start(s_img, clip, CAMPLAY_FULL, s_px ? &s_dsc : NULL, s_opened ? 0 : 1);", a)
@@ -336,7 +340,7 @@ class Hooks(unittest.TestCase):
         self.assertIn("if (d.anim && d.gid) nav_chat_drawing_anim(id);", read("draw.c"))
 
     def test_animated_flag_from_every_path(self):
-        self.assertIn('draw_start_anim(cJSON_GetStringValue(cJSON_GetObjectItem(args, "subject")), cJSON_IsTrue(cJSON_GetObjectItem(args, "animated")))',
+        self.assertIn('draw_start_change(cJSON_GetStringValue(cJSON_GetObjectItem(args, "subject")), cJSON_IsTrue(cJSON_GetObjectItem(args, "animated")),',
                       read("live.c"))
         self.assertIn('draw_start_anim(dr, cJSON_IsTrue(cJSON_GetObjectItem(r, "animated")))', read("talk.c"))
 

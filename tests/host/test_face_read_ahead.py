@@ -280,7 +280,7 @@ class Wired(unittest.TestCase):
         self.assertIn("if (use_bounce) card_lock();", rb)
 
     def test_player_uses_it(self):
-        self.assertIn("src_seek(fd, at, sizeof(h) + s_p8_len, !vid && !s_from_mem);", SRC)   # at: the header's end, or a pick's start=N (27 Dec)
+        self.assertIn("src_seek(fd, at, sizeof(h) + s_p8_len, !vid && !s_from_mem && h.frames > 1);", SRC)   # at: the header's end, or a pick's start=N (27 Dec)
         self.assertIn("(s_ra_on && !s_from_mem ? unpack_ring(len, slot, s_w, s_h) : unpack_stream(src_read, fd, len, slot, s_w, s_h))", SRC)
         self.assertIn("return s_ra_on ? ra_read(dst, n) : aligned_read(fd, dst, n);", fn("static size_t src_read(int fd, void *dst, size_t n)\n{"))
         self.assertIn('draw %d, ahead %u KB)"', SRC)

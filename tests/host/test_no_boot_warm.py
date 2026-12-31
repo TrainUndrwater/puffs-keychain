@@ -32,21 +32,13 @@ class NothingWarmedAtBoot(unittest.TestCase):
             self.assertNotIn(gone, NAV)
 
     def test_alerts_not_made_ahead(self):
-        self.assertIn("#define ALERTS_AHEAD_IDLE 0\n", WATCH)
-        w = live(WATCH)
-        for gone in ("static void warm_fill(", "static void warm_picture(", "static void list_ahead(",
-                     "static void list_ahead_tick(", '"alerts list ahead:', '"alerts warm: list'):
-            self.assertNotIn(gone, w)
-        t = body(w, "static void warm_tick(bool home_free)")
-        self.assertNotIn("list_open", t)
-        self.assertNotIn("pull_pic_take", t)
-        self.assertIn("warm_drop();", t)   # a close's kept picture still goes
-        self.assertIn("warm_tick(home_free);", body(w, "void watch_tick(void)"))
+        for gone in ("ALERTS_AHEAD", "warm_fill", "warm_picture", "list_ahead", "warm_keep", "warm_tick"):
+            self.assertNotIn(gone, WATCH)   # 29 Dec: taken out, with what a close kept
 
 
 class OpenLines(unittest.TestCase):
     def test_declared_and_logged(self):
-        for d in ("enum { NAV_OPEN_ALERTS, NAV_OPEN_MESSAGES, NAV_OPEN_SETTINGS, NAV_OPEN_N };",
+        for d in ("enum { NAV_OPEN_NOW, NAV_OPEN_MESSAGES, NAV_OPEN_SETTINGS, NAV_OPEN_N };",
                   "void nav_open_log_begin(int which);", "void nav_open_log_warm(int which, bool warm);",
                   "void nav_open_log_end(int which, bool opened);"):
             self.assertIn(d, NAVH)
@@ -54,7 +46,7 @@ class OpenLines(unittest.TestCase):
         self.assertIn('use_log("open %s: first frame %d ms, %scomplete %d ms, PSRAM %+ld KB, %s"', e)   # %s: Messages' "rows visible N ms, "
         self.assertIn('"warm" : "cold"', e)
         self.assertLess(e.index("if (!opened) return;"), e.index("use_log("))
-        self.assertIn('{ "alerts", "messages", "settings" }', NAV)
+        self.assertIn('{ "now", "messages", "settings" }', NAV)
         b = body(NAV, "void nav_open_log_begin(int which)")
         self.assertIn("LV_EVENT_RENDER_READY", b)
         self.assertLess(NAV.index("void nav_open_log_end(int which, bool opened)"), NAV.index("static void panel_meas_end(lv_obj_t *o)"))
@@ -71,11 +63,11 @@ class OpenLines(unittest.TestCase):
 
     def test_alerts(self):
         p = body(WATCH, "void watch_pull_begin(void)")
-        self.assertLess(p.index("nav_open_log_begin(NAV_OPEN_ALERTS);"), p.index("warm_take()"))
-        self.assertIn("nav_open_log_warm(NAV_OPEN_ALERTS, warm || s_fill_n == n0);", p)
-        self.assertIn("nav_open_log_end(NAV_OPEN_ALERTS, true);", body(WATCH, "static void pull_done_open(void *o)"))
+        self.assertLess(p.index("nav_open_log_begin(NAV_OPEN_NOW);"), p.index("list_open(P_NOW);"))
+        self.assertIn("nav_open_log_warm(NAV_OPEN_NOW, false);", p)
+        self.assertIn("nav_open_log_end(NAV_OPEN_NOW, true);", body(WATCH, "static void pull_done_open(void *o)"))
         c = body(WATCH, "static void pull_done_close(void *o)")
-        self.assertLess(c.index("nav_open_log_end(NAV_OPEN_ALERTS, false);"), c.index("if (warm_keep()) return;"))
+        self.assertLess(c.index("nav_open_log_end(NAV_OPEN_NOW, false);"), c.index("close_all();"))
         self.assertIn('#include "nav.h"', WATCH)
 
 

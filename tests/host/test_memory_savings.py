@@ -82,9 +82,10 @@ class CameraCardStillOnlyWhileMessagesIsOut(unittest.TestCase):
         self.assertIn("chat_backdrop(false); camcards_release(false); }", self.NAV)
         self.assertIn("if (all || !s_camcards[k].drawing) camcard_drop_px(k);", body(self.NAV, "static void camcards_release(bool all)   // display lock held"))
 
-    def test_arrival_copies_only_while_open(self):
-        self.assertIn("uint16_t *card = px && nav_chat_open() ? watch_camera_still(id) : NULL;", self.WATCH)
-        self.assertIn("if (card || again || px) cam_px_stash(id, card, where);", self.WATCH)
+    def test_no_copy_on_arrival(self):   # 30 Dec: an alert leaves no card in Messages, so nothing is decoded for one
+        job = body(self.WATCH, "static bool camera_job(const char *id, char *buf, int cap)")
+        self.assertNotIn("cam_px_stash", job)
+        self.assertNotIn("watch_camera_still(id)", job)
 
     def test_measured(self):
         self.assertIn('use_log("camera card: still in %d ms after the ask, %s"', self.NAV)
