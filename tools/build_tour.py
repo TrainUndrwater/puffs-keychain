@@ -146,6 +146,7 @@ def build(t, out_dir):
      tile(img('notes','Voice notes: a list of saved notes'),'<b>Takes notes.</b> Record a thought or a whole meeting. Your Mac writes up a title, a summary and the to-dos.'),
      tile(img('draft','An email draft'),'<b>Writes your emails.</b> In your style, saved as a draft. Edit it by voice, then send it yourself.'),
      tile(img('real-now','Now: weather and the music playing'),'<b>Pull down for Now.</b> Your next event with a map and the drive time, or a fresh alert. The weather with today’s high and low, and your music with a play button. Tap any of them to open it. Scroll up for brightness.'),
+     tile(img('real-calendar','Now: a made-up museum visit with a map and a 22 minute drive'),'<b>Where you’re headed.</b> Your next event comes with a map, the drive time and when to leave.'),
      tile(img('apps','The app drawer'),'<b>Everything, one swipe up.</b> Swipe up on home for every app. Hold an icon to move it.'),
      tile(img('v2-alerts','Alerts'),'<b>Alerts, when you want them.</b> To-dos and what you asked it to watch for, in their own app. Clear them with a swipe.'),
      tile('<div class="big"><b>Silent</b><span>one switch</span></div>','<b>Quiet when you need it.</b> No chimes, no spoken replies. Answers come as text, with a soft buzz.'),
@@ -157,11 +158,15 @@ def build(t, out_dir):
     page('Chat · The Puck', tb.replace('</div></section>', next_links('chat.html')+'\n</div></section>'), 'chat.html')
 
     # ---------- music.html / cameras.html from existing sections
-    def reuse(sid, file, title, eyebrow):
+    def reuse(sid, file, title, eyebrow, extra=''):
         s=section(sid)
+        if extra:
+            s=s.replace('</div></section>', extra+'\n</div></section>')
         s=s.replace('<div class="w">','<div class="w">\n  <p class="crumb"><a href="guide.html">‹ The puck</a></p>',1)
         s=s.replace('</div></section>', next_links(file)+'\n</div></section>')
         page(title, s, file)
-    reuse('music','sonos.html','Sonos · The Puck','Sonos')
+    reuse('music','sonos.html','Sonos · The Puck','Sonos',
+          '<div class="feel" style="margin-top:20px">'+tile(img('real-speakers','Six rooms as tiles, each filled to its volume with the percent'),
+          '<b>Every room at a glance.</b> Each room is a tile that fills with its volume. Tap one to join or leave the group.')+'</div>')
     reuse('cameras','nest-cameras.html','Nest cameras · The Puck','Nest cameras')
 
