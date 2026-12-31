@@ -1,6 +1,6 @@
 """perf/30fps (13 Dec): the shared gradient backdrop (firmware/main/ui_backdrop.c) and the chat
 on it. The chat's blurred-pal picture (434 KB read from PSRAM under every frame, and a blur
-at every open) is replaced by opaque dithered bands in the pal's own colours (owner, 13 Dec).
+at every open) is replaced by opaque dithered bands in the pal's own colours (13 Dec).
 The band arithmetic itself is music_band_tile, tested in test_music.py."""
 import re
 import unittest
@@ -66,7 +66,7 @@ class RefreshPeriod(unittest.TestCase):
 
 
 class OverTheGradient(unittest.TestCase):
-    """Owner, 13 Dec 10:43: no black bar behind "Watching", and Music's soft text shadow on text
+    """13 Dec: no black bar behind "Watching", and Music's soft text shadow on text
     and titles drawn straight over a gradient."""
     WATCH = (MAIN / "watch.c").read_text()
 
@@ -100,7 +100,7 @@ class OverTheGradient(unittest.TestCase):
 
 
 class ChatNeverBlack(unittest.TestCase):
-    """Owner, 13 Dec 1:26 PM, beta build in real use (fox, spoken asks): the chat background was
+    """13 Dec, beta build in real use (fox, spoken asks): the chat background was
     black. A voice ask takes the largest piece of PSRAM for the question before the chat opens;
     the bands then did not fit above the 300 KB floor, and a miss meant plain black."""
     BODY = NAV[NAV.index("static void chat_backdrop(bool opening)\n{"):NAV.index("// (No soft fades at the top and bottom edge any more")]

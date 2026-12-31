@@ -1,5 +1,5 @@
-"""Weather voice right as the card appears (owner, 19 Dec 7:58 AM PT: "weather is also slow to
-respond back with voice"). The bridge log showed the card going out at once but the first audio
+"""Weather voice right as the card appears (19 Dec).
+The bridge log showed the card going out at once but the first audio
 3.6-11.2 s after the ask: Claude's first sentence (2.5-5.5 s) and then making the voice
 (1.3-3.9 s). Now today's line is built from the forecast and made in Puffs' voice ahead of time,
 so it plays as the card is sent; plain asks skip Claude, other asks get Claude after the line."""
@@ -26,7 +26,7 @@ DATA = {
 
 class Narration(unittest.TestCase):
     def test_line_from_forecast(self):
-        w = puffs_forecast.build(DATA, "Springfield, WA", dt.datetime(2026, 12, 10, 7, 30))
+        w = puffs_forecast.build(DATA, "Springfield, IL", dt.datetime(2026, 12, 10, 7, 30))
         self.assertEqual(w["say"], "It's 44 and light rain in Springfield, with a high of 47 and a low of 39.")
 
     def test_plain_vs_more(self):

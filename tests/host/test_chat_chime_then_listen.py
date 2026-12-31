@@ -1,4 +1,4 @@
-"""Owner, 17 Dec 5:18 PM: "In chat, after you respond, play the chime and listen for my response".
+"""17 Dec: after an answer in chat, the chime, then listening..
 After each answer in Messages the rising chime plays first; the mic opens only once it has played out
 of the speaker (+150 ms, turn by turn), and the window to start talking counts from then."""
 import unittest

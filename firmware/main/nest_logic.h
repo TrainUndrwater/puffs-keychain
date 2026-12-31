@@ -1,4 +1,4 @@
-// Camera alerts while the Mac is off (owner, 22 Dec 1:09 PM, picked on the card: "Picture and AI summary"): Puffs hears
+// Camera alerts while the Mac is off (22 Dec, picked on the card: picture and AI summary): Puffs hears
 // Google's events itself, takes one still from the camera's live view, and OpenAI says what happened.
 // The parts that need no hardware (tests/host/test_nest.py). The same rules as companion/puffs_cameras.py.
 #pragma once

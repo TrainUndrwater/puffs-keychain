@@ -26,7 +26,7 @@ LOG="$HOME/Library/Logs/puffs-bridge.log"
 ERR="$HOME/Library/Logs/puffs-bridge.err.log"
 DOMAIN="gui/$UID"
 
-# Started through osascript (owner, 11 Dec 8:59): macOS never applies the Local
+# Started through osascript (11 Dec): macOS never applies the Local
 # Network switch to a LaunchAgent's own Python, so the bridge couldn't reach the
 # speakers or the keychain ("No route to host"). A child of osascript isn't checked.
 # exec keeps one process chain, so launchd's KeepAlive and stop still work.

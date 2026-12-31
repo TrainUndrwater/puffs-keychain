@@ -50,7 +50,7 @@ int cam_alert_ring_deg(int64_t shown_ms, int total_ms)
 cam_pending_t cam_alert_pending(bool awake, bool on_battery, bool wake_asked, int64_t age_ms)
 {
     if (awake) return CAM_TRY;
-    if (!wake_asked) return CAM_WAKE;   // on battery too (owner, 18 Dec 8:47 AM)
+    if (!wake_asked) return CAM_WAKE;   // on battery too (18 Dec)
     if (age_ms <= CAM_ALERT_WAIT_MS) return CAM_WAIT;
     // asked to wake and it didn't: the card only (on battery: still shows if you wake it soon)
     return on_battery && age_ms <= CAM_ALERT_LATE_MS ? CAM_WAIT : CAM_DROP;

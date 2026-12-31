@@ -1,4 +1,4 @@
-"""Helping Puffs understand a kid who is hard for speech-to-text (owner, 11 Dec 6:41):
+"""Helping Puffs understand a kid who is hard for speech-to-text (11 Dec):
 word hints for whisper, and the brain guesses kindly instead of failing."""
 import sys, unittest
 from pathlib import Path
@@ -34,7 +34,7 @@ class KindGuessing(unittest.TestCase):
         self.assertIn("trying the R version", p)
         self.assertIn("Never ask them to repeat or confirm", p)
         self.assertIn("never correct or comment on how they say words", p)
-        self.assertNotIn("Did you mean snow", p)   # owner, 13 Dec: no asking back
+        self.assertNotIn("Did you mean snow", p)   # 13 Dec: no asking back
 
 
 class FinalModel(unittest.TestCase):

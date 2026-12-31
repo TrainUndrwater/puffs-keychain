@@ -56,7 +56,7 @@ import ctypes, subprocess, tempfile
 
 
 class TapToPick(unittest.TestCase):
-    """Owner, 13 Dec 10:18 PM: the middle pal is the button. A swipe browses and never picks; a tap
+    """13 Dec: the middle pal is the button. A swipe browses and never picks; a tap
     on a side pal brings it to the middle first."""
     @classmethod
     def setUpClass(cls):
@@ -110,7 +110,7 @@ if __name__ == "__main__":
 
 
 class AlwaysThePal(unittest.TestCase):
-    """Owner, 13 Dec: the pal's own picture always shows in the picker, never a grey circle with
+    """13 Dec: the pal's own picture always shows in the picker, never a grey circle with
     its name. Every pal's small picture is made after boot and kept; a slot shows it scaled until
     its real size is ready."""
     def test_thumbs_kept_and_made_after_boot(self):
@@ -150,7 +150,7 @@ class AlwaysThePal(unittest.TestCase):
         self.assertNotIn("KNOWN_DIR", N)   # 27 Dec: no built-in names table; every face is the card's
 
 class NeverRestarts(unittest.TestCase):
-    """Two crashes on battery, 13 Dec 1:28 and 1:33 PM (no crash dump: a deliberate restart): a pal
+    """Two crashes on battery, 13 Dec (no crash dump: a deliberate restart): a pal
     switch with too little PSRAM restarted the keychain. Now it is refused up front, or falls back
     to the pal it was; it never restarts."""
 
@@ -208,7 +208,7 @@ class NeverRestarts(unittest.TestCase):
 
 
 class SharpAtOnce(unittest.TestCase):
-    """Owner, 16 Dec 10:06 PM: pals 'very pixelated' when the picker opens, then sharp. Each pal's
+    """16 Dec: pals 'very pixelated' when the picker opens, then sharp. Each pal's
     biggest picture is made first and shown at once (scaled down, it's sharp in every slot), instead of
     the 80 px small picture scaled up to 300 until all four sizes are made."""
     def test_biggest_first(self):
@@ -225,7 +225,7 @@ class SharpAtOnce(unittest.TestCase):
 
 
 class MiddlePalMoves(unittest.TestCase):
-    """Owner, 17 Dec 9:57 AM: "Animate the middle pal". The still shows first; a moment later the sprite
+    """17 Dec: the middle face is animated.. The still shows first; a moment later the sprite
     player plays that pal's idle row into the switcher with home's own two frame buffers (no new PSRAM),
     and a touch, a pick, a panel drag or closing puts the still back."""
     def test_wired(self):

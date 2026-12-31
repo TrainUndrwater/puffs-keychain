@@ -1,4 +1,4 @@
-"""The DA7280 kept its power through ESP resets and NACKed on 3 boots (GF, 17 Dec 1:11 PM): a general-call
+"""The DA7280 kept its power through ESP resets and NACKed on 3 boots (GF, 17 Dec): a general-call
 reset joins the bus recovery between probe tries, and a shutdown handler leaves the chip idle before any
 esp_restart."""
 import pathlib

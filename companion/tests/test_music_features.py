@@ -1,4 +1,4 @@
-"""The bridge's half of Music's feature checklist (owner, 16 Dec 7:03 PM: a small test per feature so
+"""The bridge's half of Music's feature checklist (16 Dec: a small test per feature so
 nothing quietly drops out of a branch). See tests/host/test_music_features.py for the keychain's.
 Run by tools/preflash.sh."""
 import sys
@@ -34,7 +34,7 @@ class BridgeMusicFeatures(unittest.TestCase):
     def test_recent_plays_in_the_chosen_room(self):   # Puffs sends the room Music controls with a Recent tap
         self.assertIn('entry, _ = sonos.play_recent(rid=arg("id"), room=arg("room"))', BRIDGE)
 
-    def test_resume_the_loaded_group(self):   # 16 Dec: "hit play", Bedroom + 5
+    def test_resume_the_loaded_group(self):   # 16 Dec: Play, Bedroom + 5
         self.assertEqual(ps.fast_command("can you go ahead and play some music"), "resume")
         self.assertEqual(ps.fast_command("resume"), "resume")
         self.assertIn("def resume(self, room: str = \"\", ", SRC)
@@ -46,19 +46,19 @@ class BridgeMusicFeatures(unittest.TestCase):
             self.assertIn(k, c)
         self.assertFalse(ps.wants_card("volume"))
 
-    def test_art_ids_kept(self):   # 16 Dec 5:35 PM: covers for cards saved before a restart
+    def test_art_ids_kept(self):   # 16 Dec: covers for cards saved before a restart
         self.assertEqual(ps.ART_IDS_KEPT, 300)
         self.assertIn('kept = self.state.setdefault("art", {})', SRC)
 
-    def test_queue_add_gets_time(self):   # 19 Dec 7:54 AM
+    def test_queue_add_gets_time(self):   # 19 Dec
         self.assertGreaterEqual(ps.QUEUE_ADD_TIMEOUT, 8)
         self.assertIn('t = QUEUE_ADD_TIMEOUT if action == "AddURIToQueue" else SOAP_TIMEOUT', SRC)
 
-    def test_outside_art_links_from_the_speakers(self):   # 16 Dec 6:37 PM: Sonos Radio art
+    def test_outside_art_links_from_the_speakers(self):   # 16 Dec: Sonos Radio art
         self.assertIn("return self.art_known_link(url)", SRC)
         self.assertIn('aid = sonos.art_for_url(u) if u else arg("id")', BRIDGE)
 
-    def test_covers_as_jpeg(self):   # 20 Dec 4:35 PM: "album art takes a long time to load"
+    def test_covers_as_jpeg(self):   # 20 Dec: cover art was slow to load
         self.assertIn('jpg=arg("f") == "jpg"', BRIDGE)
         self.assertIn("def sips_jpeg(", SRC)
         self.assertIn("live = next((x[\"art\"] for x in self.live.values()", SRC)

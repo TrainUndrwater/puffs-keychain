@@ -1,4 +1,4 @@
-"""19 Dec 5:06 and 5:17 PM: two panics in the lvgl task (lv_obj_mark_layout_as_dirty <- lv_obj_remove_flag <-
+"""19 Dec: two panics in the lvgl task (lv_obj_mark_layout_as_dirty <- lv_obj_remove_flag <-
 under_refr_cb, watch.c, 798b809). Home's screen was hidden under the settled Alerts list; un-hiding it (the Nest player
 opened, so the list was no longer settled) crashed: LVGL 9.4's lv_obj_remove_flag(.., HIDDEN) marks the parent's layout
 dirty, and a screen has no parent (lv_obj.c:311 -> lv_obj_pos.c:295, a NULL dereference). Rule: never hide a screen

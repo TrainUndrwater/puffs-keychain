@@ -1,4 +1,4 @@
-// Volume on the buttons in Messages (owner's decision card, 21 Dec 2:13 PM, "Volume in Messages, any mode"):
+// Volume on the buttons in Messages (21 Dec):
 // with Messages on top, a short press of the top (talk) button is one step louder and the bottom (rest) button one
 // step quieter; held, a step every HWVOL_REPEAT_MS. Every other screen keeps the buttons as they were, and you talk
 // in Messages with its on-screen mic. The decisions, with no hardware or LVGL, so the host tests run them

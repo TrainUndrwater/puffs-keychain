@@ -1,4 +1,4 @@
-"""Less Wi-Fi on battery (owner, 19 Dec 11:30 AM, options 2 and 4):
+"""Less Wi-Fi on battery (19 Dec, options 2 and 4):
 - the green dot's camera check turns Wi-Fi off as soon as the check is over (15 s at most, was 25 s
   every time);
 - at home the keychain's check-in is held by the bridge until something changes (up to 50 s),
@@ -27,7 +27,7 @@ class DotWindow(unittest.TestCase):
 
 
 class NightCheck(unittest.TestCase):
-    """Owner, 20 Dec 10:59 PM: resting on battery from 9:30 PM to 7 AM, one short check-in an hour to send battery.log
+    """20 Dec: resting on battery from 9:30 PM to 7 AM, one short check-in an hour to send battery.log
     and fetch a waiting build. No camera alert, no screen, no sound."""
     def setUp(self):
         self.m = rd("main.c")

@@ -1,4 +1,4 @@
-// The place card in Messages (owner, 22 Dec 1:12 PM "Build a maps card"): what it is, and its JSON, in place_logic.h.
+// The place card in Messages (22 Dec): what it is, and its JSON, in place_logic.h.
 //
 // nav.c makes it for a card JSON with "place":1 (chat_card_create: an answer's card, kept with the answer in the history
 // as the weather card is). Its map, when the Mac drew one, comes from the bridge (GET /place/map) in this file's own task

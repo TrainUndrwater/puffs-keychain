@@ -1,5 +1,5 @@
-// A small GIF decoder for animated drawings (owner OK'd "Build animated drawings on Puffs, as in this mockup?", 23 Dec
-// 4:18 PM). OpenAI answers an animated ask with a GIF (9 frames, 200 ms each, 464 px); the draw task turns each frame
+// A small GIF decoder for animated drawings, 23 Dec).
+// OpenAI answers an animated ask with a GIF (9 frames, 200 ms each, 464 px); the draw task turns each frame
 // into a JPEG for the camera player, and the GIF goes. No lv_gif: nothing decodes while it plays.
 //
 // It reads the GIF through a callback (a file on the SD card: the GIF is never held whole) and hands each frame's rows,

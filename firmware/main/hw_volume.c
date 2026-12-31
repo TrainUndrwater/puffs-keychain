@@ -21,7 +21,7 @@ bool hw_volume_here(void)
     if (nav_music_on_top()) return true;   // Music: the speakers' volume (music_hw_volume), with or without Puffs' own speaker
 #if CONFIG_PUFFS_SPEAKER
     // the screens that opt in: Messages, whose mic is how you talk there (Voice strip; Classic has none, so its
-    // buttons stay as they were), and Settings > Sound & voice > Voice, where the samples play (owner, 21 Dec 7:01 PM)
+    // buttons stay as they were), and Settings > Sound & voice > Voice, where the samples play (21 Dec)
     return (voicechat_on() && nav_chat_on_top()) || nav_voice_page_on_top();
 #else
     return false;

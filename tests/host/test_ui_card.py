@@ -27,7 +27,7 @@ class Layout(unittest.TestCase):
         self.assertEqual(round(0.94 * 255), 240)
 
     def test_fonts(self):
-        # 24 (owner, 13 Dec: 26 read large) with 2 px before the sub line
+        # 24 (13 Dec: 26 read large) with 2 px before the sub line
         self.assertIn("lv_obj_t *m = line(col, &inter_semibold_24, UI_CARD_MAIN_COL);", C)
         self.assertIn("lv_obj_set_style_margin_bottom(m, UI_CARD_MAIN_GAP, 0);", C)
         self.assertRegex(H, r"#define UI_CARD_MAIN_GAP 2 ")
@@ -196,7 +196,7 @@ int col_w(void) { return col.w; }
 
 
 class AlertIconInline(unittest.TestCase):
-    """Owner, 13 Dec: the alert's icon on the first line (icon, source, age), no lead slot."""
+    """13 Dec: the alert's icon on the first line (icon, source, age), no lead slot."""
     def test_top_icon(self):
         self.assertIn("lv_obj_t *ui_card_top_icon(lv_obj_t *card, int w);", H)
         b = C[C.index("lv_obj_t *ui_card_top_icon("):]
@@ -210,7 +210,7 @@ class AlertIconInline(unittest.TestCase):
         m = (FW / "music.c").read_text()
         card = w[w.index("static void alert_card_in("):]
         card = card[:card.index("\n}\n")]
-        # Watch-style alerts (18 Dec 7:37 PM) draw their own content-tall card in the library's fill
+        # Watch-style alerts (18 Dec) draw their own content-tall card in the library's fill
         self.assertNotIn("ui_card_create", card)
         self.assertIn("#define AW_FILL      UI_CARD_FILL", w)
         self.assertIn("#define AW_FILL_OPA  LV_OPA_COVER", w)   # opaque in Alerts: a plain fill per scroll frame (20 Dec)
@@ -231,7 +231,7 @@ class LvglStack(unittest.TestCase):
 
 
 class PressHalo(unittest.TestCase):
-    """Owner, 13 Dec: touching a Music control should show a light circle that grows and shrinks
+    """13 Dec: touching a Music control should show a light circle that grows and shrinks
     with the squish. One shared halo object in ui_press, behind the button, no children (no layer)."""
     def test_library(self):
         h = (FW / "ui_press.h").read_text()

@@ -30,7 +30,7 @@ class Tool(unittest.TestCase):
         self.addCleanup(t.cleanup)
         self.tools = puffs_tools.Tools({"vault": t.name, "folder": ""}, lambda what, result: None)
 
-    def test_never_sends_them_to_messages(self):   # owner, 21 Dec 8:17 PM: they're already in it
+    def test_never_sends_them_to_messages(self):   # 21 Dec: they're already in it
         self.assertNotIn("appears in Messages", puffs_tools.DRAW_SAID)
         self.assertIn("never tell them to look in Messages", puffs_tools.DRAW_SAID)
 
@@ -43,7 +43,7 @@ class Tool(unittest.TestCase):
                                            "description, every earlier change kept, the newest change first, under 300 characters. It can also make a short moving "
                                            "picture, a looping animation like a GIF: set animated true when they ask for it to move, "
                                            "dance, wave or be animated. It can't make a picture already drawn move: offer to draw it "
-                                           "again, moving.")   # (22 Dec 12:24 PM: refine while drawing; 23 Dec: moving pictures)
+                                           "again, moving.")   # (22 Dec: refine while drawing; 23 Dec: moving pictures)
         self.assertEqual(d["input_schema"]["properties"], {"subject": {"type": "string"}, "animated": puffs_tools.DRAW_ANIMATED, "change": puffs_tools.DRAW_CHANGE})
         self.assertEqual(d["input_schema"]["required"], ["subject"])
 

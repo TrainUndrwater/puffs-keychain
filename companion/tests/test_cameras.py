@@ -1,4 +1,4 @@
-"""Google Home camera alerts (owner, 17 Dec 10:06 PM): events grouped with their clip,
+"""Google Home camera alerts (17 Dec): events grouped with their clip,
 the clip made once into keychain frames, family skipped, the rest join the alert stack."""
 import json
 import shutil
@@ -16,7 +16,7 @@ import puffs_watch  # noqa: E402
 
 DEV = "enterprises/p/devices/d1"
 
-# Every test here gets a throwaway clip folder (owner, 18 Dec 10:38 AM: a test run that built
+# Every test here gets a throwaway clip folder (18 Dec: a test run that built
 # Cameras without patching CACHE_DIR pruned the REAL ~/.cache/puffs/cameras and the Front Yard
 # clip was gone). Tests that patch it themselves still can.
 REAL_CACHE = puffs_cameras.CACHE_DIR
@@ -100,7 +100,7 @@ class EventsTest(unittest.TestCase):
         self.assertEqual(s.ready()[0]["ts"], "2026-12-18T21:19:17.250Z")
 
     def test_a_session_alerts_once(self):
-        # 18 Dec 7:03 AM, the first real walk-past: the camera sent the person event again as the
+        # 18 Dec, the first real walk-past: the camera sent the person event again as the
         # session updated, and it became a second alert 3 s later
         clock = Clock()
         s = puffs_cameras.Sessions({"person"}, clock)
@@ -146,7 +146,7 @@ class DecideTest(unittest.TestCase):
         self.assertEqual(puffs_cameras.decide(self.d(kind="nothing"), [], ["motion"], sk), "nothing")
         # audit 18 Dec: a label alone never hides a person Google saw (a sign could steer it)
         self.assertEqual(puffs_cameras.decide(self.d(kind="nothing"), [], ["person"], sk), "")
-        # owner 18 Dec 8:34 AM: "Just the yard inflatable, nobody around" alerted. Once Claude has
+        # 18 Dec: "Just the yard inflatable, nobody around" alerted. Once Claude has
         # seen the clip's own frames, "nothing" is skipped even when Google said person
         self.assertEqual(puffs_cameras.decide(self.d(kind="nothing"), [], ["person"], sk, looked=True), "nothing")
         self.assertEqual(puffs_cameras.decide(self.d(kind="nothing", package=True), [], ["person"], sk, looked=True), "")
@@ -172,7 +172,7 @@ class ClipTest(unittest.TestCase):
         return mp4
 
     def test_crop_follows_movement_at_the_left_edge(self):
-        # owner picked option 3 (19 Dec 11:25 AM): the 11:08 AM walker was at the far left,
+        # owner picked option 3 (19 Dec): the 11:08 AM walker was at the far left,
         # outside the centre square; the crop slides to the movement, one x for the whole event
         mp4 = self._blob_clip("left.mp4", "10+6*n")   # walks right from x=10 to ~100
         f, iw, ih = puffs_cameras.motion_centre(mp4, ["-f", "mp4"])
@@ -205,7 +205,7 @@ class ClipTest(unittest.TestCase):
         self.assertGreater(f, 0.75)
         self.assertEqual(puffs_cameras.convert(mp4, self.tmp / "right", 160)["crop_x"], 280)
 
-    def test_a_camera_can_always_show_its_right_side(self):   # 29 Dec 3:29 PM: half of one view is blocked
+    def test_a_camera_can_always_show_its_right_side(self):   # 29 Dec: half of one view is blocked
         mp4 = self._blob_clip("tarp.mp4", "10+6*n")            # what moves is at the far left
         meta = puffs_cameras.convert(mp4, self.tmp / "fixed", 160, crop="right")
         self.assertEqual((meta["crop_x"], meta["crop_f"], meta["frames"]), (280, 1.0, 16))
@@ -221,7 +221,7 @@ class ClipTest(unittest.TestCase):
         self.assertIn('crop=self.crop.get(place.lower(), "")', src)   # every event's pictures
 
     def test_old_alert_gets_a_still_from_its_frames(self):
-        # owner, 18 Dec 6:42 PM: an alert cached before the still existed showed a black square
+        # 18 Dec: an alert cached before the still existed showed a black square
         ev = self.tmp / "cold1"
         ev.mkdir()
         subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=640x480",
@@ -241,9 +241,9 @@ class ClipTest(unittest.TestCase):
         self.assertEqual(meta["size"], 224)
         self.assertEqual(meta["frames"], 10)
         out = self.tmp / "out"
-        self.assertTrue((out / "still.jpg").is_file())   # the alert's one sharp picture (18 Dec 5:21 PM)
+        self.assertTrue((out / "still.jpg").is_file())   # the alert's one sharp picture (18 Dec)
         self.assertEqual((out / "frames.rgb565").stat().st_size, 10 * 224 * 224 * 2)
-        # the keychain plays JPEG frames (owner, 18 Dec 10:56 AM: raw frames were ~0.5 fps over Wi-Fi)
+        # the keychain plays JPEG frames (18 Dec: raw frames were ~0.5 fps over Wi-Fi)
         jpgs = sorted(out.glob("j[0-9][0-9].jpg"))
         self.assertEqual([j.name for j in jpgs][:2], ["j00.jpg", "j01.jpg"])
         self.assertEqual(len(jpgs), 10)
@@ -266,7 +266,7 @@ class ClipTest(unittest.TestCase):
         self.assertEqual(strip[last:last + 2], strip[:2])
 
     def test_convert_alert_part_first(self):
-        # owner, 19 Dec 8:54 AM (always faster): what the alert needs comes back first, the raw
+        # 19 Dec (always faster): what the alert needs comes back first, the raw
         # frames, H.264 clip and GIF follow on a thread
         import threading
         gate = threading.Event()
@@ -304,12 +304,12 @@ class ClipTest(unittest.TestCase):
             self.assertIsNone(cams.thumb("../x", 0))
 
     def test_describe_never_names_the_spot(self):
-        # owner 18 Dec 8:30 AM: the driveway camera's clip was called "the back patio"
+        # 18 Dec: the driveway camera's clip was called "the back patio"
         self.assertIn("never name the spot", puffs_cameras.DESCRIBE)
         self.assertNotIn("porch", puffs_cameras.DESCRIBE.split("Then one short detail")[0])
 
     def test_google_person_wins_over_a_late_frame(self):
-        # owner's card 18 Dec 1:25 PM ("Trust Google's label"): a 1:19:17 walk-by, live view at 1:19:44
+        # owner's card 18 Dec (Google's label is trusted): a 1:19:17 walk-by, live view at 1:19:44
         # showed only the car, and the alert said "Car pulled up". Google's person wins; the card
         # carries Nest's own time, not the Mac's.
         cache = self.tmp / "cache"
@@ -334,7 +334,7 @@ class ClipTest(unittest.TestCase):
             self.assertLess(abs(item["at"] - (t - 37)), 3)
 
     def test_headline_is_claudes_line_capped_and_no_picture_kept(self):
-        # owner, 19 Dec 12:48 PM: one headline (what happened), where underneath, said once
+        # 19 Dec: one headline (what happened), where underneath, said once
         cache = self.tmp / "cache"
         with mock.patch.object(puffs_cameras, "CACHE_DIR", cache), \
              mock.patch.object(puffs_watch, "STATE_PATH", self.tmp / "watch-title.json"), \
@@ -362,7 +362,7 @@ class ClipTest(unittest.TestCase):
             self.assertEqual((item["title"], item["question"]), ("Person at the driveway", "Driveway \u00b7 no picture"))
 
     def test_words_first_then_still_then_claude(self):
-        # owner picked "Sharp still + Live on tap" (18 Dec 5:21 PM, camera-still-live.png): the alert
+        # owner picked the sharp still first, live on a tap (18 Dec, camera-still-live.png): the alert
         # goes out on Google's words before the picture or Claude, then fills in; a later skip takes it back
         cache = self.tmp / "cache"
         w_tmp = self.tmp / "watch3.json"
@@ -383,7 +383,7 @@ class ClipTest(unittest.TestCase):
             self.assertGreaterEqual(cams.poke.call_count, 2)
             self.assertTrue(cams.still_jpg(rec["id"]).startswith(b"\xff\xd8"))
             item = watcher.summary()["items"][0]
-            self.assertEqual((item["title"], item["question"]), ("Someone carrying a box", "Driveway"))   # once Claude looked (19 Dec 12:48 PM)
+            self.assertEqual((item["title"], item["question"]), ("Someone carrying a box", "Driveway"))   # once Claude looked (19 Dec)
             with mock.patch.object(puffs_cameras, "describe", return_value={
                     "line": "Just the yard", "detail": "", "kind": "nothing", "carrier": "", "package": False}):
                 cams.looks.clear()
@@ -410,9 +410,9 @@ class ClipTest(unittest.TestCase):
             items = watcher.summary()["items"]
             self.assertEqual(len(items), 1)
             self.assertEqual(items[0]["type"], "watch")   # Stop watching / Got it, no firmware change
-            # the card (owner, 18 Dec 7:08 AM): what happened, then where and one detail, no repeats
-            # camera-still-live.png (18 Dec 5:21 PM): Google's words as the headline, Claude's line second
-            # owner, 19 Dec 12:48 PM: what happened is the headline, where is the line under it
+            # the card (18 Dec): what happened, then where and one detail, no repeats
+            # camera-still-live.png (18 Dec): Google's words as the headline, Claude's line second
+            # 19 Dec: what happened is the headline, where is the line under it
             self.assertEqual(items[0]["title"], "UPS driver dropped off a package")
             self.assertEqual(items[0]["question"], "Front door")
             self.assertEqual(items[0]["source"], "Front door")
@@ -563,7 +563,7 @@ class PokeTest(unittest.TestCase):
         op.open.assert_not_called()
 
     def test_poke_never_holds_up_the_caller_and_keeps_order(self):
-        # owner, 19 Dec 10:07 AM: a slow /api/show kept the live view 5 s behind a black screen
+        # 19 Dec: a slow /api/show kept the live view 5 s behind a black screen
         import threading
         c = puffs_cameras.Cameras({"cameras": {}, "device": "http://puffs.local", "token": "t"}, None, google=mock.Mock())
         gate, sent = threading.Event(), []
@@ -592,7 +592,7 @@ class PokeTest(unittest.TestCase):
 
 
 class AppTest(unittest.TestCase):
-    """The Cameras app (mockup cameras-app.png, OK'd 17 Dec 10:58 PM): screens 1, 2 and 4."""
+    """The Cameras app (mockup cameras-app.png, OK'd 17 Dec): screens 1, 2 and 4."""
 
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
@@ -648,7 +648,7 @@ class AppTest(unittest.TestCase):
     def test_quiet_hours_no_full_screen(self):
         self.assertTrue(puffs_cameras.in_quiet(time.mktime((2026, 12, 18, 23, 30, 0, 0, 0, -1))))
         self.assertFalse(puffs_cameras.in_quiet(time.mktime((2026, 12, 18, 9, 0, 0, 0, 0, -1))))
-        self.assertTrue(puffs_cameras.in_quiet(time.mktime((2026, 12, 18, 21, 30, 0, 0, 0, -1))))   # owner 8:59 AM
+        self.assertTrue(puffs_cameras.in_quiet(time.mktime((2026, 12, 18, 21, 30, 0, 0, 0, -1))))   # owner
         self.assertFalse(puffs_cameras.in_quiet(time.mktime((2026, 12, 18, 21, 29, 0, 0, 0, -1))))
         self.assertTrue(puffs_cameras.in_quiet(time.mktime((2026, 12, 18, 6, 59, 0, 0, 0, -1))))
         self.assertFalse(puffs_cameras.in_quiet(time.mktime((2026, 12, 18, 7, 0, 0, 0, 0, -1))))
@@ -660,7 +660,7 @@ class AppTest(unittest.TestCase):
 
 
 class TeachTest(unittest.TestCase):
-    """Tell Puffs (owner, 18 Dec 6:51 AM, mockup camera-teach.png): one optional button; what you
+    """Tell Puffs (18 Dec, mockup camera-teach.png): one optional button; what you
     say about a camera alert is kept on the Mac and read on every later look."""
 
     def setUp(self):
@@ -694,7 +694,7 @@ class TeachTest(unittest.TestCase):
         self.assertTrue(self.c.notes.find("mail truck")["skip"])
 
     def test_a_correction_replaces_what_was_misheard(self):
-        # owner, 20 Dec 6:57 PM: it heard wrong, and "no, that was ..." had nothing to do with the video any more
+        # 20 Dec: it heard wrong, and a correction had nothing to do with the video any more
         self.said["that's a stranger"] = {"teach": True, "label": "a stranger", "note": "at the mailbox", "person": False}
         fixed = "no, that's Alex (putting right what they said just before: that's a stranger)"
         self.said[fixed] = {"teach": True, "label": "Alex", "note": "lives here", "person": False}
@@ -703,7 +703,7 @@ class TeachTest(unittest.TestCase):
         self.assertEqual([n["label"] for n in self.c.notes.items], ["Alex"])
         self.assertEqual(self.c.about("c1"), '(about the camera video "Someone in a uniform at the mailbox", 2. Front Yard Camera)')
         self.assertEqual(self.c.about("c9"), "")
-        a = self.c.asking("c1")   # Claude answers from the alert's words (20 Dec 7:16 PM: "I can't see the camera feed")
+        a = self.c.asking("c1")   # Claude answers from the alert's words (20 Dec: "I can't see the camera feed")
         self.assertIn('"Someone in a uniform at the mailbox"', a)
         self.assertIn("just watched that video", a)
         self.assertEqual((a[0], a[-1], a.count("(")), ("(", ")", 1))
@@ -755,7 +755,7 @@ class TeachTest(unittest.TestCase):
         self.assertEqual(g.media("e"), "image")
 
     def test_live_view_frames_become_a_clip(self):
-        # 18 Dec: the cameras only have a live view; 2.5 s at 10 fps becomes the clip (9:02 PM)
+        # 18 Dec: the cameras only have a live view; 2.5 s at 10 fps becomes the clip
         folder = self.tmp / "cache" / "c5"
         def call(cmd, timeout=60, **req):
             if cmd == "offer":
@@ -776,15 +776,15 @@ class TeachTest(unittest.TestCase):
         self.assertTrue(clip.is_file())
         self.assertEqual(timer.call_args.args[0], puffs_cameras.LIVE_AFTER_S + 5)   # stopped after the after-frame
         meta = puffs_cameras.convert(clip, folder, 160)
-        self.assertEqual(meta["frames"], len(puffs_cameras.LIVE_AT))   # a still + a few for Claude (18 Dec 5:21 PM)
+        self.assertEqual(meta["frames"], len(puffs_cameras.LIVE_AT))   # a still + a few for Claude (18 Dec)
         self.assertTrue((folder / "still.jpg").is_file())
-        self.assertEqual(len(puffs_cameras.LIVE_AT), 25)   # smooth: 10 a second (owner, 18 Dec 9:02 PM)
+        self.assertEqual(len(puffs_cameras.LIVE_AT), 25)   # smooth: 10 a second (18 Dec)
         size = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=width", "-of", "csv=p=0",
                                str(folder / "j00.jpg")], check=True, capture_output=True, text=True).stdout.strip()
-        self.assertEqual(size, str(puffs_cameras.ALERT_PX))   # the clip fills the round screen (19 Dec 9:27 AM)
+        self.assertEqual(size, str(puffs_cameras.ALERT_PX))   # the clip fills the round screen (19 Dec)
 
     def test_live_view_tries_twice(self):
-        # owner 18 Dec 8:42 AM: the helper timed out connecting once; a second, fresh stream
+        # 18 Dec: the helper timed out connecting once; a second, fresh stream
         folder = self.tmp / "cache" / "c6"
         tries = []
         def call(cmd, timeout=60, **req):
@@ -807,7 +807,7 @@ class TeachTest(unittest.TestCase):
         self.assertEqual([c.args[0] for c in timer.call_args_list], [0, puffs_cameras.LIVE_AFTER_S + 5])   # the failed stream stopped at once
 
     def test_pending_for_a_resting_keychain(self):
-        # owner 18 Dec 8:47 AM: Wi-Fi off while resting on battery; it asks every 5 minutes
+        # 18 Dec: Wi-Fi off while resting on battery; it asks every 5 minutes
         self.c.settings["quiet"] = False
         self.assertEqual(self.c.pending(), {})
         self.c.cfg = {}
@@ -820,7 +820,7 @@ class TeachTest(unittest.TestCase):
         self.assertIn('"/camera/pending"', src)
 
     def test_an_alert_taken_back_doesnt_hide_the_one_before(self):
-        # 21 Dec 7:44 AM: a real alert, then 45 s later one that was dropped; the dot's check saw neither
+        # 21 Dec: a real alert, then 45 s later one that was dropped; the dot's check saw neither
         self.c.settings["quiet"] = False
         self.c.cfg = {}
         for eid in ("creal1", "cdrop2", "cdrop3"):
@@ -870,7 +870,7 @@ class TeachTest(unittest.TestCase):
 
 
 class ClipsAreSafe(unittest.TestCase):
-    """Owner, 18 Dec 10:38 AM: a Front Yard alert had no video. Its clip was made, then a test run
+    """18 Dec: a Front Yard alert had no video. Its clip was made, then a test run
     wiped the real clip folder, and a bridge restart forgot the event."""
 
     def test_tests_never_touch_the_real_clip_folder(self):
@@ -940,7 +940,7 @@ class BackgroundExtrasArePartFiles(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("ffmpeg"), "needs ffmpeg")
 class LateLiveTry(unittest.TestCase):
-    """19 Dec 3:42 PM (and 10:03 AM): the Front Yard live view failed twice (TimeoutError, then
+    """19 Dec (and 10:03 AM): the Front Yard live view failed twice (TimeoutError, then
     MediaStreamError) and the player opened on a dark square. Now one more try LIVE_RETRY_S later, in
     the background; a picture it gets goes through the same face check first, then fills in the
     alert and tells the keychain again. Temp cache only."""
@@ -1016,7 +1016,7 @@ class LateLiveTry(unittest.TestCase):
         self.c.poke.assert_not_called()
         self.w.remove_camera_alert.assert_called_once()
 
-    # owner, 21 Dec 11:23 AM: GPT may get the pictures. The same rule for both: the face check on the Mac comes first
+    # 21 Dec: GPT may get the pictures. The same rule for both: the face check on the Mac comes first
     def one_clip(self, names=(), failed=False, kinds=("person",)):
         """One event with a clip, down to the real call to a model. -> what happened, in order"""
         import puffs_llm

@@ -1,6 +1,6 @@
 # Haptics, phase 2: Apple-style feel
 
-Owner, 17 Dec 12:46 PM: "be ambitious… I like Apple in general… I'll defer to you." Phase 2 starts once
+17 Dec: Apple-style, ambitious. Phase 2 starts once
 today's bugs are closed (one clean tap every time, no long tails, motor always found).
 
 The sources below are from memory. Check each one (link, licence) before building on it.

@@ -27,7 +27,7 @@ static char s_id[MAX_VOICES][24], s_name[MAX_VOICES][20];
 static volatile int s_n, s_cur = -1;
 static volatile bool s_busy;
 static int s_pick;
-// a pick in progress (owner, 10 Dec): the check moves at once, dots while the
+// a pick in progress (10 Dec): the check moves at once, dots while the
 // Mac makes the hello, a sound wave while it plays; a newer tap wins
 static volatile int s_pending = -1, s_phase;   // phase: 0 none, 1 loading, 2 playing
 static volatile unsigned s_gen;
@@ -103,7 +103,7 @@ static void pick_task(void *arg)
     sync_seal_t *seal = NULL;
     esp_http_client_handle_t c = client(path, HTTP_METHOD_POST, &seal);
     // the whole hello is fetched into PSRAM first, then played in one go:
-    // playing it as it arrived stuttered whenever Wi-Fi hiccuped (owner, 9 Dec)
+    // playing it as it arrived stuttered whenever Wi-Fi hiccuped (9 Dec)
     const int cap = 16000 * 2 * 6;   // up to 6 s
     uint8_t *clip = heap_caps_malloc(cap, MALLOC_CAP_SPIRAM);
     bool ok = false, spk = false;
@@ -144,7 +144,7 @@ static void pick_task(void *arg)
 }
 #endif
 
-// The main switch, Mac + Claude or GPT (owner, 21 Dec 11:24 AM: "this master toggle"). The Mac holds it: it runs mail,
+// The main switch, Mac + Claude or GPT (21 Dec). The Mac holds it: it runs mail,
 // watches and cameras by it too. Here is only what the Mac last said, kept over a restart for before the first check-in
 static volatile int s_gpt = -1, s_gpt_want = -1;   // want: asked for, the Mac hasn't answered
 static volatile bool s_moved, s_mac_has_it;       // moved: a GPT picked here before the Mac had the switch was handed over (once)
@@ -374,5 +374,5 @@ void voices_pick(int i)
 #endif
 }
 
-// Replies always open in chat (owner, 19 Dec 7:51 AM: the "Replies in chat" switch is gone): see voices.h
+// Replies always open in chat (19 Dec: the "Replies in chat" switch is gone): see voices.h
 

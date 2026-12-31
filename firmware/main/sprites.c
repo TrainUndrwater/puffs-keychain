@@ -237,9 +237,9 @@ bool sprites_read_stats_take(unsigned *reads, unsigned *slowest_ms, unsigned *kb
 static size_t read_all_inner(int fd, uint8_t *dst, size_t n, bool use_bounce)
 {
     if (!use_bounce || s_lean) return read(fd, dst, n);   // other tasks: the player may free the bounce buffer
-    // taken only with IRAM_BOUNCE_FLOOR left over (22 Dec 11:21 AM: each "pal: back" after the camera player took
+    // taken only with IRAM_BOUNCE_FLOOR left over (22 Dec: each "pal: back" after the camera player took
     // these 8 KB again, with a call closing and the JPEG decoder open; internal fell to 6 KB). Without: straight in.
-    // A call live: not taken anew (28 Dec 19:06, internal at 11 KB as the face came back mid-call); one held stays
+    // A call live: not taken anew (28 Dec, internal at 11 KB as the face came back mid-call); one held stays
     if (!bounce && calm_iram_take_ok(calm_call_live(live_mem_state())) && iram_room(heap_caps_get_free_size(MALLOC_CAP_INTERNAL), heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
                              BOUNCE_BYTES, IRAM_BOUNCE_FLOOR))
         bounce = heap_caps_malloc(BOUNCE_BYTES, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
@@ -492,7 +492,7 @@ static void ra_free(void)
     for (int i = 0; i < RA_BLOCKS; i++) { heap_caps_free(s_ra[i]); s_ra[i] = NULL; }
 }
 
-// The ring as one piece from the top of PSRAM (psram_top_alloc; 27 Dec 3:34 PM: six callsim rounds with Pals and Music
+// The ring as one piece from the top of PSRAM (psram_top_alloc; 27 Dec: six callsim rounds with Pals and Music
 // between them, largest 424 KB down to 228: freed for Pals, a call or the Z's, its separate blocks came back each time
 // at the big block's bottom while small pieces took their old places, two more whenever PSRAM's free total allowed,
 // and the big block lost a block at a time). Freed, it joins the big block again; taken again, it goes back to the
@@ -865,7 +865,7 @@ static bool pal8_load(int fd, const sprite_hdr_t *h, bool dim)
     return true;
 }
 
-// A one-loop face has no sleep row (owner, 23 Dec 9:03 AM: one version, no mood copies): sleep
+// A one-loop face has no sleep row (23 Dec: one version, no mood copies): sleep
 // plays idle at 45%, what sprites_to_sd.py used to write as sleep.bin. Only the lit spans.
 static void dim_spans(int slot, uint16_t w, uint16_t h)
 {
@@ -879,7 +879,7 @@ static void dim_spans(int slot, uint16_t w, uint16_t h)
         }
 }
 
-// The pal's bottom edge (owner, 11 Dec 6:28: thin bright lines under the fox, one
+// The pal's bottom edge (11 Dec: thin bright lines under the fox, one
 // under the monster's feet). The frames end in a flat cut that moves 350-355 px
 // from frame to frame, so its last rows flick on and off; a stray row or two
 // can also sit apart under the feet. After each frame: drop a small island of
@@ -929,7 +929,7 @@ static void bottom_clean(int slot, uint16_t w, uint16_t h)
     #undef CLEANED
 }
 
-// A call short of room (27 Dec 2:10 PM: three calls from home with the face playing left PSRAM in pieces): the
+// A call short of room (27 Dec: three calls from home with the face playing left PSRAM in pieces): the
 // read-ahead's blocks (4-6 x 32 KB) go at the player's next pass and come back only after the call (off)
 void sprites_call_room(bool on)
 {
@@ -1055,7 +1055,7 @@ static void stamp_ring(uint16_t *px, int w, int h, int r, int width, uint16_t co
 
 // ------------------------------------------------------------ voice arc
 //
-// Listening (iOS redesign 02, owner approved 12 Dec 10:12 PM): a slim purple band on the rim
+// Listening (iOS redesign 02, 12 Dec): a slim purple band on the rim
 // running the full 10 to 2 o'clock across the top, round ends, 25 short white equaliser bars
 // inside it with their own shadows, and the soft drop shadow under the band. Still the only
 // listening signal. Everything is plain pixel writes.
@@ -1066,18 +1066,18 @@ static void stamp_ring(uint16_t *px, int w, int h, int r, int width, uint16_t co
 // 12 o'clock when it stops (~200 ms). V_BAND stays as the strip the bars live in.
 #define V_A0      (30.0f * (float)M_PI / 180.0f)    // 2 o'clock
 #define V_A1      (150.0f * (float)M_PI / 180.0f)   // 10 o'clock
-#define V_BAND    40        // the strip the bars live in, px (was 30; 17 Dec 7:05 PM: "taller and thicker")
+#define V_BAND    40        // the strip the bars live in, px (was 30; 17 Dec: taller and thicker)
 #define V_INSET   0         // its outer edge on the glass's edge (was 4: the bars reach 0.5 px from it)
 #define V_BARS    13        // level history (the newest drives the bars)
 #define V_FAT     25        // short equaliser bars across the band
 #define V_BAR_EDGE 0.5f     // px the bars keep inside the strip (was 2, then 1)
-#define V_BAR_W    12.0f    // bar width, px, square ends (was 7.5 with round ends; 17 Dec 9:58 PM: "thick bars, right angles")
+#define V_BAR_W    12.0f    // bar width, px, square ends (was 7.5 with round ends; 17 Dec: thick, with right angles)
 #define V_BAR_MIN  14.0f    // a quiet bar's length, px (was a 5 x 6 dot)
 #define V_ROW_Y    45.0f    // the status row's top on home (avatar.c: the % and the 48 px badge, y 45..93; was 40..88 until 19 Dec)
 _Static_assert(45 == UI_HOME_ROW_MID - UI_HOME_BADGE_D / 2, "V_ROW_Y: the status row's top");
 #define V_ROW_HALF 71.0f    // its half-width with the badge (130 px) and half a bar: bars above it
                             // stop at y 40 so the longer bars never touch the % or the badge
-#define V_BAR_GAIN 1.3f     // the voice lifts the bars 30% more (owner, 13 Dec 2:20 PM)
+#define V_BAR_GAIN 1.3f     // the voice lifts the bars 30% more (13 Dec)
 #define V_BAR_SPAN (108.0f * (float)M_PI / 180.0f)   // the bars run 54 degrees either side of 12
 #define V_MIC_K   1.08f     // (the mic glyph, still used by buttons)
 static volatile bool s_voice_on;
@@ -1101,7 +1101,7 @@ static inline void vput_span(const vtarget_t *t, int y, int x0, int x1, uint16_t
 }
 
 // A bar: a rectangle hw either side of the radius at angle (ca, sa), from r0 to r1 out from (cx, cy),
-// with square ends (17 Dec 9:58 PM), anti-aliased (18 Dec: "super jagged ... high resolution"). Each
+// with square ends (17 Dec), anti-aliased (18 Dec: jagged). Each
 // pixel near the bar gets the share of it the bar covers, from its centre's distance to the four
 // edges at sub-pixel precision: so the slanted sides, the flat ends and a bar's length as it moves
 // are all smooth. Only the pixels within a pixel of the bar are visited (its row-by-row span, 1 px wider).
@@ -1188,7 +1188,7 @@ static void voice_draw(const vtarget_t *t, float cx, float cy, float R)
     float ri = R - V_BAND, rm = R - V_BAND / 2.0f;
     // short radial bars inside the band, each a spring chasing the voice level with its
     // own weight (the mockup's resting shape: low at the ends, tallest near the middle).
-    // Calm, as since 10 Dec (owner: "a bit extreme and super reactive"): the level goes
+    // Calm, as since 10 Dec: the level goes
     // through an envelope (60 ms attack, 200 ms release), the springs are nearly critically
     // damped, the wiggle is small and slow.
     static float pos[V_FAT], vel[V_FAT], env;
@@ -1203,7 +1203,7 @@ static void voice_draw(const vtarget_t *t, float cx, float cy, float R)
     float lvl = env;
     float hw = V_BAR_W / 2.0f;                            // half a bar's width; square ends: a bar is 2 hl long
     float bar_hl[V_FAT];
-    // taller (owner, 13 Dec 2:20 PM: "equalizer bars need to be taller"): 1 px from the band's
+    // taller (13 Dec): 1 px from the band's
     // edge (was 2) and the voice lifts them 30% more of the way
     float maxhl = V_BAND / 2.0f - V_BAR_EDGE;             // stays inside the band
     for (int i = 0; i < V_FAT; i++) {
@@ -1233,7 +1233,7 @@ static void voice_draw(const vtarget_t *t, float cx, float cy, float R)
         if (r1 - r0 < 2) r0 = r1 - 2;   // squeezed: a sliver at the rim
         vbar(t, cx, cy, ca, sa, r0, r1, hw, purple);
     }
-    // no mic badge any more: the arc alone says it's listening (owner, 9 Dec, layout B)
+    // no mic badge any more: the arc alone says it's listening (9 Dec, layout B)
     (void)vmic;
 }
 
@@ -1252,11 +1252,11 @@ static void voice_tick(lv_timer_t *tm)
 {
     (void)tm;
     if (!s_vo) return;
-    // home only: over a card, a draft or the chat it covered their own mic and words (owner, 9 Dec)
+    // home only: over a card, a draft or the chat it covered their own mic and words (9 Dec)
     // only while it's listening, on every screen (home, Chat, drafts, Watching)
     // home and Chat; drafts and cards have their own pulsing mic at the bottom
     // and never Watching's own listening: swiping home from a draft mid-answer
-    // flashed the arc for a moment (owner, 9 Dec)
+    // flashed the arc for a moment (9 Dec)
     int64_t now = esp_timer_get_time();
     int off_ms = s_vo_off_us ? (int)((now - s_vo_off_us) / 1000) : MA_RETRACT_MS;
     bool retracting = !s_voice_on && off_ms < MA_RETRACT_MS;   // pulling back in after it stopped
@@ -1299,7 +1299,7 @@ static void voice_overlay_make(void)
 
 // ------------------------------------------------- single-loop pals
 // A pal with one loop for every state (idle.bin and talking.bin the same
-// pictures) gets its life from small moves instead (owner 9 Dec): a lift
+// pictures) gets its life from small moves instead (9 Dec): a lift
 // while listening, a bob while talking, a pop on wake. Only a translate:
 // scaling a 380 px frame every tick would cost the frame rate.
 static bool s_single;
@@ -1371,9 +1371,9 @@ void sprites_set_voice(bool on)
 {
     if (s_voice_on == on) return;
     // the equalizer starts listening: Thinking (Experimental's two faint pulses), once, first, in the same
-    // call, so buzz and arc land together (owner, 19 Dec 7:29 / 7:32 AM); every start, follow-ups too,
+    // call, so buzz and arc land together (19 Dec); every start, follow-ups too,
     // never on stop, never repeating; Strength 0: none
-    // A tap that started it (the Messages mic) already buzzed: one tap, one buzz (owner, 20 Dec 1:49 PM)
+    // A tap that started it (the Messages mic) already buzzed: one tap, one buzz (20 Dec)
     if (on && haptic_strength() > 0 && !ui_micro_tap_quiet()) haptic_play_named("thinking");
     if (!on) s_ov_reset = true;   // next frames clear whole rows (both buffers)
     else memset(s_vhist, 0, sizeof(s_vhist));
@@ -1439,16 +1439,16 @@ static int64_t s_one_back_since;   // given back, its block not free yet: since 
 static bool s_one_back_said;
 // Rebuilt after the player: the pal's buffers are new (black). One frame is drawn at once, even under a cover or a
 // hold, and before the quick-ask stills are read again (~870 KB from the card), so home never shows an empty pal
-// (owner 20 Dec 12:34 PM: "my puffs disappeared and then it loaded, but it took some time")
+// (20 Dec)
 static bool s_rebuilt_show;
 static int64_t s_rel_back_at;
-static uint8_t *s_talk_still[2];          // SPR_LISTENING, SPR_THINKING (the laptop "One sec", owner 9 Dec)
+static uint8_t *s_talk_still[2];          // SPR_LISTENING, SPR_THINKING (the laptop "One sec", 9 Dec)
 static char s_talk_still_dir[64];
 static sprite_state_t s_still_shown = SPR_COUNT;
 
 // The top-right of the pal's head, in its own frame (measured from the first
 // idle frame), for the dozing Z's: they start there and rise up and right,
-// whatever the pal's size and padding (owner, 9 Dec)
+// whatever the pal's size and padding (9 Dec)
 static int s_head_x = -1, s_head_y = -1;
 static char s_head_dir[64];   // whose head s_head_x/y are (load_talk_stills, or a pick's first frame)
 // the picture where it belongs (display lock held): busts on the bottom edge, others in the middle,
@@ -1482,7 +1482,7 @@ static bool head_from(const uint16_t *px, int w, int h)
 static void head_push(void)
 {
     ESP_LOGI(TAG, "%s: head's top right at %d,%d in the frame", s_dir, s_head_x, s_head_y);
-    // once per pal: how far it moves down so its head starts UI_HOME_PAL_TOP_MIN or lower (19 Dec 7:28 AM)
+    // once per pal: how far it moves down so its head starts UI_HOME_PAL_TOP_MIN or lower (19 Dec)
     int push = s_head_y < 0 || !s_h ? 0 : pal_push_for(s_h, pal_dy_base(), s_head_y, UI_HOME_PAL_TOP_MIN);
     if (push != s_push) {
         s_push = push;
@@ -1894,10 +1894,10 @@ static bool face_back_waits(void)
 static struct { int64_t t0, blocks, opened; int wait, lock, tries; } s_ho;
 static int64_t s_rel_fail_since;
 static int64_t s_compact_at;
-// No room for the face's frames on the way back (27 Dec 2:15 PM: home with no face after a call): what else can go,
+// No room for the face's frames on the way back (27 Dec: home with no face after a call): what else can go,
 // goes, before each try (at most every 3 s): the read-ahead's blocks, the pool's spare frame blocks, the last-resort
 // block and Alerts' made-ahead picture. The tries go on (every 250 ms) till the face is back
-// 27 Dec, 14:42: Music closed with PSRAM at 30 KB and home stayed blank: also the talking bar's glass copy and the
+// 27 Dec: Music closed with PSRAM at 30 KB and home stayed blank: also the talking bar's glass copy and the
 // call's kept buffers (~176 KB), and at most every FACE_COMPACT_MS (the tries themselves every FACE_RETRY_MS)
 static void frames_compact(void)
 {
@@ -1923,11 +1923,11 @@ static bool frames_rebuild(void)
     // its own pair (arena, 27 Dec): only those for 2 s (a borrower giving one back), then the pool too
     bool pool_ok = s_rel_failed && esp_timer_get_time() - s_rel_fail_since > 2000000;
     // room is made only once the pool may serve it: until then only the pair will do, and no freed room brings it sooner
-    // (28 Dec 8:44: a clip closed mid-frame; Alerts' picture and the read-ahead went for nothing)
+    // (28 Dec: a clip closed mid-frame; Alerts' picture and the read-ahead went for nothing)
     if (was_out && pool_ok) frames_compact();
     for (int i = 0; i < 2; i++)
         if (!s_buf[i]) s_buf[i] = bigbuf_face_get((size_t)s_w * s_h * 2, true, pool_ok);   // the clip's blocks, as they are
-    // 23 Dec 7:01 PM ("background missing"): PSRAM in pieces (largest 296 KB) after the camera player, so the
+    // 23 Dec (the background was missing): PSRAM in pieces (largest 296 KB) after the camera player, so the
     // second 434 KB frame never came and home stayed without its face. Past 2 s, one buffer serves both: a frame
     // may tear while it decodes, but the face is there
     if (s_buf[0] && !s_buf[1] && s_rel_failed && esp_timer_get_time() - s_rel_fail_since > 2000000) {
@@ -2127,7 +2127,7 @@ static bool guest_fits(const sprite_hdr_t *g)
     return s_buf[0] && s_buf[1] && s_buf[0] != s_buf[1] && g->w <= 466 && g->h <= 466 && bigbuf_cap(s_buf[0]) >= n && bigbuf_cap(s_buf[1]) >= n;
 }
 
-// Which states play the same clip on this face (29 Dec 6:04 PM: picked up, it played 2.6 s of its "wake" row, faded, and began
+// Which states play the same clip on this face (29 Dec: picked up, it played 2.6 s of its "wake" row, faded, and began
 // again: one-loop faces have no such row, or a copy, so idle's own loop was opened twice). Looked at once a face, at its first
 // change of state, never at a pick
 static char s_clips_dir[64];
@@ -2181,7 +2181,7 @@ static void player_task(void *arg)
     size_t frame_bytes = (size_t)s_w * s_h * 2;
     for (;;) {
         bigbuf_trim();   // big blocks nobody took in 3 s go back
-        if (bounce && calm_connecting(live_state())) {   // a call connecting: its asks get internal RAM first (28 Dec 19:40:48)
+        if (bounce && calm_connecting(live_state())) {   // a call connecting: its asks get internal RAM first (28 Dec)
             card_lock();
             heap_caps_free(bounce);   // the face reads straight in meanwhile; not taken again in the call (calm_iram_take_ok)
             bounce = NULL;
@@ -2253,7 +2253,7 @@ static void player_task(void *arg)
             if (face_back_waits() && ((s_hold & HOLD_APP_OVER) || nav_sheet_covers_home())) { vTaskDelay(pdMS_TO_TICKS(20)); continue; }
             if (!s_ho.tries++) s_ho.wait = (int)((esp_timer_get_time() - s_ho.t0) / 1000);
             if (face_back_held()) { vTaskDelay(pdMS_TO_TICKS(30)); continue; }   // a call under Messages: after it (28 Dec)
-            // a pal of another size chosen meanwhile (the one shown was hidden, 23 Dec 7:01 PM): the re-size below
+            // a pal of another size chosen meanwhile (the one shown was hidden, 23 Dec): the re-size below
             // makes the new pal's frames; rebuilding the old size first could wait for room forever
             if (!s_resize_w && !frames_rebuild()) { ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(FACE_RETRY_MS)); continue; }   // no room yet: the pal waits, never a crash
             frame_bytes = (size_t)s_w * s_h * 2;
@@ -2354,7 +2354,7 @@ static void player_task(void *arg)
                          (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024), s_prev_pal);
                 s_face_failed = true;
                 s_face_note_new = true;
-                // never a restart (two crashes on battery while pals were switched, owner 13 Dec):
+                // never a restart (two crashes on battery while pals were switched, 13 Dec):
                 // back to the pal it was, at its own size. (Its name stays in NVS for the next
                 // boot, which has the room: this task's stack is in PSRAM, so no flash write here.)
                 storage_event("pal %s: no room for %dx%d frames (PSRAM free %u KB, largest %u KB): staying on %s",
@@ -2529,7 +2529,7 @@ static void player_task(void *arg)
         }
 
         // listening on home (BOOT, follow-up, hands-free): the listening row keeps
-        // playing from the card under the bars (owner 9 Dec: the face moves),
+        // playing from the card under the bars (9 Dec: the face moves),
         // read straight into PSRAM so Wi-Fi keeps its internal RAM
         bool listen_anim = !s_paused && s_hold == SPRITES_HOLD_TALK && s_want == SPR_LISTENING;
         s_lean = listen_anim;
@@ -2568,14 +2568,14 @@ static void player_task(void *arg)
                 card_unlock();
             }
             // covered for a while (an app, Messages, the record screen, a camera, a note, a call): the read-ahead's
-            // 128-192 KB go too, made again when the face next plays (27 Dec 2:17 PM: PSRAM at 9 KB under Music's
+            // 128-192 KB go too, made again when the face next plays (27 Dec: PSRAM at 9 KB under Music's
             // Speakers sheet, then a freeze). Not for a pull, a screenshot, a quick ask or a sync (short, or own reads)
             if ((s_hold & RA_COVER_HOLDS) && s_ra[0]) {
                 if (f) ra_detach(fileno(f));
                 ra_free();
             }
             // a fade cut short by a cover or hold: its ~180 KB snapshot goes back now, not
-            // whenever the pal next runs (Music re-open was 184 KB short, 11 Dec 1:24)
+            // whenever the pal next runs (Music re-open was 184 KB short, 11 Dec)
             if (fade_from) {
                 bigbuf_drop(fade_from);   // the room is wanted now (whatever covers the pal)
                 fade_from = NULL;
@@ -2583,7 +2583,7 @@ static void player_task(void *arg)
             }
             if (!s_paused && s_hold == SPRITES_HOLD_TALK) {
                 talk_step(&slot);
-                vTaskDelay(pdMS_TO_TICKS(30));   // ~30 fps bars (was 80 ms: ~10 fps, owner 9 Dec)
+                vTaskDelay(pdMS_TO_TICKS(30));   // ~30 fps bars (was 80 ms: ~10 fps, 9 Dec)
                 continue;
             }
             if (pwrsleep_light_on()) ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(1000));   // leaving the light dot pokes it
@@ -2607,7 +2607,7 @@ static void player_task(void *arg)
             // a new state (not the first): fade from the picture on screen now
             if (cur != SPR_COUNT && want != cur && s_buf[slot ^ 1]) {
                 // a pooled block if one waits; freed outright after (an app opened just after a wake wants the room). Only
-                // with room for it (27 Dec 14:42: "9 failed allocs (last 288800 B)", the fade's ask with the face's two
+                // with room for it (27 Dec: "9 failed allocs (last 288800 B)", the fade's ask with the face's two
                 // frame blocks in use: each one woke the rescue and gave the last-resort block away): no room, no fade.
                 // Asked only if it fits now (a free frame block, a pooled one, or the heap's largest piece with 64 KB
                 // over): never a failed allocation, never the rescue
@@ -2671,7 +2671,7 @@ static void player_task(void *arg)
             if (!pal8_load(fileno(f), &h, sleep_dim))   // version 3's palettes (27 Dec); its frames won't unpack without
                 ESP_LOGW(TAG, "%s: palettes unreadable", s_pal);
             s_from_mem = cur == SPR_IDLE && s_idle_mem && !strcmp(s_idle_pal, s_pal);
-            // 27 Dec 9:16: Juniper picked, her first frame in 344 ms, but her loop opens with ~0.5 s of still frames:
+            // 27 Dec: Juniper picked, her first frame in 344 ms, but her loop opens with ~0.5 s of still frames:
             // a pick starts where the loop moves (only a pick: not a wake, a state change or a loop's restart)
             // 27 Dec: picked in Faces with its start frame read there: no profile read, no walk, no first card read
             pick_use = face_pending && cur == SPR_IDLE && !vid && !sleep_dim && pick_ready(s_pal, &h) && (h.version == 2 || s_p8_rows);
@@ -2813,7 +2813,7 @@ static void player_task(void *arg)
         int card_ms = (int)(s_card_us / 1000), unpack_ms = read_ms > card_ms ? read_ms - card_ms : 0;
         loop_read_us += esp_timer_get_time() - r0;
         n_loop_read++;
-        vTaskDelay(1);   // 1 ms between frames: other card users get the FatFs lock even when the card is behind (23 Dec 12:05 PM)
+        vTaskDelay(1);   // 1 ms between frames: other card users get the FatFs lock even when the card is behind (23 Dec)
         if (frame == 0 && esp_timer_get_time() < s_loops_until)
             use_log("pal: %s restart read %d ms (frame 0, %s)" ": card %d ms, unpack %d ms", s_pal, read_ms, s_from_mem ? "memory" : "card",
                     card_ms, unpack_ms);
@@ -2825,7 +2825,7 @@ static void player_task(void *arg)
             fclose(f);
             f = NULL;
             s_wd_readfail = true;
-            if (s_rebuilt_show) {   // coming back and its first frame won't read (27 Dec 14:42: PSRAM 30 KB): room, and
+            if (s_rebuilt_show) {   // coming back and its first frame won't read (27 Dec: PSRAM 30 KB): room, and
                 frames_compact();   // again in FACE_RETRY_MS, till it's back (never a hot loop, never given up)
                 vTaskDelay(pdMS_TO_TICKS(FACE_RETRY_MS));
             }
@@ -3117,7 +3117,7 @@ static uint8_t *load_still_into(const char *path, int *w, int *h, bool player, u
     } else if (ok && hd.version == 2) {
         // row by row, straight into the picture: no second whole-frame buffer
         // (that one failed once PSRAM got tight: pals "Not on card", 9 Dec)
-        // the middle frame of the loop, not the first (owner, 23 Dec 11:01 AM photo: reindeer5 fades in from black,
+        // the middle frame of the loop, not the first (23 Dec photo: reindeer5 fades in from black,
         // its first frame is empty, so the home face never measured it and drew it at the last face's place and size)
         uint32_t len = 0;
         for (int skip = vc_still_frame(hd.frames); ok && skip > 0; skip--)
@@ -3148,7 +3148,7 @@ static uint8_t *load_still_file(const char *path, int *w, int *h, bool player)
 // First idle frame of a pal as a still picture (PSRAM, w x h RGB565), for the
 // Pals app and the Apps tile. Free with heap_caps_free.
 // Where the art is in a face's frame, from the middle idle frame's rows read one at a time (a 1 KB row, never a
-// whole still): the home face's place can't wait on a 290 KB block of PSRAM (23 Dec 5:56 PM: PSRAM's largest block
+// whole still): the home face's place can't wait on a 290 KB block of PSRAM (23 Dec: PSRAM's largest block
 // was 280 KB, the 380 px still didn't load, and one face showed in the last one's place). Packed (version 2) and
 // indexed (version 3, 27 Dec) sets only.
 // 27 Dec: a version 3 face's palettes for measuring (4 KB of PSRAM's bss, no block to find) and a row of its indexes.
@@ -3420,7 +3420,7 @@ bool sprites_start(lv_obj_t *img)
     lv_timer_create(face_wd_tick, FACE_RETRY_MS, NULL);   // the face watch (28 Dec)
     bsp_display_unlock();
     // the new pals (380 px, head and shoulders) sit on the bottom edge so the
-    // bust runs off the round glass instead of ending in a straight cut (owner 9 Dec)
+    // bust runs off the round glass instead of ending in a straight cut (9 Dec)
     if (s_h == 380 || (s_w == 466 && s_h < 466)) {
         bsp_display_lock(-1);
         lv_obj_align(img, LV_ALIGN_BOTTOM_MID, pal_dx(), pal_dy());   // Moss's head sits 10 px right of his frame's centre (measured, 9 Dec)
@@ -3470,8 +3470,8 @@ void sprites_reload(void)
 }
 
 // The Pals picker's three pictures need ~825 KB of PSRAM that the quick-ask stills
-// (listening, laptop) hold; with both, the picker's pictures failed to load (11 Dec,
-// 7:05: grey circles after 50 rounds). Lent while it's open, read again after.
+// (listening, laptop) hold; with both, the picker's pictures failed to load (11 Dec:
+// grey circles after 50 rounds). Lent while it's open, read again after.
 void sprites_lend_stills(bool on)
 {
     s_lend = on;

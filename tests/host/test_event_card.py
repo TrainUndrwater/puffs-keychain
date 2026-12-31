@@ -80,9 +80,9 @@ class Words(unittest.TestCase):
 
     def test_only_what_there_is(self):
         self.assertEqual(self.card(), {"event": 1, "when": "Today, 1:30 to 4:30 PM", "title": "A made-up game"})
-        full = dict(title=b'The "long" title', place=b"Made-Up Pool", street=b"400 Example St", notes=b"a \\ b", map=b"p0123456789", addr=b"400 Example St, Seattle", drive_min=22)
+        full = dict(title=b'The "long" title', place=b"Made-Up Pool", street=b"400 Example St", notes=b"a \\ b", map=b"p0123456789", addr=b"400 Example St, Sampton", drive_min=22)
         c = self.card(**full)
-        self.assertEqual((c["title"], c["notes"], c["map"], c["addr"], c["chips"]), ('The "long" title', "a \\ b", "p0123456789", "400 Example St, Seattle", ["22 min drive", "Leave by 1:08"]))
+        self.assertEqual((c["title"], c["notes"], c["map"], c["addr"], c["chips"]), ('The "long" title', "a \\ b", "p0123456789", "400 Example St, Sampton", ["22 min drive", "Leave by 1:08"]))
         off = self.card(mac=False, **full)                                                             # Mac off: words only
         self.assertFalse({"map", "addr"} & set(off))
         self.assertNotIn("map", self.card(map=b"../../etc/x"))
@@ -177,7 +177,7 @@ class Card(unittest.TestCase):
         self.assertEqual(rows[5][3], -1, out)
         self.assertLess(h, 515)                                                                 # every line it can have
 
-    def test_music_never_built_on_the_loops_stack(self):   # 30 Dec 8:03: 1,000 bytes left
+    def test_music_never_built_on_the_loops_stack(self):   # 30 Dec: 1,000 bytes left
         f = H.func(read("nav.c"), "void nav_open_music(void)")
         self.assertIn('if (!strcmp(pcTaskGetName(NULL), "main")) {', f)
         self.assertLess(f.index("lv_async_call(open_music_cb, done)"), f.index("music_open_panel();"))

@@ -1,4 +1,4 @@
-// Flashing over Wi-Fi (owner, 19 Dec). See ota.h and docs/OTA.md.
+// Flashing over Wi-Fi (19 Dec). See ota.h and docs/OTA.md.
 //
 // tools/puffs_ota.py hands the build to the bridge on the Mac; the keychain fetches it from there
 // (see "the keychain fetches it" below) and keeps it only if its sha256 matches the offer, which
@@ -68,7 +68,7 @@ static volatile bool s_report_due;
 static volatile int s_report_seq;
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 static char s_last[65];             // NVS ota_last, read at boot (NVS can't be read from a PSRAM stack)
-// No room in internal RAM for the fetch's two tasks (19 Dec 1:13 PM, "no room for the task": the
+// No room in internal RAM for the fetch's two tasks (19 Dec, "no room for the task": the
 // critical pill fix never came) isn't the build's fault: the offer is taken again a little later
 #define NO_ROOM "no room for the task"
 #define OTA_RETRY_MS 20000
@@ -88,7 +88,7 @@ static volatile bool s_restart;   // main's loop restarts after writing battery.
 bool ota_restart_wanted(void) { return s_restart; }
 
 // What GET /api/ota says of this start, kept at boot: IDF maps flash to read it, and doing that on the web server's stack
-// (in PSRAM) stops the chip (30 Dec 1:55 PM, 27 Dec; tests/host/test_flash_map.py)
+// (in PSRAM) stops the chip (30 Dec, 27 Dec; tests/host/test_flash_map.py)
 static const char *volatile s_state = "usb";   // USB-flashed builds carry no state
 static char s_bad_slot[17];
 static void check_healthy(void *arg)
@@ -372,7 +372,7 @@ static void *still_get(size_t n) { return bigbuf_get_if_room(n, 0); }   // the l
 static bool borrow_all(void) { return borrow_frames(s_still_all); }
 static void make_room_if_all(void) { if (s_still_all) make_room(); }
 
-// The fetch: HTTP only, no flash, so its stack is in PSRAM (19 Dec 1:13 PM: "no room for the task")
+// The fetch: HTTP only, no flash, so its stack is in PSRAM (19 Dec: "no room for the task")
 static void pull_task(void *arg)
 {
     (void)arg;
@@ -541,7 +541,7 @@ void ota_offer(long size, const char *sha, bool now)
     if (push) use_log("ota: %s, taken at once", now ? "the owner said push" : "restarted for room");
     s_pulling = true;
     if (xTaskCreatePinnedToCoreWithCaps(pull_task, "ota_pull", 6144, NULL, 4, NULL, 1, MALLOC_CAP_SPIRAM) != pdPASS) {   // HTTP only: PSRAM
-        s_pulling = false;   // not a failure of the build (19 Dec 1:13 PM: the pill fix never came): again later
+        s_pulling = false;   // not a failure of the build (19 Dec: the pill fix never came): again later
         ESP_LOGW(TAG, "%s: trying again in %d s", NO_ROOM, OTA_RETRY_MS / 1000);
         s_retry_at = esp_timer_get_time() / 1000 + OTA_RETRY_MS;
         s_offer[0] = 0;

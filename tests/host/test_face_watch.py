@@ -1,4 +1,4 @@
-"""27 Dec, 14:42 on de8f9f77: Music opened with Sonos playing took PSRAM from 307 to 30 KB in 4 s (its Recent covers,
+"""27 Dec on de8f9f77: Music opened with Sonos playing took PSRAM from 307 to 30 KB in 4 s (its Recent covers,
 the kept JPEGs, the art); Music closed while short, the face got no frame and home stayed blank; the room came back
 ~20 s later and the face never tried again. Now the face tries every 250 ms, making room (the read-ahead, the pool,
 the last-resort block, Alerts' picture, the call's kept buffers, the bar's glass copy), and a watchdog logs why and

@@ -188,7 +188,7 @@ class ClipPlayerOnCoreOne(unittest.TestCase):
 
 
 class ClipStartsWhenPsramIsInPieces(unittest.TestCase):
-    """22 Dec 11:54 AM, after a call: "camera clip: 5 tries in 5378 ms, never started (card yes, worker: waiting ...,
+    """22 Dec, after a call: "camera clip: 5 tries in 5378 ms, never started (card yes, worker: waiting ...,
     PSRAM largest 288 KB)". The still held the clip's first 464 px buffer; the second (430 KB) never fit, so every
     try a second apart returned without a clip or a log line. Now one more try, then the still's buffer alone."""
 

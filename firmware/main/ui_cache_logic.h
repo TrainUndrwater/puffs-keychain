@@ -155,7 +155,7 @@ static inline void uc_decode_line(const uint16_t *op, uint16_t *col, uint8_t *al
 }
 
 // The pictures are a convenience and must never compete with a voice ask or a short heap
-// (owner, 13 Dec, beta build in real use: black chat backdrop, slow replies, a restart). While
+// (13 Dec, beta build in real use: black chat backdrop, slow replies, a restart). While
 // this says true every picture is given back and none is made; rows draw themselves.
 #define UC_YIELD_PS  (400 * 1024)   // free PSRAM under this (29 Dec: never less left in a talk)
 #define UC_YIELD_INT (24 * 1024)    // free internal RAM under this

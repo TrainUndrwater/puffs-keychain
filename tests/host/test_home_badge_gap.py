@@ -1,5 +1,5 @@
 """Home: the orange alert badge sits 5 px under the status strip, and the pal at least 5 px under the
-badge (owner photo, 19 Dec 7:28 AM, the zombie: "5 pixels of padding above the alert and ... below")."""
+badge (owner photo, 19 Dec, the zombie: 5 px above and below)."""
 import ctypes, pathlib, re, subprocess, tempfile, unittest
 
 M = pathlib.Path(__file__).resolve().parents[2] / "firmware" / "main"

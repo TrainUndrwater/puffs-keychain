@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Battery use per rest stage from the keychain's battery.log (owner, 17 Dec 6:02 PM: battery test).
+"""Battery use per rest stage from the keychain's battery.log (17 Dec: battery test).
 
     tools/battery_report.py /Volumes/<card>/puffs/battery.log [more logs...]
     tools/battery_report.py --fetch      # copies it off the keychain over Wi-Fi first (on this Mac)

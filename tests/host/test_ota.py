@@ -1,4 +1,4 @@
-"""Flashing over Wi-Fi (owner, 19 Dec): two app slots with settings kept in place, rollback on in
+"""Flashing over Wi-Fi (19 Dec): two app slots with settings kept in place, rollback on in
 the bootloader, a signed /api/ota that only keeps the bytes whose sha256 the Mac signed, and the
 Mac tool that reads a build's description and sends it."""
 import csv
@@ -190,7 +190,7 @@ class OtaFetched(unittest.TestCase):
 
 
 class OtaWifiStaysUp(unittest.TestCase):
-    """19 Dec 11:50, 12:00 and 12:07: three Wi-Fi flashes broke off "transfer failed" when the
+    """19 Dec: three Wi-Fi flashes broke off "transfer failed" when the
     keychain's rest turned Wi-Fi off mid-fetch. Wi-Fi now stays up while a build comes in."""
 
     def test_wifi_stays_up_while_pulling(self):
@@ -201,7 +201,7 @@ class OtaWifiStaysUp(unittest.TestCase):
 
 
 class NoRoomTriesAgain(unittest.TestCase):
-    """19 Dec 1:13 PM: the critical pill fix failed "no room for the task" (internal RAM tight for a
+    """19 Dec: the critical pill fix failed "no room for the task" (internal RAM tight for a
     moment) and that build was never fetched again. Now no room isn't a failure: a later check-in retries."""
 
     def test_no_room_is_not_a_failure(self):
@@ -216,7 +216,7 @@ class NoRoomTriesAgain(unittest.TestCase):
 
 
 class FetchStackInPsram(unittest.TestCase):
-    """19 Dec 1:13 PM "no room for the task": the fetch (HTTP only) runs on a PSRAM stack, and every
+    """19 Dec "no room for the task": the fetch (HTTP only) runs on a PSRAM stack, and every
     flash call (open, write, end, switch, NVS) is in the writer, whose stack is internal."""
 
     def _body(self, src, name):

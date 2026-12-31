@@ -1,4 +1,4 @@
-"""Perf work, 13 Dec (owner: "free RAM and get close to 30 fps, all tests automated"): the frame
+"""Perf work, 13 Dec: the frame
 meter's arithmetic, and that the measuring hooks cannot touch anything real: made-up alerts are
 never sent to the bridge or spoken, Music pages change by command (no tap), the USB command
 channel is only in measurement builds."""

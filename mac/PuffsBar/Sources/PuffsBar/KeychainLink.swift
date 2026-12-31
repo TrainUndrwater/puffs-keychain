@@ -1,7 +1,7 @@
 import CoreBluetooth
 import Foundation
 
-/// The Bluetooth half of the keychain's nudges (owner, 19 Dec 11:30 AM; docs/BLE.md).
+/// The Bluetooth half of the keychain's nudges (19 Dec; docs/BLE.md).
 ///
 /// On battery the keychain rests with Wi-Fi off and keeps one idle Bluetooth link to this app.
 /// The bridge makes signed 20-byte nudges ("look now: a camera event / an alert / a build");

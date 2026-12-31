@@ -5,7 +5,7 @@
 // full-size picture is hidden under the face, so its frames invalidate nothing. The clock changes
 // once a minute (its own timer, aimed at the minute).
 //
-// The clock behind the pal (owner, 19 Dec 12:43 PM, "not see-through ... a slightly lighter gray"): its
+// The clock behind the pal (19 Dec): its
 // grey gradient digits are written once a minute straight from the font's digits into one buffer made
 // at build (vc_clock_render: no snapshot, nothing allocated after build, so nothing to fail). It
 // draws after the pal, straight onto the strip, but only above the pal's outline: per
@@ -43,7 +43,7 @@ static const char *TAG = "vchat";
 
 #define CLOCK_LS  -2         // letter spacing, as the label had
 #define CLOCK_FONT_BITMAP (((const lv_font_fmt_txt_dsc_t *)CLOCK_FONT.dsc)->glyph_bitmap)
-#define CLOCK_TOP_COL 0xD6D6DC   // the digits' grey, top to bottom (12:43 PM mockup, face-depth.png)
+#define CLOCK_TOP_COL 0xD6D6DC   // the digits' grey, top to bottom (mockup, face-depth.png)
 #define CLOCK_BOT_COL 0x9E9EA8
 
 static lv_obj_t *s_face, *s_clock, *s_pal;
@@ -61,8 +61,8 @@ static int s_shown_min = -1;
 // where the pal sits in its frame (centre line, top), and the scale that makes it VCF_PAL_W wide
 static int s_cx = -1, s_y0, s_scale = 256, s_frame_w, s_frame_h;
 // a scene face (wider than a pal: a tree with Santa and a reindeer) sits higher, so its characters stand
-// in front of the clock's lower half the way Monster's head does (owner, 23 Dec 10:28 AM: "the animation
-// sits on top of the clock ... a depth layer you're forgetting"); a pal keeps VCF_PAL_TOP
+// in front of the clock's lower half the way Monster's head does (23 Dec);
+// a pal keeps VCF_PAL_TOP
 static int s_pal_top = VCF_PAL_TOP;
 static int s_dx;   // px right of VCF_PAL_CX (a face profile's dx)
 static char s_placed[40];   // the face these numbers belong to
@@ -318,7 +318,7 @@ static void pal_apply(void)
     lv_image_set_scale(s_pal, s_scale);
 }
 
-// The tap on the pal (owner, 19 Dec 3:33 PM: on the UI v2 face the pal no longer reacted to taps): the
+// The tap on the pal (19 Dec: on the UI v2 face the pal no longer reacted to taps): the
 // home pal is hidden under the face, so its bounce (avatar_tap) went to nothing. The face's own pal does
 // the same squash and stretch, around its feet, at its own scale.
 static void bounce_cb(void *o, int32_t v)
@@ -363,7 +363,7 @@ static void build(void)
     if (spr) lv_obj_move_to_index(s_face, lv_obj_get_index(spr) + 1);   // over the pal, under everything else
 
     // the pal first, then the clock over it, drawn only above the pal's outline (clock_draw_cb): the
-    // pal's head covers the digits' feet (owner, 19 Dec 12:43 PM: "place the clock behind the PAL")
+    // pal's head covers the digits' feet (19 Dec)
     s_pal = lv_image_create(s_face);
     lv_obj_remove_flag(s_pal, LV_OBJ_FLAG_CLICKABLE);
 
@@ -423,7 +423,7 @@ static void clock_check(bool visible, const char *why)
     bool missing = wallclock_valid() && (!s_cbuf || hidden || paused);
     if (why) use_log("vface: home after %s: clock %s%s", why, missing ? "blank, " : "", shown);
     if (!missing || !visible) return;
-    // self-heal (owner photos, 19 Dec 2:22 and 2:27 PM: no clock after Messages, then the camera player)
+    // self-heal (owner photos, 19 Dec: no clock after Messages, then the camera player)
     static int64_t logged;
     int64_t t = esp_timer_get_time() / 1000;
     if (why || t - logged > 60000) {   // (a picture that can't be made yet: one line a minute, tried each second)
@@ -513,7 +513,7 @@ void vcface_bake(const uint16_t *px, int w, int h)
     uint32_t pal;
     if (!still_look(px, w, h, box, &pal)) return;
     if (s_cx < 0) vcface_place("", w, h, box, NULL);   // not placed from its rows (an unpacked set): from this still, automatic
-    // the clock picks up the pal's colour (3:12 PM), from its next picture on: made again now
+    // the clock picks up the pal's colour, from its next picture on: made again now
     tint_set(vc_clock_tint(CLOCK_TOP_COL, pal), vc_clock_tint(CLOCK_BOT_COL, pal));
     ESP_LOGI(TAG, "home face: clock tint %06lx -> %06lx / %06lx", (unsigned long)pal, (unsigned long)s_top, (unsigned long)s_bot);
 }
@@ -587,7 +587,7 @@ const char *vcface_placed(void) { return s_placed; }
 void vcface_forget(void) { s_placed[0] = 0; }   // placed again at the next bake (a new profile)
 
 // The face's place, from its art's box in its frame and its profile line (NULL: automatic): the picture and the
-// clock's cut-out (pal_top_at) both from these numbers, set again at every switch (23 Dec 5:56 PM: a face drew in
+// clock's cut-out (pal_top_at) both from these numbers, set again at every switch (23 Dec: a face drew in
 // Reindeer's place when its still couldn't be read)
 void vcface_place(const char *face, int w, int h, const int box[4], const char *profile)
 {

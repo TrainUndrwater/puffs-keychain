@@ -1,4 +1,4 @@
-"""29 Dec 1:32 PM: the test command that takes the made-up music card away deleted Messages' whole screen, and the next
+"""29 Dec: the test command that takes the made-up music card away deleted Messages' whole screen, and the next
 command read it (nav_home -> apply_sheet, freed). What /api/show's commands (nav.c nav_show) may touch, and how."""
 import pathlib
 import re
@@ -32,7 +32,7 @@ class ShowCommands(unittest.TestCase):
 
 
 class GivesTheLockBack(unittest.TestCase):
-    """29 Dec 2:14 PM: one made-up command returned with the display lock held; the screen hung and Puffs restarted"""
+    """29 Dec: one made-up command returned with the display lock held; the screen hung and Puffs restarted"""
     @staticmethod
     def leaks(src):
         i = src.index("\nstatic bool show_do(const char *what)\n{")

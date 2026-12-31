@@ -71,7 +71,7 @@ bool seal_home_key(const char *token, char out[65]);
 bool seal_verify(const char *key, const char *method, const char *path, bool body, const char *digest,
                  const char *hdr, long long *ts, char nonce[33]);
 
-// A new home key handed over the home link once (the link password swap, owner 22 Dec 6:02 PM): the Mac sends it masked,
+// A new home key handed over the home link once (the link password swap, 22 Dec): the Mac sends it masked,
 // key XOR HMAC-SHA-256(current home key, "puffs-rekey-v1\n<nonce>"), in a request signed with the current key (its query
 // is signed). nonce: 32 hex; masked: 64 hex. out: the new key, 64 hex. False if anything is malformed.
 bool seal_rekey_unmask(const char *cur_key, const char *nonce, const char *masked, char out[65]);

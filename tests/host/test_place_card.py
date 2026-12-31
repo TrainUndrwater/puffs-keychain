@@ -1,5 +1,5 @@
-"""The place card in Messages (owner, 22 Dec 1:12 PM "Build a maps card"; 1:17 PM "just build the Mac version with a
-card fallback"). The C Puffs runs (place_logic.c, the decode's shrink in draw_logic.c, live_tools_logic.c) is compiled
+"""The place card in Messages (22 Dec; the Mac makes it, with a plain card as fallback).
+The C Puffs runs (place_logic.c, the decode's shrink in draw_logic.c, live_tools_logic.c) is compiled
 here; the card the Mac sends (companion/puffs_place.py card()) is read by that C, so the two can't drift. The rest is
 checked in the source: the card's layout, the tap to full screen and back, and that its pixels are PSRAM's.
 Fixtures are public landmarks only."""
@@ -63,23 +63,23 @@ class Compiled(unittest.TestCase):
 
     # ---- the frame: what the Mac sends is what Puffs reads
     def test_the_macs_card_reads_whole(self):   # show_place -> card with map
-        c = puffs_place.card("Space Needle", "400 Broad St, Seattle", 12, "Open till 9 PM", ["Landmark", "Views"],
+        c = puffs_place.card("Sample Tower", "400 Cedar St, Sampton", 12, "Open till 9 PM", ["Landmark", "Views"],
                              "p0123456789")
         ok, p = self.parse(json.dumps(c, ensure_ascii=False))
         self.assertTrue(ok)
-        self.assertEqual((p.name, p.addr, p.drive, p.hours, p.map), (b"Space Needle", b"400 Broad St, Seattle",
+        self.assertEqual((p.name, p.addr, p.drive, p.hours, p.map), (b"Sample Tower", b"400 Cedar St, Sampton",
                                                                       b"12 min drive", b"Open till 9 PM", b"p0123456789"))
         self.assertEqual([p.chips[i].value for i in range(p.nchips)], [b"Landmark", b"Views"])
-        self.assertEqual(self.sub(p), "400 Broad St, Seattle \u00b7 12 min drive")
+        self.assertEqual(self.sub(p), "400 Cedar St, Sampton \u00b7 12 min drive")
 
     def test_without_drive_or_map(self):   # Mac off, or no home address
-        ok, p = self.parse(json.dumps(puffs_place.card("Pike Place Market", "85 Pike St, Seattle")))
+        ok, p = self.parse(json.dumps(puffs_place.card("Old Town Market", "85 Main St, Sampton")))
         self.assertTrue(ok)
         self.assertEqual((p.map, p.drive, p.nchips), (b"", b"", 0))
-        self.assertEqual(self.sub(p), "85 Pike St, Seattle")
+        self.assertEqual(self.sub(p), "85 Main St, Sampton")
 
     def test_not_a_place(self):   # the weather's and Music's cards go their own way
-        for js in ('{"city":"Seattle","temp":44}', '{"music":1,"title":"x"}', '{"name":"place","place":0}', ""):
+        for js in ('{"city":"Sampton","temp":44}', '{"music":1,"title":"x"}', '{"name":"place","place":0}', ""):
             self.assertFalse(self.c.place_is_json(js.encode()), js)
         self.assertFalse(self.parse('{"place":1}')[0])   # no name, no address: nothing to show
         self.assertTrue(self.c.place_is_json(b'{ "place" : 1, "name": "x"}'))
@@ -94,7 +94,7 @@ class Compiled(unittest.TestCase):
             self.assertTrue(self.c.place_id_ok(good.encode()))
         for bad in ("p012345678", "q0123456789", "p01234567&s", "p0123456789a", "pABCDEF0123", ""):
             self.assertFalse(self.c.place_id_ok(bad.encode()), bad)
-        self.assertTrue(puffs_place.ID_RE.match(puffs_place.map_id("Space Needle", "Seattle")))
+        self.assertTrue(puffs_place.ID_RE.match(puffs_place.map_id("Sample Tower", "Sampton")))
 
     def test_long_fields_are_cut_not_overrun(self):
         ok, p = self.parse(json.dumps({"place": 1, "name": "N" * 300, "addr": "A" * 300, "chips": ["c" * 99] * 5}))
@@ -104,9 +104,9 @@ class Compiled(unittest.TestCase):
     def test_puffs_own_card_mac_off(self):   # Mac off -> card without map
         out = ctypes.create_string_buffer(512)
         chips = (ctypes.c_char_p * 2)(b"Lumber", b'Say "hi"')
-        self.assertTrue(self.c.place_card_json(out, 512, b"Space Needle", b"400 Broad St, Seattle", b"Open now", chips, 2))
+        self.assertTrue(self.c.place_card_json(out, 512, b"Sample Tower", b"400 Cedar St, Sampton", b"Open now", chips, 2))
         js = json.loads(out.value)
-        self.assertEqual(js, {"place": 1, "name": "Space Needle", "addr": "400 Broad St, Seattle", "hours": "Open now",
+        self.assertEqual(js, {"place": 1, "name": "Sample Tower", "addr": "400 Cedar St, Sampton", "hours": "Open now",
                               "chips": ["Lumber", 'Say "hi"']})
         ok, p = self.parse(out.value)
         self.assertTrue(ok)

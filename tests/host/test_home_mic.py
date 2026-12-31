@@ -1,4 +1,4 @@
-"""The home mic (owner, 19 Dec 11:28-11:30 AM, options A and C): a round mic button at the lower right of
+"""The home mic (19 Dec, options A and C): a round mic button at the lower right of
 every home (Voice strip's face, Classic Pals, Watch). A tap is a talk-button press. Drawn once, shown
 only on a resting home.
 
@@ -101,7 +101,7 @@ class Presence(unittest.TestCase):
 
 
 class CrispIcons(unittest.TestCase):
-    """Owner, 19 Dec 11:32 AM: the mic looked pixelated. Material Symbols (pinned, Apache-2.0), made on
+    """19 Dec: the mic looked pixelated. Material Symbols (pinned, Apache-2.0), made on
     the Mac at the exact size, A8, drawn 1:1 recoloured: no scaling, nothing made on the keychain."""
 
     def test_generated_file_is_current_and_pinned(self):
@@ -141,7 +141,7 @@ if __name__ == "__main__":
 
 
 class HomeTiles(unittest.TestCase):
-    """The mic and Sonos buttons as the Apps drawer's round tiles (owner, 19 Dec 1:11 PM), made once on the Mac."""
+    """The mic and Sonos buttons as the Apps drawer's round tiles (19 Dec), made once on the Mac."""
 
     def test_generated_file_is_current(self):
         py = ROOT / "companion" / ".venv-voice" / "bin" / "python"

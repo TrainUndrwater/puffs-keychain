@@ -104,8 +104,8 @@ class Timing(unittest.TestCase):
 
 
 class TallerThickerBars(unittest.TestCase):
-    """Person, 17 Dec 7:05 PM, on the bare arc (#10): "Equalizer lines should be taller and thicker,
-    they're kind of hard to see right now. But I like this direction a lot." Bars 1.5x wider (5 -> 7.5
+    """Person, 17 Dec, on the bare arc (#10): taller and thicker lines.
+     Bars 1.5x wider (5 -> 7.5
     px), quiet bars a 14 px line (was a 6 px dot), loud ones up to ~39 px (was 28), and none ever
     reaching the status row (the % and the orange badge, y 40..88) on home."""
     S = src("sprites.c")
@@ -114,7 +114,7 @@ class TallerThickerBars(unittest.TestCase):
         return float(re.search(rf"#define {name}\s+\(?([-\d.]+)", self.S).group(1))
 
     def bars(self, span, loud):
-        """The bars as voice_draw places them (12 px wide, square ends since 17 Dec 9:58 PM):
+        """The bars as voice_draw places them (12 px wide, square ends since 17 Dec):
         (angle cos, sin, r0, r1, length) each."""
         R = 233 - self.d("V_INSET")
         band, edge, hw = self.d("V_BAND"), self.d("V_BAR_EDGE"), self.d("V_BAR_W") / 2
@@ -137,7 +137,7 @@ class TallerThickerBars(unittest.TestCase):
         return [(233 + r * ca + k * sa * hw, 233 - r * sa + k * ca * hw) for r in (r0, r1) for k in (-1, 1)]
 
     def test_thicker(self):
-        self.assertEqual(self.d("V_BAR_W"), 12)                            # 7.5 round, then 12 square (17 Dec 9:58 PM)
+        self.assertEqual(self.d("V_BAR_W"), 12)                            # 7.5 round, then 12 square (17 Dec)
         self.assertIn("float hw = V_BAR_W / 2.0f;", self.S)
         self.assertIn("vbar(t, cx, cy, ca, sa, r0, r1, hw, purple);", self.S)   # a rectangle: right angles
         self.assertNotIn("vdisc(", self.S)                                 # no round ends left
@@ -177,7 +177,7 @@ class Wiring(unittest.TestCase):
         fail = body(src("nav.c"), "void nav_chat_fail(", "\n}\n")
         self.assertIn("ui_micro_shake(lv_obj_get_parent(lv_obj_get_parent(s_live)), false)", fail)
         m = src("main.c")
-        self.assertIn('ui_micro_buzz("Error", false)', m)   # Failure folded into Error (owner, 16 Dec 7:25 PM), always (17 Dec 4:07 PM)
+        self.assertIn('ui_micro_buzz("Error", false)', m)   # Failure folded into Error (16 Dec), always (17 Dec)
         self.assertIn("avatar_shake_status();", m)
         self.assertIn("lv_obj_set_style_translate_x(o,", src("ui_micro.c"))   # translate_x only
 
@@ -187,7 +187,7 @@ class Wiring(unittest.TestCase):
         pop = body(m, "if (p.ok && plugged_edge) {", "}")
         for call in ("avatar_bolt_pop();",):   # (the drawer's hidden bolt went with its row, 28 Dec)
             self.assertIn(call, pop)
-        self.assertNotIn("ui_micro_buzz(HL_CLICK, false);", pop)   # Music up instead (19 Dec 3:41 PM, test_plug_buzz)
+        self.assertNotIn("ui_micro_buzz(HL_CLICK, false);", pop)   # Music up instead (19 Dec, test_plug_buzz)
 
     def test_every_settings_switch_squishes(self):
         sw = body(src("nav.c"), "static lv_obj_t *m_switch(", "\n}\n")
@@ -219,9 +219,9 @@ if __name__ == "__main__":
 
 
 class ActionAnimations(unittest.TestCase):
-    """Person, 17 Dec 06:13: action animations 1 (Yes press), 2 (No press) and 9 (To-do done), plus the
-    E (Draft reply's envelope) and G (Snooze's clock) icons: "everything else needs to be within the
-    buttons too". Timing against the brief, every curve back at rest, and the wiring in the one shared
+    """Person, 17 Dec: action animations 1 (Yes press), 2 (No press) and 9 (To-do done), plus the
+    E (Draft reply's envelope) and G (Snooze's clock) icons, all inside the
+    buttons. Timing against the brief, every curve back at rest, and the wiring in the one shared
     answer pill (nav.c chat_pill)."""
     @classmethod
     def setUpClass(cls):

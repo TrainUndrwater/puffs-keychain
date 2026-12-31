@@ -20,7 +20,7 @@ CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=1024
 CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL=32768
 CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
 CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB=y
-# Data cache 32 KB (memory research, owner 19 Dec 3:11 PM; A/B against 64 KB): the other 32 KB becomes
+# Data cache 32 KB (memory research, 19 Dec; A/B against 64 KB): the other 32 KB becomes
 # DMA-capable internal RAM. Kept only if fps stays within ~5% of the 64 KB build.
 CONFIG_ESP32S3_DATA_CACHE_32KB=y
 CONFIG_ESP32S3_DATA_CACHE_LINE_64B=y
@@ -41,7 +41,7 @@ CONFIG_BSP_SD_FORMAT_ON_MOUNT_FAIL=n
 # LVGL 9
 # LVGL with FreeRTOS (its draw thread, "swdraw"), as dev ran for days before 13 Dec. LV_OS_NONE
 # (perf/30fps) measured no gain, and the build that had it froze three times on battery (the
-# main loop waited 20 s for the display lock, 13 Dec 1:20-1:33 PM).
+# main loop waited 20 s for the display lock, 13 Dec).
 CONFIG_LV_OS_FREERTOS=y
 # its stack: 6 KB (4 KB before 13 Dec; the custom blend now runs there; 8 KB left 6.5 KB unused idle; the perf lines show
 # what is left). Internal RAM: it comes out of the same pool as Wi-Fi.
@@ -95,7 +95,7 @@ CONFIG_HTTPD_MAX_URI_LEN=256
 CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH=y
 CONFIG_ESP_COREDUMP_DATA_FORMAT_ELF=y
 CONFIG_ESP_COREDUMP_CHECKSUM_CRC32=y
-# 29 Dec, 3:57 PM: a panic left no record. All 60-odd tasks' stacks don't surely fit in the 64 KB kept for it, and one that
+# 29 Dec: a panic left no record. All 60-odd tasks' stacks don't surely fit in the 64 KB kept for it, and one that
 # doesn't fit isn't written at all. The crashed task always comes first; the ten after it, by priority. And its log lines
 # (serial only) kept ~5 KB of internal RAM
 CONFIG_ESP_COREDUMP_MAX_TASKS_NUM=10
@@ -124,7 +124,7 @@ CONFIG_ESP_MAIN_TASK_STACK_SIZE=7168
 
 CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
 
-# Heap poisoning is off again (19 Dec, memory research, owner 3:11 PM): the 17 Dec PSRAM overrun was the
+# Heap poisoning is off again (19 Dec, memory research): the 17 Dec PSRAM overrun was the
 # echo canceller's buffer (601ddc4); its ~18 KB of internal RAM comes back.
 CONFIG_LV_USE_SNAPSHOT=y
 
@@ -152,7 +152,7 @@ CONFIG_SPIRAM_MEMTEST=n
 
 # A camera live view sends a keyframe as a burst of up to 190 packets (nest_rtc.c, 22 Dec); 6 waiting was too few
 CONFIG_LWIP_UDP_RECVMBOX_SIZE=32
-# the directions QR code on the place map (owner, 22 Dec 3:42 PM): LVGL's qrcodegen, made at tap time (place_qr.c)
+# the directions QR code on the place map (22 Dec): LVGL's qrcodegen, made at tap time (place_qr.c)
 CONFIG_LV_USE_QRCODE=y
 
 # Console at 921600 (22 Dec): every log line held its task 8x longer at 115200 (a 600-character pair ~50 ms;

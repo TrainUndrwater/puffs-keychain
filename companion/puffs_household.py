@@ -1,5 +1,5 @@
 """The camera notes the household keeps on Puffs ("Robin: takes the recycling out on Mondays"), copied here whenever
-the Mac is on (owner, 22 Dec 8:54 AM). Puffs' list is the one: it's what they see, change and delete. The Mac only
+the Mac is on (22 Dec). Puffs' list is the one: it's what they see, change and delete. The Mac only
 uses it, for the clips' descriptions (puffs_cameras.describe) and for its own live calls.
 
 ~/.config/puffs/household.json, 0600: {"lines": [...]}

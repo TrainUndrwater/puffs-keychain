@@ -1,5 +1,5 @@
 #pragma once
-// PSRAM's last resort (27 Dec 2:17 PM: PSRAM at 9 KB free under Music's Speakers sheet with a face loaded, then a 20 s
+// PSRAM's last resort (27 Dec: PSRAM at 9 KB free under Music's Speakers sheet with a face loaded, then a 20 s
 // freeze: LVGL retries a layer buffer it can't get, forever, holding the display lock). A MEM_RESCUE_KB block is held
 // from boot; any failed allocation of 4 KB or more lets it go at once (the next try finds it) and wakes a small task
 // that trims the frame pool and logs it. It is taken again once PSRAM's largest piece has been MEM_RESCUE_RETAKE_KB

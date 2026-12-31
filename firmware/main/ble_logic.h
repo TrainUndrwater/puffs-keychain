@@ -1,4 +1,4 @@
-// Bluetooth LE nudges (owner, 19 Dec 11:30 AM, docs/BLE.md): the pure rules, compiled on the host too.
+// Bluetooth LE nudges (19 Dec, docs/BLE.md): the pure rules, compiled on the host too.
 //
 // On battery the keychain keeps one idle Bluetooth link to the Mac (PuffsBar is the other end).
 // The Mac writes a 20-byte nudge when something is waiting (a camera event, an alert, a build, a

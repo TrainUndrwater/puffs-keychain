@@ -1,6 +1,6 @@
-// Camera alerts, full screen (owner, 17 Dec 10:32 PM; mockup firmware/mockups/camera-alerts-v2.png):
+// Camera alerts, full screen (17 Dec; mockup firmware/mockups/camera-alerts-v2.png):
 // when a Google Home camera sees someone worth telling you about, the bridge says so at once
-// (POST /api/show "camera <id>"). Awake, on any screen (19 Dec 8:50 AM; not mid-ask), it fills the screen for 30 s
+// (POST /api/show "camera <id>"). Awake, on any screen (19 Dec; not mid-ask), it fills the screen for 30 s
 // with Claude's line and a countdown ring, then slides up into the alert stack, where the card
 // already waits. Tap: open it in Messages. Tell Puffs (18 Dec): Messages, listening about it,
 // so the Mac remembers what you say it is. Swipe down: gone early. No sound, no buzz.
@@ -14,13 +14,13 @@
 // where = the second line (place, then Claude's words once ready), line = Google's words.
 // px: CAM_STILL_PX square RGB565 in PSRAM, or NULL (words first, the square shimmers).
 void cam_alert_offer(const char *id, const char *where, const char *line, uint16_t *px);
-// The still and Claude's line for an alert already offered (owner, 18 Dec 5:21 PM): applied if
+// The still and Claude's line for an alert already offered (18 Dec): applied if
 // it's on screen or waiting for the screen, else dropped. Takes the picture.
 // side: px's, CAM_STILL_PX or CAM_ALERT_PX (watch_camera_still_full)
 void cam_alert_update(const char *id, const char *where, const char *line, uint16_t *px, int side);
 // The Cameras app's replay (tap a tile or a Today card): the same full screen over the app
 void cam_alert_replay(const char *id, const char *where, const char *line, uint16_t *px);
-// The one camera player (owner, 19 Dec 8:37 AM): an alert tapped in the stack or a still tapped in
+// The one camera player (19 Dec): an alert tapped in the stack or a still tapped in
 // Messages opens this full screen over where you are; the clip plays once and holds. A tap closes it.
 void cam_alert_play(const char *id, const char *where, const char *line, uint16_t *px, int side);
 // A drawing (draw.c) full screen through the same player: its picture only (px: side squared, side CAM_ALERT_PX or
@@ -29,8 +29,8 @@ void cam_alert_picture(const char *id, const char *title, uint16_t *px, int side
 // a place's map next (place_card.c, just before cam_alert_picture): its address, for the directions QR button; "": none
 void cam_alert_place_dest(const char *addr);
 // (A place card's map, place_card.c, the same with an id "p...": its title, the name and address, stays in the pill.)
-// The same, for a new drawing's big reveal (owner OK'd the media bubble 22 Dec, 7:02 AM): it stays up, in a call too,
-// till a tap or a swipe closes it (22 Dec 11:26 AM), then Messages shows at the drawing (nav_chat_drawing_closed)
+// The same, for a new drawing's big reveal (owner OK'd the media bubble 22 Dec): it stays up, in a call too,
+// till a tap or a swipe closes it (22 Dec), then Messages shows at the drawing (nav_chat_drawing_closed)
 void cam_alert_reveal(const char *id, const char *title, uint16_t *px, int side);
 // An animated drawing: call just before cam_alert_picture / cam_alert_reveal for that id; its clip (camplay_gallery_clip)
 // loops over the picture once the player is up (NULL clip: none)

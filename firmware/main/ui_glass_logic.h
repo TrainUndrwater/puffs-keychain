@@ -1,5 +1,5 @@
-// ui_glass_logic.h: the glass look for home's buttons and the face's top pill (owner, 19 Dec 12:43 PM:
-// "the depth, or like the inner bevel ... with the Apple examples"). One picture per button or pill,
+// ui_glass_logic.h: the glass look for home's buttons and the face's top pill (19 Dec).
+// One picture per button or pill,
 // drawn once (no per-frame shadows): a rounded shape (a circle when r is half its height) with a fill
 // fading top to bottom, a 1 px white rim, a bright inner highlight along the top edge, a soft inner
 // shadow along the bottom and a small drop shadow under it. No LVGL: host tests run it.

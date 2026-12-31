@@ -55,7 +55,7 @@ if __name__ == "__main__":
 
 
 class NoPanelIsNotSettings(unittest.TestCase):
-    """28 Dec 7:46 PM: first boot panicked in settings_tick: s_panel (no panel) == s_settings (not built yet), both NULL."""
+    """28 Dec: first boot panicked in settings_tick: s_panel (no panel) == s_settings (not built yet), both NULL."""
 
     def test_every_settings_compare_needs_it_built(self):
         import re

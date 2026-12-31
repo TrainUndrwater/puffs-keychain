@@ -1,6 +1,5 @@
-"""Face profiles and the face-switch fix (owner, 23 Dec 5:57 PM photo: a face drawn ~43 px left and too high after a
-switch from Reindeer; "every face needs its own profile ... positioning, scale, height and width"; 6:00 PM: a face "a
-little larger ... over top the clock again"). The home face is placed from its own art's box, read from its
+"""Face profiles and the face-switch fix (23 Dec photo: a face drawn ~43 px left and too high after a
+switch from Reindeer; every face has its own position, scale, height and width). The home face is placed from its own art's box, read from its
 frame's rows (no 290 KB still: PSRAM's largest block was 280 KB at 5:56), and its profile line; the picture and the
 clock's cut-out come from the same numbers. Compiled C (voicechat_logic.c) plus source checks."""
 import ctypes

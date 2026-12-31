@@ -1,4 +1,4 @@
-"""The owner's 21 Dec 2:09-2:11 PM call report: "no waveform when I'm talking", a buzz "anytime text is shown" from one
+"""The owner's 21 Dec call report: no waveform while talking, a buzz with any text from one
 library for both sides, stop "keeps going for a little bit, 1 to 2 seconds" and the waveform "visible on the home screen
 for a split second" when Messages closes. Logic compiled and run here; the hooks are checked in the sources."""
 import ctypes
@@ -81,7 +81,7 @@ class Stop(unittest.TestCase):
         self.assertIn("if (live_busy() && !live_hung()) return;", lc)
         vc = read("voicechat.c")
         act = body(vc, "static void send_act(void)")
-        # the button and the bar go first, then Stop sends what's unanswered (out of sight) or hangs up (27 Dec 7:06 PM)
+        # the button and the bar go first, then Stop sends what's unanswered (out of sight) or hangs up (27 Dec)
         self.assertLess(act.index("voicechat_hang();"), act.index('live_chat_stop("the stop square");'))
         hang = body(vc, "void voicechat_hang(void)")
         self.assertIn("s_hanging = true;", hang)

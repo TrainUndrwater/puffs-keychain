@@ -1,5 +1,5 @@
-"""A screenshot of the keychain, asked for on this Mac (owner, 23 Dec 10:57 AM: "Do you have the ability to
-look at the screen yourself"). The Mac can't open a connection to the keychain, so it works like a staged
+"""A screenshot of the keychain, asked for on this Mac (23 Dec).
+The Mac can't open a connection to the keychain, so it works like a staged
 build: tools/puffs_screen.py --via-bridge arms a request here (POST /api/shot, signed, this Mac only), the
 keychain's next /status check-in carries {"shot": id}, and it sends its screen back as POST /shot/part, a
 strip of RGB565 rows at a time (firmware/main/sync.c shot_task). The picture is saved as a PNG under

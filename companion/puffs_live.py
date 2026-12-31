@@ -5,17 +5,17 @@ One LiveSession is one conversation: 16 kHz mono PCM in through hear(), 16 kHz m
 on_audio. It knows nothing about where the sound comes from, so the Mac page (puffs_live_mac.py)
 and the keychain can use the same code.
 
-Rules (owner, 21 Dec 2026):
+Rules (21 Dec 2026):
   - The API key is the owner's, kept in the Keychain ("openai-voice-key"), never in a file or a log.
     Store it with:  .venv/bin/python puffs_live.py set-key
   - A monthly stop in dollars (voice_monthly_usd, default 15), counted here from the seconds OpenAI
     reports. The hard limit is the one set on the key at OpenAI.
   - A conversation ends by itself after a quiet minute and never runs past ten minutes.
-  - GPT does it all (owner, 21 Dec 9:55 AM): facts and actions go to a GPT model, which searches
+  - GPT does it all (21 Dec): facts and actions go to a GPT model, which searches
     the web and the owner's notes (the Puffs and Obsidian vaults), reads their lists and adds to them.
     "voice_brain": "claude" gives that part to Claude instead.
-  - Whatever it reads is sent to OpenAI. Mail and calendar stay out unless "voice_private": true
-    (the owner's yes). Nothing here can rewrite a note, send, or buy.
+  - Whatever it reads is sent to OpenAI. Mail and calendar stay out unless "voice_private": true.
+    Nothing here can rewrite a note, send, or buy.
 """
 from __future__ import annotations
 
@@ -45,7 +45,7 @@ MODEL = "gpt-live-1.2"
 KEY_ITEM = "openai-voice-key"
 RATE = 16000
 USD_PER_SECOND = 0.05 / 60       # active audio; checked 21 Dec 2026
-VOICE_USE_FILE = Path("~/Documents/Puffs/App/voice-use.json").expanduser()   # everything Puffs in one folder (owner, 20 Dec)
+VOICE_USE_FILE = Path("~/Documents/Puffs/App/voice-use.json").expanduser()   # everything Puffs in one folder (20 Dec)
 OLD_USE_FILE = Path("~/.config/puffs/voice-use.json").expanduser()
 DEFAULT_MONTHLY_USD = 15.0
 VOICE_FILE = Path("~/.config/puffs/live-voice.json").expanduser()
@@ -183,8 +183,8 @@ SOLO = (" Right now the Mac is off, so in this call you can't reach their remind
 
 
 def solo_session(voice: str = "marin") -> dict:
-    """The call the keychain starts by itself, with the copy of the key it keeps, while the Mac is off (owner,
-    21 Dec 6:59 PM). It is the keychain's POST /v1/live/sessions body without "transport": no sideband, so OpenAI
+    """The call the keychain starts by itself, with the copy of the key it keeps, while the Mac is off (21 Dec).
+    It is the keychain's POST /v1/live/sessions body without "transport": no sideband, so OpenAI
     runs the lookups itself (web search only) and nothing on the Mac is reachable."""
     return {"model": MODEL, "instructions": STYLE + SOLO, "store": False, "audio": {"output": {"voice": voice}},
             "speech_eagerness": EAGERNESS,
@@ -320,7 +320,7 @@ def slug(x) -> str:
 
 
 def trace(headers, status: int, t0: float, error: str = "") -> dict:
-    """What OpenAI says about one request, for the log: ids and numbers only (owner, 21 Dec). openai_ms is its own
+    """What OpenAI says about one request, for the log: ids and numbers only (21 Dec). openai_ms is its own
     time, so ms - openai_ms is the network. limits: every x-ratelimit-* it sent, as remaining_requests and so on."""
     h = {str(k).lower(): str(v).strip() for k, v in (headers or {}).items()}
     ms = h.get("openai-processing-ms", "")
@@ -466,7 +466,7 @@ class LiveSession:
         self._send({"type": "session.close"})
 
     def let_go(self) -> None:
-        """The keychain's line dropped mid-call (22 Dec 11:54 AM, weak Wi-Fi): its sound goes straight to OpenAI, so
+        """The keychain's line dropped mid-call (22 Dec, weak Wi-Fi): its sound goes straight to OpenAI, so
         the call goes on with the keychain's own tools, and it answers the lookups itself from now on. This Mac only
         watches: the quiet minute, ten minutes and the month's limit still end it, and what it costs is counted here."""
         with self.lock:
@@ -669,7 +669,7 @@ class LiveSession:
 
 class DirectSession(LiveSession):
     """The same conversation, but the sound goes straight between the device and OpenAI over WebRTC
-    (owner, 21 Dec 10:12 AM). The Mac starts the call with the device's offer, so the key stays here,
+    (21 Dec). The Mac starts the call with the device's offer, so the key stays here,
     and joins it on a second connection for the words, the lookups and the limit."""
 
     def __init__(self, key: str, ledger, lookup, on_text=lambda who, words: None,
@@ -760,7 +760,7 @@ class DirectSession(LiveSession):
 NOTE_TOOLS = ("list_add", "list_read", "vault_search", "vault_read", "remember", "forget", "music", "video_note",
               "vault_append", "vault_update", "create_watch", "confirm_watch", "stop_watch", "alert_done", "handoff_to_desktop", "use_claude", "draw",
               "show_text", "show_place", "voice_note", "voice_notes")
-# the owner doesn't want OpenAI to keep personal data (21 Dec 10:53 AM), and it can keep what it is sent for 30 days
+# the owner doesn't want OpenAI to keep personal data (21 Dec), and it can keep what it is sent for 30 days
 # unless zero data retention is approved for the account. Until "voice_personal" is on, these are the only tools: they
 # act on what was just said and send nothing back from the notes, lists or memories.
 OPEN_TOOLS = ("music", "remember", "list_add", "use_claude", "draw", "show_text", "show_place", "voice_note")   # these send nothing personal back
@@ -800,7 +800,7 @@ class _Turn:
         if cfg.get("no_screen"):         # the browser pilot has nowhere to show a drawing or a list
             self.allowed = tuple(n for n in self.allowed if n not in ("draw", "show_text", "show_place", "voice_note"))
         self.defs = [d for d in tools.definitions() if d["name"] in self.allowed] if tools else []
-        if "vault_search" in self.allowed:   # one search of every place it may read (owner, 21 Dec 1:44 PM)
+        if "vault_search" in self.allowed:   # one search of every place it may read (21 Dec)
             self.allowed += ("find_about",)
             self.defs.append(FIND_ABOUT)
         self.saved_now = False           # something was really saved during this lookup
@@ -954,7 +954,7 @@ class _Turn:
             places.append(("mail", "mail_search", {"query": query, "days": 365}))
         if "calendar" in self.allowed:
             places.append(("calendar", "calendar", {"days": 366}))
-        if "mail_search" in self.allowed:    # addresses, like mail: the same yes (and the owner's for Contacts, 2:08 PM)
+        if "mail_search" in self.allowed:    # addresses, like mail: the same yes (and the owner's for Contacts)
             places.append(("contacts", "contacts", {"query": query}))
         got: dict = {}
 
@@ -1160,7 +1160,7 @@ def voice(pick: str | None = None, path: Path | None = None) -> str:
 
 HELLO_DIR = Path("~/Documents/Puffs/App").expanduser()
 _hello = threading.Lock()
-HELLO = "Hi, my name is {}. It's great to meet you."          # the owner's words (21 Dec 11:47 AM)
+HELLO = "Hi, my name is {}. It's great to meet you."          # the owner's words (21 Dec)
 
 
 def _loud(pcm: bytes) -> bool:

@@ -1,4 +1,4 @@
-"""11 Dec 6:38: a press on the side button to end a Messages conversation played the
+"""11 Dec: a press on the side button to end a Messages conversation played the
 falling notes, then a few seconds later the rising ones and it listened again, over and
 over. And: after a minute with nothing going on, Messages slides away by itself (silent).
 

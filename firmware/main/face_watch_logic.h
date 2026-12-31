@@ -1,4 +1,4 @@
-// face_watch_logic.h: home never stays without its face (27 Dec, 14:42 on de8f9f77: Music closed with PSRAM at 30 KB,
+// face_watch_logic.h: home never stays without its face (27 Dec on de8f9f77: Music closed with PSRAM at 30 KB,
 // the face got no frame and home stayed blank; the room came back ~20 s later and the face never tried again). The
 // face tries again every FACE_RETRY_MS, making room each time (at most every FACE_COMPACT_MS); and the face watch
 // below (face_wd_step). Pure logic, host-tested (tests/host/test_face_watch.py).

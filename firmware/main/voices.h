@@ -13,7 +13,7 @@ int voices_pending(void);             // the voice being picked, -1 if none
 int voices_phase(void);               // 0 nothing, 1 loading its hello, 2 saying it
 const char *voices_failed(void);      // "Couldn't load X" for 2 s after a failed pick, else ""
 
-// Settings > Voice: "Mac + Anthropic" or "OpenAI" (as the guide says; owner, 21 Dec 12:43 PM), the one main switch. The Mac holds it (POST /model, "model" in /status)
+// Settings > Voice: "Mac + Anthropic" or "OpenAI" (as the guide says, 21 Dec), the one main switch. The Mac holds it (POST /model, "model" in /status)
 // and runs everything by it; on GPT the talk button starts a live call (live_chat.h). Each side keeps its own voice
 bool voices_gpt(void);                // what the Mac last said
 void voices_ask_gpt(bool on);         // ask the Mac to change it
@@ -27,6 +27,6 @@ int voices_again_fetch(const char *skip, bool text_only, char *words, int wcap, 
 int voices_hello_pending(void);       // whose hello it is, -1 if none
 int voices_hello_phase(void);         // as voices_phase
 
-// Replies always open in chat (owner, 19 Dec 7:51 AM: "we always want that to happen"; the
+// Replies always open in chat (19 Dec: always; the
 // Settings switch and its NVS key are gone). A constant, so the old home-bubble branches compile out.
 static inline bool voices_chat_replies(void) { return true; }

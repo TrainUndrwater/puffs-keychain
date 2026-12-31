@@ -1,4 +1,4 @@
-"""Call drafts (owner, 21 Dec 7:04 PM: "it actually gives a draft of the email in chat"): the Mac's D frame becomes one
+"""Call drafts (21 Dec): the Mac's D frame becomes one
 whole Puffs bubble with one tick; and cut-ins count only while Puffs is still heard."""
 import pathlib
 import unittest
@@ -33,7 +33,7 @@ class CallDrafts(unittest.TestCase):
         self.assertNotIn("if (s_puffs[0]) live_note_cut_in();", rd("live_chat.c"))
 
 
-class ClipRoomLogged(unittest.TestCase):   # 21 Dec 7:05 PM: a tapped card never played and the log had nothing
+class ClipRoomLogged(unittest.TestCase):   # 21 Dec: a tapped card never played and the log had nothing
     def test_no_room_is_in_the_log(self):
         c = rd("camplay.c")
         self.assertIn('use_log("camera clip: no room to play %d px (PSRAM largest %u KB)"', c)

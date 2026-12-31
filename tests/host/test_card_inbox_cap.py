@@ -1,4 +1,4 @@
-"""23 Dec 12:05 PM restart loop: 3,766 old clips in the card's inbox made the recordings count at boot outlast the
+"""23 Dec restart loop: 3,766 old clips in the card's inbox made the recordings count at boot outlast the
 20 s freeze check while the face streamed. The count stops at a cap, and each minute the battery log carries the
 face's card reads (slowest) and the inbox count with how long it took."""
 import unittest

@@ -296,7 +296,7 @@ void sync_http_done(sync_seal_t **seal)
 }
 
 // The home key (seal_home_key of the sync token), made once. NULL without a real token.
-// A key handed over the link (the password swap, owner 22 Dec 6:02 PM; /api/homekey) wins over the built-in token's: NVS
+// A key handed over the link (the password swap, 22 Dec; /api/homekey) wins over the built-in token's: NVS
 // "home_key" once confirmed. A new one waits as "home_key_new" (s_key_new) and is taken alongside the old until the
 // first request signed with it: then it's the key and the old one stops working. Neither key is ever logged.
 static char s_key[65], s_key_new[65];
@@ -1028,13 +1028,13 @@ static esp_err_t h_time(httpd_req_t *req)
     return httpd_resp_sendstr(req, "{\"ok\":true}");
 }
 
-// POST /api/homekey?nonce=<32 hex>&key=<64 hex, masked: seal_rekey_unmask>: the link password swap (owner, 22 Dec 6:02 PM).
+// POST /api/homekey?nonce=<32 hex>&key=<64 hex, masked: seal_rekey_unmask>: the link password swap (22 Dec).
 // Signed with the current key (the query is in the signature). The new key waits (home_key_new) until a request signed
 // with it comes; till then both work. Never logged.
 static esp_err_t h_homekey(httpd_req_t *req)
 {
     if (!sync_authorized_signed_only(req)) return ESP_OK;
-    // its own query buffer: "nonce=<32>&key=<64>" is 107 characters, past query_value's 96 (22 Dec 8:56 PM: a 400)
+    // its own query buffer: "nonce=<32>&key=<64>" is 107 characters, past query_value's 96 (22 Dec: a 400)
     char q[160], nonce[40], masked[72], nk[65];
     if (httpd_req_get_url_query_str(req, q, sizeof(q)) != ESP_OK ||
         httpd_query_key_value(q, "nonce", nonce, sizeof(nonce)) != ESP_OK || httpd_query_key_value(q, "key", masked, sizeof(masked)) != ESP_OK ||
@@ -1091,7 +1091,7 @@ static bool sprite_uri(httpd_req_t *req, char *pal, char *rest)
     return false;
 }
 
-// 27 Dec 9:15: a face upload held the home face still for about a minute while the owner used Puffs. Now an upload
+// 27 Dec: a face upload held the home face still for about a minute while the owner used Puffs. Now an upload
 // gives way: refused (409 "in use: ...") within 3 min of a touch, and stopped between receive blocks when one comes
 // mid-file (the .part goes, the socket closes so the rest isn't read); tools/puffs_upload_pals.py waits and resumes
 // at that file. NULL: free, else why (in buf).
@@ -1355,7 +1355,7 @@ static esp_err_t h_sprite_retire(httpd_req_t *req)
         return httpd_resp_sendstr(req, why);
     }
     bool current = !strcmp(name, sprites_pal()) || !strcmp(name, sprites_face());   // (or the one behind a drawing)
-    // 23 Dec 7:01 PM: the face on screen was hidden from under it, and home was left with none. The face showing
+    // 23 Dec: the face on screen was hidden from under it, and home was left with none. The face showing
     // stays until another is picked (?force=1 for the Mac's tools that know better)
     char force[4] = "";
     if (current && (httpd_query_key_value(q, "force", force, sizeof(force)) != ESP_OK || strcmp(force, "1")))
@@ -1619,8 +1619,8 @@ static void shot_strip(lv_obj_t *scr, lv_draw_buf_t *buf, int32_t w, int32_t y0,
     lv_refr_set_disp_refreshing(disp_old);
 }
 
-// Each strip is drawn on LVGL's own task, the one that draws the same objects every frame, never on the asking task
-//. The asker
+// Each strip is drawn on LVGL's own task, the one that draws the same objects every frame, never on the asking task.
+//The asker
 // holds no display lock while it waits. false: LVGL didn't get to it in time (buf is no longer the caller's: it may
 // still be drawn into)
 typedef struct { lv_obj_t *scr; lv_draw_buf_t *buf; int32_t w, y, rows; SemaphoreHandle_t done; } strip_job_t;
@@ -1654,13 +1654,13 @@ static bool shot_strip_lvgl(lv_obj_t *scr, lv_draw_buf_t *buf, int32_t w, int32_
     return ok;
 }
 
-// The same picture, sent to the bridge (owner, 23 Dec 10:57 AM: "Do you have the ability to look at the screen
-// yourself"): the Mac can't open a connection to the keychain, so a screenshot asked for there rides on the
+// The same picture, sent to the bridge (23 Dec):
+// the Mac can't open a connection to the keychain, so a screenshot asked for there rides on the
 // /status check-in ({"shot": id}, like a staged build) and goes back as POST /shot/part, SHOT_PART_ROWS at a time.
 // Only when asked, once per id, never at night.
 #define SHOT_PART_ROWS 60
 #define SHOT_STACK 6144   // nothing is built or drawn on it now (both on LVGL's task): measured in the log line
-// owner, 23 Dec 11:25 AM: "if we push out an update, you should give me a screenshot of that specific screen": the
+// 23 Dec: an update shows a screenshot of the screen it changed: the
 // ask can name a screen; Puffs wakes (as a touch would: no sound, no buzz), opens it, takes the picture, goes home.
 // Only these screens: never a perf command, a drawing, or the sound tests nav_show also takes. "drawtest" is the one
 // drawing, and never a paid one: the sample GIF the Mac holds made into an animated drawing (draw_test_gif), its full

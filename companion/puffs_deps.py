@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Third-party package guard (owner, 18 Dec 2026: "natively enforced", not a checklist).
+Third-party package guard (18 Dec 2026: enforced in code, not a checklist).
 
 - verify(): a venv must hold EXACTLY the packages pinned in its lock file (name and version).
   The bridge refuses to start the camera helper otherwise, so nothing slips in unnoticed.

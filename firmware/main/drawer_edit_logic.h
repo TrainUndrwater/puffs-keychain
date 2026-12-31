@@ -1,15 +1,15 @@
 #pragma once
-// The drawer's own order and its wiggle frames (owner, 22 Dec 6:50 PM: "a hold-wiggling-move app within the app
-// drawer? similar to ios?"; 6:51 PM: "when it takes, trigger a music down haptic"). Maths only, no LVGL: nav.c
+// The drawer's own order and its wiggle frames (22 Dec: hold, wiggle and move, like iOS;
+// a haptic when it takes). Maths only, no LVGL: nav.c
 // moves the icons, tests/host/test_drawer_edit.py checks this.
 #include <stddef.h>
 #include <stdint.h>
 
 #define DE_MAX        12     // apps in the drawer at most
 #define DE_COLS       3
-// An app's unit (icon and name as one picture) and its wiggle, after Apple's (coordinator's research, 22 Dec 8:49 PM:
-// owner "The wiggle is SUPER janky. Research apples wiggle curve then apply here"): a sine swing of ±3° (Apple's is
-// about ±2°; the owner asked for more), 130 ms each way, no bob (22 Dec 10:27 PM: it read as up and down), each unit at
+// An app's unit (icon and name as one picture) and its wiggle, after Apple's (coordinator's research, 22 Dec:
+// owner a natural wiggle): a sine swing of ±3° (Apple's is
+// about ±2°; the owner asked for more), 130 ms each way, no bob (22 Dec: it read as up and down), each unit at
 // its own random phase. Up to 9 tilts, all on the one canvas at scale 1 (nothing grows or shrinks); fewer when PSRAM
 // is short (7, 5, 3: never live).
 #define DE_UNIT_W     136

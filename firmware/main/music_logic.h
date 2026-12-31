@@ -35,10 +35,10 @@ int music_playing_index(const bool *playing, int n);
 int music_pick_playing(const bool *playing, const bool *leads, const bool *selected, int n);
 bool music_home_is_music(const char *state, int64_t paused_ms);
 // when the chosen group paused: set once at the first "paused", cleared only by "playing". A failed
-// poll or a "stopped" in between doesn't start the 5 minutes over (12 Dec 9:47 PM)
+// poll or a "stopped" in between doesn't start the 5 minutes over (12 Dec)
 int64_t music_paused_since(int64_t since, const char *prev, const char *state, int64_t now);
 bool music_home_open(const char *state, const char *transport, bool other_playing, bool snoozed, const char **why);
-// "Music as home" snoozed by leaving Music yourself (12 Dec 9:47 PM: "can't be swiped away"),
+// "Music as home" snoozed by leaving Music yourself (12 Dec: it couldn't be swiped away),
 // until something new plays: other music (another playlist, album, station or room), or music
 // again after it stopped or paused
 typedef struct { bool on, quiet; char what[112]; } music_snooze_t;
@@ -117,7 +117,7 @@ bool music_vg_swipe_dismiss(bool vg_up, bool ring_held, int g, int dy);
 // the slider's curve: half its travel for 0-20%, half for 20-100% (pos, vol 0..100)
 int music_pos_to_vol(int pos);
 int music_vol_to_pos(int vol);
-// the same curve's shape scaled to a cap (owner, 15 Dec: Sonos capped at 25%): the full travel is
+// the same curve's shape scaled to a cap (15 Dec: Sonos capped at 25%): the full travel is
 // 0..cap, the knee at cap/5; a volume above the cap (set in the Sonos app) sits at the end
 int music_pos_to_vol_cap(int pos, int cap);
 int music_vol_to_pos_cap(int vol, int cap);

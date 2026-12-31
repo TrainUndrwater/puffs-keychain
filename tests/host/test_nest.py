@@ -1,4 +1,4 @@
-"""Camera alerts with the Mac off (owner, 22 Dec 1:09 PM: "Picture and AI summary"). nest_logic.c is compiled and run here
+"""Camera alerts with the Mac off (22 Dec). nest_logic.c is compiled and run here
 with ESP-IDF's own cJSON; the rest checks that its pieces are wired in and that Google's sign-in stays where it must."""
 import ctypes as C, glob, hashlib, json, os, pathlib, re, subprocess, sys, tempfile, unittest
 

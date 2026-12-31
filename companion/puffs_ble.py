@@ -1,4 +1,4 @@
-"""Bluetooth LE nudges for the keychain (owner, 19 Dec 11:30 AM; docs/BLE.md).
+"""Bluetooth LE nudges for the keychain (19 Dec; docs/BLE.md).
 
 On battery the keychain keeps Wi-Fi off while it rests and holds one idle Bluetooth link to
 PuffsBar, the menu bar app on this Mac. When something is waiting for it (a camera event, a

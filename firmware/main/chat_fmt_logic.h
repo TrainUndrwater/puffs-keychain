@@ -1,5 +1,5 @@
-// Lists in Puffs' bubbles (owner, 22 Dec 12:23 PM: a recipe "should be formatted. It's like here are the ingredients
-// and here are the steps"). A small subset only, line by line: "- " / "* " / "• " a bullet, "1. " a numbered step,
+// Lists in Puffs' bubbles (22 Dec: a recipe is laid out as ingredients and steps).
+// A small subset only, line by line: "- " / "* " / "• " a bullet, "1. " a numbered step,
 // "## Heading", "**Heading**" or a short "Ingredients:" line a heading. Inline ** and stray # or ` go; no tables,
 // links or italics. Plain back-and-forth has none of these and shows as it always did.
 // No LVGL here (tests/host/test_chat_fmt.py compiles it); nav.c lays the lines out.

@@ -1,4 +1,4 @@
-"""Click volume (owner, 20 Dec 6:17 PM: too loud, only the bottom ~20 % useful): the loudest quarter is
+"""Click volume (20 Dec: too loud, only the bottom ~20 % useful): the loudest quarter is
 trimmed and the quiet end gets more of the slider. The real click_curve.h, compiled here."""
 import ctypes
 import math

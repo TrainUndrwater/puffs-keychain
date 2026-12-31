@@ -62,7 +62,7 @@ class Addr(unittest.TestCase):
 
 
 class AsleepMac(unittest.TestCase):
-    """29 Dec 7:16 AM: a talk pressed while the Mac slept spent 7 s looking its name up, past the 3 s it had."""
+    """29 Dec: a talk pressed while the Mac slept spent 7 s looking its name up, past the 3 s it had."""
     KEPT, LAST, LOOKUP, NONE = range(4)
 
     @classmethod

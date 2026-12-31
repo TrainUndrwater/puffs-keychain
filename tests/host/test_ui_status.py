@@ -1,4 +1,4 @@
-"""The status strip (owner, 17 Dec 2:04 PM, mock-up approved): Silent, Wi-Fi and battery at 12 o'clock
+"""The status strip (17 Dec, mock-up approved): Silent, Wi-Fi and battery at 12 o'clock
 on every screen. One strip on the top layer, made once; redrawn only when what it shows changes."""
 import ctypes, re, subprocess, tempfile, unittest
 from pathlib import Path
@@ -85,7 +85,7 @@ class StatusNeverStaysStale(unittest.TestCase):
 
 
 class OneStatusRow(unittest.TestCase):
-    """Owner's photo, 17 Dec 2:23 PM: the drawer's old Wi-Fi / time / battery row drew under the new strip.
+    """Owner's photo, 17 Dec: the drawer's old Wi-Fi / time / battery row drew under the new strip.
     The strip is the only status row; it carries the time, redrawn once a minute."""
     def test(self):
         import os
@@ -103,7 +103,7 @@ class OneStatusRow(unittest.TestCase):
 
 
 class RecordingDotGone(unittest.TestCase):
-    """Owner, 17 Dec 4:10 PM: nothing listens on its own any more, so the recording dot is gone:
+    """17 Dec: nothing listens on its own any more, so the recording dot is gone:
     no dot in the strip, no Settings > Appearance > Recording dot row."""
     def test(self):
         import os
@@ -118,7 +118,7 @@ class RecordingDotGone(unittest.TestCase):
 
 
 class PluggedInIsWhite(unittest.TestCase):
-    """Owner, 17 Dec 4:31 PM: plugged in, the normal battery (fill = level) and a bolt, no green."""
+    """17 Dec: plugged in, the normal battery (fill = level) and a bolt, no green."""
     def test(self):
         import os
         u = open(os.path.join(os.path.dirname(__file__), '..', '..', 'firmware', 'main', 'ui_status.c')).read()
@@ -146,7 +146,7 @@ class ClassicStatusBarUnchanged(unittest.TestCase):
 
 
 class PillNeverTakesTouches(unittest.TestCase):
-    """Owner, 19 Dec 1:10 PM (critical): a swipe down from the top in Settings landed on the UI v2 pill
+    """19 Dec (critical): a swipe down from the top in Settings landed on the UI v2 pill
     and opened Alerts, so Settings couldn't be closed. The pill takes no touch at all."""
 
     def test_pill_is_not_clickable(self):
@@ -160,17 +160,17 @@ class PillNeverTakesTouches(unittest.TestCase):
 
 
 class PillIsFlat(unittest.TestCase):
-    """Owner, 19 Dec 1:11 PM: the UI v2 top pill flat: semi-transparent grey, no bevel, sheen or shadow."""
+    """19 Dec: the UI v2 top pill flat: semi-transparent grey, no bevel, sheen or shadow."""
 
     def test_flat_grey_look(self):
-        # the same flat grey, now its own box under the picture (bare on home, 3:57 PM)
+        # the same flat grey, now its own box under the picture (bare on home)
         self.assertIn("lv_obj_set_style_bg_color(s_pill_bg, lv_color_hex(0x3A3A3C), 0);", SRC)
         self.assertIn("lv_obj_set_style_bg_opa(s_pill_bg, PILL_TINT_A, 0);", SRC)
         self.assertIn("#define PILL_TINT_A 179", SRC)
 
 
 class PillOpensNothing(unittest.TestCase):
-    """Owner, 19 Dec 2:29 PM: no tap on the pill; a pull down on home is the way into Alerts."""
+    """19 Dec: no tap on the pill; a pull down on home is the way into Alerts."""
 
     def test_display_only(self):
         # the only finger watched is music's tap (27 Dec), never taken: it ends in the music tap, never in Alerts

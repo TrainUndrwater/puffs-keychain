@@ -1,5 +1,5 @@
-"""Pals picker fits under the status bar (owner photo, 19 Dec 7:27 AM: the status bar cut the top off
-the pal's name; "make the pals ... 10% smaller so there's more room"). The name starts below the
+"""Pals picker fits under the status bar (owner photo, 19 Dec: the status bar cut the top off
+the pal's name; the faces are 10% smaller, for more room). The name starts below the
 status bar's bottom edge, the pal sits under the name, and the dots, "Current pal" and the grabber
 stay inside the round glass."""
 import math, re, unittest

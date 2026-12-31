@@ -1,13 +1,12 @@
-"""A drawing on its way, landing and opening full screen (owner, 22 Dec 11:23-11:26 AM).
+"""A drawing on its way, landing and opening full screen (22 Dec).
 
-No glow: "let's just go ahead and get rid of the thinking, gradient ... I do like in the taskbar how it just says drawing
-with the 3 dots". The status pill is the only progress signal, run off draw_busy().
+No glow: the status pill is enough.
+The status pill is the only progress signal, run off draw_busy().
 
-Once it's drawn it is decoded straight to full screen, which opens by itself in a call too ("once it's rendered we
-should display it on the full screen version"), and its bubble goes in at the bottom of the chat under it as a dark
+Once it's drawn it is decoded straight to full screen, which opens by itself in a call too, and its bubble goes in at the bottom of the chat under it as a dark
 placeholder, the chat sent to it; words still coming in end their bubble and later words start a new one under it.
 Full screen stays up till a tap or a swipe; closing it leaves Messages at the bubble where it landed (never moved:
-22 Dec 11:47 one moved after the call's rows was lost), and its picture is decoded again there. No room for full
+22 Dec one moved after the call's rows was lost), and its picture is decoded again there. No room for full
 screen: the bubble first, the reveal after the call. Nothing waits for a touch."""
 import pathlib
 import re
@@ -61,7 +60,7 @@ class LandsInACallWhileWordsStream(unittest.TestCase):
     def test_card_made_even_mid_words(self):
         c = body(self.N, "static bool card_make(")
         # the words' bubble ends first (shown whole), then the guard can't hold a drawing back
-        # a drawing never waits (22 Dec 1:29 PM): in a call the words' bubble ends first; the guard is for other cards only
+        # a drawing never waits (22 Dec): in a call the words' bubble ends first; the guard is for other cards only
         self.assertIn("if (drawing) drawing_turn_end();\n    else if (s_turn != TURN_NONE || (s_live && s_live_shown < s_live_len)) { bsp_display_unlock(); return false; }", c)
         seg = body(self.N, "static void drawing_turn_end(void)")
         for s in ("live_solid();", "reply_dots_end();", "s_turn = TURN_NONE;"):
@@ -91,7 +90,7 @@ class LandsInACallWhileWordsStream(unittest.TestCase):
         self.assertIn("camcard_take(k, pic);", b)
         take = body(self.N, "static void camcard_take(int k, media_pic_t *m)")
         self.assertIn("lv_image_set_src(s_camcards[k].part[i], &s_camcards[k].dsc[i]);", take)   # its parts get the picture
-        self.assertTrue(take.rstrip().rstrip("}").rstrip().rstrip("}").rstrip().endswith("camcard_show(k, true);   // a drawing lands once its picture is whole (10:26 AM)"))
+        self.assertTrue(take.rstrip().rstrip("}").rstrip().rstrip("}").rstrip().endswith("camcard_show(k, true);   // a drawing lands once its picture is whole"))
         self.assertIn("if (s_camcards[k].drawing) {", take[take.index("camcard_spin_sync(k);"):])
         show = body(self.N, "static void camcard_show(int k, bool land)")
         self.assertIn("if (lv_obj_has_flag(row, LV_OBJ_FLAG_HIDDEN)) lv_obj_remove_flag(row, LV_OBJ_FLAG_HIDDEN);", show)
@@ -113,7 +112,7 @@ class LandsInACallWhileWordsStream(unittest.TestCase):
         for t in TOUCH:
             self.assertNotIn(t, self.TICK)
 
-    def test_one_log_line(self):   # once a drawing (22 Dec 11:47: "-1 ms" on every later decode)
+    def test_one_log_line(self):   # once a drawing (22 Dec: "-1 ms" on every later decode)
         lf = body(self.D, "static void landed(uint32_t seq, const char *how)")
         self.assertLess(lf.index("if (!atomic_compare_exchange_strong(&s_pending, &e, 0)) return;"), lf.index("use_log("))
         self.assertIn('use_log("drawing %u: in the chat %d ms after it was drawn%s, %s", (unsigned)seq, ms, how, nav_chat_scroll_why());', lf)
@@ -203,7 +202,7 @@ class RevealsByItself(unittest.TestCase):
         self.assertIn("free_all();", body(self.C, "static void push_gone(void *o)"))   # a swipe up
         fa = body(self.C, "static void free_all(void)")
         self.assertIn("bool revealed = s_reveal && s_root;", fa)
-        self.assertTrue(fa.rstrip().rstrip("}").rstrip().endswith("if (revealed) nav_chat_drawing_closed(s_id);   // a drawing's reveal closed: Messages at it, the newest (owner, 22 Dec)"))
+        self.assertTrue(fa.rstrip().rstrip("}").rstrip().endswith("if (revealed) nav_chat_drawing_closed(s_id);   // a drawing's reveal closed: Messages at it, the newest (22 Dec)"))
         cl = body(self.N, "void nav_chat_drawing_closed(const char *id)")
         self.assertIn("if (s_v[SHEET_CHAT] < 1.0f || s_panel) nav_chat_open_over();", cl)   # from home or an app
         self.assertIn("chat_show_row(lv_obj_get_parent(lv_obj_get_parent(s_camcards[k].clip)));", cl)   # in view where it is

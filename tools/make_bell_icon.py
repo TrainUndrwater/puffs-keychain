@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Silent's icon (16 Dec 6:17 PM): our own bell with a slash (SF Symbols bell.slash style), and the
+"""Silent's icon (16 Dec): our own bell with a slash (SF Symbols bell.slash style), and the
 frames of its one-shot ring, written as LVGL A8 images (alpha only: the colour comes from image
 recolor) into firmware/main/icon_bell.c. The timing is firmware/main/bell_anim.h's, repeated here.
 Run: /usr/bin/python3 tools/make_bell_icon.py [preview.png]"""
@@ -64,7 +64,7 @@ def glyph(n, deg=0.0, cdeg=0.0, sl=0.0, wipe=False, margin=0.0):
 
     im = Image.new("L", (S, S), 0)
     d = ImageDraw.Draw(im)
-    w = max(int(2.66 * u), SS)   # 1.4x the first bell (owner, 16 Dec 6:23 PM: bolder)                                # stroke
+    w = max(int(2.66 * u), SS)   # 1.4x the first bell (16 Dec: bolder)                                # stroke
     body = [P(rot(p, deg)) for p in bell_outline()]
     d.line(body + [body[0]], fill=255, width=w, joint="curve")
     lip = (rot((2.4, 17.0), deg), rot((21.6, 17.0), deg))   # the lip, a touch wider than the flare

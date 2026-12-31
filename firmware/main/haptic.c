@@ -83,7 +83,7 @@ static int s_sda = -1, s_scl = -1, s_strength = 100, s_played, s_faults;
 static esp_err_t wr(uint8_t reg, uint8_t val);
 static uint8_t rd(uint8_t reg);
 
-// ---- resonance (owner, 16 Dec 6:39 PM). Frequency tracking measures the motor's real period on
+// ---- resonance (16 Dec). Frequency tracking measures the motor's real period on
 // every buzz (LRA_PER_AVERAGE); it is saved, and from the next boot the chip starts from it
 // instead of the datasheet's 170 Hz. Anything outside 150-190 Hz is a bad reading and ignored.
 #define RES_LO_HZ 150
@@ -104,7 +104,7 @@ static uint8_t cfg_base(void)
     if (s_chip & HAPTIC_CHIP_PID) c |= DA_CFG1_AMP_PID;
     return c;
 }
-// ---- kick start (owner, 16 Dec 7:09 PM: "As long as it's within the bounds"). The chip overdrives
+// ---- kick start (16 Dec). The chip overdrives
 // a pulse's start up to ABSMAX, which is already the G1040003D's rated 2.26 V peak (haptic_logic.c):
 // there is no higher ceiling inside the rating. E_WARNING then means "held at the ceiling", not a
 // fault; a pattern that raises it is remembered and plays without the kick from then on.
@@ -131,7 +131,7 @@ static void smooth(bool on)
 }
 static int per_hz(int per) { return per > 0 ? (int)(1e9f / (per * 1333.32f) + 0.5f) : 0; }
 static int hz_per(int hz) { return (int)(1e9f / (hz * 1333.32f) + 0.5f); }
-#define HAPTIC_CASE_PER 4740   // LRA_PER measured in the closed case, 17 Dec 11:42 AM (3 runs: 4722, 4740, 4740)
+#define HAPTIC_CASE_PER 4740   // LRA_PER measured in the closed case, 17 Dec (3 runs: 4722, 4740, 4740)
 static void set_per(int per) { wr(DA_LRA_PER_H, (uint8_t)(per >> 7)); wr(DA_LRA_PER_L, (uint8_t)(per & 0x7F)); }
 // The haptic task's stack is in PSRAM (28 Dec): it must never write (or read) flash, which turns the cache off
 // (spi_flash asserts an internal stack). The measured period is saved by a one-shot task with an internal stack.
@@ -226,7 +226,7 @@ static int s_sda_pin = -1, s_scl_pin = -1;
 // took 5 ms or more is the driver waiting out its 20 ms timeout (two ticks at least) with no answer.
 #define I2C_WAITED_US 5000
 static volatile int s_i2c_nack, s_i2c_tmo, s_i2c_last_kind, s_i2c_last_ms, s_amp_ms_ago;   // kind: 'n' or 't'
-// One I2C timeout ends the buzz (26 Dec 20:28: a 9 ms detent took 210 ms, ten 20 ms timeouts in a row, the driver
+// One I2C timeout ends the buzz (26 Dec: a 9 ms detent took 210 ms, ten 20 ms timeouts in a row, the driver
 // resetting the controller before each). From the first one no transfer is tried until the buzz is over; then one
 // stop write, not retried, and the rest of the buzz skipped. A missing click beats a late or long one.
 static volatile bool s_guard, s_i2c_dead, s_left_dirty;   // dirty: period/config/smooth not put back
@@ -343,7 +343,7 @@ static bool bus_clear(int sda, int scl)
     return p > 0;
 }
 
-// Frees a bus a half-done transfer left stuck (17 Dec 8:20 AM: "no haptic motor found" right after a
+// Frees a bus a half-done transfer left stuck (17 Dec: "no haptic motor found" right after a
 // flash, found on the next reset): a reset or flash can cut a transfer mid-byte while the DA7280 keeps
 // its power, and it then holds SDA low. Nine clocks let it finish the byte, then a STOP.
 static void bus_recover(int sda, int scl)
@@ -364,7 +364,7 @@ static void bus_recover(int sda, int scl)
 }
 
 // After the 9 clocks, a general-call software reset (address 0x00, then 0x06), for a chip that lets the
-// lines rest high but NACKs its address (GF, 17 Dec 1:11 PM: three boots like that, only a power-cycle
+// lines rest high but NACKs its address (GF, 17 Dec: three boots like that, only a power-cycle
 // helped). The bus is the motor's own, so nothing else hears it; a chip that ignores general calls NACKs it.
 static void bus_general_reset(int sda, int scl)
 {
@@ -444,7 +444,7 @@ static void wd_disarm(void) { s_buzz_n++; if (s_wd) esp_timer_stop(s_wd); }   //
 
 // One step list (the firmware's patterns and the Haptics lab's alike). Every level goes through
 // the strength setting. A negative step marks a crisp stop (hl_add_brake): the chip's own rapid
-// stop does the braking now (owner, 16 Dec 6:35 PM), so the step drives nothing and the pattern
+// stop does the braking now (16 Dec), so the step drives nothing and the pattern
 // plays with RAPID_STOP_EN on.
 static uint8_t drive_val(int level, bool reverse)
 {
@@ -516,7 +516,7 @@ static int rec_rebuild(void *c)   // (s_bus_mx held by bus_recover_after_timeout
     }
     return -1;   // haptics off until a reboot (haptic_present false), as when the chip isn't found at boot
 }
-// Why the chip is still away (28 Dec 8:49: 50 s, three new controllers in a row): a fresh controller's look at it, NACK
+// Why the chip is still away (28 Dec: 50 s, three new controllers in a row): a fresh controller's look at it, NACK
 // (the wires work, the chip doesn't answer) or timeout (nothing moved on the bus), the lines, the amplifier, the supply
 static void bus_why(void)
 {
@@ -547,7 +547,7 @@ static bool buzz_guard_end(const char *name)
     int64_t t = esp_timer_get_time();
     esp_err_t e = i2c_master_transmit(s_dev, (const uint8_t[]){ DA_TOP_CTL1, DA_MODE_INACTIVE | DA_STANDBY_EN }, 2, 20);
     int rec = -1;   // -1: the stop got through, no recovery wanted
-    if (e != ESP_OK) {   // the bus is stuck, not just late (27 Dec 20:03: every buzz after failed until a reboot)
+    if (e != ESP_OK) {   // the bus is stuck, not just late (27 Dec: every buzz after failed until a reboot)
         TALLY(stuck);
         wd_disarm();     // this buzz's watchdog stop is not wanted any more (and finds s_bus_mx held if it runs)
         rec = bus_recover_after_timeout(&e);
@@ -607,7 +607,7 @@ static void play_seq(const hl_seq_t *q, const char *name)
     // drive period set, and a brake is our reverse pulse again. At resonance the chip brakes.
     // With tracking switched off (Chip features) the chip can't rapid-stop either: same as wide.
     bool sm = s_chip & HAPTIC_CHIP_SMOOTH;
-    // A crisp stop is always our own short reverse pulse now (owner, 17 Dec 11:31 AM: with Crisp stop
+    // A crisp stop is always our own short reverse pulse now (17 Dec: with Crisp stop
     // every custom buzz felt long whatever its length): the chip's rapid stop brakes on the motor's
     // back-EMF for as long as it judges, and since the motor was glued in that ran on; ours is 6 ms.
     bool wide = q->sharp != 0, track = (s_chip & HAPTIC_CHIP_TRACKING) && !sm, reverse = true;
@@ -620,7 +620,7 @@ static void play_seq(const hl_seq_t *q, const char *name)
     bool kick = cfg & DA_CFG1_ACCEL;
     wr(DA_TOP_CFG1, cfg);   // set while inactive (and picks up a Chip features change)
     if (sm) smooth(true);
-    // Click's tick from the speaker (7:09 PM): the buzz waits the amplifier's wake-up so they land together
+    // Click's tick from the speaker: the buzz waits the amplifier's wake-up so they land together
     bool tap = name && !strcmp(name, "tap");   // a control tap: Click's buzz, its sound half as loud
     if (tap && (s_chip & HAPTIC_CHIP_CLICK) && !audio_click_ready()) {
         audio_click_warm();   // a tap never waits for the speaker: this one buzzes alone, the next ones sound
@@ -650,10 +650,10 @@ static void play_seq(const hl_seq_t *q, const char *name)
         for (int i = 0; i < q->n; i++) {
             if (s_i2c_dead) { done = i; break; }   // a timeout: the rest isn't played
             // Off resonance the brake goes back to the motor's own period, so it lands against the swing
-            // (owner, 17 Dec 11:35 AM: 184 Hz, 12 ms, crisp, still long).
+            // (17 Dec: 184 Hz, 12 ms, crisp, still long).
             if (i && q->s[i].level < 0 && !sm) {
                 // The crisp stop: half a motor cycle of reverse drive, against the swing, from the saved
-                // resonance (owner, 17 Dec 11:50 AM: the 6 ms one was a whole 158 Hz cycle, so it ended in
+                // resonance (17 Dec: the 6 ms one was a whole 158 Hz cycle, so it ended in
                 // step and set the motor going again). Stays in DRO; acceleration off for it, since with
                 // kick start the chip reads the drive unsigned and -100 was a forward push.
                 if (wide) set_per(s_res_per);
@@ -664,7 +664,7 @@ static void play_seq(const hl_seq_t *q, const char *name)
                 if (wide) set_per(wide_per);
                 wr(DA_TOP_CFG1, cfg);
                 // A pause after the brake stays in standby, and the next pulse starts from there like
-                // the first did, kick and all (owner, 20 Dec 12:24 PM: Start and Silent on, two pulses
+                // the first did, kick and all (20 Dec: Start and Silent on, two pulses
                 // each, felt like one: the second began mid-DRO from a drive of 0, so the chip gave it
                 // no kick start, and Start's 4 ms pulse is nothing without one)
                 if (i + 1 < q->n && q->s[i + 1].level != 0) {
@@ -714,7 +714,7 @@ static void play_seq(const hl_seq_t *q, const char *name)
     if (sm) smooth(false);
     wr(DA_TOP_CFG1, base);   // at rest the config is always the plain one (a brake may have left acceleration off)
     if (wide) set_per(s_res_per);
-    else if (track && !s_res_saved) res_measure(false);   // static once saved (owner, 17 Dec 11:39 AM: assembled, no recalibrating); Resonance card's remeasure still can
+    else if (track && !s_res_saved) res_measure(false);   // static once saved (17 Dec: assembled, no recalibrating); Resonance card's remeasure still can
     uint8_t ev = rd(DA_IRQ_EVENT1);
     if (wm >= 0 && (ev & DA_E_SEQ_FAULT)) {
         s_wm_n = -1;   // the memory isn't right: everything plays step by step from now on
@@ -723,7 +723,7 @@ static void play_seq(const hl_seq_t *q, const char *name)
     s_played++;
     if (kick && (ev & DA_E_WARNING)) {   // held at the rated ceiling: not a fault, but this one goes kick-less
         s_limited++;
-        // nothing learned (owner, 17 Dec 11:47 AM: the same tap felt different the second time): the
+        // nothing learned (17 Dec: the same tap felt different the second time): the
         // pattern keeps its kick every play, so each play starts from the same chip state
         ESP_LOGI(TAG, "%s: kick start held at ABSMAX (0x%02x)", name, ev);
         ev &= ~DA_E_WARNING;
@@ -734,7 +734,7 @@ static void play_seq(const hl_seq_t *q, const char *name)
         ESP_LOGW(TAG, "%s ended with fault bits 0x%02x", name, ev);
         wr(DA_IRQ_EVENT1, 0xFF);
     }
-    // One line per buzz in events.log (owner, 17 Dec 11:53 AM: the same row felt short, long, then
+    // One line per buzz in events.log (17 Dec: the same row felt short, long, then
     // high-pitched): what was asked, what the chip was set to, how long it really took, what cut it
     // A slider's 1 % clicks and the tap Click: serial only. Dozens a second into events.log on the SD
     // card overflowed this task's stack at 1:03 PM (Volume feel drag) and left the motor not answering
@@ -868,7 +868,7 @@ static void play(const haptic_pattern_t *p)
 
 // ---- the Haptics lab: one slot for a step list it hands over, and a saved tune per preset
 // A few slots, one per queued step list: with one, a tap's Click queued right behind a Haptics row
-// overwrote the row's pattern before the task read it (8:24 PM). The queue holds 4 and the task copies
+// overwrote the row's pattern before the task read it. The queue holds 4 and the task copies
 // one out before playing, so 6 slots never wrap onto a live one.
 #define LAB_SLOTS 6
 #define LAB_SLOT(k) (-10 - (k))
@@ -885,10 +885,10 @@ static hl_tune_t s_tune[32];
 static const char *const OLD_ORDER[] = { "Silent on", NULL /* Click */, NULL /* Tap */, NULL /* Double tap */,
     "Success", NULL /* Failure */, NULL /* Retry */, NULL /* Start */, "Stop", NULL /* Up */, NULL /* Down */,
     "Error" /* was Notification */, "Heartbeat", "Purr on", "Long" };
-// "hl_tune3" (16 Dec 7:25 PM - 17 Dec 1:04 PM) was in this order, with the three Music presets in it
+// "hl_tune3" (16 Dec - 17 Dec) was in this order, with the three Music presets in it
 static const char *const ORDER3[] = { "Silent on", "UI (every tap)", "Success", "Start", "Stop", NULL /* Music up */,
     NULL /* Music down */, "Error", "Heartbeat", "Purr on", "Long", "Silent, three", NULL /* Music up, fast */, "Purr off", "Purr, quick" };
-// "hl_tune4" (17 Dec 1:04 PM - 18 Dec) was in this order, with Long and Silent, three in it
+// "hl_tune4" (17 Dec - 18 Dec) was in this order, with Long and Silent, three in it
 static const char *const ORDER4[] = { "Silent on", "UI (every tap)", "Success", "Start", "Stop", "Error", "Heartbeat",
     "Purr on", NULL /* Long */, NULL /* Silent, three */, "Purr off", "Purr, quick" };
 static void tune_from(const char *const *order, int n, int old, hl_tune_t t)
@@ -1027,7 +1027,7 @@ void haptic_hx_save(int named, const hx_edit_t ed[HX_EV_MAX])
 bool haptic_click(const char *as, bool sound)
 {
     // A control tap ("tap") plays Experimental's named "Warning" with any edits saved for it in the editor
-    // (owner, 20 Dec 3:29 PM), always (7:01 PM: no switch any more). Its click sound is Selection's (the name
+    // (20 Dec), always (no switch any more). Its click sound is Selection's (the name
     // "tap" gives the half-loud click, at Click volume; 0 % = none). Detents, ticks and text ticks stay
     // Selection. ui_micro's tap gate drops a tap while a buzz plays or waits.
     int sel = hx_named_index("selection");
@@ -1146,7 +1146,7 @@ static bool probe_try(int n)
     return s_bus != NULL;
 }
 
-// Not found: the lines at rest, pulled up (12:04 PM: probe timeouts): both 1 = nothing answers (a loose wire or an
+// Not found: the lines at rest, pulled up (probe timeouts): both 1 = nothing answers (a loose wire or an
 // unpowered board's pins float high on the pull-ups); 0 = held low (a stuck chip, or an unpowered one clamping them)
 static void log_not_found(void)
 {
@@ -1200,7 +1200,7 @@ static esp_err_t haptic_bring_up(void)
     s_ph_h = rd(DA_FRQ_PHASE_H);
     s_ph_l = rd(DA_FRQ_PHASE_L) & ~0x80;
     wr(DA_TOP_CTL1, DA_MODE_INACTIVE | DA_STANDBY_EN);
-    // closed-case calibration (owner, 17 Dec 11:39 AM: assembled, static): 158 Hz measured in the case, used
+    // closed-case calibration (17 Dec: assembled, static): 158 Hz measured in the case, used
     // whenever nothing is saved, so no buzz ever measures by itself; the Resonance card's remeasure still can
     s_res_per = HAPTIC_CASE_PER;
     s_res_saved = true;
@@ -1218,8 +1218,8 @@ static esp_err_t haptic_bring_up(void)
     esp_register_shutdown_handler(haptic_shutdown);
     s_q = xQueueCreate(4, sizeof(int));
     // Core 1, above everything there but the mic: on core 0 at 4 it sat under the screen's drawing (6), so a tap that
-    // opened something heavy buzzed late and stretched (owner, 20 Dec 7:16 PM, the drawer's Messages tile)
-    // 10 KB (1:03 PM: 7 KB overflowed too): a lab step list (256 B) and the per-buzz log line, which opens events.log
+    // opened something heavy buzzed late and stretched (20 Dec, the drawer's Messages tile)
+    // 10 KB (7 KB overflowed too): a lab step list (256 B) and the per-buzz log line, which opens events.log
     // on the SD card. In PSRAM (28 Dec, ~10 KB internal RAM back): the task touches no flash (res_save_later, and the
     // lazy NVS reads done above), only I2C, queues and the SD card. 11: over the mics (10) too. In a call their echo
     // canceller works 20 ms at a time, and a 9 ms tick took 31 (21 Dec). It sleeps through a buzz, a brake's few ms
@@ -1352,7 +1352,7 @@ void haptic_play(haptic_id_t id)
     if (q_put(&v) != pdTRUE) { TALLY(dropped); ESP_LOGW(TAG, "queue full, %d dropped", v); }
 }
 
-// No I2C from the caller (27 Dec 20:04: the ring hold's stop wrote the bus from the LVGL task while the haptic task
+// No I2C from the caller (27 Dec: the ring hold's stop wrote the bus from the LVGL task while the haptic task
 // was mid-buzz, or after its buzz had already ended): what's queued goes, and the buzz playing, if any, ends at its
 // next step and is stopped by the haptic task itself, which always stops the motor at a buzz's end.
 void haptic_stop(void)

@@ -1,10 +1,10 @@
-"""The media bubble in Messages (owner OK'd it 22 Dec, 7:02 AM: "Looks good. Go ahead and push it."; 8:22 AM: "Can you
-make it a message bubble? ... the surface area difference between a small circle and a full-ass message bubble"). A
+"""The media bubble in Messages (22 Dec; as a message bubble).
+A
 drawing or a camera clip fills a Puffs message bubble at its widest (CHAT_BUBBLE_MAX, 366 px) with its corners
 (s_bubble_r), 4:3 (366 x 274), left like a Puffs bubble, with no box, header or words; a badge in its bottom-right corner
 says what it is; a small spinner sits in the dark bubble while it loads; a tap opens it full screen; a new drawing opens
-full screen once by itself. The corners are baked into the picture (no clip_corner or mask), in four parts (22 Dec
-10:22 AM: one 304 KB block didn't fit in a call): the top and bottom corner rows RGB565A8, the middle two plain RGB565,
+full screen once by itself. The corners are baked into the picture (no clip_corner or mask), in four parts (22 Dec:
+one 304 KB block didn't fit in a call): the top and bottom corner rows RGB565A8, the middle two plain RGB565,
 217 KB, the largest 78 KB. A camera still is made with a box filter from the 352 px source, which is freed at once; a
 drawing is decoded row by row straight into the parts. The picture maths runs here as compiled C."""
 import ctypes
@@ -205,7 +205,7 @@ class Picture(unittest.TestCase):
         self.assertIn("*cx = a.x1 - CHAT_TAIL_OUT + CAMCARD_IW / 2;", read("nav.c"))
 
 
-class Tails(unittest.TestCase):   # owner, 22 Dec 8:58 AM: "do message tails ... in line with the other messages"
+class Tails(unittest.TestCase):   # 22 Dec: tails like the other messages
     N = read("nav.c")
 
     def test_one_shape_for_every_tail(self):
@@ -237,7 +237,7 @@ class Tails(unittest.TestCase):   # owner, 22 Dec 8:58 AM: "do message tails ...
 
     def test_weather_card_tail(self):
         f = body(self.N, "static lv_obj_t *chat_card_create(lv_obj_t *row, const char *json)")
-        self.assertIn("const lv_image_dsc_t *td = s_tail_frost.data ? &s_tail_frost : NULL;", f)   # frosted, as the card (9:03 AM)
+        self.assertIn("const lv_image_dsc_t *td = s_tail_frost.data ? &s_tail_frost : NULL;", f)   # frosted, as the card
         self.assertIn("lv_obj_align(tail, LV_ALIGN_BOTTOM_LEFT, CHAT_COL_X - CHAT_TAIL_OUT, 0);", f)
         self.assertIn("lv_obj_move_to_index(tail, 0);", f)
         n = self.N   # the same reply tail, the card's tint at its opacity, edge to edge with the corner (lap 0)
@@ -245,7 +245,7 @@ class Tails(unittest.TestCase):   # owner, 22 Dec 8:58 AM: "do message tails ...
         self.assertIn("s_tail_lap = 0;", body(n, "static void make_see_through_tail(lv_image_dsc_t *d, uint32_t rgb, int opa)"))
 
 
-class SameAsATextBubble(unittest.TestCase):   # owner, 22 Dec 8:22 AM: "a full-ass message bubble"
+class SameAsATextBubble(unittest.TestCase):   # 22 Dec: a message bubble
     N = read("nav.c")
 
     def test_width_is_the_text_bubbles_widest(self):
@@ -271,7 +271,7 @@ class SameAsATextBubble(unittest.TestCase):   # owner, 22 Dec 8:22 AM: "a full-a
         self.assertIn("lv_obj_set_style_radius(clip, s_bubble_r, 0);", body(self.N, "static void camcard_fail_look(int k, bool fail, const char *words)"))
 
 
-class WeatherCardIsABubble(unittest.TestCase):   # owner, 22 Dec: "the new kind of like weather and drawing icon"
+class WeatherCardIsABubble(unittest.TestCase):   # 22 Dec: the new weather and drawing icons
     W = read("weather_card.c")
     N = read("nav.c")
 
@@ -298,7 +298,7 @@ class WeatherCardIsABubble(unittest.TestCase):   # owner, 22 Dec: "the new kind 
         # every weather card is made through it: a fresh answer and one restored from the history
         self.assertEqual(self.N.count("weather_card_create("), 1)
         self.assertEqual(self.N.count("chat_card_create("), 3)
-        # no weather room behind Messages any more (22 Dec 12:00 PM): the card sets nothing on its row
+        # no weather room behind Messages any more (22 Dec): the card sets nothing on its row
         self.assertNotIn("row_set_room", self.N)
         self.assertNotIn("room_for_card", self.N)
 
@@ -437,7 +437,7 @@ class Bubble(unittest.TestCase):
         self.assertIn("camcard_spin_sync(k);", body(self.N, "void nav_chat_drawing_state(const char *id, int state, const char *words)"))
         self.assertIn("camcard_spin_sync(k);", body(self.N, "static void camcard_take(int k, media_pic_t *m)"))   # gone once it's in
 
-    def test_failure_in_a_normal_bubble(self):   # owner, 22 Dec: "can we have this display inside a normal message bubble?"
+    def test_failure_in_a_normal_bubble(self):   # 22 Dec: shown inside a normal message bubble
         st = body(self.N, "void nav_chat_drawing_state(const char *id, int state, const char *words)")
         self.assertIn("camcard_fail_look(k, failed && words && *words, words);", st)
         self.assertNotIn("CAMCARD_FAILED", self.N)
@@ -488,11 +488,11 @@ class Reveal(unittest.TestCase):
         st = body(n, "void nav_chat_drawing_state(const char *id, int state, const char *words)")
         self.assertIn("bool reveal = draw_reveal_due((dcard_t)s_camcards[k].dstate, (dcard_t)state, &s_camcards[k].revealed);", st)
         self.assertLess(st.index("draw_reveal_due("), st.index("s_camcards[k].dstate = state;"))
-        # once its bubble is in the chat with its picture (22 Dec 10:26 AM): the reveal would take the waiting picture
+        # once its bubble is in the chat with its picture (22 Dec): the reveal would take the waiting picture
         self.assertIn("if (reveal) { s_camcards[k].reveal_wait = true; if (s_camcards[k].shown && camcard_px(k)) camcard_reveal(k); }", st)
         self.assertIn("if (s_camcards[k].reveal_wait && camcard_px(k)) camcard_reveal(k);", body(n, "static void camcard_show(int k, bool land)"))
         self.assertIn("if (reveal_ok()) draw_card_reveal(id);", body(n, "static void camcard_reveal(int k)\n{"))
-        self.assertIn("static bool reveal_ok(void) { return !cam_alert_showing(); }", n)   # in a call too (22 Dec 11:26 AM)
+        self.assertIn("static bool reveal_ok(void) { return !cam_alert_showing(); }", n)   # in a call too (22 Dec)
         # scroll-back and SD decodes bind pixels, never a state: no reveal there; videos never call it
         for f in ("bool nav_chat_drawing_bind(", "void nav_chat_camera_set("):
             self.assertNotIn("draw_card_reveal", body(n, f))
@@ -510,7 +510,7 @@ class Reveal(unittest.TestCase):
         self.assertNotIn("DRAW_REVEAL_MS", read("draw_logic.h"))   # no timeout: it stays till a tap or a swipe
         self.assertIn("static inline void draw_card_reveal(const char *id) { (void)id; }", read("draw.h"))
 
-    def test_stays_till_closed(self):   # owner, 22 Dec 11:26 AM: up till a tap or a swipe, no timeout
+    def test_stays_till_closed(self):   # 22 Dec: up till a tap or a swipe, no timeout
         c = read("cam_alert.c")
         sh = body(c, "static void show(const char *id, const char *where, const char *line, uint16_t *px, int side, bool over_app, bool opened, bool still)")
         self.assertIn("s_reveal = still && !strcmp(s_reveal_id, s_id) && now - s_reveal_at < 10000;", sh)
@@ -521,7 +521,7 @@ class Reveal(unittest.TestCase):
         self.assertIn("void cam_alert_reveal(const char *id, const char *title, uint16_t *px, int side);", read("cam_alert.h"))
 
 
-class FrostedWeatherCard(unittest.TestCase):   # owner, 22 Dec 9:03 AM: option B, the sky shows through, no blur
+class FrostedWeatherCard(unittest.TestCase):   # 22 Dec: option B, the sky shows through, no blur
     W = read("weather_card.c")
     WH = read("weather_card.h")
 
@@ -554,7 +554,7 @@ class FrostedWeatherCard(unittest.TestCase):   # owner, 22 Dec 9:03 AM: option B
         self.assertIn("4.7:1", self.W)
 
 
-class WeatherTurnIsSpokenNotTyped(unittest.TestCase):   # 9:03 AM: "It's just narrating the bubble itself"
+class WeatherTurnIsSpokenNotTyped(unittest.TestCase):
     N = read("nav.c")
 
     def test_the_card_marks_the_turn(self):
@@ -625,7 +625,7 @@ class RevealLater(unittest.TestCase):   # only with a player already up, or no r
         self.assertLess(look.index("draw_card_reveal(s_reveal_later);"), look.index("        s_reveal_later[0] = 0;\n    }"))
 
 
-class NoRoomIsCalm(unittest.TestCase):   # 22 Dec 10:22 AM: "no room for its card picture" 45 times in 22 s, the card stuck
+class NoRoomIsCalm(unittest.TestCase):   # 22 Dec: "no room for its card picture" 45 times in 22 s, the card stuck
     D = read("draw.c")
     N = read("nav.c")
 
@@ -670,7 +670,7 @@ class NoRoomIsCalm(unittest.TestCase):   # 22 Dec 10:22 AM: "no room for its car
         self.assertIn("if (gone) { unsigned e = pend; atomic_compare_exchange_strong(&s_pending, &e, 0); }", t)
 
 
-class DrawingOnlyOnceDone(unittest.TestCase):   # owner, 22 Dec 10:26 AM: "don't even show the draw message until the image has returned"
+class DrawingOnlyOnceDone(unittest.TestCase):   # 22 Dec: no drawing message until the picture is there
     D = read("draw.c")
     N = read("nav.c")
 
@@ -714,7 +714,7 @@ class DrawingOnlyOnceDone(unittest.TestCase):   # owner, 22 Dec 10:26 AM: "don't
         self.assertIn("if (failed) camcard_show(k, true);", st)
 
 
-class TypingDotsOnePath(unittest.TestCase):   # 22 Dec 10:22 AM: "this thinking icon is stuck"
+class TypingDotsOnePath(unittest.TestCase):   # 22 Dec: the thinking icon stuck
     N = read("nav.c")
 
     def test_one_path(self):

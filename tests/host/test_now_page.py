@@ -93,7 +93,7 @@ class Page(unittest.TestCase):
         for n, v in k.items():
             self.assertEqual(self.say[n.replace("_", " ")], v, n + "\n" + self.out)
 
-    def test_where_things_are(self):          # 30 Dec 3:18 PM: 50% more room, brightness out of sight till it's scrolled to
+    def test_where_things_are(self):          # 30 Dec: 50% more room, brightness out of sight till it's scrolled to
         self.eq(rest3="62 181 300 470 battery 18", rest2="128 247 470 battery 84", rest1="188 470 battery 144")
         self.eq(end3="-65 54 173 292 closed 0 pulled 0", end2="54 173 292 closed 0 pulled 0", end1="114 233 closed 0 pulled 0")
 
@@ -105,7 +105,7 @@ class Page(unittest.TestCase):
         self.assertRegex(self.say["a bit"], r"^y (3\d|4\d) pics [1-4]$")
         self.eq(settling="moving 1", a_bit_up="y 0 pics 0", more_up="y 127 pics 0", grabbed="y 0 pics 0", live="pics 0 y 1", live_up="y 127")
 
-    def test_pictures_are_there_before_the_first_step(self):   # its first frame stood still for 41 to 61 ms (30 Dec 5:08 PM)
+    def test_pictures_are_there_before_the_first_step(self):   # its first frame stood still for 41 to 61 ms (30 Dec)
         self.eq(ahead="3 shown 0 left 0", first_step="shown 4", on_brightness="0")
 
     def test_a_touch_that_stops_it_is_no_tap(self):

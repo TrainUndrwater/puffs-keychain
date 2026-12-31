@@ -1,4 +1,4 @@
-"""29 Dec 2:07 PM: music started with every speaker at 0 and nothing on the glass said why it was quiet. The volume screen now
+"""29 Dec: music started with every speaker at 0 and nothing on the glass said why it was quiet. The volume screen now
 comes up by itself, once a start; at 0 the ring shows one small white speck where it begins, and no knob."""
 import ctypes
 import re

@@ -1,5 +1,5 @@
-"""The place card (owner, 22 Dec 1:12 PM "Build a maps card"; 1:16 PM "Apple Maps with drive time ... from my home
-address"; 1:17 PM "just build the Mac version with a card fallback"): the tool in all three places, detecting an
+"""The place card (22 Dec; with Apple Maps and the drive time from home;
+the Mac makes it, with a plain card as fallback): the tool in all three places, detecting an
 address, the card's frame, the map maker (Puffs Maps, mocked: no MapKit or network in tests; its Swift is type-checked
 when swiftc is here), and that the home address never leaves the Mac. Fixtures are public landmarks only."""
 import json
@@ -21,7 +21,7 @@ import puffs_place  # noqa: E402
 import puffs_tools  # noqa: E402
 
 HERE = Path(__file__).resolve().parents[1]
-HOME = "400 Broad St, Seattle, WA"   # a public landmark's address stands in for a home address
+HOME = "400 Cedar St, Sampton, IL"   # a public landmark's address stands in for a home address
 JPG = b"\xff\xd8" + b"\x00" * 100
 
 
@@ -38,21 +38,21 @@ def fake_app(log, ok=True, drive=12):
             p = Path(f"{stem}-{i}.jpg")
             p.write_bytes(JPG + bytes([i]))
             files.append(str(p))
-        out = {"ok": True, "name": "Space Needle", "address": "400 Broad St, Seattle", "category": "Landmark",
-               "lat": 47.6205, "lon": -122.3493, "maps": files, "_files": files}
+        out = {"ok": True, "name": "Sample Tower", "address": "400 Cedar St, Sampton", "category": "Landmark",
+               "lat": 40.1205, "lon": -100.3493, "maps": files, "_files": files}
         if "home" in ask or "home_lat" in ask:
-            out.update(home_lat=47.61, home_lon=-122.34, drive_min=drive)
+            out.update(home_lat=40.11, home_lon=-100.34, drive_min=drive)
         return out
     return run
 
 
 class Address(unittest.TestCase):
     def test_finds_a_street_address(self):   # the owner's photo: a reply that names a shop's address
-        said = ("It's a specialty lumber shop in Seattle, open to the public, at 4100 First Avenue South. "
+        said = ("It's a specialty lumber shop in Sampton, open to the public, at 4100 Third Avenue South. "
                 "They've got woods like walnut.")
-        self.assertEqual(puffs_place.street_address(said), "4100 First Avenue South")
-        self.assertEqual(puffs_place.street_address("The Space Needle is at 400 Broad St. in Seattle."), "400 Broad St")
-        self.assertEqual(puffs_place.street_address("Try 85 Pike Street, it's busy"), "85 Pike Street")
+        self.assertEqual(puffs_place.street_address(said), "4100 Third Avenue South")
+        self.assertEqual(puffs_place.street_address("The Sample Tower is at 400 Cedar St. in Sampton."), "400 Cedar St")
+        self.assertEqual(puffs_place.street_address("Try 85 Main Street, it's busy"), "85 Main Street")
 
     def test_not_an_address(self):
         for said in ("I have 3 cats and 2 dogs.", "It's 12 minutes away.", "Turn left in 200 feet.", ""):
@@ -61,17 +61,17 @@ class Address(unittest.TestCase):
 
 class Card(unittest.TestCase):
     def test_packing(self):
-        c = puffs_place.card("Café “Lumber” – Seattle", "400 Broad St,\u00a0Seattle", 75, "Open till 5 PM",
+        c = puffs_place.card("Café “Lumber” – Sampton", "400 Cedar St,\u00a0Sampton", 75, "Open till 5 PM",
                              ["Lumber", "", "Open to the public", "extra"], "p0123456789", "Hardware Store")
-        self.assertEqual(c, {"place": 1, "name": 'Caf "Lumber" - Seattle', "addr": "400 Broad St, Seattle",
+        self.assertEqual(c, {"place": 1, "name": 'Caf "Lumber" - Sampton', "addr": "400 Cedar St, Sampton",
                              "drive": "1 hr 15 min drive", "hours": "Open till 5 PM",
                              "chips": ["Lumber", "Open to the public"], "map": "p0123456789"})
         self.assertTrue(all(ch.isascii() for ch in json.dumps(c)))   # only what the keychain's fonts draw
 
     def test_category_is_the_chip_when_none_given(self):
-        self.assertEqual(puffs_place.card("Space Needle", "Seattle", category="Landmark")["chips"], ["Landmark"])
-        self.assertNotIn("drive", puffs_place.card("Space Needle", "Seattle", 0))
-        self.assertNotIn("map", puffs_place.card("Space Needle", "Seattle"))
+        self.assertEqual(puffs_place.card("Sample Tower", "Sampton", category="Landmark")["chips"], ["Landmark"])
+        self.assertNotIn("drive", puffs_place.card("Sample Tower", "Sampton", 0))
+        self.assertNotIn("map", puffs_place.card("Sample Tower", "Sampton"))
 
 
 class Show(unittest.TestCase):
@@ -88,11 +88,11 @@ class Show(unittest.TestCase):
 
     def test_card_with_map(self):   # show_place -> card with map
         p = self.places()
-        card, said, bad = p.show({"name": "Space Needle", "address": "Seattle", "lat": 0, "lon": 0, "hours": "", "chips": []})
+        card, said, bad = p.show({"name": "Sample Tower", "address": "Sampton", "lat": 0, "lon": 0, "hours": "", "chips": []})
         self.assertFalse(bad)
         self.assertTrue(puffs_place.ID_RE.match(card["map"]))
         self.assertEqual((card["name"], card["addr"], card["drive"], card["chips"]),
-                         ("Space Needle", "400 Broad St, Seattle", "12 min drive", ["Landmark"]))
+                         ("Sample Tower", "400 Cedar St, Sampton", "12 min drive", ["Landmark"]))
         self.assertIn("on their screen", said)
         self.assertEqual(p.picture(card["map"], "card"), JPG + b"\x00")
         self.assertEqual(p.picture(card["map"], "full"), JPG + b"\x01")
@@ -106,32 +106,32 @@ class Show(unittest.TestCase):
 
     def test_home_is_geocoded_once_and_never_logged(self):
         p = self.places()
-        p.show({"name": "Space Needle", "address": "Seattle"})
-        p.show({"name": "Pike Place Market", "address": "Seattle"})
+        p.show({"name": "Sample Tower", "address": "Sampton"})
+        p.show({"name": "Old Town Market", "address": "Sampton"})
         self.assertEqual(self.asks[0]["home"], HOME)
         self.assertNotIn("home", self.asks[1])                               # its coordinates, kept in memory
-        self.assertEqual((self.asks[1]["home_lat"], self.asks[1]["home_lon"]), (47.61, -122.34))
+        self.assertEqual((self.asks[1]["home_lat"], self.asks[1]["home_lon"]), (40.11, -100.34))
         logged = "\n".join(self.logs)
-        for secret in (HOME, "400 Broad", "47.61", "-122.34"):
+        for secret in (HOME, "400 Cedar", "40.11", "-100.34"):
             self.assertNotIn(secret, logged)
         self.assertFalse(list(Path(self.tmp.name).glob("*home*")))
 
     def test_no_home_no_drive_time(self):
         p = self.places(home=False)
-        card, _, _ = p.show({"name": "Space Needle", "address": "Seattle"})
+        card, _, _ = p.show({"name": "Sample Tower", "address": "Sampton"})
         self.assertNotIn("drive", card)
         self.assertNotIn("home", self.asks[0])
 
     def test_not_found_is_a_card_without_map(self):
         p = self.places(ok=False)
-        card, said, bad = p.show({"name": "Space Needle", "address": "Seattle", "chips": ["Views"]})
+        card, said, bad = p.show({"name": "Sample Tower", "address": "Sampton", "chips": ["Views"]})
         self.assertFalse(bad)
-        self.assertEqual(card, {"place": 1, "name": "Space Needle", "addr": "Seattle", "chips": ["Views"]})
+        self.assertEqual(card, {"place": 1, "name": "Sample Tower", "addr": "Sampton", "chips": ["Views"]})
         self.assertEqual(said, puffs_place.NOT_FOUND)
 
     def test_nothing_to_show(self):
         self.assertTrue(self.places().show({"name": "", "address": ""})[2])
-        self.assertTrue(self.places().show("Space Needle")[2])
+        self.assertTrue(self.places().show("Sample Tower")[2])
 
     def test_only_its_own_files_are_read(self):
         p = self.places()
@@ -155,16 +155,16 @@ class Tool(unittest.TestCase):
 
     def test_tool_without_the_map_maker(self):   # the test bridge, or Puffs Maps unavailable: the card, no map
         t = self.tools()
-        out, bad = t.run("show_place", {"name": "Space Needle", "address": "Seattle", "lat": 0, "lon": 0,
+        out, bad = t.run("show_place", {"name": "Sample Tower", "address": "Sampton", "lat": 0, "lon": 0,
                                         "hours": "", "chips": []})
         self.assertFalse(bad)
-        self.assertEqual(t.place_card, {"place": 1, "name": "Space Needle", "addr": "Seattle"})
+        self.assertEqual(t.place_card, {"place": 1, "name": "Sample Tower", "addr": "Sampton"})
 
     def test_tool_with_the_map_maker(self):
         t = self.tools()
         with tempfile.TemporaryDirectory() as d:
             t.places = puffs_place.Places({}, run_app=fake_app([]), cache=Path(d))
-            out, bad = t.run("show_place", {"name": "Space Needle", "address": "Seattle", "lat": 0, "lon": 0,
+            out, bad = t.run("show_place", {"name": "Sample Tower", "address": "Sampton", "lat": 0, "lon": 0,
                                             "hours": "", "chips": []})
         self.assertFalse(bad)
         self.assertIn("map", t.place_card)
@@ -175,8 +175,8 @@ class Tool(unittest.TestCase):
         about = type("A", (), {"eid": "", "cameras": None})()
         ct = mem.CallTools(t, about, {}, tell=lambda **k: told.append(k))
         self.assertIn("show_place", [d["name"] for d in ct.definitions()])
-        ct.run("show_place", {"name": "Space Needle", "address": "Seattle", "lat": 0, "lon": 0, "hours": "", "chips": []})
-        self.assertEqual(told, [{"card": {"place": 1, "name": "Space Needle", "addr": "Seattle"}}])
+        ct.run("show_place", {"name": "Sample Tower", "address": "Sampton", "lat": 0, "lon": 0, "hours": "", "chips": []})
+        self.assertEqual(told, [{"card": {"place": 1, "name": "Sample Tower", "addr": "Sampton"}}])
         self.assertIsNone(t.place_card)
 
     def test_live_lists(self):
@@ -209,7 +209,7 @@ class Bridge(unittest.TestCase):
 class MapsApp(unittest.TestCase):
     def test_the_ask_is_checked(self):
         out = "/tmp/puffs-map-abc.txt"
-        ok = json.dumps({"name": "Space Needle", "address": "Seattle", "out": "/tmp/puffs-map-abc", "sizes": []})
+        ok = json.dumps({"name": "Sample Tower", "address": "Sampton", "out": "/tmp/puffs-map-abc", "sizes": []})
         self.assertTrue(puffs_helpers.maps_ask_ok(ok, out))
         self.assertFalse(puffs_helpers.maps_ask_ok(ok, "/tmp/puffs-map-xyz.txt"))      # writes only beside its answer
         self.assertFalse(puffs_helpers.maps_ask_ok(json.dumps({"out": "/tmp/puffs-map-abc", "cmd": "x"}), out))

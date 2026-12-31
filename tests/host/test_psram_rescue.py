@@ -1,4 +1,4 @@
-"""27 Dec: two 20 s freezes in 'nav' (2:12 and 2:17 PM) in Music with PSRAM at 9 KB, and home without its face
+"""27 Dec: two 20 s freezes in 'nav' in Music with PSRAM at 9 KB, and home without its face
 after calls. LVGL keeps a draw task whose layer buffer it can't get and our draw callbacks dispatched it forever
 under the display lock. Now: those waits give up after UI_DRAIN_MS; a last-resort PSRAM block is given up on any
 failed allocation (mem_rescue); the bar's glass copy is its own block, only while the bar is seen; the face's
@@ -95,7 +95,7 @@ class FaceRoom(unittest.TestCase):
     def test_comes_back(self):
         s = read("sprites.c")
         comp = body(s, "static void frames_compact(void)")
-        for x in ("ra_free();", "bigbuf_trim_all();", "mem_rescue_give();", "watch_warm_free();", "FACE_COMPACT_MS * 1000LL"):   # (every 1 s since 27 Dec 14:42: test_face_watch.py)
+        for x in ("ra_free();", "bigbuf_trim_all();", "mem_rescue_give();", "watch_warm_free();", "FACE_COMPACT_MS * 1000LL"):   # (every 1 s since 27 Dec: test_face_watch.py)
             self.assertIn(x, comp)
         self.assertIn("if (was_out && pool_ok) frames_compact();", body(s, "static bool frames_rebuild(void)"))
         self.assertIn("if (!s_resize_w && !frames_rebuild()) { ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(FACE_RETRY_MS)); continue; }", s)   # keeps trying

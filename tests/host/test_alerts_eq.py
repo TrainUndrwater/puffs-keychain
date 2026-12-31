@@ -1,5 +1,5 @@
-"""A talk press on the alert stack shows the listening arc (owner, 18 Dec 2:04 PM: "If I press
-[talk] in the alerts UI the visualizer doesn't load"). The arc (sprites.c voice_tick) stays hidden
+"""A talk press on the alert stack shows the listening arc (18 Dec).
+The arc (sprites.c voice_tick) stays hidden
 while Watching's stack is up, and the stack sits above it on the top layer, so the ask start in
 main.c must slide the stack away before it listens."""
 import re

@@ -1,6 +1,6 @@
 // A weather turn in Messages: the card shows alone, with no text bubble, and Puffs' first words wait a moment when
 // your words look like a weather ask. No LVGL or ESP-IDF, so it runs on the Mac (tests/host/test_no_rooms.py).
-// (Moved here from the weather rooms' logic when the sky backgrounds and fog went: owner, 22 Dec 12:00 PM.)
+// (Moved here from the weather rooms' logic when the sky backgrounds and fog went: 22 Dec.)
 #pragma once
 #include <stdbool.h>
 

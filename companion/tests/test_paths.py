@@ -1,5 +1,5 @@
-"""Files in Documents only inside the allowed folders, enforced in code (owner,
-18 Dec 7:20 AM: "ensure that restriction is enforced at the code level")."""
+"""Files in Documents only inside the allowed folders, enforced in code (18 Dec).
+"""
 import json, os, subprocess, sys, tempfile, textwrap, unittest
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))

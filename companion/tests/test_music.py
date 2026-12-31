@@ -50,7 +50,7 @@ class FakeSonos:
         self.lag, self.lag_left, self.reported = 0, 0, None   # reads that still show the old groups   # 11 Dec: this household's speakers won't queue Apple albums
         self.loaded = {"10.9.9.11": True, "10.9.9.12": True}   # has a transport URI to play
         self.tv = set()       # rooms whose "playing" is a TV over HDMI (x-sonos-htastream)
-        self.refuse = set()   # links AddURIToQueue says 500 to (UPnP 800), as Sonos did 11 Dec 9:36
+        self.refuse = set()   # links AddURIToQueue says 500 to (UPnP 800), as Sonos did 11 Dec
         self.media = {}       # ip -> CurrentURI override for GetMediaInfo
 
     UUID = {"10.9.9.11": "RINCON_K", "10.9.9.12": "RINCON_L"}
@@ -355,7 +355,7 @@ class Recents(Base):
         self.assertEqual(self.s.state["recents"], [])
 
     def test_replay_plays_where_it_last_played(self):
-        # owner, 11 Dec 10:18: "recents should just play wherever it was previously playing"
+        # 11 Dec: a Recent item plays where it played before
         self.event("10.9.9.12", SPOT_URI, "Road Trip")
         rid = self.s.state["recents"][0]["id"]
         self.assertEqual(self.s.state["recents"][0]["room"], "Living Room")
@@ -406,7 +406,7 @@ class Recents(Base):
                 self.assertEqual(self.fake.lead["RINCON_K"], lead)
 
     def test_recent_keeps_the_whole_group_and_replays_on_it(self):
-        # owner, 11 Dec 11:16: it played on Office and several others; Recent said only "Office"
+        # 11 Dec: it played on Office and several others; Recent said only "Office"
         self.s.select("Living Room")
         self.s.toggle_room("Kitchen")
         self.event("10.9.9.12", SPOT_URI, "Road Trip")
@@ -457,7 +457,7 @@ class Recents(Base):
         self.assertEqual(out["items"][0]["ago"], "Favorite")
 
     def test_recents_out_puts_the_playing_one_first(self):
-        # owner, 11 Dec 12:37: the playing entry (equalizer) sat second, under an older playlist
+        # 11 Dec: the playing entry (equalizer) sat second, under an older playlist
         self.event("10.9.9.12", SPOT_URI, "Road Trip")
         self.s.select("Living Room")
         rec = self.s.recents()
@@ -495,7 +495,7 @@ class Art(Base):
         self.assertLess(int.from_bytes(bg[:2], "little") >> 11, 31)        # the backdrop is dimmed
 
     def test_backdrop_blurred_smooth(self):
-        # owner, 11 Dec 12:33: "more blurry", no blocks: three box blurs, then dithered RGB565
+        # 11 Dec: blurrier, no blocks: three box blurs, then dithered RGB565
         n = 40
         px = [((255, 255, 255) if x >= n // 2 else (0, 0, 0)) for y in range(n) for x in range(n)]
         b = ps.box_blur(px, n, 4)
@@ -509,7 +509,7 @@ class Art(Base):
         self.assertEqual(ps.ART_SIZES["bg"], (156, 8, 0.42))
 
     def test_cover_edge_cropped(self):
-        # owner, 11 Dec 1:11: a white frame baked into a cover showed under the rounded corners
+        # 11 Dec: a white frame baked into a cover showed under the rounded corners
         self.assertEqual(ps.art_with_margin(220), 230)   # 5 px off each side (2%, at least 4)
         self.assertEqual(ps.art_with_margin(80), 88)
         self.assertEqual(ps.art_with_margin(600), 624)   # 2%
@@ -647,7 +647,7 @@ if __name__ == "__main__":
 
 
 class Speakers(Base):
-    """Multi-select (owner, 11 Dec 8:07): tick several rooms and they all play what's on."""
+    """Multi-select (11 Dec): tick several rooms and they all play what's on."""
     def test_tick_adds_a_room_to_the_music_and_untick_removes_it(self):
         self.s.select("Living Room")
         self.s.toggle_room("Kitchen")
@@ -668,7 +668,7 @@ class Speakers(Base):
         self.assertEqual(now["room"], "Kitchen")          # the keychain follows the music
 
     def test_ticks_wait_for_sonos_to_report_the_new_group(self):
-        # owner, 11 Dec 10:58: Sonos grouped it, the tick didn't move (read before Sonos reported it)
+        # 11 Dec: Sonos grouped it, the tick didn't move (read before Sonos reported it)
         waits = []
         self.s.sleep = waits.append
         self.s.select("Living Room")
@@ -827,7 +827,7 @@ class Discovery(Base):
 
 
 class DirectKeychain(Base):
-    """11 Dec 8:47: the keychain talks to the speakers itself. The bridge hands it the
+    """11 Dec: the keychain talks to the speakers itself. The bridge hands it the
     speakers' addresses, the Recent list with play info, and shrinks pictures by link."""
     def test_art_by_link_only_for_known_speakers(self):
         self.s.topology()
@@ -839,7 +839,7 @@ class DirectKeychain(Base):
             self.assertEqual(self.s.art_for_url(bad), "", bad)
 
     def test_outside_link_only_if_the_speakers_gave_it(self):
-        """16 Dec 6:37 PM: a Sonos Radio station's art is an https link; the keychain sends that
+        """16 Dec: a Sonos Radio station's art is an https link; the keychain sends that
         link and the bridge refused it. Now it's served when the bridge has that exact link."""
         u = "https://sonosradio.imgix.net/station-images/x.png?w=200&mark=https%3A%2F%2Fcdn.example%2Fc.jpg"
         self.assertEqual(self.s.art_for_url(u), "")                       # not seen: refused, no fetch
@@ -889,7 +889,7 @@ class DirectKeychain(Base):
 
 
 class PlayFix(Base):
-    """11 Dec 9:36-9:37: a Recent replay cleared the queue, the add was refused (500), and every
+    """11 Dec: a Recent replay cleared the queue, the add was refused (500), and every
     Play after it said 500 (UPnP 701: nothing loaded). Replays add first; Play recovers."""
     ALBUM = "x-rincon-cpcontainer:00040000album%3a1650183273?sid=204&flags=0&sn=1"
     META = ('<DIDL-Lite><item id="00040000album%3a1650183273" parentID="-1" restricted="true"><dc:title>Piano</dc:title>'
@@ -956,7 +956,7 @@ class PlayFix(Base):
             "x-rincon-cpcontainer:1004206calbum%3a1650183273"])
 
     def test_replay_in_a_room_now_grouped_goes_to_the_group_leader(self):
-        # 11 Dec 10:33: Office in a 6-room group. A room that's a member now (grouped in the Sonos
+        # 11 Dec: Office in a 6-room group. A room that's a member now (grouped in the Sonos
         # app since the list was read) plays on its group's leader; nothing is regrouped.
         self.s.topology()   # read while Kitchen was on its own
         self.fake.lead = {"RINCON_K": "RINCON_L", "RINCON_L": "RINCON_L"}   # then joined to Living Room
@@ -1006,7 +1006,7 @@ class PlayFix(Base):
         self.assertEqual(len(ps.tracks_from_queue(res)), ps.TRACKS_MAX)
 
     def test_refused_service_link_says_sign_in_again(self):
-        # owner, 11 Dec 10:41: the Apple Music sign-in in Sonos had expired; say so
+        # 11 Dec: the Apple Music sign-in in Sonos had expired; say so
         self.s.topology()
         self.fake.refuse_containers = True
         with self.assertRaises(ps.SonosError) as cm:
@@ -1077,7 +1077,7 @@ class PlayFix(Base):
 
 
 class NotMusic(Base):
-    """Owner, 12 Dec 9:47 PM: in bed, no music, and Now playing kept coming up: a TV or line-in
+    """12 Dec: in bed, no music, and Now playing kept coming up: a TV or line-in
     'plays' too, and that isn't music."""
     def test_tv_playing_is_not_music(self):
         self.fake.tv.add("10.9.9.12")    # Living Room's TV, PLAYING over HDMI
@@ -1245,7 +1245,7 @@ SPOTIFY_CONNECT = "x-sonos-vli:RINCON_K:2,spotify:e934941535d7b182815bf684e8e1b1
 
 
 class Resume(Base):
-    """Owner, 16 Dec: "play some music on my Sonos" started Spotify in the Bedroom; they wanted Play
+    """16 Dec: a request for music on Sonos started Spotify in the Bedroom; they wanted Play
     on what the Spotify app had going, on the whole group. Fake speakers only."""
     def setUp(self):
         super().setUp()
@@ -1364,7 +1364,7 @@ class CardEveryPath(Base):
 
 
 class ArtLog(Base):
-    """16 Dec: "album art is still not loading". Every /music/art answer says what it sent, or why not."""
+    """16 Dec: cover art didn't load. Every /music/art answer says what it sent, or why not."""
     def test_why(self):
         self.assertEqual(ps.art_why(self.s, "", "92", True), "a link this bridge didn't get from the speakers")
         self.assertEqual(ps.art_why(self.s, "abc", "77", False), "a size not served")
@@ -1378,7 +1378,7 @@ class ArtLog(Base):
 
 
 class ArtJpeg(Base):
-    """20 Dec 4:35 PM: covers as JPEGs, and a song's link the bridge has only seen in its own polls."""
+    """20 Dec: covers as JPEGs, and a song's link the bridge has only seen in its own polls."""
     def test_jpeg_side_in_eights_and_smaller(self):
         aid = self.s.art_id("http://10.9.9.11:1400/getaa?j=1")
         for size, side in (("92", 96), ("176", 176)):
@@ -1435,7 +1435,7 @@ class ArtJpeg(Base):
 
 
 class ArtIdsKept(Base):
-    """16 Dec 5:35 PM: a chat card from before the bridge's restart kept asking for a picture id the
+    """16 Dec: a chat card from before the bridge's restart kept asking for a picture id the
     new bridge never gave out. Ids (and the last group) now survive a restart."""
     def restarted(self):
         return ps.Sonos({"sonos_hosts": ["10.9.9.11"]}, self.logs.append, http=self.fake, discover=lambda: [],
@@ -1461,7 +1461,7 @@ class ArtIdsKept(Base):
 
 
 class QueueAddTimeout(Base):
-    """19 Dec 7:54 AM: AddURIToQueue on a streaming playlist timed out at 2 s three times running,
+    """19 Dec: AddURIToQueue on a streaming playlist timed out at 2 s three times running,
     then the 50-song fallback did too. The add gets QUEUE_ADD_TIMEOUT; everything else stays 2 s."""
     def test_add_waits_longer(self):
         seen = []

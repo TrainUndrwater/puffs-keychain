@@ -1,5 +1,5 @@
 #!/bin/bash
-# The gate before every flash (owner, 11 Dec): the host regression tests and the
+# The gate before every flash (11 Dec): the host regression tests and the
 # Mac bridge's tests. Any failure stops here, and nothing gets flashed.
 set -e
 cd "$(dirname "$0")/.."

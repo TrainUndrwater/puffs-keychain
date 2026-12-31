@@ -1,4 +1,4 @@
-"""Music app (Sonos, owner 11 Dec 7:36): source guards for how it's reached, how the
+"""Music app (Sonos, 11 Dec): source guards for how it's reached, how the
 finger works on it (pages sideways; up is always the drawer, down always the chat),
 the one-minute close, waking to Now playing, and its pictures going back to PSRAM."""
 import ctypes
@@ -22,7 +22,7 @@ def body(src, start):
 
 class Drawer(unittest.TestCase):
     def test_icon_ends_the_first_row(self):
-        # Sonos ends the first row, Cameras starts the second (Haptics left the drawer, 21 Dec 12:53 PM)
+        # Sonos ends the first row, Cameras starts the second (Haptics left the drawer, 21 Dec)
         self.assertLess(NAV.index('&icon_music, "Sonos")'), NAV.index('&icon_cameras, "Cameras")'))
         self.assertIn("icon_tile(TILE_MUSIC, APPS_COL(2), APPS_ROW(0)", NAV)
         self.assertIn('"icons_z.c"', (FW / "CMakeLists.txt").read_text())   # its icon deflated there (27 Dec)
@@ -57,7 +57,7 @@ class Finger(unittest.TestCase):
         self.assertIn("lv_obj_get_scroll_bottom(list) > 0", d)
 
     def test_edge_swipes_reach_the_sheets_even_mid_list(self):
-        # owner, 11 Dec 8:37: from the top edge down is always chat, from the bottom edge up
+        # 11 Dec: from the top edge down is always chat, from the bottom edge up
         # always the drawer, on Speakers and Recent too; elsewhere the list scrolls first
         d = body(MUSIC, "static void drag_tick(lv_timer_t *t)")
         self.assertIn("int edge = ui_drag_edge(p0.y, 466, UI_DRAG_EDGE_PX);", d)
@@ -78,7 +78,7 @@ class Finger(unittest.TestCase):
             self.assertIn("if (s_swiped) return;", body(MUSIC, cb), cb)
 
     def test_a_drag_on_a_slider_is_never_a_page(self):
-        # owner, 11 Dec 8:07 / 1:07: a sideways drag on a slider's row is that slider, never the page;
+        # 11 Dec: a sideways drag on a slider's row is that slider, never the page;
         # what it is gets decided once the finger has moved (music_vol_gesture)
         d = body(MUSIC, "static void drag_tick(lv_timer_t *t)")
         start = d[d.index("if (pressed && mode == D_NONE)"):d.index("if (pressed) {")]
@@ -105,7 +105,7 @@ class Finger(unittest.TestCase):
         d = body(MUSIC, "static void drag_tick(lv_timer_t *t)")
         self.assertIn("if (g == MG_CLOSE) {", d)
         self.assertIn("vp_show(!ui_drag_past_half(s_vp_x, v, PAGE_W), v);", d)
-        self.assertIn("#define VP_COL_W 280", MUSIC)   # a narrow column: wide gutters to swipe on (owner, 1:08; 13 Dec)
+        self.assertIn("#define VP_COL_W 280", MUSIC)   # a narrow column: wide gutters to swipe on (owner; 13 Dec)
 
 class Screens(unittest.TestCase):
     def test_opens_on_now_playing(self):
@@ -121,7 +121,7 @@ class Screens(unittest.TestCase):
         self.assertIn("if (s_music && a->var == s_music) music_hidden();", NAV)
         h = body(MUSIC, "void music_hidden(void)")
         self.assertIn("pic_free(&s_thumb[k].px", h)
-        # 27 Dec 16:56: the playing cover goes into its boot block and its own copy is freed
+        # 27 Dec: the playing cover goes into its boot block and its own copy is freed
         self.assertIn("memcpy(s_cfix, s_artpic.px, ART_N * ART_N * 2); s_cfix_key = s_artpic.key;", h)
         self.assertIn("pic_free(&s_artpic.px, &s_artpic.dsc);", h)
 
@@ -160,7 +160,7 @@ class Screens(unittest.TestCase):
         self.assertIn("speaker_tiles_open(s_panel, ", MUSIC)   # the sheet: test_speaker_tiles.py
 
     def test_now_playing_has_the_transport_only(self):
-        # proposed-17 (owner, 12 Dec 10:12 PM): previous / play / next under the title, nothing else
+        # proposed-17 (12 Dec): previous / play / next under the title, nothing else
         n = body(MUSIC, "static void build_now(lv_obj_t *pg)")
         for c in ("play_cb", "next_cb", "prev_cb"):
             self.assertIn(c, n)
@@ -178,7 +178,7 @@ class Screens(unittest.TestCase):
 
 
 class Text(unittest.TestCase):
-    """11 Dec 8:06: long titles wrapped onto three lines over the artist, and on Recent under
+    """11 Dec: long titles wrapped onto three lines over the artist, and on Recent under
     the Apple Music tag. Every label in Music is one line that scrolls round, or fixed text."""
     def test_no_label_wraps(self):
         self.assertNotIn("LV_LABEL_LONG_WRAP", MUSIC)
@@ -284,14 +284,14 @@ class Logic(unittest.TestCase):
     def test_recent_grey_line(self):
         buf = ctypes.create_string_buffer(64)
         self.lib.music_rec_line(buf, 64, b"album", b"Bedroom", "2 h ago".encode())
-        self.assertEqual(buf.value.decode(), "Album · Bedroom · 2 h ago")   # owner, 11 Dec 10:18
+        self.assertEqual(buf.value.decode(), "Album · Bedroom · 2 h ago")   # 11 Dec
         self.lib.music_rec_line(buf, 64, b"album", b"", "3 min ago".encode())
         self.assertEqual(buf.value.decode(), "Album · 3 min ago")
         self.lib.music_rec_line(buf, 64, b"playlist", b"", b"")
         self.assertEqual(buf.value.decode(), "Playlist")
 
     def test_picture_cache_slots(self):
-        # owner, 11 Dec 11:16: art kept, not fetched again; the last 3 of each kind, oldest out
+        # 11 Dec: art kept, not fetched again; the last 3 of each kind, oldest out
         f = self.lib.music_pc_slot
         f.restype = ctypes.c_int
         K = ctypes.c_int * 6
@@ -320,7 +320,7 @@ class Logic(unittest.TestCase):
         self.assertIn('"rooms" : "room"', MUSIC)
 
     def test_home_is_now_playing_while_sonos_plays(self):
-        # owner, 11 Dec 11:26 (mockup v5)
+        # 11 Dec (mockup v5)
         f = self.lib.music_home_is_music
         f.restype = ctypes.c_bool
         f.argtypes = [ctypes.c_char_p, ctypes.c_int64]
@@ -341,7 +341,7 @@ class Logic(unittest.TestCase):
         self.assertIn("next_home = now_ms() + 15000;", w[:400])                # on the pal: asked every 15 s
 
     def test_dozing_with_sonos_playing_shows_now_playing(self):
-        # owner, 11 Dec 11:43: the sleeping pal showed while Sonos played
+        # 11 Dec: the sleeping pal showed while Sonos played
         self.assertIn("if (!music_doze() && !nav_chat_open()) nav_home();", MAIN)   # dozes on Now playing
         t = body(MUSIC, "void music_tick(void)")
         self.assertNotIn("awake", t)                       # opens while dozing too
@@ -375,7 +375,7 @@ class Logic(unittest.TestCase):
         self.assertIn("glow_init(s_vp, 1);", MUSIC)      # and the Volume panel's own
 
     def test_kept_art_freed_when_another_app_opens(self):
-        # 11 Dec 11:24 run: kept art left Pals 136 KB in one piece
+        # 11 Dec run: kept art left Pals 136 KB in one piece
         self.assertIn("if (target != s_music) music_drop_pictures();", NAV)
         self.assertIn("void music_drop_pictures(void) { if (!s_open) pc_only(0); }", MUSIC)
         f = self.lib.music_keep_on_close
@@ -388,7 +388,7 @@ class Logic(unittest.TestCase):
         self.assertNotIn("music_keep_on_close(", body(MUSIC, "void music_hidden(void)"))   # 27 Dec: all go at close
 
     def test_a_card_is_the_button(self):
-        # 11 Dec 10:52: what's on a card takes no touches (the speakers' tiles: test_speaker_tiles.py)
+        # 11 Dec: what's on a card takes no touches (the speakers' tiles: test_speaker_tiles.py)
         for helper in ("static lv_obj_t *label(", "static lv_obj_t *box("):
             j = MUSIC.index(helper)
             self.assertIn("LV_OBJ_FLAG_CLICKABLE", MUSIC[j:MUSIC.index("\n}\n", j)])   # removed: taps go to the card
@@ -413,7 +413,7 @@ if __name__ == "__main__":
 
 
 class PlayingScreenWhite(unittest.TestCase):
-    """Owner, 11 Dec 10:58: shuffle and repeat icons white; "Office +4" white, about chat size."""
+    """11 Dec: shuffle and repeat icons white; "Office +4" white, about chat size."""
     src = (Path(__file__).resolve().parents[2] / "firmware/main/music.c").read_text()
 
     def test_shuffle_repeat_always_white(self):
@@ -429,7 +429,7 @@ class PlayingScreenWhite(unittest.TestCase):
 
 
     def test_now_playing_text_larger_lighter_soft_shadow(self):
-        # owner, 11 Dec 12:28 / 12:29 ("too heavy, less intense"): no band, a faint 1 px shadow copy
+        # 11 Dec (lighter): no band, a faint 1 px shadow copy
         self.assertIn('s_sub = one_line(label(pg, &inter_regular_22, 0xFFFFFF, ""), 306);', self.src)   # proposed-17
         self.assertNotIn("lv_obj_set_style_text_opa(s_sub, 184, 0);", self.src)                        # full white (19 Dec)
         self.assertIn("lv_obj_set_style_text_opa(s_title_sh, SHADOW_OPA, 0);", self.src)
@@ -449,7 +449,7 @@ class PlayingScreenWhite(unittest.TestCase):
 
 
 class Dec11Afternoon(unittest.TestCase):
-    """owner, 11 Dec 12:37-12:38: the Speakers page, Recent's order, dimming back to Now playing"""
+    """11 Dec: the Speakers page, Recent's order, dimming back to Now playing"""
     SRC = (FW / "music.c").read_text()
     PRESS = (FW / "ui_press.c").read_text()
     NAV = (FW / "nav.c").read_text()
@@ -486,7 +486,7 @@ class Dec11Afternoon(unittest.TestCase):
 
 
 class GradientBackdrop(unittest.TestCase):
-    """Owner, 11 Dec 12:59 / 1:07 / 1:11: three glows of the cover's colours on a dark base, drawn
+    """11 Dec: three glows of the cover's colours on a dark base, drawn
     smooth (LVGL's gradients banded in RGB565), from the cover itself (not the Mac's dimmed blur)."""
     src = (Path(__file__).resolve().parents[2] / "firmware/main/music.c").read_text()
 
@@ -579,7 +579,7 @@ class GradientBackdrop(unittest.TestCase):
                 self.assertEqual(list(dst), want)
 
     def test_bands_meet_without_a_step(self):
-        # owner, 1:17: opaque bands with the glow baked in; neighbours continue smoothly
+        # owner: opaque bands with the glow baked in; neighbours continue smoothly
         f = self.lib.music_band_tile
         w, h, gy, bh = 466, 466, 184, 8
         def band(y, rows, bh_):
@@ -602,7 +602,7 @@ class GradientBackdrop(unittest.TestCase):
         self.assertGreater(means[-1], 0x70)          # the bottom: the bottom colour
 
     def test_band_memory(self):
-        # 11 Dec 1:29: 269 KB of bands left PSRAM's largest block at 112 KB; 4-row band tiles halve it
+        # 11 Dec: 269 KB of bands left PSRAM's largest block at 112 KB; 4-row band tiles halve it
         import re as _re
         # (13 Dec: the bands moved to the shared library ui_backdrop, same numbers)
         hdr = (FW / "ui_backdrop.h").read_text()
@@ -648,7 +648,7 @@ class GradientBackdrop(unittest.TestCase):
         self.assertIn("#define PC_CAP   PC_KEEP", self.src)
 
     def test_twenty_track_changes_stay_bounded(self):
-        # 11 Dec 12:51: the largest PSRAM block fell 376 -> 328 -> 232 KB over track changes. Each
+        # 11 Dec: the largest PSRAM block fell 376 -> 328 -> 232 KB over track changes. Each
         # change puts the old cover in the cache (pic_keep -> pc_put -> music_pc_slot); what's held
         # must stop growing: the cover on screen plus PC_CAP kept, no more
         cap = 1
@@ -672,7 +672,7 @@ class GradientBackdrop(unittest.TestCase):
 
 
 class VolumeFinger(unittest.TestCase):
-    """Owner, 11 Dec 1:07: swipes on the Volume panel changed volumes by accident."""
+    """11 Dec: swipes on the Volume panel changed volumes by accident."""
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
@@ -721,7 +721,7 @@ class VolumeFinger(unittest.TestCase):
 
 
 class BatteryDark(unittest.TestCase):
-    """11 Dec 1:22: on battery the screen goes fully dark even while
+    """11 Dec: on battery the screen goes fully dark even while
     Sonos plays; plugged in it dozes dimmed on Now playing; waking lands on Now playing."""
     MAIN = (FW / "main.c").read_text()
     SRC = (FW / "music.c").read_text()
@@ -748,7 +748,7 @@ class BatteryDark(unittest.TestCase):
         m = self.body(self.MAIN, "static void screen_maybe_sleep(bool busy)")
         doze = m[:m.index("} else if (s_screen == SCREEN_DOZING && rest_off_due(")]
         self.assertIn("if (!music_doze() && !nav_chat_open()) nav_home();", doze)
-        self.assertNotIn("bsp_display_backlight_off();", m)    # plugged in rests like on battery (17 Dec 4:34 PM)
+        self.assertNotIn("bsp_display_backlight_off();", m)    # plugged in rests like on battery (17 Dec)
 
     def test_waking_on_battery_while_playing_lands_on_now_playing(self):
         self.assertIn("music_on_wake();", self.MAIN)
@@ -758,7 +758,7 @@ class BatteryDark(unittest.TestCase):
 
 
 class IdleReturnKeepsMusic(unittest.TestCase):
-    """11 Dec 1:29: the idle return closed Music and it reopened 130 ms later as home, costing
+    """11 Dec: the idle return closed Music and it reopened 130 ms later as home, costing
     ~560 KB for a moment (largest block 112 KB). With Sonos playing Music stays and goes to Now playing."""
     NAV = (FW / "nav.c").read_text()
     SRC = (FW / "music.c").read_text()
@@ -822,8 +822,8 @@ class FlatWhenMemoryShort(unittest.TestCase):
 
 
 class HomeOnlyForMusic(unittest.TestCase):
-    """Owner, 12 Dec 9:47 PM: "I need some way to quit Sonos ... not playing music and it's
-    appearing. And can't be swiped away." """
+    """12 Dec: a way to leave Music when nothing plays.
+     """
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
@@ -885,7 +885,7 @@ class HomeOnlyForMusic(unittest.TestCase):
 
 
 class SwipeStaysSmooth(unittest.TestCase):
-    """Owner's test sheet #74 (12 Dec): Music swipes "still a bit jerky"."""
+    """Owner's test sheet #74 (12 Dec): Music swipes a bit jerky."""
     SRC = (FW / "music.c").read_text()
 
     def body(self, sig):
@@ -941,7 +941,7 @@ class RecentCoversInView(unittest.TestCase):
 
 
 class OpensOnlyForPlaying(unittest.TestCase):
-    """Owner, 13 Dec 10:14 PM: "music is still loading by default, though nothing is playing".
+    """13 Dec: music loaded though nothing played..
     A group paused hours ago gave 5 'paused' minutes from every boot; opening now takes music
     playing right now, paused only keeps Music up once open."""
     SRC = (FW / "music.c").read_text()
@@ -963,7 +963,7 @@ class OpensOnlyForPlaying(unittest.TestCase):
 
 
 class HomeOpenScenarios(unittest.TestCase):
-    """13 Dec 10:14 PM: music paused, yet Music opened as home at every boot."""
+    """13 Dec: music paused, yet Music opened as home at every boot."""
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
@@ -1022,7 +1022,7 @@ class HomeOpenScenarios(unittest.TestCase):
 
 
 class RecentBiggerCovers(unittest.TestCase):
-    """Owner, 13 Dec: larger Recent covers with space before the text."""
+    """13 Dec: larger Recent covers with space before the text."""
     SRC = (FW / "music.c").read_text()
 
     def test_layout(self):
@@ -1046,7 +1046,7 @@ class RecentBiggerCovers(unittest.TestCase):
 
 
 class VolumePanelIOS(unittest.TestCase):
-    """The Volume panel, Controls' volume (iOS redesign, owner 13 Dec): fill-style pill sliders, the
+    """The Volume panel, Controls' volume (iOS redesign, 13 Dec): fill-style pill sliders, the
     name two-tone through a clip that is the fill, the percent only while a finger drags. The real
     pill_show / pill_now / pill_held, compiled against a stand-in for LVGL."""
     SRC = (FW / "music.c").read_text()
@@ -1102,7 +1102,7 @@ const char *pct_d_text(void) { return pct_d.text; }
         self.assertIn("lv_obj_set_style_clip_corner(s->pill, true, 0);", m)        # the pill's corners clip the fill
         self.assertIn("#define PILL_DARK 0x111111", self.SRC)
         L = self.L
-        # the fill sits at the volume's place on the curve, scaled to the 25% cap (owner, 13 Dec 7:18 PM:
+        # the fill sits at the volume's place on the curve, scaled to the 25% cap (13 Dec:
         # half the travel for the low part; 15 Dec: capped at 25): 5% is half the pill, 25% all of it,
         # and a volume above the cap (set in the Sonos app) shows the pill full
         for v, w in ((0, 0), (5, 140), (15, 210), (25, 280), (42, 280), (130, 280), (-5, 0)):
@@ -1194,7 +1194,7 @@ class CoverFallback(unittest.TestCase):
 
 
 class GlowOnGradientText(unittest.TestCase):
-    """Owner, 13 Dec: the soft shadow on all of Music's text over the gradient."""
+    """13 Dec: the soft shadow on all of Music's text over the gradient."""
     SRC = (FW / "music.c").read_text()
 
     def test_glow_everywhere(self):
@@ -1209,7 +1209,7 @@ class GlowOnGradientText(unittest.TestCase):
 
 
 class VolumeFold(unittest.TestCase):
-    """Owner, 13 Dec: closing the Volume panel folds it back into Controls' volume pill and lands on
+    """13 Dec: closing the Volume panel folds it back into Controls' volume pill and lands on
     Controls; opening is the mirror. The panel is one object, hidden (not deleted) when it's done."""
     SRC = (FW / "music.c").read_text()
 
@@ -1291,7 +1291,7 @@ class VolumeFold(unittest.TestCase):
 
 
 class VolumeCurve(unittest.TestCase):
-    """Owner, 13 Dec 7:18 PM: finer steps under 20% (most listening), coarser 20-100%. Half of a
+    """13 Dec: finer steps under 20% (most listening), coarser 20-100%. Half of a
     slider's travel is 0-20%; the drag moves in travel and sends the real volume."""
     @classmethod
     def setUpClass(cls):
@@ -1402,7 +1402,7 @@ class ChatMusicCard(unittest.TestCase):
 
 
 class ChatCardCentred(unittest.TestCase):
-    """Owner, 16 Dec 9:36 photo: the chat's Sonos card sat at the row's left edge, its cover cut by the
+    """16 Dec photo: the chat's Sonos card sat at the row's left edge, its cover cut by the
     round glass and its right side short. Centred in the 466 px card row: its middle at x 233."""
     def test_centre(self):
         root = Path(__file__).resolve().parents[2] / "firmware" / "main"
@@ -1508,7 +1508,7 @@ const char *log_line(void) { return last_log; }
 
 
 class MusicTextWhite(unittest.TestCase):
-    """Owner, 16 Dec 5:47 PM: Music's grey text is hard to see; make it white. Only Music's own
+    """16 Dec: Music's grey text is hard to see; make it white. Only Music's own
     labels: ui_card's shared sub colour (Alerts) stays."""
     SRC = (FW / "music.c").read_text()
 
@@ -1521,7 +1521,7 @@ class MusicTextWhite(unittest.TestCase):
 
 
 class MusicSmallTextSemibold(unittest.TestCase):
-    """Owner, 16 Dec 5:47 PM: "Tap to add or remove" read grey though white: the thin Regular 17.
+    """16 Dec: "Tap to add or remove" read grey though white: the thin Regular 17.
     Music's small text is Semibold 17; the Volume panel's ROOMS header 85% white."""
     SRC = (FW / "music.c").read_text()
 
@@ -1533,7 +1533,7 @@ class MusicSmallTextSemibold(unittest.TestCase):
 
 
 class SonosHasNoHomeButton(unittest.TestCase):
-    """Owner 20 Dec 12:35 PM: the pull down is the way home, so the Home page left of Now playing (16 Dec) went.
+    """20 Dec: the pull down is the way home, so the Home page left of Now playing (16 Dec) went.
     Music opens on Now playing, the first of four pages; leaving by a pull starts the snooze as the Home tap did."""
     SRC = (FW / "music.c").read_text()
     NAV = (FW / "nav.c").read_text()
@@ -1553,7 +1553,7 @@ class SonosHasNoHomeButton(unittest.TestCase):
 
 
 class ArtLinkFits(unittest.TestCase):
-    """16 Dec 6:37 PM: Now playing blank on a Sonos Radio station. The request URL buffer (220)
+    """16 Dec: Now playing blank on a Sonos Radio station. The request URL buffer (220)
     cut the encoded picture link and its "&s=176"; the bridge saw size 140 and half a link."""
     SRC = (FW / "music.c").read_text()
 
@@ -1566,7 +1566,7 @@ class ArtLinkFits(unittest.TestCase):
 
 
 class CoversSmallAndKept(unittest.TestCase):
-    """Owner, 20 Dec 4:35 PM: "Music album art takes a long time to load". Three causes that day: a
+    """20 Dec: cover art was slow to load.. Three causes that day: a
     Sonos Radio link cut at 256 characters (refused 36 times), 62 KB of raw pixels a cover, and
     9 covers fetched 204 times."""
     SRC = (FW / "music.c").read_text()
@@ -1646,7 +1646,7 @@ int link(const char *didl, char *out) { static char t[96], a[64], b[64], rel[SP_
 
 
 class FollowFingerKeepsSwipes(unittest.TestCase):
-    """Owner, 17 Dec 4:37 PM: "follow finger should be a standard library for all relevant pages".
+    """17 Dec: one library for following the finger..
     Music's lists use ui_drag's ui_page_follow / ui_scroll_rubber, and sideways stays the page swipe
     and the sliders: Music decides first, and whatever a list moved meanwhile is put back."""
     @classmethod
@@ -1691,8 +1691,8 @@ class FollowFingerKeepsSwipes(unittest.TestCase):
 
 
 class RecentTapFeelsInstant(unittest.TestCase):
-    """Owner, 19 Dec 7:55 AM: "Clicking a recent ... the delay is so long that it's hard to know if it
-    worked" (the Mac asleep; it played straight to Sonos, slowly). Shown at the tap; the play goes
+    """19 Dec: a tap on a Recent item gave no sign for too long
+     (the Mac asleep; it played straight to Sonos, slowly). Shown at the tap; the play goes
     first in the queue; the asleep Mac is skipped; the speaker gets time to add a streaming list."""
     SRC = (FW / "music.c").read_text()
     SD = (FW / "sonos_direct.c").read_text()

@@ -1,7 +1,7 @@
 # Material Symbols (Rounded, filled), for Voice chat (beta)'s and home's glyphs
 
-Owner, 19 Dec 2026 11:32 AM: the mic looked pixelated, "Do we use an icon library or something? ...
-you figure it out". These are Google's Material Symbols, Apache License 2.0
+19 Dec 2026: the mic looked pixelated
+. These are Google's Material Symbols, Apache License 2.0
 (docs/licenses/MaterialSymbols-Apache-2.0.txt), from the official repository, pinned:
 
 - Repository: https://github.com/google/material-design-icons

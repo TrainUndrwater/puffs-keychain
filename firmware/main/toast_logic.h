@@ -1,5 +1,5 @@
 #pragma once
-// The toast (nav_toast; 27 Dec 2:10 PM: "Couldn't get the call ready. Try again." on home was one line wider than
+// The toast (nav_toast; 27 Dec: "Couldn't get the call ready. Try again." on home was one line wider than
 // the glass, a grey strip cut off at both sides). Now a pill inside the round panel: text wrapped at TOAST_TEXT_W,
 // at most two lines (a smaller font, then dots, if longer). Pure: tests/host/test_call_gate.py
 #include <stdbool.h>

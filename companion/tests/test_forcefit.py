@@ -91,7 +91,7 @@ int main(int n, char **v) { tr_rule_set((tr_rule_t){ 80, 60, n > 1 ? atoi(v[1]) 
         self.assertEqual(F.back(self.f), F.START)
         self.assertEqual(F.answer("nothing", self.f), b"ok force 80 60 0")
 
-    def test_a_level_that_was_decided_stays(self):   # 30 Dec 6:05 PM: 2400 by hand; a fit would switch it off, for the firm holds
+    def test_a_level_that_was_decided_stays(self):   # 30 Dec: 2400 by hand; a fit would switch it off, for the firm holds
         rule = {**F.START, "now": 2400}
         (self.f / "rule.json").write_text(json.dumps({"rule": rule, "before": None, "sent": True, "fitted": 0, "firm": True}))
         self.take(self.base() + [line(press(0.18, 4.6, seed=50 + i), at=50 + i) for i in range(6)])
@@ -133,7 +133,7 @@ int main(int n, char **v) { tr_rule_set((tr_rule_t){ 80, 60, n > 1 ? atoi(v[1]) 
         self.take([line(press(0.02, 1, base=2000 + 30 * i), "now", at=200 + i) for i in range(6)])
         self.assertEqual(F.state(self.f)["rule"], F.START)
 
-    def test_a_step_that_asked_for_a_push_is_its_label(self):   # 29 Dec 7:18 PM: pushes made in Teach with no click
+    def test_a_step_that_asked_for_a_push_is_its_label(self):   # 29 Dec: pushes made in Teach with no click
         self.take(self.base())
         lines = [line(press(0.3, 12, seed=i), "unmarked", at=700 + i) for i in range(2)] + [line(press(0.3, 12, seed=5), "unmarked", "practice", at=702)]
         (self.f / "labels.json").write_text(json.dumps({"700": "push", "702": "push", "x": 1}) .replace('"x"', '"9"'))

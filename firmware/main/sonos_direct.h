@@ -1,5 +1,5 @@
 // sonos_direct: the Music app talks to the Sonos speakers itself, over the home Wi-Fi
-// (owner, 11 Dec 8:47: "ideally this bypasses my mac for the majority of things").
+// (11 Dec).
 // Controls, volume, speakers and what's playing work with the Mac off. The Mac still
 // gives album art (resized), the Recent list (it logs what plays all day) and voice.
 // Call only from the Music worker task: one request at a time, one socket, PSRAM buffers.

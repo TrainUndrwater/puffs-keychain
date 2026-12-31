@@ -20,8 +20,8 @@
 #include "use_log.h"
 #include "src/core/lv_obj_private.h"
 #include "misc/cache/instance/lv_image_cache.h"   // lv_image_cache_drop
-LV_FONT_DECLARE(inter_regular_26);   // body text everywhere (owner, 11 Dec)
-LV_FONT_DECLARE(inter_regular_28);   // home replies (owner, 11 Dec 8:00)
+LV_FONT_DECLARE(inter_regular_26);   // body text everywhere (11 Dec)
+LV_FONT_DECLARE(inter_regular_28);   // home replies (11 Dec)
 LV_FONT_DECLARE(inter_semibold_22);
 LV_FONT_DECLARE(inter_semibold_16);
 LV_FONT_DECLARE(inter_semibold_20);
@@ -254,7 +254,7 @@ static lv_obj_t *s_batt, *s_batt_bolt, *s_batt_n, *s_batt_incog, *s_batt_low;
 static lv_obj_t *s_status_badge;    // the Watching badge (watch.c), placed with the battery
 static bool s_status_badge_on;
 static void status_place(void);
-extern const lv_image_dsc_t icon_bell_slash_20;   // Silent: the bell with a slash (16 Dec 6:17 PM)
+extern const lv_image_dsc_t icon_bell_slash_20;   // Silent: the bell with a slash (16 Dec)
 static lv_obj_t *label(lv_obj_t *parent, const lv_font_t *font, uint32_t color)
 {
     lv_obj_t *l = lv_label_create(parent);
@@ -393,7 +393,7 @@ void avatar_init(void)
     build_talk();
 
     // problems (no Wi-Fi, the Mac, the card, low battery) as one dark capsule near the bottom
-    // (iOS redesign 18, owner approved 12 Dec): an orange icon, a short title and one grey line,
+    // (iOS redesign 18, 12 Dec): an orange icon, a short title and one grey line,
     // sentence case, nothing blinking; was small grey text over the pal
     s_status = lv_obj_create(s_scr);
     lv_obj_remove_style_all(s_status);
@@ -424,7 +424,7 @@ void avatar_init(void)
     }
     lv_obj_add_flag(s_status, LV_OBJ_FLAG_HIDDEN);
 
-    // the status group at the top of home (iOS redesign 01, owner approved 12 Dec): the Silent
+    // the status group at the top of home (iOS redesign 01, 12 Dec): the Silent
     // bell, the battery % in SemiBold 20 and the orange badge as one centred row, y 40..88, so the
     // listening arc can show above it without anything moving. A green bolt while it charges; under
     // 12% (the drawer's rule) the % turns red with a low-battery glyph (redesign 18).
@@ -480,7 +480,7 @@ static void hide(lv_obj_t *o, bool h)
     else lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN);
 }
 
-static sprite_state_t sprite_for(mood_t m)   // the six rows (owner, 9 Dec)
+static sprite_state_t sprite_for(mood_t m)   // the six rows (9 Dec)
 {
     switch (m) {
     case MOOD_LISTENING: case MOOD_ASKING: case MOOD_NOTE: return SPR_LISTENING;
@@ -527,7 +527,7 @@ void avatar_set_mood(mood_t mood)
         break;
     case MOOD_LISTENING:
         // no ring: an aqua ring here showed inside the green Recording ring
-        // whenever the always-on mic heard speech (owner, 9 Dec)
+        // whenever the always-on mic heard speech (9 Dec)
         hide(s_mouth, true);
         hide(s_omouth, false);
         break;
@@ -557,7 +557,7 @@ void avatar_set_mood(mood_t mood)
         }
         break;
     case MOOD_MUTED:   // Recording off is the everyday state now: the pal just idles,
-        break;         // no "z Z" (it read as sleeping while awake, owner 9 Dec)
+        break;         // no "z Z" (it read as sleeping while awake, 9 Dec)
     case MOOD_SLEEP:   // resting: under the cover (avatar_rest)
         set_eyes_closed(true);
         break;
@@ -646,7 +646,7 @@ void avatar_set_status(const char *text)
     if (text && *text) {
         char title[96], sub[128];
         avatar_status_split(text, title, sizeof(title), sub, sizeof(sub));
-        // a new message (an error, a status): one click, not again while it stays (18 Dec 10:43 AM)
+        // a new message (an error, a status): one click, not again while it stays (18 Dec)
         if (!s_status_quiet && (lv_obj_has_flag(s_status, LV_OBJ_FLAG_HIDDEN) || strcmp(lv_label_get_text(s_status_title), title)))
             ui_micro_text_tick(false);
         lv_label_set_text(s_status_icon, status_icon(text));
@@ -694,7 +694,7 @@ void avatar_tick(void)
 
 // ---------------------------------------------------------- quick ask
 //
-// After you let go of BOOT on home (iOS redesign 22, owner approved 12 Dec): the chat's own
+// After you let go of BOOT on home (iOS redesign 22, 12 Dec): the chat's own
 // look on the pal, in the chat's column (x 40..426): your words in the blue bubble on the
 // right, and under them, in Puffs' place on the left, the white typing bubble with its three
 // grey dots, so thinking turns into the answer in place. (Was a cream "One sec..." bubble by
@@ -765,7 +765,7 @@ static void build_talk(void)
     s_heard = lv_label_create(s_scr);
     lv_obj_remove_flag(s_heard, LV_OBJ_FLAG_CLICKABLE);
     // what you said, as your blue iMessage bubble (the chat's look)
-    lv_obj_set_style_text_font(s_heard, &inter_regular_28, 0);   // home: Regular 28 (owner, 11 Dec 8:00)
+    lv_obj_set_style_text_font(s_heard, &inter_regular_28, 0);   // home: Regular 28 (11 Dec)
     lv_obj_set_style_text_color(s_heard, lv_color_white(), 0);
     lv_obj_set_style_text_align(s_heard, LV_TEXT_ALIGN_LEFT, 0);
     lv_obj_set_style_bg_color(s_heard, lv_color_hex(COL_YOU), 0);
@@ -825,7 +825,7 @@ void avatar_talk_wait(const char *heard)
     avatar_talk_heard(heard);
 }
 
-// The pal's answer on home (Show replies in chat off), owner 9 Dec: a white
+// The pal's answer on home (Show replies in chat off), 9 Dec: a white
 // bubble, the words appearing as they're spoken (each sentence's words spread
 // over its audio), wrapping onto more lines and growing taller; past ~5 lines
 // the oldest words scroll off the top.
@@ -844,7 +844,7 @@ static bool s_say_on;
 static void heard_stop(void);
 static void say_render(void)   // display lock held
 {
-    size_t n = s_say_shown;   // all of it: the bubble grows, then scrolls (owner, 9 Dec)
+    size_t n = s_say_shown;   // all of it: the bubble grows, then scrolls (9 Dec)
     lv_label_set_text_fmt(s_heard, "%.*s", (int)n, s_say);
     heard_vis(n != 0);
 }
@@ -885,8 +885,8 @@ void avatar_reply_reset(void)
 void avatar_talk_say(const char *sentence, int ms)
 {
     if (!sentence || !*sentence) return;
-    // each sentence that appears: a click (owner, 17 Dec 5:51 PM), only when the chat isn't showing the
-    // same words (18 Dec 9:53 AM: both firing for one sentence felt like a double tap)
+    // each sentence that appears: a click (17 Dec), only when the chat isn't showing the
+    // same words (18 Dec: both firing for one sentence felt like a double tap)
     ui_micro_text_tick(false);
     bsp_display_lock(-1);
     if (!s_say_on) { say_style(); s_say_on = true; }
@@ -958,7 +958,7 @@ void avatar_talk_reply(const char *text)
     bsp_display_unlock();
 }
 
-// What you said appears a word at a time, as if being dictated (owner, 9 Dec),
+// What you said appears a word at a time, as if being dictated (9 Dec),
 // catching up with the words heard so far
 static char s_heard_want[640];
 static size_t s_heard_shown;
@@ -968,7 +968,7 @@ static void heard_render(void)   // display lock held
 {
     char *w = s_heard_want;
     size_t n = s_heard_shown;
-    lv_label_set_text_fmt(s_heard, "%.*s", (int)n, w);   // all of it (owner, 9 Dec)
+    lv_label_set_text_fmt(s_heard, "%.*s", (int)n, w);   // all of it (9 Dec)
     heard_vis(n != 0);
 }
 
@@ -980,7 +980,7 @@ static void heard_tick(lv_timer_t *t)
     while (i < len && s_heard_want[i] != ' ') i++;
     s_heard_shown = i;
     heard_render();
-    ui_micro_text_tick(false);   // your words, a word at a time (owner, 18 Dec 10:43 AM)
+    ui_micro_text_tick(false);   // your words, a word at a time (18 Dec)
 }
 
 static void heard_stop(void)   // display lock held
@@ -1001,7 +1001,7 @@ void avatar_talk_heard(const char *heard)
     if (s_heard_shown > strlen(heard) || strncmp(heard, s_heard_want, s_heard_shown)) s_heard_shown = 0;
     strlcpy(s_heard_want, heard, sizeof(s_heard_want));
     if (s_heard_shown > strlen(s_heard_want)) s_heard_shown = strlen(s_heard_want);
-    if (!s_heard_timer) s_heard_timer = lv_timer_create(heard_tick, 107, NULL);   // ~9 words a second (30% slower, owner 9 Dec)
+    if (!s_heard_timer) s_heard_timer = lv_timer_create(heard_tick, 107, NULL);   // ~9 words a second (30% slower, 9 Dec)
     lv_timer_resume(s_heard_timer);
     if (!s_heard_shown) heard_tick(s_heard_timer);   // the first word at once
     bsp_display_unlock();
@@ -1019,7 +1019,7 @@ void avatar_talk_clear(void)
 }
 
 // Swipe up to end a conversation: the bubbles fly up off the top while the
-// falling notes play, then they're gone (owner, 9 Dec)
+// falling notes play, then they're gone (9 Dec)
 static void fly_y(void *o, int32_t v) { lv_obj_set_style_translate_y((lv_obj_t *)o, v, 0); }
 static void fly_done(lv_anim_t *a)
 {
@@ -1077,8 +1077,8 @@ void avatar_set_body_image(const lv_image_dsc_t *img)
     bsp_display_unlock();
 }
 
-// The old Recording ring and band on home are gone (owner, 9 Dec: "nuke
-// it"); Recording still lives in Settings and the status line's dot.
+// The old Recording ring and band on home are gone (9 Dec);
+// Recording still lives in Settings and the status line's dot.
 void avatar_set_always_on(bool on) { (void)on; }
 
 void avatar_set_low_color(bool on)
@@ -1139,7 +1139,7 @@ void avatar_put_above_pal(lv_obj_t *o)
 }
 
 // ------------------------------------------------------- chat backdrop
-// One still of the pal behind the open chat (owner, 10 Dec): instead of a
+// One still of the pal behind the open chat (10 Dec): instead of a
 // live pal under a dark veil, the frame on screen when the chat opens is
 // averaged down to quarter size (4x4 blocks), box-blurred twice each way
 // (close to a Gaussian), halved in brightness and scaled back up. Drawn once;
@@ -1170,8 +1170,8 @@ bool avatar_pal_blur(uint16_t *dst, int S) { return avatar_pal_blur_keep(dst, S,
 
 // For the gradient backdrops (ui_backdrop; chat, alerts): three averages of the pal's own
 // colours, every other pixel. The frame is mostly black around the pal, so near-black pixels
-// are left out: an average over them all came out almost black (owner, 13 Dec 10:11: "no
-// gradient visible"). A region with no colour in it takes the whole frame's colour.
+// are left out: an average over them all came out almost black (13 Dec).
+// A region with no colour in it takes the whole frame's colour.
 #define PAL_DARK 24   // r + g + b (5/6/5 bits) under this is background, not pal
 static bool frame_avg(const uint16_t *px, int stride, int x0, int x1, int y0, int y1, int pct, uint32_t *out)
 {
@@ -1290,7 +1290,7 @@ bool avatar_pal_blur_keep(uint16_t *dst, int S, int keep)
 }
 
 // ------------------------------------------------------------ tap on the pal
-// A squash-and-stretch bounce (owner, 9 Dec). The floating hearts are gone (owner, 10 Dec).
+// A squash-and-stretch bounce (9 Dec). The floating hearts are gone (10 Dec).
 
 static void anim_zoom_xy(void *o, int32_t v)
 {
@@ -1349,7 +1349,7 @@ void avatar_set_battery(int percent, bool charging)
     static int last_p = -2, last_c = -1;
     if (!s_batt || (percent == last_p && (int)charging == last_c)) return;
     // never an endless wait from the main loop: busy 2 s, the next pass (2 s later) tries again
-    // (three freeze restarts on battery waited here, 13 Dec 1:20-1:33 PM)
+    // (three freeze restarts on battery waited here, 13 Dec)
     if (bsp_display_lock(2000) != ESP_OK) return;
     last_p = percent;
     last_c = charging;
@@ -1362,7 +1362,7 @@ void avatar_set_battery(int percent, bool charging)
         else lv_obj_add_flag(s_batt_low, LV_OBJ_FLAG_HIDDEN);
         if (charging) lv_obj_remove_flag(s_batt_bolt, LV_OBJ_FLAG_HIDDEN);
         else lv_obj_add_flag(s_batt_bolt, LV_OBJ_FLAG_HIDDEN);
-        // the status strip shows the battery and Silent now (17 Dec 2:04 PM): this row stays hidden,
+        // the status strip shows the battery and Silent now (17 Dec): this row stays hidden,
         // and the alerts badge sits alone, centred just below the strip (status_place)
     }
     status_place();

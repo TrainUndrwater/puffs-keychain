@@ -1,4 +1,4 @@
-"""Glance weather card (owner picked it 19 Dec 7:57 AM PT): the old card was ~810 px tall
+"""Glance weather card (owner picked it 19 Dec): the old card was ~810 px tall
 (1.7 screens) and ~165 objects, too big for ui_cache, so it redrew every frame while the chat
 scrolled. Glance: "City · condition", big icon + temperature + today's high/low, one opaque
 panel with the next 3 days. No hours, paging, captions, bars, gradient or see-through panel."""
@@ -26,7 +26,7 @@ class WeatherGlance(unittest.TestCase):
         self.assertIn('"daily": days[:3]', FC)     # the Mac sends only what shows
         self.assertNotIn('"hourly": hours', FC)
 
-    def test_no_panel(self):   # frosted (22 Dec 9:03 AM): the days sit under a thin line on the card's glass
+    def test_no_panel(self):   # frosted (22 Dec): the days sit under a thin line on the card's glass
         self.assertNotIn("lv_obj_set_style_bg_opa(p,", W)
         self.assertNotIn("bg_opa(p, 46", W)
 

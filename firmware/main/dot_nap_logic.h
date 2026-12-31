@@ -1,5 +1,5 @@
 #pragma once
-// The green dot naps (owner, 20 Dec 8:36 AM: in the dot the processor only watches the accelerometer
+// The green dot naps (20 Dec: in the dot the processor only watches the accelerometer
 // and comes up every 5 minutes for Wi-Fi). Light sleep only when all of these hold: the dot is up and
 // has been for DOT_NAP_SETTLE_MS (its frame is on the panel), on battery (never on the charger, where
 // USB and the shelf rules need it up), Wi-Fi off (the camera check window and a Wi-Fi flash keep it
@@ -10,7 +10,7 @@
 #define DOT_NAP_MS 2000          // each nap; a pick-up, touch or the rest button ends it at once
 #define DOT_NAP_SETTLE_MS 2000
 #define DOT_NAP_TOUCH_MS 1000
-// By day the dot keeps Wi-Fi on lightly instead (owner, 21 Dec 12:37 PM, picked on the card: camera alerts in
+// By day the dot keeps Wi-Fi on lightly instead (21 Dec, picked on the card: camera alerts in
 // seconds): Wi-Fi stays joined and the chip sleeps between its beacons (pwrsleep_light), with the Mac holding
 // one /status open. day_check: the plain rules say "off, a check every 5 minutes" (so never at night, awake or
 // on the charger). Nothing heard from the Mac at home for DOT_LIGHT_LOST_MS: back to those rules until a check

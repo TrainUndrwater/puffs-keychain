@@ -95,15 +95,15 @@ static void rb_cb(lv_event_t *e)
 }
 
 // A page that fits on the screen has nothing to scroll, and LVGL then gives it no elastic either:
-// it sat dead under the finger (owner, 17 Dec 4:36 PM: "pages should also stretch to follow your
-// finger"). Then the page itself follows an up-or-down drag on the same rubber band (drag_rubber,
+// it sat dead under the finger (17 Dec).
+// Then the page itself follows an up-or-down drag on the same rubber band (drag_rubber,
 // half speed and stiffening) and springs back on letting go (drag_rubber_back). The first 10 px
 // decide, as for sliders: a sideways drag is left to the swipes. One finger, one page at a time.
 static lv_obj_t *s_st_obj;
 static lv_point_t s_st_p0;
 static int s_st_mode;   // 0 undecided, 1 the page follows, 2 swiping back, -1 not ours
 
-// ---- swipe back, iOS-style (owner, 17 Dec 4:36-4:37 PM): sideways to the right on a page that has
+// ---- swipe back, iOS-style (17 Dec): sideways to the right on a page that has
 // one to go back to, the page moves with the finger and the one under it follows from -30 %; let go
 // past 35 % of the width (or flicked there) and it goes back, else it springs home. The finger is
 // followed from a timer once it's ours (LVGL's own press is reset, so no row under it is clicked and

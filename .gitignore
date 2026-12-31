@@ -38,7 +38,7 @@ tests/device/results/
 tests/device/audio-cache/
 docs/guide-images/originals/
 
-# snapshots of the keychain's SD card (owner, 11 Dec): never synced to GitHub
+# snapshots of the keychain's SD card (11 Dec): never synced to GitHub
 sd-backup/
 
 # Third-party reference copies (Meta Muse gadget SDK): local only, never committed
@@ -47,7 +47,7 @@ reference/
 # Swift build output of the menu bar app
 mac/PuffsBar/.build/
 
-# family character: private, never in git (owner, 21 Dec 2:38 PM)
+# family character: private, never in git (21 Dec)
 avatar/family-*/
 avatar/*family*.zip
 .preflash-tests-ok

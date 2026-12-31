@@ -1,5 +1,5 @@
 // Voice chat (beta): the record screen with the scrolling strip, the fold into Messages, Messages'
-// mic and small pal. (No long-job chip, chevron or answer card: owner, 19 Dec 12:57 PM, every answer
+// mic and small pal. (No long-job chip, chevron or answer card: 19 Dec, every answer
 // comes in Messages.)
 // voicechat.h says what it is; voicechat_logic.c has the maths (host-tested).
 //
@@ -57,22 +57,22 @@ LV_FONT_DECLARE(inter_semibold_20);
 static const char *TAG = "vchat";
 
 #define VC_BLUE      0x0A84FF
-#define VC_STOP      0xFF9F0A   // the button in a call: iOS' orange (owner, 21 Dec 12:15 PM: blue didn't read as stop)
+#define VC_STOP      0xFF9F0A   // the button in a call: iOS' orange (21 Dec: blue didn't read as stop)
 #define VC_PULSE     0x3A3A3C
 #define VC_STRIP_RGB 0xF5F5F7
-#define VC_PUFFS_RGB VC_STRIP_RGB // white while Puffs speaks too (owner, 21 Dec 7:04 PM; warm 0xF2C894 from 11:14 AM)
+#define VC_PUFFS_RGB VC_STRIP_RGB // white while Puffs speaks too (21 Dec; warm 0xF2C894 from 11:14 AM)
 #define VC_GREY      0x8E8E93
 #define VC_HOLD      256          // sprites_hold bit: the home pal holds still under the record screen (128 is avatar's cover)
 #define VC_CHIME_TAIL_MS 150      // after the start chime's last sample: still not your voice
 #define VC_ARROW_X   HOME_MIC_CX  // the send arrow, on the strip's line: where home's mic is (home_mic.h)
-// Messages' mic: the home mic's own spot (owner, 19 Dec 3:25 PM), so the mic, the send arrow and both
+// Messages' mic: the home mic's own spot (19 Dec), so the mic, the send arrow and both
 // screens share one position
 #define VC_MSG_MIC_X HOME_MIC_CX
 #define VC_MSG_MIC_Y HOME_MIC_CY
 #define VC_RING_D    (HOME_BTN_D + 10)   // its hands-free pulse ring
 // the talking bar: one clear glass bar, on home and over Messages alike (27 Dec), centred on the screen (
-// 22 Dec 12:23 PM): x 51..415, its round ends exactly the two home buttons, Stop in its right end; the pills fill it
-// from the left end to Stop (1:12 PM: "Waveform should stretch the whole screen", voicechat_logic.h)
+// 22 Dec): x 51..415, its round ends exactly the two home buttons, Stop in its right end; the pills fill it
+// from the left end to Stop (it fills the width, voicechat_logic.h)
 #define VC_CAP_W     (2 * (VC_ARROW_X + VC_CAP_H / 2 - VC_MID_X))   // 364
 #define VC_CAP_X     (VC_MID_X - VC_CAP_W / 2)                      // 51: the same margin both sides
 _Static_assert(VC_CAP_X + VC_CAP_H / 2 == HOME_MUSIC_CX && VC_CAP_X + VC_CAP_W - VC_CAP_H / 2 == HOME_MIC_CX,
@@ -135,7 +135,7 @@ static lv_obj_t *pic_obj(lv_obj_t *parent, vpic_t *p)
     return im;
 }
 
-// The glyphs: Material Symbols at their exact size, made on the Mac (vc_icons.c, owner 19 Dec 11:32 AM:
+// The glyphs: Material Symbols at their exact size, made on the Mac (vc_icons.c, 19 Dec:
 // the mic looked pixelated). A8, recoloured white: LVGL's A8 fast path, 1:1, nothing made at boot.
 static lv_obj_t *glyph_obj(lv_obj_t *parent, const lv_image_dsc_t *g)
 {
@@ -156,7 +156,7 @@ static bool s_have_pal;
 static char s_baked_pal[40];
 static volatile bool s_place_due;   // the face forgot its place: the tick runs till it has been tried once more
 static int64_t s_bake_retry;
-// A new upload under the same name (owner, 23 Dec 10:48 AM: reindeer5 swapped from 466 to 380 px drew
+// A new upload under the same name (23 Dec: reindeer5 swapped from 466 to 380 px drew
 // shifted left, cut on the right and under the clock: the home face kept the old set's box and scale)
 void voicechat_pal_files_changed(const char *pal)
 {
@@ -167,7 +167,7 @@ void voicechat_pal_files_changed(const char *pal)
     voicechat_wake();   // the tick places it again (it may be paused)
 }
 
-// Face profiles from the Mac (owner, 23 Dec 5:57 PM): the check-in carries the file's stamp ("fp"); a new one is
+// Face profiles from the Mac (23 Dec): the check-in carries the file's stamp ("fp"); a new one is
 // fetched (/face/profiles, a few KB) onto the card, where the home face reads its line at each placement, and the
 // face shown is placed again. The card's copy keeps working with the Mac off.
 static char s_fp[20];
@@ -211,7 +211,7 @@ void voicechat_profiles_offer(const char *stamp)
     strlcpy(s_fp, stamp, sizeof(s_fp));
     s_fp_busy = true;
     use_log("face profiles: %s offered, fetching", stamp);
-    // an internal stack: it reads the card and the network (a PSRAM one never started, 23 Dec 6:35 PM)
+    // an internal stack: it reads the card and the network (a PSRAM one never started, 23 Dec)
     if (xTaskCreate(fp_task, "faceprof", 4096, NULL, 2, NULL) != pdPASS) {
         s_fp_busy = false;
         s_fp[0] = 0;
@@ -265,7 +265,7 @@ static void bake(int64_t now)
         strlcpy(s_baked_pal, pal, sizeof(s_baked_pal));
         return;
     }
-    if (strcmp(pal, vcface_placed())) {   // placed first, from its rows: needs no big block (23 Dec 5:56 PM)
+    if (strcmp(pal, vcface_placed())) {   // placed first, from its rows: needs no big block (23 Dec)
         int w = 0, h = 0, box[4];
         char line[160];
         if (sprites_measure(pal, &w, &h, box)) vcface_place(pal, w, h, box, profile_for(pal, line, sizeof(line)) ? line : NULL);
@@ -339,8 +339,8 @@ static void vc_hold(bool on)
 // mic were drawn over the bar's ends in a call from home)
 bool voicechat_bar_home(void) { return hm_bar_up(s_phase != VC_IDLE, s_on, s_call_home, s_demo); }
 static vpic_t s_strip_pic;
-// your voice message in a call
-// : the fold restored as it was in 81e33c1f; see voicechat_wave_fold
+// your voice message in a call:
+// the fold restored as it was in 81e33c1f; see voicechat_wave_fold
 #define VC_SEND_MS   UI_MOTION_FOLD_MS
 #define VC_WORDS_MS  450
 static lv_obj_t *s_fold_img, *s_wave, *s_hidden_row;
@@ -356,7 +356,7 @@ static void fold_tick(int64_t now);     // (below, with the rest of it)
 
 // your voice message's bubble in Messages, and its row while the record screen hides it
 
-// The button acts on its own release, not LVGL's CLICKED (owner, 21 Dec 1:44 PM: it took a few taps to hang up). A
+// The button acts on its own release, not LVGL's CLICKED (21 Dec: it took a few taps to hang up). A
 // finger that slides a few px while tapping a keychain turns a press into a scroll or a sheet's drag, and LVGL then
 // sends no CLICKED; vc_tap_counts (host-tested) takes any release that stayed on the button. No global drag flag.
 #define VC_SEND_HIT 13                      // past the 68 px circle on each side: a 94 px hit box, as before
@@ -392,7 +392,7 @@ static void send_cb(lv_event_t *e)
     if (!in) return;
     lv_point_t p;
     lv_indev_get_point(in, &p);
-    // in a call the square acts on the press itself: no slide, scroll or release can lose it (27 Dec 7:06 PM)
+    // in a call the square acts on the press itself: no slide, scroll or release can lose it (27 Dec)
     if (code == LV_EVENT_PRESSED && s_call) { s_send_down = false; ui_haptic_tap(); send_act(); return; }
     if (code == LV_EVENT_PRESSED) { s_send_p0 = p; s_send_down = true; return; }
     if (code != LV_EVENT_RELEASED || !s_send_down) return;
@@ -687,8 +687,8 @@ static void wave_count_log(int64_t now)
 void voicechat_demo_wave(bool on) { s_wave_frozen = !on; if (on) timer_resume(); }
 
 // in a call you can still scroll and put Messages away: touches go through to it, except on the button
-// One look for every turn, Silent or not (owner, 22 Dec 9:23 PM: "chat on silent uses a different waveform and coloring
-// ... vs on audio mode. this is confusing"): the call's square on its red circle; in a call it hangs up, in a turn it
+// One look for every turn, Silent or not (22 Dec):
+// the call's square on its red circle; in a call it hangs up, in a turn it
 // sends. Only whether touches go through differs.
 static void call_look(bool on)
 {
@@ -720,8 +720,8 @@ static void overlay_off(void)
     s_phase = VC_IDLE;
 }
 
-// The strip and its pill rise from the bottom over Messages, dots only, ahead of the mic (Tell Puffs on a video, owner
-// 20 Dec 6:19 PM). The recording takes over in the same place; it never comes: gone after VC_RISE_WAIT_MS.
+// The strip and its pill rise from the bottom over Messages, dots only, ahead of the mic (Tell Puffs on a video, 20 Dec).
+// The recording takes over in the same place; it never comes: gone after VC_RISE_WAIT_MS.
 #define VC_RISE_MS      260
 #define VC_RISE_PX      140
 #define VC_RISE_WAIT_MS 3000
@@ -816,7 +816,7 @@ static void rec_begin(bool from_chat, int64_t now)
     join_begin(risen);
     hide(s_send, false);   // (the mic's one spot, from home and from Messages alike)
     if (!risen) lv_obj_fade_in(s_send, 150, 0);   // the mic becomes the arrow in the same spot: a short crossfade
-    hide(s_listen, true);   // no "Listening" in either: Messages says so (one look, 22 Dec 9:23 PM)
+    hide(s_listen, true);   // no "Listening" in either: Messages says so (one look, 22 Dec)
     hide(s_ov, false);
     if (!from_chat) home_mic_hide_now();   // the note and the mic go the frame the bar comes (27 Dec), both presses
     if (!from_chat) cover_make();          // the band's cover on home (27 Dec evening)
@@ -852,7 +852,7 @@ static void rec_end(int64_t now)
     if (s_rec_call) meas_end("live call screen", now);   // fps_report.py lists it with the other screens
     else meas_end("vstrip", now);
     ui_meas_end("talk bar");
-    if (s_strip.n) {   // one line per recording: how the real mic placed the bars (tuning, 3:22 PM)
+    if (s_strip.n) {   // one line per recording: how the real mic placed the bars (tuning)
         vc_strip_t *t = &s_strip;
         use_log("vstrip levels: %u pills, %u voiced, %u dots, %u over 80%%; voiced mean %.0f%% at %.0f dBFS, peak %.0f, floor %.0f, speech %.0f",
                 (unsigned)t->n, (unsigned)t->n_voiced, (unsigned)t->n_dot, (unsigned)t->n_hi,
@@ -869,7 +869,7 @@ static void rec_end(int64_t now)
         ESP_LOGI(TAG, "record screen closed (%s)", sent ? "the answer comes on home" : "nothing sent");
         return;
     }
-    // as a call's turn ends (one look, 22 Dec 9:23 PM): Messages in place under us, the strip goes down the way it came,
+    // as a call's turn ends (one look, 22 Dec): Messages in place under us, the strip goes down the way it came,
     // and your words come in your bubble as they're heard (no voice message)
     nav_chat_open_now();
     nav_chat_mid_end();
@@ -889,8 +889,7 @@ static void mic_cb(lv_event_t *e)
     app_post(EV_PTT_START, 3);   // as the talk button: record (or, mid-answer, cut in)
 }
 static void ring_exec(void *o, int32_t v) { lv_obj_set_style_bg_opa(o, (lv_opa_t)v, 0); }
-// Messages' mic: the home mic's own glass, spot and size (3:25 PM: "the same position as the microphone on the home
-// screen"; one clear look since 27 Dec, ui_frost_clear)
+// Messages' mic: the home mic's own glass, spot and size (one clear look since 27 Dec, ui_frost_clear)
 
 static void chat_build(void)
 {
@@ -988,8 +987,8 @@ static void tick(lv_timer_t *tm)
         // beside it for ~17 s, home at ~13 fps meanwhile, and nothing has shown that copy since 27 Dec)
     }
     bool chat = nav_chat_open();
-    // Messages going down with the strip over it: the strip goes this tick, before the sheet uncovers home (owner,
-    // 21 Dec 2:09 PM: it showed on home for a moment). The rest ends as before, out of sight; Messages springs back up
+    // Messages going down with the strip over it: the strip goes this tick, before the sheet uncovers home (21 Dec:
+    // it showed on home for a moment). The rest ends as before, out of sight; Messages springs back up
     // instead: the strip is back with it (vc_bar_away, 29 Dec)
     if (s_phase != VC_IDLE && s_ov) {
         bool was = !bar_shown();
@@ -1002,7 +1001,7 @@ static void tick(lv_timer_t *tm)
     static int seen;
     // (a call from home: on home too, until its first words open Messages, 27 Dec)
     bool raw = talk_listening() || s_asking || s_take || s_demo ||
-               (s_call && !s_hanging && (chat || s_call_home));   // the follow-up window too, on home and in Messages (3:37 PM)
+               (s_call && !s_hanging && (chat || s_call_home));   // the follow-up window too, on home and in Messages
     seen = raw ? seen + 1 : 0;
     bool listening = seen >= 2 || (raw && s_phase != VC_IDLE);
     if (s_phase == VC_LEAVE && (listening || now - s_t0 > VC_RISE_MS)) overlay_off();
@@ -1013,9 +1012,9 @@ static void tick(lv_timer_t *tm)
     if (s_phase == VC_REC) {
         if (chat) s_in_chat = true;   // Messages opened under the bar (your first words): it goes with Messages from here
         vc_hold(chat);                // the face holds still only once Messages covers it
-        // the start chime isn't you (owner photo, 19 Dec 11:24 AM: full-height bars from it): while a chime
+        // the start chime isn't you (owner photo, 19 Dec: full-height bars from it): while a chime
         // is asked for or playing, and 150 ms after its real end (audio.c), the strip gets quiet dots
-        // (12:53 PM: the RMS of each 85 ms, placed between the tracked floor and speech level, vc_strip_level)
+        // (the RMS of each 85 ms, placed between the tracked floor and speech level, vc_strip_level)
         float puffs;
         bool speaks = s_call && vc_puffs_speaks(live_puffs_level(&puffs), puffs);   // in a call: Puffs while it's heard, else you
         vc_strip_who(&s_strip, speaks);
@@ -1036,7 +1035,7 @@ static void tick(lv_timer_t *tm)
     }
     fold_tick(now);
     chat_tick(now, chat);
-    static fail_neither_t neither;   // as it is on the screen, whatever hid them (7:20 AM, 29 Dec)
+    static fail_neither_t neither;   // as it is on the screen, whatever hid them (29 Dec)
     bool up = chat && nav_sheet_covers_home() && !nav_chat_leaving();
     if (fail_neither(&neither, up, s_ov && lv_obj_is_visible(s_ov), s_mic && lv_obj_is_visible(s_mic), now))
         use_log("vchat: fault: Messages is up with no talking bar and no microphone (phase %d, call %d)", (int)s_phase, s_call);
@@ -1049,8 +1048,8 @@ static void tick(lv_timer_t *tm)
 
 // ---------------------------------------------------------------- your voice message in a call
 // As in 81e33c1f: the 24 newest pills fold out of the strip into your blue bubble (vc_fold_at, UI_MOTION_FOLD_MS,
-// vc_ease); the bubble holds them as a 118x28 wave until your words fade in over it as it grows to their size. New
-//: it happens in a live call when your voice ends with no words yet (live_chat.c, live_wave_step); the strip
+// vc_ease); the bubble holds them as a 118x28 wave until your words fade in over it as it grows to their size. New:
+//it happens in a live call when your voice ends with no words yet (live_chat.c, live_wave_step); the strip
 // stays up and holds still while the fold flies. Its 252x52 picture is taken at the first fold of a call and given back
 // after; without the memory the bubble is just there.
 static void row_del_cb(lv_event_t *e)
@@ -1298,7 +1297,7 @@ void voicechat_set(bool on)
 
 void voicechat_init(void)
 {
-    // UI v2 always: Classic is gone (owner, 21 Dec 7:13 PM: "Get rid of the classic homepage experience"), whatever
+    // UI v2 always: Classic is gone (21 Dec), whatever
     // NVS chat_style still says from before
     s_on = true;
     start();

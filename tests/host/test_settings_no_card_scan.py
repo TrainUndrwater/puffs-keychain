@@ -1,4 +1,4 @@
-"""Owner, 17 Dec 4:36 PM (Settings janky; the log showed half-second gaps): Settings counted the card's
+"""17 Dec (Settings janky; the log showed half-second gaps): Settings counted the card's
 recordings every second under the display lock. Now at most every 30 s, and only while nothing moves."""
 import unittest
 from pathlib import Path

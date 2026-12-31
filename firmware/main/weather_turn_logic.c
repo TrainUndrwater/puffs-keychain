@@ -11,7 +11,7 @@ static const char *const WEATHER_ASK_WORDS[] = {
 
 bool weather_turn_ask(const char *you)
 {
-    if (!you || draw_intent(you)) return false;   // "draw me a picture of the weather": a drawing, no weather
+    if (!you || draw_intent(you)) return false;   // asking for a picture of the weather: a drawing, no weather
     for (const char *p = you; *p; p++) {
         if (p > you && isalpha((unsigned char)p[-1])) continue;   // only where a word starts
         for (size_t i = 0; i < sizeof(WEATHER_ASK_WORDS) / sizeof(WEATHER_ASK_WORDS[0]); i++) {

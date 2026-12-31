@@ -1,7 +1,7 @@
-"""A drawing lands at the bottom, and its picture is there when you scroll back (owner, 22 Dec 1:29 PM: "it's still
-having issues showing the generated picture at the bottom of the screen; right now it's in line with the request ...
-the picture isn't always appearing when scrolling; sometimes it takes a few seconds to actually pop within the black
-space that it was occupying").
+"""A drawing lands at the bottom, and its picture is there when you scroll back (22 Dec).
+
+
+
 
 Landing: no row while it draws (the pill says "Drawing"); once it's ready its bubble is the newest row at the end of
 the chat, whatever came after its old row (a drawing tried again), words still coming in or not; then the chat goes to
@@ -126,7 +126,7 @@ class EveryPathLandsLast(unittest.TestCase):
     def test_to_bottom_never_held_back(self):
         tb = body(N, "static void camcard_to_bottom(int k)")
         self.assertIn("lv_obj_move_to_index(row, -1);", tb)
-        self.assertNotIn("s_turn != TURN_NONE ||", tb)   # (22 Dec 1:29 PM: words coming in kept it where it was asked for)
+        self.assertNotIn("s_turn != TURN_NONE ||", tb)   # (22 Dec: words coming in kept it where it was asked for)
         self.assertNotIn("s_live ||", tb)
 
     def test_each_path(self):
@@ -247,7 +247,7 @@ class PicturesKept(unittest.TestCase):
         self.assertIn("if (!s_camcards[k].shown) s_camcards[k].on_glass = true;", take)   # landing: no "back" line
 
     def test_still_given_back(self):
-        # full screen lets them go; Messages hiding keeps the drawings' within DRAW_PIC_KEEP and PSRAM's floor (22 Dec 5:34 PM)
+        # full screen lets them go; Messages hiding keeps the drawings' within DRAW_PIC_KEEP and PSRAM's floor (22 Dec)
         self.assertIn("nav_chat_drawing_drop_all();", body(D, "static int full_show(uint32_t seq, bool reveal)"))
         rel = body(N, "static void camcards_release(bool all)   // display lock held")
         self.assertIn("if (all || !s_camcards[k].drawing) camcard_drop_px(k);", rel)

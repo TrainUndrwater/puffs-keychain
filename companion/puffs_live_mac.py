@@ -2,7 +2,7 @@
 
     companion/.venv/bin/python companion/puffs_live_mac.py
 
-The pilot for live voice before the keychain has it (owner, 21 Dec 2026). The page only talks to this
+The pilot for live voice before the keychain has it (21 Dec 2026). The page only talks to this
 program, on this Mac; this program talks to OpenAI, and the key never reaches the page. The browser
 takes the speaker's sound out of the microphone. Nothing is recorded or saved.
 """

@@ -1,5 +1,5 @@
 #pragma once
-// A layer LVGL can't get a buffer for (27 Dec 16:56: Gallery closed with PSRAM's largest piece 32 KB, then 20 s
+// A layer LVGL can't get a buffer for (27 Dec: Gallery closed with PSRAM's largest piece 32 KB, then 20 s
 // frozen in 'screen' and a restart). LVGL 9.4 keeps such a draw task and dispatches it again at once, forever:
 // lv_refr.c's draw_buf_flush loops "while (layer->draw_task_head)", lv_draw_sw.c's dispatch skipping the task each
 // time its layer buffer comes back NULL, all of it holding the display lock. flushwatch.c's wrap of

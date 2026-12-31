@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The Cameras app's drawer icon (mockup cameras-app.png, 17 Dec): teal squircle, white camera.
-Was: the Haptics lab app's drawer icon (16 Dec 5:58 PM mockup): the same squircle as tools/make_icons.py,
+Was: the Haptics lab app's drawer icon (16 Dec mockup): the same squircle as tools/make_icons.py,
 purple (#B07CFF to #6B3FE0) with a white zig-zag waveform, plus the 36 px thumb for its rating buttons.
 Written to firmware/main/icon_cameras.c. Run: companion/.venv-voice/bin/python tools/make_haptics_icon.py"""
 from pathlib import Path

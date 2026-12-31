@@ -55,8 +55,8 @@ def builds(root: Path = ROOT) -> list[Path]:
 
 
 def env_home(repo: Path) -> Path:
-    """Where the Python environments live: this checkout's if it has them, else the main repo's. A worktree has none
-   ."""
+    """Where the Python environments live: this checkout's if it has them, else the main repo's. A worktree has none.
+   """
     if (repo / "companion" / ".venv").exists():
         return repo
     common = Path(git("rev-parse", "--path-format=absolute", "--git-common-dir", repo=repo))

@@ -1,4 +1,4 @@
-"""The echo canceller's cleaned-audio FIFO never writes past its buffer (17 Dec 10:41 and 10:42: two
+"""The echo canceller's cleaned-audio FIFO never writes past its buffer (17 Dec: two
 panics while a voice played, the PSRAM heap broken by a 128-byte overrun of the one-chunk-plus-one-frame
 buffer). Drives the real aec_fifo.h exactly as aec_frame does, with guard words after the buffer."""
 import os, subprocess, tempfile, unittest

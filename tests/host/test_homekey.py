@@ -1,4 +1,4 @@
-"""The link password swap on the keychain (owner, 22 Dec 6:02 PM "Yes, swap it once"): /api/homekey takes a masked new
+"""The link password swap on the keychain (22 Dec): /api/homekey takes a masked new
 key in a request signed with the current one; it waits (home_key_new) and both work until a request signed with the new
 one arrives, then only the new. NVS keeps it, so an OTA build with the old token in it still uses the handed-over key.
 Neither key is logged. (The Mac's half and the masking: companion/tests/test_rekey.py, test_away.py.)"""
@@ -51,7 +51,7 @@ if __name__ == "__main__":
     unittest.main()
 
 
-class QueryRoom(unittest.TestCase):   # 22 Dec 8:56 PM: the handover got a 400, its query was longer than query_value's buffer
+class QueryRoom(unittest.TestCase):   # 22 Dec: the handover got a 400, its query was longer than query_value's buffer
     def test_handover_query_fits(self):
         import re
         src = (Path(__file__).resolve().parents[2] / "firmware" / "main" / "sync.c").read_text()

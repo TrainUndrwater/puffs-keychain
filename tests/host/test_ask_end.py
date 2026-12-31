@@ -86,7 +86,7 @@ def ask(voice_db, room_db, talk_s=(6.0,), pause_s=1.0, start="press", room="hum"
 
 class FirmwareMatchesModel(unittest.TestCase):
     def test_numbers_are_the_firmwares(self):
-        # this morning's pause detection (owner's pick, 11 Dec 5:47), a press now up to 58 s
+        # this morning's pause detection (11 Dec), a press now up to 58 s
         self.assertRegex(AUDIO_C, r"atomic_store\(&s_quiet_ms, quiet_ms\);")
         for pat in [r"WAKE_END_SILENCE > 1200 \? WAKE_END_SILENCE : 1200", r"now_ms\(\) - cap_at < 2000",
                     r"cl >= 8 && t > 3000 && now_ms\(\) - cap_at >= 3000 &&\s+\(quiet >= 600 \|\| now_ms\(\) - cap_at >= 5000\)", r"t >= WAKE_MAX_MS;   // a press too",
@@ -96,11 +96,11 @@ class FirmwareMatchesModel(unittest.TestCase):
 
 class AskEnds(unittest.TestCase):
     # people talking at -56 with a -45 voice; a -50 voice that close to room talk can still be cut
-    # short with this morning's detector (the owner's pick, 11 Dec 5:47; known, not covered)
+    # short with this morning's detector (the owner's pick, 11 Dec; known, not covered)
     ROOMS = [("quiet room", -62, "hum"), ("furnace", -60, "hum")]
 
     def test_side_button_dictation_with_chime_not_cancelled_at_15s(self):
-        # 11 Dec 5:40: a side-button dictation was cancelled at 15 s as "nothing said"
+        # 11 Dec: a side-button dictation was cancelled at 15 s as "nothing said"
         for name, room, kind in self.ROOMS:
             for v in (-45, -50):
                 what, after, _ = ask(v, room, talk_s=(5, 6, 5), start="press", room=kind)
@@ -108,14 +108,14 @@ class AskEnds(unittest.TestCase):
                 self.assertTrue(0 <= after <= 5.5, f"{name}, voice {v}: ended {after:.1f} s after you stopped")
 
     def test_noisy_room_not_cut_at_3s(self):
-        # 11 Dec 5:26: a voice 6-8 dB over the room was cut off after 3 s (wake word)
+        # 11 Dec: a voice 6-8 dB over the room was cut off after 3 s (wake word)
         for v, room in ((-47, -54), (-45, -52)):
             what, after, spoke = ask(v, room, talk_s=(4, 5), start="wake", room="talk")
             self.assertEqual(what, "sent")
             self.assertGreaterEqual(after, 0, f"cut off before you finished (voice {v}, room {room})")
 
     def test_long_dictation_with_pauses_not_cut_and_ends_about_2s_after(self):
-        # 11 Dec 4:57 and 5:14: long dictations cut off at 15, 17 and 22 s
+        # 11 Dec: long dictations cut off at 15, 17 and 22 s
         for start in ("press", "wake"):
             for name, room, kind in self.ROOMS + [("people talking", -56, "talk")]:
                 what, after, spoke = ask(-45, room, talk_s=(6,) * 7, pause_s=1.2, start=start, room=kind)
@@ -125,7 +125,7 @@ class AskEnds(unittest.TestCase):
                 self.assertTrue(0 <= after <= limit, f"{start}, {name}: ended {after:.1f} s after you stopped")
 
     def test_dictated_signoff_not_cut_when_the_macs_words_lag(self):
-        # 11 Dec 5:54: "enter enter, thanks so much, Sam" was cut off: on a 40 s
+        # 11 Dec: the end of a dictated email was cut off: on a 40 s
         # dictation the Mac's live words fell 3 s behind while you were still talking
         for name, room, kind in self.ROOMS:
             what, after, _ = ask(-47, room, talk_s=(6,) * 6 + (4,), pause_s=1.0, start="press",
@@ -140,7 +140,7 @@ class AskEnds(unittest.TestCase):
 
 
 def chat_turn(voice_db, room_db, talk_at=None, seed=3, settle=0.45):
-    """A Messages follow-up turn that starts with the chime (11 Dec 6:09): the mic opens at
+    """A Messages follow-up turn that starts with the chime (11 Dec): the mic opens at
     `settle`; returns the voice run (ms) the detector counts in the first 2.5 s after that."""
     rng = np.random.default_rng(seed)
     n = int((settle + 2.5) * SR)
@@ -174,52 +174,52 @@ class ChatTurnChime(unittest.TestCase):
 
 class SourceGuards(unittest.TestCase):
     def test_bridge_down_says_couldnt_reach_your_mac(self):
-        # 11 Dec 5:24: "Hey Puff" with the bridge down was dropped silently
+        # 11 Dec: "Hey Puff" with the bridge down was dropped silently
         self.assertIn('!strstr(talk_last_error(), "asleep or offline")', MAIN_C)   # 17 Dec: the plainer message
         self.assertIn('#define MAC_OFFLINE_MSG "Your Mac is asleep or offline."', (ROOT / "firmware/main/talk.c").read_text())
 
     def test_full_transcript_kept_on_the_keychain(self):
-        # 11 Dec 5:27: a 397-character dictation was trimmed in the bubble
+        # 11 Dec: a 397-character dictation was trimmed in the bubble
         talk = (ROOT / "firmware/main/talk.c").read_text()
         self.assertRegex(talk, r"s_heard\[2400\]")
         self.assertRegex(talk, r"text_size = 2400")
 
     def test_draft_opens_in_messages_not_watching(self):
-        # 11 Dec 5:29: the draft must stay in the chat, with 30 s to answer
+        # 11 Dec: the draft must stay in the chat, with 30 s to answer
         self.assertNotIn("watch_open_draft(did)", MAIN_C)
         self.assertIn("DRAFT_FOLLOWUP_MS  30000", MAIN_C)
 
     def test_draft_window_holds_30s_when_listening_restarts(self):
-        # 11 Dec 5:54: the 30 s to answer a draft was replaced by 4.5 s after 4 s
+        # 11 Dec: the 30 s to answer a draft was replaced by 4.5 s after 4 s
         self.assertIn("if (s_draft_until > chat_hf_until) chat_hf_until = s_draft_until;", MAIN_C)
         self.assertIn("s_draft_until = hf_after + DRAFT_FOLLOWUP_MS;", MAIN_C)
 
     def test_swiping_away_idle_chat_is_silent(self):
-        # 11 Dec 5:56: the end chime played on a swipe-away 3.5 s after listening had ended
+        # 11 Dec: the end chime played on a swipe-away 3.5 s after listening had ended
         self.assertIn("if (!timed_out && talk != TALK_IDLE) end_chime();", MAIN_C)
 
     def test_body_text_regular_24_everywhere(self):
-        # 11 Dec 6:03: "all the text" in the chat's Regular 26: app drawer, Incognito, alerts,
+        # 11 Dec: all text in the chat's Regular 26: app drawer, Incognito, alerts,
         # Watching, Settings, drafts, home replies, battery percent
         fw = ROOT / "firmware/main"
         nav, watch, avatar = ((fw / f).read_text() for f in ("nav.c", "watch.c", "avatar.c"))
-        # 11 Dec 8:00 (on the card): one size up, Regular 28, for these; the chat stays 26
+        # 11 Dec (on the card): one size up, Regular 28, for these; the chat stays 26
         self.assertIn("#define APP_LABEL_FONT (&inter_regular_28)", nav)
         self.assertIn('label(s_incog_pill, &inter_regular_28, 0x8E8E93, "Silent")', nav)
         self.assertNotIn('s_sb_pct', nav)   # the drawer's hidden battery row: gone (28 Dec)
         self.assertIn('lv_obj_t *l = label(r, &inter_regular_28, M_LABEL, name);', nav)
-        # alerts and drafts are chat bubbles now (owner, 11 Dec 6:18): the chat's own font
+        # alerts and drafts are chat bubbles now (11 Dec): the chat's own font
         self.assertIn("bubble(text, false);", nav[nav.index("bool nav_chat_alert("):])
         self.assertIn('lv_obj_t *ln = label(s_list, &inter_regular_28', watch)   # a watch's page
         self.assertIn('lv_obj_set_style_text_font(s_heard, &inter_regular_28, 0);', avatar)
 
     def test_chat_text_regular_24_not_bold(self):
-        # 11 Dec 5:56: "slightly larger and not bolded", like the laptop's 14 pt at 300-400
+        # 11 Dec: slightly larger, not bold, like the laptop's 14 pt at 300-400
         nav = (ROOT / "firmware/main/nav.c").read_text()
         self.assertIn("#define CHAT_FONT_BASE  inter_regular_26", nav)
 
     def test_chat_turn_plays_listening_chime(self):
-        # 11 Dec 6:09: "within chat, any time it starts listening ... play the listening chime"
+        # 11 Dec: the listening chime plays each time it starts listening in chat
         self.assertIn("bool quiet = home_hf;", MAIN_C)
         # one chime per listening start: only when the window opens (hf_chimed guards it)
         self.assertIn("if (hf && !hf_chimed) {", MAIN_C)
@@ -231,11 +231,11 @@ class SourceGuards(unittest.TestCase):
         self.assertIn("chat_hf_until = hf_after + FOLLOWUP_MS;", MAIN_C)
 
     def test_alert_bubble_not_cut_by_padding(self):
-        # 11 Dec 6:15: still cut ("... Want me"): the label's height was worked out for
+        # 11 Dec: still cut ("... Want me"): the label's height was worked out for
         # wrapping at 340 px but its words wrap at 308 (16 px padding each side), so a
         # long question had one line more than its bubble. Model LVGL's sizing and check
         # the fix (fixed width past 340) gives the bubble every line.
-        # Since 11 Dec 6:18 an alert is a chat bubble: the padding is on the bubble, and
+        # Since 11 Dec an alert is a chat bubble: the padding is on the bubble, and
         # the label's own width limit already leaves it out, so it is sized and drawn
         # at the same width.
         nav = (ROOT / "firmware/main/nav.c").read_text()
@@ -260,7 +260,7 @@ class SourceGuards(unittest.TestCase):
         self.assertEqual(fixed_height_lines, drawn_lines)
 
     def test_alert_question_kept_whole_and_scrolls(self):
-        # 11 Dec 6:02: a Watching alert's words stopped mid-sentence ("... Want me to"): the
+        # 11 Dec: a Watching alert's words stopped mid-sentence ("... Want me to"): the
         # item's question was cut at 168 bytes. Whole now, in a scrolling area above No and Yes.
         import re
         watch = (ROOT / "firmware/main/watch.c").read_text()
@@ -269,13 +269,13 @@ class SourceGuards(unittest.TestCase):
                    "and they're still looking for two more helpers for the lemonade stand and the "
                    "cleanup afterwards. Want me to add it to your calendar and reply that you can help?")
         self.assertGreater(size, len(fixture.encode()) * 2, "room for a long question")
-        # the whole question goes into the chat, which scrolls (owner, 11 Dec 6:18)
+        # the whole question goes into the chat, which scrolls (11 Dec)
         self.assertIn('char id[24] = "", q[640], type[10] = "", title[48] = "", sub[164] = "", when[24] = "";', watch)
         self.assertIn('nav_chat_alert3(id, q, no, yes, "Ask")', watch)
         self.assertIn("#define WBUF 16384", watch)                  # twelve whole items still parse
 
     def test_empty_draft_turn_adds_nothing(self):
-        # 11 Dec 6:16: after a draft change, two turns with no words each replayed Puffs' last
+        # 11 Dec: after a draft change, two turns with no words each replayed Puffs' last
         # reply (three white bubbles of the same message). Since 6:18 the draft conversation
         # is the chat's own turn, so Watching has no listening path left to replay anything.
         watch = (ROOT / "firmware/main/watch.c").read_text()
@@ -285,8 +285,8 @@ class SourceGuards(unittest.TestCase):
         self.assertIn("bool watch_listening(void) { return false; }", watch)
 
     def test_chime_pick_waits_with_dots(self):
-        # 11 Dec 6:24: between tapping a chime and hearing it, only the bouncing dots;
-        # then the dots go and the check comes when it plays (11 Dec 7:38: no
+        # 11 Dec: between tapping a chime and hearing it, only the bouncing dots;
+        # then the dots go and the check comes when it plays (11 Dec: no
         # green wave beside the name, and the dots on the glass before the save)
         nav = (ROOT / "firmware/main/nav.c").read_text()
         audio = (ROOT / "firmware/main/audio.c").read_text()
@@ -302,7 +302,7 @@ class SourceGuards(unittest.TestCase):
         # the dots are drawn and pushed to the glass before the slow flash save
         self.assertLess(tap.index("k == i ? 1 : 0"), tap.index("lv_refr_now(NULL);"))
         self.assertLess(tap.index("lv_refr_now(NULL);"), tap.index("audio_set_chime_style("))
-        # 11 Dec 7:55: the dots came at once but stood still while the sounds were made:
+        # 11 Dec: the dots came at once but stood still while the sounds were made:
         # the chime task (9, above LVGL's 6 on core 0) made them. Now it saves and makes
         # them below the screen's priority, and only goes back up to play
         restyle = audio[audio.index("if (msg == CHIME_MSG_RESTYLE)"):]

@@ -142,7 +142,7 @@ class Grow(unittest.TestCase):
         self.assertRegex(got, r"^0 bad, [1-9]\d* grew$")
         self.assertEqual(got.split(", ")[1], "24 grew")
 
-    def test_one_spring_for_what_grows(self):   # "Expansion animations should follow our standard library", 30 Dec
+    def test_one_spring_for_what_grows(self):   # 30 Dec
         self.assertIn("UI_SHEET_RESPONSE, UI_SHEET_DAMPING", (FW / "ui_grow.c").read_text())
         for f in ("status_bubble.c", "now.c"):
             self.assertNotIn("gp_spring(", (FW / f).read_text(), f)
@@ -154,7 +154,7 @@ class Grow(unittest.TestCase):
             for m in re.findall(r"gp_spring\([^;]*?(?:grow|GROW)[^;]*;", f.read_text()):
                 self.assertIn(f.name, ("home_picker.c",), m)   # the push's pop and its own way back (theirs to keep)
 
-    def test_a_resting_finger_that_wanders_moves_nothing(self):   # the strip of home under Now, 30 Dec 7:21 AM
+    def test_a_resting_finger_that_wanders_moves_nothing(self):   # the strip of home under Now, 30 Dec
         if not H.available():
             self.skipTest("no LVGL here")
         with tempfile.TemporaryDirectory() as d:

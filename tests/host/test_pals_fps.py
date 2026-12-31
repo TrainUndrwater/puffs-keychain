@@ -1,4 +1,4 @@
-"""Owner, 16 Dec: improve the character switcher's fps. pal_layout() reordered the pictures on
+"""16 Dec: improve the character switcher's fps. pal_layout() reordered the pictures on
 every frame of a swipe; each reorder invalidates the whole 466 x 466 row (the perf log showed
 "redrawn areas 0,0-465,465" while swiping Pals). Now only when the order changes."""
 import re

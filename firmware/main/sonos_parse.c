@@ -236,7 +236,7 @@ const char *sp_service(const char *uri)
 }
 
 // A refused replay of a music-service link: most often the service's sign-in in Sonos has
-// expired (owner, 11 Dec 10:41: Apple Music's had, and every album said 800). False for radio
+// expired (11 Dec: Apple Music's had, and every album said 800). False for radio
 // (TuneIn) and links with no service, which keep "Couldn't play that on <room>".
 bool sp_service_line(const char *uri, char *out, size_t n)
 {

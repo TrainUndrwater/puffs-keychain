@@ -1,7 +1,7 @@
 // Voice chat (beta): a second way to talk to Puffs, Settings > Appearance > Voice chat: Classic
 // (today's, the default, unchanged) or Voice strip (beta). Spec: voice-strip-kit/build-spec.md
-// (owner approved 19 Dec 10:05 AM: "a new experimental user experience within settings ... a new
-// toggle"); the look and motion are the playground "Puffs voice message playground".
+// (19 Dec);
+// the look and motion are the playground "Puffs voice message playground".
 //
 // In Voice strip mode:
 //   Record   one clear glass bar over home's face or Messages (27 Dec), a scrolling strip of pills drawing
@@ -10,7 +10,7 @@
 //            strip folds into a blue bubble, your newest message in Messages; it turns into your
 //            words when the Mac has them.
 //   Reply    as today (typing dots, the white bubble); a mic button at the bottom left of Messages
-//            records again. Every answer comes here, in Messages (owner, 19 Dec 12:57 PM: no long
+//            records again. Every answer comes here, in Messages (19 Dec: no long
 //            jobs, no chip, no answer card over home).
 //
 // Everything lives here; Classic never makes any of it (nothing is built until the mode is on).

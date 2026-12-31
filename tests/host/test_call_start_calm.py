@@ -1,4 +1,4 @@
-"""29 Dec 10:50: the start chime stuttered and Messages was jerky as Add context opened a call from a camera alert.
+"""29 Dec: the start chime stuttered and Messages was jerky as Add context opened a call from a camera alert.
 The call's speaker task wrote its silence between the chime's pieces (no empty buffer, so "gaps 0"), and Messages'
 older rows were built over the same second. The chime has the speaker to itself; the rows wait for the call to end."""
 import ctypes, pathlib, subprocess, tempfile, unittest

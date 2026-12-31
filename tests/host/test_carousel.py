@@ -1,6 +1,5 @@
-"""One carousel for every side-by-side screen (owner, 23 Dec 8:10 AM: "it snaps back to where I was dragging from and
-then displays the full screen image ... this should just follow the same carousel paradigm as the music switcher. So
-the dragging paradigm should just be a standard library used by both things"). ui_carousel: 1:1 follow, the ends
+"""One carousel for every side-by-side screen (23 Dec).
+ui_carousel: 1:1 follow, the ends
 stretch, the flick projected one page a swipe, Sonos' spring, the new page shown only after the spring settles."""
 import ctypes
 import subprocess

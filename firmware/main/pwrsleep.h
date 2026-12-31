@@ -18,14 +18,14 @@ wake_reason_t pwrsleep_boot(void);
 // Shuts down audio, screen and Wi-Fi, then deep-sleeps. Doesn't return.
 void pwrsleep_now(void);
 
-// The green dot (owner, 20 Dec 8:36 AM): light sleep for up to max_ms with everything kept.
+// The green dot (20 Dec): light sleep for up to max_ms with everything kept.
 // Wakes at once on a pick-up, a touch or the rest button. Call with Wi-Fi off and the display
 // lock held. NAP_NONE: didn't sleep (something already asking, or too short).
 #include <stdint.h>
 typedef enum { NAP_NONE, NAP_TIMER, NAP_PIN, NAP_MOTION } nap_wake_t;
 nap_wake_t pwrsleep_nap(int max_ms);
 
-// The dot by day (owner, 21 Dec): Wi-Fi stays joined and the chip light-sleeps by itself between beacons.
+// The dot by day (21 Dec): Wi-Fi stays joined and the chip light-sleeps by itself between beacons.
 // on: LVGL and its tick pause, the pins wake it, 80 MHz while up. off: everything as before. Main loop only,
 // without the display lock. False: couldn't (a pin already asking, or LVGL busy).
 bool pwrsleep_light(bool on);

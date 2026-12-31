@@ -89,7 +89,7 @@ class Logs(unittest.TestCase):
         self.assertIn("without its own settings", face([], end="profile: (automatic)").hits[0][2])
 
     def test_a_buzz_that_runs_long(self):
-        """26 Dec 11:50 AM: a very long, odd vibration: the small buzz for each word."""
+        """26 Dec: a very long, odd vibration: the small buzz for each word."""
         r = only("buzz", DAY + "10:01:10 +75s buzz slow: text 2/2, want 9 ms took 368 ms, str 100 ev 0x00")
         self.assertEqual([h[2] for h in r.hits], ["A buzz meant to last 9 ms ran 368 ms"])
         self.assertEqual(only("buzz", DAY + "10:01:10 +75s buzz slow: tap 2/2, want 129 ms took 160 ms, str 100 ev 0x00").hits, [])
@@ -97,7 +97,7 @@ class Logs(unittest.TestCase):
         self.assertIn("safety timer cut it at 164 ms", r.hits[0][2])
 
     def test_a_start_copied_twice_is_one_start(self):
-        """26 Dec 6:42 PM: the Mac's copy held the first lines of one start five times. It read as five restarts."""
+        """26 Dec: the Mac's copy held the first lines of one start five times. It read as five restarts."""
         start = [BOOT, DAY + "10:00:00 +0s reset reason sw (3)"]
         evs, _ = logwatch.parse(start * 4 + [tick("10:01:00", 65)])
         self.assertEqual(sum(e.text.startswith("boot (") for e in evs), 1)
@@ -105,13 +105,13 @@ class Logs(unittest.TestCase):
         self.assertEqual(sum(e.text.startswith("boot (") for e in logwatch.parse(start + again)[0]), 2)
 
     def test_late_words_that_joined_a_bubble_were_shown(self):
-        """26 Dec 2:28 PM: heard 4, shown 3, and the fourth was late and joined the bubble before it."""
+        """26 Dec: heard 4, shown 3, and the fourth was late and joined the bubble before it."""
         line = DAY + "10:01:00 +65s live words: your turns heard 4, shown %d (1 late words joined); Puffs' turns 4; pieces let go 0"
         self.assertEqual(only("words_shown", line % 3).hits, [])
         self.assertEqual(len(only("words_shown", line % 2).hits), 1)
 
     def test_empty_bubbles_and_words_in_an_older_one(self):
-        """26 Dec 11:50 AM: a waveform bubble with no words, and the next words landed in it, above the answer."""
+        """26 Dec: a waveform bubble with no words, and the next words landed in it, above the answer."""
         line = DAY + "10:01:00 +65s live words: your turns heard 3, shown 3 (0 late words joined); Puffs' turns 3; pieces let go 0; bubbles left empty %d, words in an earlier turn's bubble %d"
         self.assertEqual(only("words_shown", line % (0, 0)).hits, [])
         self.assertEqual([h[2] for h in only("words_shown", line % (1, 2)).hits],
@@ -133,7 +133,7 @@ class Logs(unittest.TestCase):
         never = [starts, DAY + "21:36:30 +23878s camera clip: 0 frames shown, 0.0 fps, the first -1 ms after its start"]
         self.assertEqual(len(only("gallery_still", still).hits), 1)
         self.assertEqual((len(only("gallery_still", *moves).hits), sum(only("gallery_still", *moves).seen.values())), (0, 1))
-        self.assertEqual(len(only("gallery_still", *never).hits), 1)          # 26 Dec 9:36 AM: said it played, showed nothing
+        self.assertEqual(len(only("gallery_still", *never).hits), 1)          # 26 Dec: said it played, showed nothing
         self.assertEqual(only("camera_clip", *never).seen, {})                # and it isn't a camera video
 
     def test_a_hole_in_the_log(self):
@@ -148,7 +148,7 @@ class Logs(unittest.TestCase):
         self.assertEqual([h[2] for h in r.hits], ["Home had no face for 195 s after a camera video"])
 
     def test_a_face_that_opens_a_moment_later_is_not_missing(self):
-        """29 Dec 12:08 PM: "won't open" was its other size: it was on screen 1.1 s later."""
+        """29 Dec: "won't open" was its other size: it was on screen 1.1 s later."""
         def hits(*lines):
             return [h[2] for h in only("face_missing", DAY + "10:08:31 +511s pal: my-face won't open (idle: 380x380, wanted 456x380; PSRAM largest 688 KB)", *lines).hits]
         shown = "pal: my-face first frame shown 1111 ms after it was chosen (380x380; card)"
@@ -173,7 +173,7 @@ class Logs(unittest.TestCase):
         self.assertEqual([e.at.strftime("%H:%M:%S") for e in evs], ["10:00:00", "10:00:07", "04:10:00", "10:05:00", "10:06:00"])
 
     def test_a_start_with_no_clock_is_still_a_start(self):
-        """29 Dec 7:27 AM: after a loss of power the first lines carry "-" for a time. Unread, two starts became one:
+        """29 Dec: after a loss of power the first lines carry "-" for a time. Unread, two starts became one:
         a drawing "opened twice", at a time that was hours off, and the restart itself was missed."""
         shown = "drawing 1: revealed in the call, 464 px"
         lines = [BOOT, DAY + f"10:18:11 +1096s {shown}", "- +0s boot (wake reason 0) build bbbbbbb", "- +0s reset reason poweron (1)",
@@ -361,7 +361,7 @@ class SentEveryTime(unittest.TestCase):
 
 
 class TellPuffs(unittest.TestCase):
-    """26 Dec 10:43 AM: talked about a camera alert, saw no words and got no answer."""
+    """26 Dec: talked about a camera alert, saw no words and got no answer."""
     START = DAY + "10:43:18 +2600s camera player: Add context or a talk press, to Messages listening (at once)"
 
     def call(self, heard, shown, turns, voiced=25, up=2856, lasted=5, at="10:43:22"):
@@ -410,7 +410,7 @@ class TellPuffs(unittest.TestCase):
             self.assertEqual(told(self.call(1, 1, 1), self.tell(1, 1, "hung up", -1)), [])
 
     def test_stop_gave_up_before_the_answer_was_over(self):
-        """26 Dec 11:50 AM: the call closed 10 s after Stop while the answer was still coming."""
+        """26 Dec: the call closed 10 s after Stop while the answer was still coming."""
         end = DAY + "10:43:24 +2606s live stop: tap to silence 13 ms, tap to closed 611 ms (%s)"
         self.assertIn("before the answer was over", self.told(*self.call(1, 1, 1), end % "no answer 10 s after Stop")[0][0])
         self.assertIn("before the answer was over", self.told(*self.call(1, 1, 1), end % "answer over 30 s after Stop")[0][0])
@@ -480,7 +480,7 @@ class VoiceNotes(unittest.TestCase):
             self.assertIn(words, self.note(mac=mac))
 
     def test_a_finished_note_is_left_alone(self):
-        """26 Dec 2:16 PM: the first real note was done again at 2:28, 2:39 and 2:49."""
+        """26 Dec: the first real note was done again at 2:28, 2:39 and 2:49."""
         self.assertIn("3 more times", self.note(mac=(self.GOOD,) * 4))
 
     def test_a_mac_that_was_asleep_is_not_blamed(self):
@@ -529,7 +529,7 @@ class Reader(unittest.TestCase):
         self.assertIsNone(puffs_run.log_lines(places=(log,)))
 
     def test_a_late_line_goes_back_to_its_own_start(self):
-        """29 Dec 8:01 PM: drawing 21 of one start was filed behind the next start's drawing 21: "opened twice"."""
+        """29 Dec: drawing 21 of one start was filed behind the next start's drawing 21: "opened twice"."""
         first = ["2026-12-25 18:00:00 +0s boot (wake reason 0) build aaaaaaa", DAY + "10:01:00 +60s drawing 21: revealed in the call, 464 px #t"]
         second = ["2026-12-25 18:30:00 +0s boot (wake reason 0) build bbbbbbb", DAY + "10:31:00 +60s drawing 21: revealed in the call, 464 px"]
         filed = [first[0], DAY + "10:00:07 +7s x", *second, DAY + "10:32:00 +120s y", first[1]]
@@ -807,7 +807,7 @@ class Trends(unittest.TestCase):
     free = logwatch.parse([BOOT, tick("10:01:00", 65)])[0][1:]
 
     def test_nothing_is_sent_once_someone_has_puffs(self):
-        """26 Dec 10:43 AM: a test's replay was on screen when the person picked Puffs up."""
+        """26 Dec: a test's replay was on screen when the person picked Puffs up."""
         self.assertEqual(puffs_run.used(self.free, self.NOW), "")
         for line in (tick("10:01:10", 75, usb=0), tick("10:01:10", 75, taps=2), DAY + "10:01:10 +75s vchat: record screen (from Messages)",
                      DAY + "10:01:10 +75s camera player: Add context or a talk press, to Messages listening (at once)",

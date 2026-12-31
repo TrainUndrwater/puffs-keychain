@@ -44,7 +44,7 @@ const ui_frost_look_t ui_frost_clear = { .tint = 0x787882, .tint_a = 102, .blur 
 #define UI_FROST_FACE_BAR_BLUR_ONCE 0
 #define UI_FROST_FACE_BAR_TINT_ONLY 0
 #define UI_FROST_PIC_ALL (UI_FROST_PICS * UF_PIC_BYTES(UI_FROST_MAX_H, UI_FROST_MAX_H))
-// The bar's full-size glass (61 KB, with its rim rows) is its own block (27 Dec 2:17 PM: PSRAM at 9 KB with Music
+// The bar's full-size glass (61 KB, with its rim rows) is its own block (27 Dec: PSRAM at 9 KB with Music
 // and the Speakers sheet over home, then a 20 s freeze): taken when the bar is drawn, given back within
 // UI_FROST_BAR_DROP_MS of it not being visible (the bar is down, or home is covered)
 #define UI_FROST_BAR_BYTES (UF_PIC_BYTES(UI_FROST_MAX_W, UI_FROST_MAX_H) + UF_SPAN_BYTES(UI_FROST_MAX_H))

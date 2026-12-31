@@ -88,7 +88,7 @@ static esp_lcd_panel_handle_t s_rot_panel;
 // The controller holds 480 x 480 but LVGL only ever writes 466 x 466 of it (after the row gap).
 // The rows outside it are filled with a copy of LVGL's edge row next to them (margin.h), not
 // black: the glass may show a couple of them, and a black one there was the line at the bottom
-// (owner photo, 13 Dec 11:21 AM; fbtrace showed LVGL's own rows clean). They are rewritten when
+// (owner photo, 13 Dec; fbtrace showed LVGL's own rows clean). They are rewritten when
 // LVGL flushes a changed edge row (at most every 100 ms) and in main's 10 s repaint, in 2-row
 // windows (the controller ignores odd-sized ones) from two small buffers that stay allocated.
 #include "margin.h"
@@ -199,7 +199,7 @@ static void margin_tick_cb(lv_timer_t *t)
     if (margin_on_tick(&s_sched, esp_timer_get_time())) margins_write();
 }
 // For a minute from when the screen first lights, the margins show the probe colours (coordinator,
-// 13 Dec 7:05 PM: one photo names the rows the glass shows; 20 s from boot was mostly dark), then the
+// 13 Dec: one photo names the rows the glass shows; 20 s from boot was mostly dark), then the
 // edge copies again
 #define PROBE_SHOW_MS 60000
 static void probe_off_cb(lv_timer_t *t)
@@ -285,7 +285,7 @@ void board_set_rotation(int quarters)
 // The CO5300 takes a window only from an even column and row, an even number
 // wide and high. Odd areas (a word appearing, a pulsing ring, a heart) were
 // written shifted by a pixel: a seam through the mic, a clipped first letter,
-// a stray line at the bottom (owner, 9 Dec). Round every redraw out to even.
+// a stray line at the bottom (9 Dec). Round every redraw out to even.
 #include "esp_lv_adapter_display.h"
 #include "lcd_strip_logic.h"   // the draw strips' size (CONFIG_PUFFS_LCD_BUF_LINES)
 static void round_even(lv_area_t *a, void *ud)
@@ -575,7 +575,7 @@ lv_display_t *__wrap_esp_lv_adapter_register_display(const esp_lv_adapter_displa
     fast.profile.require_double_buffer = false;   // an experiment (perf/30fps): one strip twice as tall in the same RAM
 #endif
 #if defined(CONFIG_PUFFS_LCD_TE_GPIO) && CONFIG_PUFFS_LCD_TE_GPIO >= 0
-    // Experiment (perf/30fps, owner 13 Dec: "do the sync signal if possible"): the CO5300's
+    // Experiment (perf/30fps, 13 Dec): the CO5300's
     // tearing-effect line (LCD_TE, GPIO13 on this board's schematic; the BSP's init already
     // sends TEON). First proof that it pulses: count rising edges for one second. Only if it
     // looks like a panel refresh (30 to 130 a second) are strips sent in step with it.

@@ -51,12 +51,12 @@ LV_FONT_DECLARE(inter_semibold_27);      // the cards' two lines
 #define DATE_PITCH 43      // 40 px x 1.08
 #define DATE_COL   0x8DB4E4
 // The clock's box stays 16 px inside the round glass at its top-right corner, and clear of the date
-// (owner, 18 Dec 9:01 PM photo: the last digit was cut by the edge at 120 px, right edge 420, top 107)
+// (18 Dec photo: the last digit was cut by the edge at 120 px, right edge 420, top 107)
 #define CLOCK_RX   51      // right edge at 466 - 51 = 415
 #define CLOCK_Y    115     // the box 115..207 (110 px Oswald, line height 92)
 #define CLOCK_COL  0xB4CFEE
 // the Smart Stack
-// Inside the glass (owner, 18 Dec 9:03 PM photo: "App cards are clipping"): the card's corners clear
+// Inside the glass (18 Dec photo: the cards were cut): the card's corners clear
 // the round edge over its whole height (y 256..374, where the chord allows x ~48..418), centred
 #define ST_X 50
 #define ST_Y 256
@@ -143,7 +143,7 @@ static bool s_released;   // the camera player covers everything: no backdrop, n
 EXT_RAM_BSS_ATTR static char s_bd_rel_pal[40];            // whose backdrop the camera player let go (made again with the same colours)
 static volatile int64_t s_bd_fail_at;
 
-// The pal's own gradient (owner, 18 Dec 9:01 PM: "Make darker. 4 gradient of the avatar"): three
+// The pal's own gradient (18 Dec): three
 // colours taken from the pal (avatar_pal_colours; Messages and Alerts use a fixed purple since 22 Dec), laid out as
 // ui_backdrop lays them: the top-left colour across to the top-right one, the bottom colour rising
 // from UI_BD_GLOW_Y. Taken in the tick (the display lock), handed to the task.
@@ -376,7 +376,7 @@ static void cloud_icon(lv_obj_t *tile)   // weather: a white cloud, three puffs 
 static lv_draw_buf_t *card_picture(const hw_card_t *c)
 {
     int64_t t0 = esp_timer_get_time();
-    lv_obj_t *o = mk(s_park, ST_W, CARD_H, CARD_R, 0x262C36, LV_OPA_COVER);   // opaque: nothing behind shows through (9:01 PM)
+    lv_obj_t *o = mk(s_park, ST_W, CARD_H, CARD_R, 0x262C36, LV_OPA_COVER);   // opaque: nothing behind shows through
     lv_obj_set_style_border_width(o, 1, 0);
     lv_obj_set_style_border_color(o, lv_color_hex(0xFFFFFF), 0);
     lv_obj_set_style_border_opa(o, 26, 0);                            // rgba(255,255,255,.10)
@@ -402,7 +402,7 @@ static lv_draw_buf_t *card_picture(const hw_card_t *c)
         lv_obj_set_style_text_font(l, &inter_semibold_27, 0);
         lv_obj_set_style_text_color(l, lv_color_hex(i ? T2_COL : T1_COL), 0);
         // one line each, "..." at the end: a fixed one-line height, so a long title can't wrap onto the
-        // line under it (owner, 18 Dec 9:01 PM: "There's some overlapping text")
+        // line under it (18 Dec)
         lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_DOTS);
         lv_obj_set_size(l, TEXT_W, CARD_LINE_H);
         lv_label_set_text(l, i ? c->t2 : c->t1);
@@ -443,11 +443,11 @@ static void pics_keep_near(void)   // only the front card and its neighbours kee
 // ------------------------------------------------------------------ the stack's layout
 // Slots: -1 gone above (y -90, invisible), 0 the front, 1 and 2 peeking (+24 px at 0.86, +44 at 0.76:
 // narrower than the glass's chord at their bottom edges), 3 hidden behind. Scaled from the card's
-// bottom edge, as the playground does. Apple's way (9:03 PM, "How does Apple handle this"): only the
+// bottom edge, as the playground does. Apple's way: only the
 // front card draws words; the ones behind are plain dimmed slivers.
 typedef struct { float y, sc, op; uint32_t col; float a; } slot_t;
 static const slot_t SLOT[5] = {
-    // opaque fills (9:01 PM): the playground's see-through colours, mixed over a dark backdrop once
+    // opaque fills: the playground's see-through colours, mixed over a dark backdrop once
     { -90, 1.00f, 0.00f, 0x262C36, 1.00f },
     { 0, 1.00f, 1.00f, 0x262C36, 1.00f },
     { 24, 0.86f, 1.00f, 0x333A46, 1.00f },

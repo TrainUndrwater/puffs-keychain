@@ -1,4 +1,4 @@
-"""[TEST] watches and alerts (owner, 11 Dec 7:46): seeded and cleared in one
+"""[TEST] watches and alerts (11 Dec): seeded and cleared in one
 step, never touching real ones, never run, and a Yes never reaches a mailbox."""
 import json
 import subprocess
@@ -80,7 +80,7 @@ class TestDraftsStayLocal(unittest.TestCase):
         self.assertEqual(self.saved, [["pat@realmail.test"]])   # puffs-allow-secret          # a real address still does
 
     def test_placeholder_draft_is_refused(self):
-        # 11 Dec 7:44: a weather question "updated" a draft named noop whose text was "x"
+        # 11 Dec: a weather question "updated" a draft named noop whose text was "x"
         out, err = self.tools.run("draft_email", {"name": "noop", "subject": "x", "body": "x"})
         self.assertTrue(err)
         self.assertEqual(self.saved, [])

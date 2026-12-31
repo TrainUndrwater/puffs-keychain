@@ -1,4 +1,4 @@
-"""Owner, 17 Dec: turn by turn only, and "If nothing is on anymore, then get rid of the always on dot".
+"""17 Dec: turn by turn only, and with nothing listening, no always-on dot..
 Always-on listening is gone: by default nothing opens the mic without a press, a tap or BOOT, and
 Settings has no Always on row."""
 import re

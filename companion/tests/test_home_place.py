@@ -1,4 +1,4 @@
-"""One home for everything (owner, 22 Dec 3:38 PM: hard-code it to home): weather and the place card's
+"""One home for everything (22 Dec: hard-code it to home): weather and the place card's
 drive time both start from config.json's home_coords. Placeholder address and coordinates only."""
 import json
 import sys
@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import puffs_forecast  # noqa: E402
 import puffs_place  # noqa: E402
 
-HOME = [47.1234, -122.5678]     # placeholder, nowhere in particular
+HOME = [40.1234, -100.5678]     # placeholder, nowhere in particular
 
 
 class OneHome(unittest.TestCase):
@@ -28,7 +28,7 @@ class OneHome(unittest.TestCase):
 
     def test_weather_uses_home_coords_rounded(self):
         loc = puffs_forecast.location()
-        self.assertEqual((loc["lat"], loc["lon"]), (47.12, -122.57))
+        self.assertEqual((loc["lat"], loc["lon"]), (40.12, -100.57))
         self.assertEqual((loc["city"], loc["timezone"]), ("Sampletown", "America/Los_Angeles"))
 
     def test_drive_time_starts_at_the_same_home_without_geocoding(self):

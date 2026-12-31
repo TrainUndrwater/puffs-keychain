@@ -1,4 +1,4 @@
-"""Memory research (owner, 19 Dec 3:11 PM): the data cache at 32 KB gives 32 KB of DMA-capable internal RAM
+"""Memory research (19 Dec): the data cache at 32 KB gives 32 KB of DMA-capable internal RAM
 back; tried against 64 KB, kept only if frame rates stay within ~5%."""
 import pathlib, unittest
 

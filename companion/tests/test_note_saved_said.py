@@ -1,4 +1,4 @@
-"""29 Dec 10:19 AM: told what a camera alert showed, Puffs only said "Mm-hmm". A kept note is now always said and
+"""29 Dec: told what a camera alert showed, Puffs only said "Mm-hmm". A kept note is now always said and
 shown as saved, a failed one as not saved, and neither before the save. Made-up names and words only."""
 import json
 import sys
@@ -148,7 +148,7 @@ class NoteSaid(Calls):
 
 
 class NoToolCalled(Calls):
-    """29 Dec 10:50 AM: the model said "saved" and called nothing; the note was only kept after they hung up."""
+    """29 Dec: the model said "saved" and called nothing; the note was only kept after they hung up."""
 
     KIM = "Person: That's Kim by the shed"
 

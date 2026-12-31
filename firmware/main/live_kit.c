@@ -1,5 +1,5 @@
-// live_kit.h: the copy of the Mac's OpenAI key for calls while the Mac is off (owner, 21 Dec 6:59-7:00 PM: "this is
-// just a personal device that never leaves home ... I'm not concerned about that"). Plain NVS (the project has no
+// live_kit.h: the copy of the Mac's OpenAI key for calls while the Mac is off (21 Dec).
+// Plain NVS (the project has no
 // encrypted NVS). Everything big is in PSRAM; the key is never in a log line, and is zeroed wherever it was copied.
 #include "live_kit.h"
 #if CONFIG_PUFFS_LIVE_VOICE

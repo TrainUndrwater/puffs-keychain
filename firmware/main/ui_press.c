@@ -47,7 +47,7 @@ static void press_anim(lv_obj_t *o, int32_t from, int32_t to, uint32_t ms, lv_an
 // Never transform_scale on an object with children: LVGL then draws it into a layer as big as
 // the card and scales that every frame. On an alert card over the blurred pal that was the
 // janky press (13 Dec), and when PSRAM was short the layer couldn't be had and LVGL retried
-// it forever: the 20 s freeze and restart after an alert swipe (12 Dec 9:56 PM). Only the
+// it forever: the 20 s freeze and restart after an alert swipe (12 Dec). Only the
 // drawn size changes (press_exec), no layer and no re-layout of the children.
 static int32_t press_in_for(lv_obj_t *o) { return lv_obj_get_width(o) > BIG_W ? PRESS_IN_BIG : PRESS_IN; }
 
@@ -126,7 +126,7 @@ static void press_cb(lv_event_t *e)
     int32_t now = press_now(o);
     if (now <= 0) now = 256;
     if (lv_event_get_code(e) == LV_EVENT_CLICKED) {   // a real tap, not a scroll or drag
-        // on again (owner, 16 Dec 10:21 PM): haptic_tap_ok (host-tested) never lets it cut a pattern short
+        // on again (16 Dec): haptic_tap_ok (host-tested) never lets it cut a pattern short
         if (!lv_obj_has_flag(o, UI_PRESS_OWN_HAPTIC)) ui_haptic_tap();   // controls with their own buzz skip it
         return;
     }
@@ -141,7 +141,7 @@ static void press_cb(lv_event_t *e)
 
 void ui_press_own_haptic(lv_obj_t *o) { lv_obj_add_flag(o, UI_PRESS_OWN_HAPTIC); }
 // Before the button's own action, whichever was added first: the buzz used to wait for it, so the drawer's Messages
-// tile, with the most to do on opening, buzzed late (owner, 20 Dec 7:16 PM: "always weird, not the standard one")
+// tile, with the most to do on opening, buzzed late (20 Dec)
 void ui_press_click(lv_obj_t *o) { lv_obj_add_event_cb(o, press_cb, LV_EVENT_CLICKED | LV_EVENT_PREPROCESS, NULL); }   // press_cb's CLICKED path only clicks
 
 void ui_press_cancel(void)
@@ -166,7 +166,7 @@ void ui_press_add(lv_obj_t *o)
     lv_obj_set_style_transform_pivot_x(o, LV_PCT(50), 0);
     lv_obj_set_style_transform_pivot_y(o, LV_PCT(50), 0);
     lv_obj_add_event_cb(o, press_cb, LV_EVENT_PRESSED, NULL);
-    ui_press_click(o);   // the Click (owner, 16 Dec 8:07/8:09 PM)
+    ui_press_click(o);   // the Click (16 Dec)
     lv_obj_add_event_cb(o, press_cb, LV_EVENT_RELEASED, NULL);
     lv_obj_add_event_cb(o, press_cb, LV_EVENT_PRESS_LOST, NULL);
     lv_obj_add_event_cb(o, press_cb, LV_EVENT_DELETE, NULL);

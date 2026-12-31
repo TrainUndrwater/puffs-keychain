@@ -54,7 +54,7 @@ void *bigbuf_face_get(size_t n, bool zero, bool pool_ok)
     if (p && zero) memset(p, 0, n);
     return p;
 }
-// 28 Dec 8:44: a clip closed mid-frame, its decoder's block came back ~100 ms later and the face, asleep between two
+// 28 Dec: a clip closed mid-frame, its decoder's block came back ~100 ms later and the face, asleep between two
 // tries, was home 0.35 s after the close instead of 0.1. A block back while nothing lends the pair wakes the face
 static void (*s_on_back)(void);
 void bigbuf_fixed_on_back(void (*fn)(void)) { s_on_back = fn; }

@@ -122,7 +122,7 @@ void wake_feed(const int16_t *samples, size_t n)
 }
 
 // How loud the last second was: the loudest quarter second, in dBFS. A wake
-// from across the house (owner, 10 Dec: "hey Mark" to the dog, a room away)
+// from across the house (10 Dec: a call to the dog to the dog, a room away)
 // is much quieter than someone talking to the keychain, so a wake word heard
 // quieter than WAKE_MIN_DBFS is let go. Every wake logs its level, to tune it.
 #define WAKE_MIN_DBFS (-50.0f)

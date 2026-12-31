@@ -1,4 +1,4 @@
-"""Alerts restyled like Apple Watch notifications (owner, 18 Dec 7:37 PM "Ship it", mockup
+"""Alerts restyled like Apple Watch notifications (18 Dec, mockup
 firmware/mockups/watch-alerts.png): presence of the look and the room the tile needs."""
 import re
 import unittest
@@ -40,7 +40,7 @@ class WatchAlerts(unittest.TestCase):
         self.assertIn("lv_obj_set_height(l, LV_MIN(lines, max) * lh);", fn)
 
     def test_tile_not_cut_off(self):
-        # owner photo, 18 Dec 8:59 PM: the tiles were cut at the card's top and left edges. LVGL
+        # owner photo, 18 Dec: the tiles were cut at the card's top and left edges. LVGL
         # redraws, and ui_cache pictures, a box's children only within its area plus its draw
         # margin, so the card's draw margin must reach as far as the tile sticks out.
         card = (body(WATCH, "static lv_obj_t *alert_slot(") + body(WATCH, "static void alert_card_in("))
@@ -59,7 +59,7 @@ class WatchAlerts(unittest.TestCase):
         self.assertIn("lv_obj_has_flag(host, LV_OBJ_FLAG_OVERFLOW_VISIBLE) ? lv_obj_get_ext_draw_size(host) : 0", uc)
 
     def test_every_box_above_the_tile_has_the_margin(self):
-        # photo, 19 Dec 7:24 AM: still cut at the top after the card got its margin. LVGL clips
+        # photo, 19 Dec: still cut at the top after the card got its margin. LVGL clips
         # children to the parent's area + ext draw size even with OVERFLOW_VISIBLE, so walk the
         # tile's parents in alert_card (tile -> c -> slot) and require the margin on each box.
         card = (body(WATCH, "static lv_obj_t *alert_slot(") + body(WATCH, "static void alert_card_in("))

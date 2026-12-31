@@ -26,7 +26,7 @@ void live_frames_feed(live_frames_t *f, const uint8_t *data, size_t n, live_fram
 typedef enum { LIVE_GO, LIVE_NO_MAC, LIVE_NO_ANSWER, LIVE_TOO_LONG, LIVE_QUIET } live_end_t;   // QUIET: a call by itself only (live_kit_logic.h)
 live_end_t live_check(int64_t now, int64_t began, int64_t last_beat, bool talking);
 
-// ---- as loud as the Mac's voices (owner, 21 Dec 11:33 AM: GPT's were quieter). The Mac levels its own to this
+// ---- as loud as the Mac's voices (21 Dec: GPT's were quieter). The Mac levels its own to this
 // (companion/speaker_eq.py: speech at -19 dBFS, peaks rounded off under 0.35); GPT's sound never passes the Mac
 #define LIVE_LEVEL_TARGET  0.1334f          // -17.5 dBFS: -19.5 to -20 once its loud syllables are turned down (measured on two real voices)
 #define LIVE_LEVEL_LEAST   0.5f             // -6 dB
@@ -78,14 +78,14 @@ typedef struct {
     bool heard;                     // floor_db is set
 } live_early_t;
 size_t live_early(live_early_t *e, const int16_t *x, size_t n, bool up, int16_t *out);   // out: up to n samples to send now
-// A longer one while connecting (27 Dec 19:00: a 4.2 s connect lost 84 ms of the first words): LIVE_EARLY_BIG_CAP
+// A longer one while connecting (27 Dec: a 4.2 s connect lost 84 ms of the first words): LIVE_EARLY_BIG_CAP
 // (8 s), taken at the press only when PSRAM has it to spare, let go once it has all gone out; else the kept 4 s one
 #define LIVE_EARLY_BIG_CAP    (16000 * 8)
 #define LIVE_EARLY_BIG_SPARE  (512 * 1024)   // PSRAM still free with it taken (a call needs ~300 KB of its own)
 bool live_early_big_ok(size_t psram_free, size_t psram_largest);
 bool live_early_drained(const live_early_t *e, bool up);   // the call is up and nothing waits: the buffer can go
 
-// ---- the sound's own link to OpenAI (WebRTC). 28 Dec 8:51: OpenAI answered 0.7 s after the press and the link never came
+// ---- the sound's own link to OpenAI (WebRTC). 28 Dec: OpenAI answered 0.7 s after the press and the link never came
 // up, 20 s of nothing. A good one is up ~1 s after the answer (21 calls: median 1.0, slowest 2.0). Not up in
 // LIVE_LINK_WAIT_MS, or failed sooner: that link alone is closed and made once more (a new offer, so a new session; the
 // first is ended), what you said kept. The second gets the same wait, and nothing outlasts LIVE_LINK_MOST_MS
@@ -110,12 +110,12 @@ bool live_hush_drop(live_hush_t *h, bool loud, int64_t now);   // a piece of Puf
 // ---- whose bubble the next words go in. Words of yours that arrive just after Puffs starts belong to
 // the question being answered (OpenAI's transcript runs a little behind), later ones are a new turn
 #define LIVE_LATE_MS 700
-// Your words are faint while you speak and float up as a message once you pause (owner's mock-up, 21 Dec 11:14 AM).
+// Your words are faint while you speak and float up as a message once you pause (owner's mock-up, 21 Dec).
 // More words soon after still belong to it; later ones, with no answer in between, are the next message
 #define LIVE_PAUSE_MS 900
 #define LIVE_JOIN_MS  2500
-// Puffs began on a pause in your sentence
-// : your words within LIVE_SHORT_MS of its start, while it has said under LIVE_SHORT_WORDS, still join your row,
+// Puffs began on a pause in your sentence:
+// your words within LIVE_SHORT_MS of its start, while it has said under LIVE_SHORT_WORDS, still join your row,
 // and its reply goes on in its own row, not split in three
 #define LIVE_SHORT_WORDS 3
 #define LIVE_SHORT_MS    3000

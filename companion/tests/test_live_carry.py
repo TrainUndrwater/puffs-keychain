@@ -1,4 +1,4 @@
-"""22 Dec 11:54 AM: the keychain's Wi-Fi was weak (-71 dBm), its line to the Mac dropped, and the Mac ended the call
+"""22 Dec: the keychain's Wi-Fi was weak (-71 dBm), its line to the Mac dropped, and the Mac ended the call
 ("Lost your Mac, so I ended the call"). The sound never went through the Mac, so now the keychain carries the call
 on by itself with its own tools, and the Mac lets go: it stops answering the lookups and never hangs up on it, but
 still watches the quiet minute, ten minutes and the month's limit. No sockets or keys needed here."""

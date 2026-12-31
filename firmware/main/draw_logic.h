@@ -1,6 +1,5 @@
-// "Draw a ___" (owner, 21 Dec 7:07 PM: "it draws XYZ ... in the same style as a video card, and then if I click on it,
-// it occupies the full screen ... keep file size quite low ... like a parlor trick"; 7:20 PM on the mockup: "Too
-// precious. Just use the simple loading icon"). Puffs asks OpenAI's image API itself with the kept key (live_kit.h).
+// "Draw a ___" (21 Dec: a drawing in the style of the video card, full screen on a tap,
+// with the simple loading icon). Puffs asks OpenAI's image API itself with the kept key (live_kit.h).
 // The parts that need no hardware, compiled and tested on the Mac (tests/host/test_drawing.py).
 #pragma once
 #include <stdbool.h>
@@ -13,7 +12,7 @@
 #define DRAW_MODEL       "gpt-image-2.6-flare"   // the reference's pick "for quick iterations" (gpt-image-1 is no longer listed)
 #define DRAW_SIZE        "1024x1024"
 #define DRAW_QUALITY     "low"
-#define DRAW_COMPRESSION 40                      // a smaller JPEG (owner: "keep file size quite low"; 21 Dec 7:51 PM); 80 made 186 KB (22 Dec 6:49 AM); lower is smaller (OpenAI: 100 is the default, 50 compresses by half); owner 6:56 AM: "ensure that the file size is always small"
+#define DRAW_COMPRESSION 40                      // a smaller JPEG (owner: small files; 21 Dec); 80 made 186 KB (22 Dec); lower is smaller (OpenAI: 100 is the default, 50 compresses by half); owner: small files
 #define DRAW_PREFIX      "Simple, bright children's-book illustration, one clear subject: "
 #define DRAW_SUBJECT_MAX 320                     // (29 Dec: 160 cut the newest change off a picture changed a few times) bytes of the subject sent (cut on a whole UTF-8 character)
 #define DRAW_LOG_CHARS   40                      // never more of the subject than this in a log line
@@ -26,7 +25,7 @@
                                                  // (22 Dec: PSRAM fell to 95 KB in a call with a drawing)
 #define DRAW_KEEP        16                      // JPEGs kept on the SD card (more than Messages' 8 cards)
 
-// ---- in a call the voice comes first (owner, 22 Dec 12:24 PM: the sound stuttered while a drawing came in, at -80 dBm).
+// ---- in a call the voice comes first (22 Dec: the sound stuttered while a drawing came in, at -80 dBm).
 // The draw task sits below every sound task (capture 10, livertc 7, livemic/livespk 6) and on core 1, away from Wi-Fi
 // and LVGL on core 0; during a call its answer is read in small pieces with a pause after each, so TCP slows OpenAI
 // down instead of the picture's burst crowding the call's packets. Out of a call it reads at full speed
@@ -39,8 +38,8 @@ int draw_read_gap_ms(bool in_call);              // the pause after it
 
 // The JSON body: the prefix + the subject (escaped, cut to DRAW_SUBJECT_MAX). Its length, or -1 (no subject, no room)
 int draw_body(char *out, size_t n, const char *subject);
-// ---- an animated drawing (owner OK'd "Build animated drawings on Puffs, as in this mockup?", 23 Dec 4:18 PM): the same
-// model asked for a looping GIF, the body tried by hand on 23 Dec 8:26 AM (build/gif-test: 9 frames, 200 ms each,
+// ---- an animated drawing, 23 Dec): the same
+// model asked for a looping GIF, the body tried by hand on 23 Dec (build/gif-test: 9 frames, 200 ms each,
 // 464x464, 704 KB, about 12 s). The draw task turns its frames into JPEGs for the camera player (gif_logic.h)
 #define DRAW_ANIM_SIZE     "464x464"
 #define DRAW_ANIM_FRAMES   9
@@ -117,7 +116,7 @@ bool draw_scan_done(draw_scan_t *s);   // the rest written; the whole string cam
 const char *draw_scan_why(const draw_scan_t *s, bool cut);
 // what its first bytes say it is: "JPEG" (FF D8), "PNG" (89 50 4E 47), "none" or "other"
 const char *draw_magic(const draw_scan_t *s);
-// the answer's "output_format" value, found as the stream goes by in any pieces (22 Dec 7:51 AM: a 78 KB drawing,
+// the answer's "output_format" value, found as the stream goes by in any pieces (22 Dec: a 78 KB drawing,
 // then one past 192 KB a minute later; does OpenAI sometimes skip jpeg and the compression?). v: "" if not seen
 typedef struct {
     int st, km, n;
@@ -137,15 +136,15 @@ typedef enum { DE_START, DE_PICTURE, DE_FAIL, DE_REFUSED, DE_TAP } dcev_t;
 typedef enum { DA_NONE, DA_DRAW, DA_OPEN } dact_t;
 // The next state, and what to do. A tap: a picture opens full screen, a failure draws again, a refusal stays
 dcard_t draw_card_next(dcard_t s, dcev_t e, dact_t *act);
-// The big reveal (owner OK'd the media bubble 22 Dec, 7:02 AM): full screen by itself only as a drawing first turns from
+// The big reveal (owner OK'd the media bubble 22 Dec): full screen by itself only as a drawing first turns from
 // loading into a picture, and only once (revealed, the card's flag, is set by any picture: never on scroll-back)
 bool draw_reveal_due(dcard_t was, dcard_t now, bool *revealed);
 // One full-screen reveal per drawing, whatever asks: false if
 // this drawing was revealed already (a tap still opens it: that path never asks)
 bool draw_reveal_take(unsigned revealed, unsigned seq);
 
-// ---- the bubbles' pictures kept for scrolling back (owner, 22 Dec 1:29 PM: "the picture isn't always appearing when
-// scrolling; sometimes it takes a few seconds to actually pop within the black space"). Every drawing's four parts
+// ---- the bubbles' pictures kept for scrolling back (22 Dec).
+// Every drawing's four parts
 // (217 KB) used to go the moment its bubble left the glass, and come back from the SD card through a JPEG decode on the
 // draw task (priority 2, below LVGL's second draw thread on core 1: seconds while you scroll); two drawings in view
 // took each other's turn (one card's pixels at a time), round and round. Now the DRAW_PIC_KEEP most recently seen keep
@@ -180,7 +179,7 @@ void draw_shrink_rows_to(draw_shrink_t *s, draw_row_fn put, void *ctx);
 void draw_shrink_row(draw_shrink_t *s, const uint8_t *rgb888);   // the next source row, sw pixels
 bool draw_shrink_done(const draw_shrink_t *s);
 
-// ---- asking for a picture (owner, 22 Dec 10:22 AM: "draw me a picture of the weather" gave the weather and the
+// ---- asking for a picture (22 Dec: asking for a picture of the weather gave the weather and the
 // drawing). Your words ask for a drawing: draw, sketch, paint, illustrate, "picture of", "image of"... One list,
 // DRAW_WORDS in draw_logic.c (the Mac's: DRAW_ASK in puffs_bridge.py). A draw ask is never a weather ask.
 bool draw_intent(const char *words);

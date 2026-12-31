@@ -1,6 +1,6 @@
-"""Accept / Decline on a calendar invite, answered on the real event in Fastmail (owner, 22 Dec 10:15 PM: the
-decision card, "Fastmail"; 5:44 PM: "Accepting a calendar alert still drafts a message. It should instead return an
-accept message to the calendar backend").
+"""Accept / Decline on a calendar invite, answered on the real event in Fastmail (22 Dec: the
+decision card; accepting a calendar alert should answer the calendar, not draft a mail).
+
 
 Fastmail puts an invitation on your calendar when the mail comes in, with you as an attendee who hasn't answered.
 Accept or Decline finds that event over CalDAV (caldav.fastmail.com) and sets your own PARTSTAT on it; Fastmail then
@@ -10,8 +10,8 @@ The sign-in: a Fastmail app password, kept in the macOS Keychain (puffs_secrets,
 "fastmail-caldav"), put there once with  python3 tools/puffs_caldav.py setup  (asked for without echo). Never
 in a file, a log, the chat or git. Standard library only.
 
-The same password also sends pictures, and only those, to the people on the owner's list (27 Dec:
-"Yes, use the one it has"): puffs_mail.smtp_picture. So it needs mail access too, not calendars alone.
+The same password also sends pictures, and only those, to the people on the owner's list (27 Dec):
+puffs_mail.smtp_picture. So it needs mail access too, not calendars alone.
 """
 from __future__ import annotations
 

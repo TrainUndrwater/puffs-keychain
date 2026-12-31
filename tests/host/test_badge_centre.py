@@ -1,5 +1,5 @@
-"""The status group at the top of home (iOS redesign 01, owner approved 12 Dec, 10:12 PM;
-replaces the 11 Dec 8:12 rule that put the badge alone on the centre line): the Silent hat,
+"""The status group at the top of home (iOS redesign 01, owner approved 12 Dec;
+replaces the 11 Dec rule that put the badge alone on the centre line): the Silent hat,
 the battery % in SemiBold 20 and the 48 px orange badge are one row, centred on the screen's
 middle line, mid line y 64 (y 40..88), so the listening arc shows above it."""
 import unittest

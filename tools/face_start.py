@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Where a face's loop starts moving (27 Dec 9:16: Juniper picked in Faces showed her first frame in 344 ms, but her
+"""Where a face's loop starts moving (27 Dec: Juniper picked in Faces showed her first frame in 344 ms, but her
 loop opens with ~0.5 s of near-still frames, so she seemed to take ages to start). The keychain starts a picked face
 at the profile line's start=N (sprites.c), so the first frames shown already move.
 

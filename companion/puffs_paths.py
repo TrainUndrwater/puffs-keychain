@@ -1,4 +1,4 @@
-"""Where the bridge may touch your files, enforced in code (owner, 18 Dec 7:20 AM).
+"""Where the bridge may touch your files, enforced in code (18 Dec).
 
 macOS can only grant the bridge all of Documents or none of it. The owner
 grants it, on the condition that the code (not Claude's judgement) keeps the
@@ -10,8 +10,8 @@ folders below is refused with PermissionError. Paths are resolved first, so
 "..", symlinks, aliases and a different letter case can't step around it. It can't be switched off
 once installed (audit hooks are permanent for the process).
 
-Allowed: the Puffs vault folder only (~/Documents/Puffs; owner, 18 Dec 7:27
-AM: "only ever access the puffs folder within documents"). actions_dir,
+Allowed: the Puffs vault folder only (~/Documents/Puffs, 18 Dec).
+actions_dir,
 read_vaults and email_style_file work only when they're inside it; anything
 pointing elsewhere in Documents is refused, and said so at startup.
 

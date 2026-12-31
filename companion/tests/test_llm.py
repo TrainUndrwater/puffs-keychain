@@ -130,7 +130,7 @@ class GPT(unittest.TestCase):
         self.assertEqual(s["input"][0]["content"][0], {"type": "input_image", "image_url": "data:image/jpeg;base64,QUJD"})
 
     def test_what_you_taught_puffs_reaches_gpts_camera_summary(self):
-        """Tell Puffs (owner, 21 Dec 11:23 AM): the same notes and example pictures as Claude gets."""
+        """Tell Puffs (21 Dec): the same notes and example pictures as Claude gets."""
         self.cfg["gpt_pictures"] = True
         for n in ("clip.jpg", "example.jpg"):
             (self.dir / n).write_bytes(n.encode())

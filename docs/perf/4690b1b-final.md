@@ -1,6 +1,6 @@
 # Perf run: final (4690b1b)
 
-1 runs, 13 Dec 2026 10:42. Medians over the runs; RAM lows are the lowest seen.
+1 runs, 13 Dec 2026. Medians over the runs; RAM lows are the lowest seen.
 
 fps: frames a second while it moved (first frame to last). render: time LVGL took to draw a frame. gap: time between two frames. first: from the command to the first frame of it. cmd: how long the command held the display (building the screen).
 

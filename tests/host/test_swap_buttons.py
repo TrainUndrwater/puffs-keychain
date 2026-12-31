@@ -1,4 +1,4 @@
-"""Owner, 17 Dec 5:56 PM: with the screen turned, the top button (PWR) should talk and BOOT rest."""
+"""17 Dec: with the screen turned, the top button (PWR) should talk and BOOT rest."""
 import re
 import unittest
 from pathlib import Path

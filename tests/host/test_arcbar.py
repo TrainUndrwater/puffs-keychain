@@ -1,4 +1,4 @@
-"""The curved scroll bar (owner, 22 Dec 3:42 PM): one helper (ui_arcbar.c) for Messages, Alerts and Settings in
+"""The curved scroll bar (22 Dec): one helper (ui_arcbar.c) for Messages, Alerts and Settings in
 place of the straight bar. An arc centre 233,233, radius 226, 7 px, round ends, -25 to +25 degrees around 3 o'clock;
 track white 26%, thumb solid white (black in light mode); only while scrolling, then a fade; none when it all fits;
 the thumb is the visible share; never takes touches; only its strip is redrawn. Real LVGL for where it lands."""
@@ -170,7 +170,7 @@ class AB(unittest.TestCase):
 
 
 class ScreenPassStack(unittest.TestCase):
-    def test_room_to_build_panels(self):   # 22 Dec 4:50 PM: a stack overflow in the pass's task (4 KB) building a screen
+    def test_room_to_build_panels(self):   # 22 Dec: a stack overflow in the pass's task (4 KB) building a screen
         self.assertIn('"screen_pass", 12 * 1024', (FW / "screen_pass.c").read_text())
 
 

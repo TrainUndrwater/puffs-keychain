@@ -22,9 +22,9 @@ bool tsig_big_first(const uint8_t *b, int n);                 // the order that 
 tsig_mark_t tsig_mark(const uint8_t *b, int n, bool big, int floor);
 void tsig_centre(const uint8_t *b, int tx, int rx, bool big, int floor, float *x, float *y);   // of what's over the floor, px along each set of lines
 
-// Force's Practice: a push, not a hold. The rule comes from 23 marked presses in Teach (29 Dec 6:34 PM: ten pushes marked with
+// Force's Practice: a push, not a hold. The rule comes from 23 marked presses in Teach (29 Dec: ten pushes marked with
 // the lower button, ten holds, three clicks alone): within TR_WIN_MS the total climbs AND the finger's middle shifts, both a little.
-// All ten pushes, no hold, no click. Where nobody clicked: 2:09 PM's four pushes and the roll pop, its eight others don't; 5:44 PM's
+// All ten pushes, no hold, no click. Where nobody clicked: 2:09 PM's four pushes and the roll pop, its eight others don't; 's
 // one push of four (the others hardly climbed), no hold. The climb alone took a hold too, the shift alone a click and every finger that leaves. The case's own movement isn't used: a click moves it as well
 #define TR_FROM_MS  300      // the landing is over
 #define TR_MEAN_MS  40       // a stretch: the middle of this long; nothing fires before the first one is full
@@ -38,7 +38,7 @@ void tsig_centre(const uint8_t *b, int tx, int rx, bool big, int floor, float *x
 // for in Teach come first. The climb after landing, and how long it goes on, tell nothing: both kinds level off alike
 typedef struct { int climb, shift, now; } tr_rule_t;
 #define TR_NOW_MS   300      // ... or gets there this soon after the first one: on home the chip's first map comes 0.26 to 0.49 s after the finger,
-                             // and of four hard presses there none counted (30 Dec, 6:05 PM; it had to be before 360 ms). Later: a light hold creeps up
+                             // and of four hard presses there none counted (30 Dec; it had to be before 360 ms). Later: a light hold creeps up
 #define TR_STILL_MS 150      // ... and the finger moved less than this in the last moment
 #ifndef TR_STILL_PX
 #define TR_STILL_PX 5.0f
@@ -95,7 +95,7 @@ int tm_judge(int asked, const tm_press_t *p);
 #define PF_MOVE_MS   100
 #define PF_MOVE_PX   14      // moved this far within that, and its signal didn't grow by PF_MOVE_UP: as a drag moves. No pop while it does and
 #define PF_MOVE_UP   30      // for PF_MOVE_MS after, but it's looked at on: a firm finger's push looks like that too, and ending there left the
-                             // next pushes unseen, the finger still down (30 Dec 3:04 PM: four of five on home). Thousandths
+                             // next pushes unseen, the finger still down (30 Dec: four of five on home). Thousandths
 #define PF_FAR_PX    60      // this far from where it was first seen: a drag, and the glass goes back to it
 #define PF_MOST_MS   8000    // never longer, from the landing: a finger may rest for seconds, and then push
 enum { PF_ON, PF_PUSHED, PF_LIFTED, PF_MOVED, PF_LATE, PF_UNSEEN_END, PF_BROKEN };
@@ -103,7 +103,7 @@ typedef struct { tr_press_t p; int reads, up, slid; float x0, y0; } pf_t;      /
 int pf_feed(pf_t *f, int ms, const tsig_mark_t *k, float x, float y);
 
 // ---- is the finger the glass speaks of still there? The driver reads only when the chip calls, and says "down" till it's told otherwise:
-// a finger that leaves while the chip is away or being reset is never told of. 30 Dec 3:05 PM: down for 13 minutes, home took no
+// a finger that leaves while the chip is away or being reset is never told of. 30 Dec: down for 13 minutes, home took no
 // touch and the screen stayed on. So the chip itself is asked: after every such stay, and when a finger hasn't moved a px for a while
 #define TG_STILL_MS 700
 #define TG_NONE_MS  200      // nothing at all from it for this long: nobody is there (after a reset it finds a finger within 90)

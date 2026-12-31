@@ -1,4 +1,4 @@
-"""The Tell Puffs fold out of the camera player (28 Dec 19:06:17: 2269 kpx a frame, ~3x normal): while it moves and
+"""The Tell Puffs fold out of the camera player (28 Dec: 2269 kpx a frame, ~3x normal): while it moves and
 settles the face's return and Messages' older-row backfill wait, and the fold moves as one picture in bands, as an
 open does, so a missing 450 KB piece no longer means the live sheet."""
 import ctypes, pathlib, subprocess, tempfile, unittest

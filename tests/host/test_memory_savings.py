@@ -1,4 +1,4 @@
-"""Memory audit, 19 Dec 2026 (owner 2:36 PM: "Why is my memory too tight all of a sudden?"): the savings that
+"""Memory audit, 19 Dec 2026: the savings that
 change nothing on the glass. docs/perf/memory-audit-12-19.md has the table."""
 import ctypes, pathlib, subprocess, tempfile, unittest
 
@@ -65,7 +65,7 @@ if __name__ == "__main__":
 
 class CameraCardStillOnlyWhileMessagesIsOut(unittest.TestCase):
     """The newest camera card's 242 KB still: decoded as Messages starts to open (or the Chat tile is pressed),
-    given back when Messages hides, never kept for good (owner, 18 Dec: "Preloading must happen" still holds:
+    given back when Messages hides, never kept for good (18 Dec: it loads ahead still holds:
     it is asked for before Messages is visible)."""
     NAV = (FW / "nav.c").read_text()
     WATCH = (FW / "watch.c").read_text()

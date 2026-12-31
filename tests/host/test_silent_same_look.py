@@ -1,5 +1,5 @@
-"""Silent and sound-on turns in Messages look the same (owner, 22 Dec 9:23 PM: "chat on silent uses a different waveform
-and coloring and whatnot on silent vs on audio mode. this is confusing"). Only the sound differs."""
+"""Silent and sound-on turns in Messages look the same (22 Dec).
+Only the sound differs."""
 import re
 import unittest
 from pathlib import Path

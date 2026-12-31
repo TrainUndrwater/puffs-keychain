@@ -46,12 +46,12 @@ static char s_session[17];
 static char s_typed[24], s_typed_alert[24];   // a tapped turn: the word and the alert it answers
 static ptt_rec_t *s_take;        // this ask is a recording made earlier (talk_start_take), not the live mic
 static size_t s_take_n;
-static char s_ask_alert[24];   // Ask under an alert: the next spoken question is about it (owner, 11 Dec 9:36)
+static char s_ask_alert[24];   // Ask under an alert: the next spoken question is about it (11 Dec)
 static char s_res_show[48], s_res_state[12];
 static char s_res_watch[16], s_res_plan[168];   // a watch to confirm: its id and the whole plan line
 static bool s_res_added;      // the Mac did something this turn (added to a list, saved a draft...): Added! (17 Dec)
-static char s_res_draft[24];   // an email draft written this turn: shown to review (owner, 11 Dec)
-static EXT_RAM_BSS_ATTR char s_heard[2400];   // all of what you said (was 400: a dictated email was cut, owner 11 Dec)
+static char s_res_draft[24];   // an email draft written this turn: shown to review (11 Dec)
+static EXT_RAM_BSS_ATTR char s_heard[2400];   // all of what you said (was 400: a dictated email was cut, 11 Dec)
 static char s_answer[320];
 static char s_partial[208];             // newest rough caption while you talk
 static volatile bool s_replied;        // the answer has started (EV_TALK_SPEAKING sent)
@@ -93,16 +93,16 @@ static void replied(void)
 
 // A failed ask: what the chat shows (short, with what to do), and a reason
 // code with the timings for the log, so slow or failed asks can be traced to
-// the upload, the Wi-Fi or the Mac (owner, 10 Dec)
+// the upload, the Wi-Fi or the Mac (10 Dec)
 static int64_t s_t_start, s_t_sent, s_t_headers;
 // The Mac speaks within 5 s, or says "Checking your mail." and answers within
-// 30 s more (15 s for the calendar or the web; it says "took too long" itself
+// 30 s more (15 s for the calendar or the web; it says too slow itself
 // past that); this is the backstop for a Mac that went quiet: 40 s with
-// nothing arriving ends the ask (was 20 s; mail needs longer, owner 10 Dec)
+// nothing arriving ends the ask (was 20 s; mail needs longer, 10 Dec)
 #define REPLY_WAIT_MS 40000
-// A closed or sleeping Mac (owner, 17 Dec 5:51 PM: "took too long" after the whole wait, lid closed):
+// A closed or sleeping Mac (17 Dec: too slow after the whole wait, lid closed):
 // said at once when the bridge is known not to answer, and after a short connect or a quick /status
-// check instead of "took too long" when the ask went nowhere. "Took too long" stays for a Mac that
+// check instead of too slow when the ask went nowhere. "Took too long" stays for a Mac that
 // took the question and didn't answer in time.
 #define MAC_OFFLINE_MSG "Your Mac is asleep or offline."
 #define MAC_UNSENT_MSG  "Not sent: your Mac is asleep or offline."   // nothing of the ask reached it (29 Dec)
@@ -298,7 +298,7 @@ static bool play_reply(esp_http_client_handle_t c)
                 if (!strcmp(text, "music")) music_ask_go_on();   // "play", with music asked for that hasn't started
                 if (!strcmp(text, "musicoff")) music_later_cancel();   // "pause", done by the Mac: one that failed or waits is over too
                 if (!strcmp(text, "vnote")) vnotes_app_ask();   // Claude was asked for a voice note: once this answer's said
-            } else if (type == 'J') {   // a long job's label: read and ignored (no long-job chip: owner, 19 Dec 12:57 PM)
+            } else if (type == 'J') {   // a long job's label: read and ignored (no long-job chip: 19 Dec)
             } else if (type == 'W') {   // "<ms>\t<sentence>": type it out while its audio plays
                 char *tab = strchr(text, '\t');
                 if (tab) {
@@ -349,9 +349,9 @@ static bool play_reply(esp_http_client_handle_t c)
         }
     }
     if (spk) audio_speaker_on(false);
-    // why a reply could be silent (owner, 10 Dec: a mail answer showed but wasn't heard)
+    // why a reply could be silent (10 Dec: a mail answer showed but wasn't heard)
     // into events.log too, so a silent answer on battery (no USB log) can still be read back
-    // (owner, 13 Dec 6:48 PM: "Chat stopped speaking out text", unplugged, nothing on serial)
+    // (13 Dec: the chat stopped speaking, unplugged, nothing on serial)
     storage_event("answer voice: %.1f s from the Mac, %.1f s played (peak %d, volume %d%s%s%s)",
                   voice_n / (float)CONFIG_PUFFS_SAMPLE_RATE, played_n / (float)CONFIG_PUFFS_SAMPLE_RATE, peak, audio_volume(),
                   s_hush ? ", hushed" : "",
@@ -394,7 +394,7 @@ static void talk_task(void *arg)
     // still in memory, so it's sent again from the start once Wi-Fi is back.
     // Only the upload is retried: once the Mac has all of it, it may already be
     // acting on it, so later failures are never sent twice.
-    if (*s_typed) {   // a tap: no audio, the word is the turn (owner, 11 Dec 6:18)
+    if (*s_typed) {   // a tap: no audio, the word is the turn (11 Dec)
         esp_http_client_config_t cfg = { .url = url, .method = HTTP_METHOD_POST, .timeout_ms = REPLY_WAIT_MS, .buffer_size = 4096 };
         sync_http_tls(&cfg);
         c = esp_http_client_init(&cfg);
@@ -505,7 +505,7 @@ static void talk_task(void *arg)
             } else if (play_reply(c)) {
                 result = 1;
             } else if (!*s_heard) {
-                result = 2;   // the Mac heard no words: close quietly, beep only (owner, 9 Dec)
+                result = 2;   // the Mac heard no words: close quietly, beep only (9 Dec)
             } else if (esp_timer_get_time() / 1000 - s_t_headers > REPLY_WAIT_MS - 1000) {
                 fail_slow("reply-timeout");
             } else {

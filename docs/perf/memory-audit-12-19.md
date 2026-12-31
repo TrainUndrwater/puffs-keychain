@@ -1,6 +1,6 @@
 # Memory audit, 19 Dec 2026
 
-Asked at 2:36 PM: "Why is my memory too tight all of a sudden? … maybe it's not Bluetooth at all."
+Asked at 2:36 PM: Why memory is tight.
 
 This is a read-only analysis. It compares this morning's build (dev 40a012f, 8:04 AM) with today's (5c5891c / c37f60d). Sources:
 - the linker map (esp_idf_size)
@@ -46,8 +46,8 @@ No code was changed for it.
 ## PSRAM
 
 **Logged numbers:**
-- 18 Dec 21:19 boot: free 2271 KB, largest 1727 KB.
-- 19 Dec 07:51 (9 h up): free 1136 KB, largest 575 KB.
+- 18 Dec boot: free 2271 KB, largest 1727 KB.
+- 19 Dec (9 h up): free 1136 KB, largest 575 KB.
 - The ram tick line doesn't carry PSRAM, so I have no matching number for this afternoon. Adding free and largest PSRAM to the tick would fix that cheaply.
 
 ### Holders of 50 KB or more (and the small ones that matter)

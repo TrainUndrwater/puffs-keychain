@@ -47,18 +47,18 @@ static bool s_drawn_once;
 static volatile bool s_stale;
 static int s_d_min = -2;   // the minute drawn (-1: clock not set)
 
-// Voice strip's status pill (owner, 19 Dec 12:46-12:47 PM, option A, status-pill.png): on every screen
+// Voice strip's status pill (19 Dec, option A, status-pill.png): on every screen
 // while Voice strip is on, in place of the strip. One glass pill at the top centre, y 16, 30 px tall:
 // what is live, a divider, then the battery (its fill only: no percent, no time, no Wi-Fi); on home only what is live
-// (29 Dec). Display only, it takes no touch (19 Dec 2:29 PM). It is one picture, made again only when
+// (29 Dec). Display only, it takes no touch (19 Dec). It is one picture, made again only when
 // the count or the battery's state changes (rung 2); the frost is a tint baked into it (no blur).
 #define PILL_Y      16
 #define PILL_H      30
-#define PILL_TINT_A 179   // ~70%: flat semi-transparent grey (owner, 19 Dec 1:11 PM: no bevel, no glass)
-// On home it goes bare: the icons and text only, no grey (owner, 19 Dec 3:57 PM: "visual clutter"); every
+#define PILL_TINT_A 179   // ~70%: flat semi-transparent grey (19 Dec: no bevel, no glass)
+// On home it goes bare: the icons and text only, no grey (19 Dec); every
 // other screen keeps the grey. So the grey is its own rounded box under the picture (s_pill_bg), shown or not,
-// and the picture is made once for both (no remake on a change of screen). One place on every screen (owner
-// 20 Dec 1:49 PM: dragging the drawer up, home's pill sat higher than the app's and jumped; it was 5 px up on home)
+// and the picture is made once for both (no remake on a change of screen). One place on every screen (20 Dec:
+// dragging the drawer up, home's pill sat higher than the app's and jumped; it was 5 px up on home)
 _Static_assert(PILL_Y + PILL_H == UI_PILL_BOTTOM, "ui_status.h UI_PILL_BOTTOM");
 static lv_obj_t *s_pill, *s_park, *s_pill_bg;
 static volatile bool s_w_home;
@@ -68,7 +68,7 @@ static uint8_t *s_pill_buf;
 static volatile bool s_w_pillmode;
 static void (*volatile s_home_tap)(int what);
 static int s_d_bar;                 // what home's pill shows (ui_bar_t)
-static volatile bool s_w_drawing;   // a picture is being made: "Drawing" (22 Dec 8:29 AM)
+static volatile bool s_w_drawing;   // a picture is being made: "Drawing" (22 Dec)
 static volatile bool s_w_updating;  // an install coming in: "Updating" the same way (28 Dec)
 static int s_d_pillmode = -1, s_d_look = -1, s_d_pct = -1;   // look: what it shows, and home or not
 // music's words (27 Dec): copied in under s_music_mux, any task; s_w_music_v counts the changes
@@ -313,7 +313,7 @@ static void apply(void)
         s_d_wifi = wifi;
     }
     if (!s_drawn_once || !ui_status_batt_same(b, s_d_bat)) {
-        uint32_t c = b.low ? C_RED : C_WHITE;   // plugged in: the normal white battery and a bolt, no green (owner, 17 Dec 4:31 PM)
+        uint32_t c = b.low ? C_RED : C_WHITE;   // plugged in: the normal white battery and a bolt, no green (17 Dec)
         show(s_bat, b.known);
         show(s_bat_nub, b.known);
         lv_obj_set_style_border_color(s_bat, lv_color_hex(c), 0);
@@ -431,7 +431,7 @@ void ui_status_music(const char *text, bool room, void (*tap)(void))
     if (!same && s_w_pillmode) kick();
 }
 // A tap on music's pill (27 Dec), and on home on whatever the bar shows (29 Dec: music, its app;
-// the rest, Now). The pill itself still takes no touch (19 Dec 1:10 PM, critical): this only watches
+// the rest, Now). The pill itself still takes no touch (19 Dec, critical): this only watches
 // the finger, which goes on to the screen under it as always, so a pull down from the top works the same. A press
 // that starts on the shown pill and lifts within MT_SLOP px and MT_MS is a tap. LVGL's task
 #define MT_SLOP 12
@@ -478,7 +478,7 @@ void ui_status_init(void)
     lv_obj_set_flex_flow(s_strip, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(s_strip, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
-    s_time = lv_label_create(s_strip);   // the time (17 Dec 2:23 PM: the drawer's own row is gone)
+    s_time = lv_label_create(s_strip);   // the time (17 Dec: the drawer's own row is gone)
     lv_obj_set_style_text_font(s_time, &inter_semibold_16, 0);
     lv_obj_set_style_text_color(s_time, lv_color_hex(C_WHITE), 0);
     lv_label_set_text(s_time, "--:--");
@@ -541,7 +541,7 @@ void ui_status_init(void)
     lv_obj_add_flag(s_pill_bg, LV_OBJ_FLAG_HIDDEN);
     s_pill = lv_image_create(lv_layer_top());
     lv_obj_add_flag(s_pill, LV_OBJ_FLAG_HIDDEN);
-    // never pressable (owner, 19 Dec 1:10 PM, critical: a swipe down from the top landed on the pill
+    // never pressable (19 Dec, critical: a swipe down from the top landed on the pill
     // and opened Alerts, so Settings couldn't be closed): every touch goes to the screen under it
     lv_obj_remove_flag(s_pill, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_CLICK_FOCUSABLE | LV_OBJ_FLAG_SCROLLABLE);
     for (lv_indev_t *in = lv_indev_get_next(NULL); in; in = lv_indev_get_next(in))   // a tap on it: watched, never taken

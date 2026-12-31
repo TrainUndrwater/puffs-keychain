@@ -122,7 +122,7 @@ bool app_get_event(app_event_t *ev, TickType_t wait)
     return xQueueReceive(s_events, ev, wait) == pdTRUE;
 }
 
-#define REST_SLEEP_PCT 10  // on battery, resting at or below this deep-sleeps (owner 19 Dec 2:21 PM: 10 %, was 5)
+#define REST_SLEEP_PCT 10  // on battery, resting at or below this deep-sleeps (19 Dec: 10 %, was 5)
 #define WAKE_LOW_PCT 10   // at or below: no wake word on battery, deep sleep as before
 static bool wake_on_battery(int pct) { return MILESTONE >= 5 && wake_enabled() && !(pct >= 0 && pct <= WAKE_LOW_PCT); }
 #if CONFIG_PUFFS_WAKE_WORD
@@ -134,20 +134,20 @@ static bool wake_on_battery(int pct) { return MILESTONE >= 5 && wake_enabled() &
 #define WAKE_END_SILENCE   900
 #define WAKE_NO_SPEECH     5000
 #endif
-#define WAKE_MAX_MS        (1000 * 58)   // long dictation (owner, 11 Dec: an email cut off at 15 s); the question buffer holds 60 s
+#define WAKE_MAX_MS        (1000 * 58)   // long dictation (11 Dec: an email cut off at 15 s); the question buffer holds 60 s
 // how long a follow-up turn waits for you to start talking (was 2.5 s: every
 // window on 9 Dec closed with no voice in it, people start later than that)
-// Live conversation (owner, 16 Dec, from Meta's gadget SDK's live calls): after each answer the mic
+// Live conversation (16 Dec, from Meta's gadget SDK's live calls): after each answer the mic
 // stays open this long for your next turn, so it carries on like a call until you go quiet (4.5 s before).
 // A BOOT press while it listens hangs up.
 #define FOLLOWUP_MS        (CONFIG_PUFFS_CONVERSATION_SEC * 1000)
-#define DRAFT_FOLLOWUP_MS  30000   // an email draft in Messages: time to read it and say changes (owner, 11 Dec)
+#define DRAFT_FOLLOWUP_MS  30000   // an email draft in Messages: time to read it and say changes (11 Dec)
 static bool s_draft_turn;   // the last reply showed an email draft
 // A BOOT press that ends listening ends the conversation: no follow-up listening
-// (Messages or home) until the next press or wake word (owner, 11 Dec 6:38: a press to
+// (Messages or home) until the next press or wake word (11 Dec: a press to
 // stop sent the silence, the empty turn came back, and the chat chimed and listened again)
 static bool s_boot_ended;
-static int64_t s_draft_until;   // ...and its 30 s to answer holds even if listening restarts (owner, 11 Dec)
+static int64_t s_draft_until;   // ...and its 30 s to answer holds even if listening restarts (11 Dec)
 
 #if CONFIG_PUFFS_BATTERY_DEEP_SLEEP
 #define DEEP_SLEEP_AFTER_DOZE_MS  (CONFIG_PUFFS_DEEP_SLEEP_AFTER_DOZE_SEC * 1000)
@@ -181,7 +181,7 @@ static int64_t now_ms(void) { return esp_timer_get_time() / 1000; }
 // ending, however many paths notice it (audio_chime is silent in Incognito).
 // Only after listening actually started (wake word, side button or a
 // follow-up): opening the chat and swiping it away, or swiping up on home with
-// nothing going on, closes silently (owner, 10 Dec).
+// nothing going on, closes silently (10 Dec).
 static int64_t s_end_chime_at;
 static bool s_listened;
 static void listening_began(void) { s_listened = true; }
@@ -230,7 +230,7 @@ static RTC_NOINIT_ATTR char s_froze_in[24];
 static RTC_NOINIT_ATTR uint32_t s_froze_magic, s_froze_ms;
 static RTC_NOINIT_ATTR char s_froze_holder[16];         // the display lock's holder then ("" none of ours)
 static RTC_NOINIT_ATTR uint32_t s_froze_held_ms, s_froze_pc;
-// Freeze restarts in a row (23 Dec 12:05 PM: a card that stopped answering mid-face froze the loop every 30 s, before
+// Freeze restarts in a row (23 Dec: a card that stopped answering mid-face froze the loop every 30 s, before
 // Wi-Fi, and Puffs never came back): after one, the face goes back to the built-in set; after two, no face from the
 // card at all (the drawn critter), so Wi-Fi, the Mac and updates come up and the loop is broken
 static RTC_NOINIT_ATTR uint32_t s_froze_streak;
@@ -269,13 +269,13 @@ static void stall_check(void *arg)
 }
 
 // deep sleep after a long rest on battery: PUFFS_BATTERY_DEEP_SLEEP, off since 9 Dec, and off for
-// the battery test too (owner, 17 Dec 6:19 PM)
+// the battery test too (17 Dec)
 #define REST_DEEP_SLEEP (DEEP_SLEEP_AFTER_DOZE_MS > 0)
 static bool s_dot_light;   // the dot by day: Wi-Fi on lightly (dot_nap_logic.h)
 #define CAM_CHECK_MS (5 * 60 * 1000)   // resting with Wi-Fi off: how often it asks for camera alerts
 #define NIGHT_CHECK_MS (60 * 60 * 1000)   // ...in quiet hours: once an hour, battery.log and a waiting build only
 #define CAM_WINDOW_MS 20000            // ...and the most Wi-Fi stays up for it; it goes off as soon as
-                                       // the check is over (owner, 19 Dec: option 2, was 25 s every time)
+                                       // the check is over (19 Dec: option 2, was 25 s every time)
 #ifdef CONFIG_PUFFS_REST_WIFI_OFF
 #define REST_WIFI_OFF 1
 #else
@@ -303,7 +303,7 @@ static int64_t s_cam_time_at;     // when that time had come on
 static bool s_cam_hello;          // what a wake opens, owed until someone's there
 bool app_alert_only(void) { return s_screen == SCREEN_AWAKE && s_cam_off_activity == s_last_activity; }
 
-// The screen code waits for the display lock. A freeze on battery (11 Dec 6:27,
+// The screen code waits for the display lock. A freeze on battery (11 Dec,
 // 20 s stuck in 'screen'; and 9 Dec) left no clue which side held it. Wait the
 // same way, but after 2 s write down that the lock was busy and whether LVGL was
 // still drawing (busy = contention; not drawing = the LVGL side stuck), so the
@@ -494,7 +494,7 @@ static void screen_wake(void)
 
 // After you let go of BOOT the pal works on its laptop with "One sec" for at
 // least this long, even if the answer is quicker, so the steps read clearly
-// (owner, 9 Dec): talking to the pal, it thinking, then Messages.
+// (9 Dec): talking to the pal, it thinking, then Messages.
 #define TALK_MIN_THINK_MS 1800
 
 static void screen_doze(void)   // home's clock alone (rest_logic.h)
@@ -537,7 +537,7 @@ static void screen_maybe_sleep(bool busy)
     if (live_busy()) { screen_wake(); return; }   // a live call: its screen stays on till it ends
     if (draw_busy()) { screen_wake(); return; }   // a drawing on its way: the screen (and so Wi-Fi) stays up till it lands
     if (s_screen == SCREEN_AWAKE && camplay_holds_awake()) {   // a camera clip playing keeps the screen on, to 3 s after
-        // it ends (owner, 18 Dec 1:20 PM: "keep the screen awake whenever there's video playing")
+        // it ends (18 Dec)
         int64_t hold = now_ms() - (int64_t)CONFIG_PUFFS_SCREEN_TIMEOUT_SEC * 1000 + 3000;
         if (s_last_activity < hold) {
             if (s_cam_off_activity == s_last_activity) s_cam_off_activity = hold;   // still back to off after
@@ -547,9 +547,8 @@ static void screen_maybe_sleep(bool busy)
     int64_t idle = now_ms() - s_last_activity, step = use_log_test_ms();
     bool ours = s_screen == SCREEN_AWAKE && rest_ours(s_on_battery, s_woke_at, owner_last_ms(NULL), step);
     if (s_screen == SCREEN_AWAKE && (idle > CONFIG_PUFFS_SCREEN_TIMEOUT_SEC * 1000 || (ours && idle > REST_OURS_SEC * 1000 && now_ms() - step > REST_OURS_SEC * 1000))) {
-        // doze on the home screen; an open chat stays (owner, 10 Dec); with Sonos playing, home is
-        // Music's Now playing, so everything goes back there and it dozes on it (owner, 11 Dec
-        // 11:43, 12:38)
+        // doze on the home screen; an open chat stays (10 Dec); with Sonos playing, home is
+        // Music's Now playing, so everything goes back there and it dozes on it (11 Dec)
         bool cam = app_alert_only(), cam_off = cam && s_cam_from == SCREEN_OFF;   // woke for a camera, untouched: as it was
         s_cam_off_activity = NO_CAM;
         s_cam_hello = false;
@@ -568,7 +567,7 @@ static void screen_maybe_sleep(bool busy)
 }
 
 // ------------------------------------------------------------- battery.log
-// Battery test (owner, 17 Dec 6:02 PM): a line a minute from the 2 s power read, and every
+// Battery test (17 Dec): a line a minute from the 2 s power read, and every
 // wake and rest as it happens, kept in memory and written to the card every 5 minutes (and
 // before deep sleep or power off). tools/battery_report.py turns it into % per hour per stage.
 
@@ -719,7 +718,7 @@ static void batlog_reset_cause(void)
         n += snprintf(b + n, sizeof(b) - n, "; last crash in task %.16s at 0x%08lx", sum->exc_task, (unsigned long)sum->exc_pc);
         for (int i = 0; i < 4 && i < (int)sum->exc_bt_info.depth && n < (int)sizeof(b) - 12; i++)
             n += snprintf(b + n, sizeof(b) - n, " %08lx", (unsigned long)sum->exc_bt_info.bt[i]);
-        // the rest of the stored crash on its own line: what faulted, where, and the deeper frames (20 Dec 13:09:
+        // the rest of the stored crash on its own line: what faulted, where, and the deeper frames (20 Dec:
         // four frames stopped inside LVGL, short of the Puffs caller)
         char d[200];
         int m = snprintf(d, sizeof(d), "crash detail: cause %lu vaddr 0x%08lx%s bt", (unsigned long)sum->ex_info.exc_cause,
@@ -730,7 +729,7 @@ static void batlog_reset_cause(void)
         n = 0;
         batlog(d);
         // A crash is told at the boot it caused. On any other boot the stored one is old news, told already (23 Dec:
-        // the 22 Dec 4:50 PM screen_pass stack overflow, fixed in 613a60b, repeated at every boot for a day): told once
+        // the 22 Dec screen_pass stack overflow, fixed in 613a60b, repeated at every boot for a day): told once
         // more as cleared, then erased, so a line here always means a new crash
         if (!crash_reset(r)) {
             batlog(esp_core_dump_image_erase() == ESP_OK ? "crash above: an old one, told before; cleared" : "crash above: an old one; couldn't clear it");
@@ -814,7 +813,7 @@ static void invalidate_report(int span_ms)
     if (len) ESP_LOGI(TAG, "perf: redrawn areas%s", line);
 }
 
-// PSRAM audit (11 Dec 9:41): free PSRAM at each start-up step, so the big owners show
+// PSRAM audit (11 Dec): free PSRAM at each start-up step, so the big owners show
 // in the log by difference. mem_mark("x") logs what x took since the last mark.
 // The start-up marks go to battery.log too (use_log; 27 Dec memory audit: boot blocks of 50, 32, 41, 152 and 184 KB
 // had no owner in the log): "mem mark: <step> PSRAM -K KB largest L KB int I KB", K what the step took. Start-up
@@ -839,7 +838,7 @@ void app_main(void)
     ESP_LOGI(TAG, "Puffs firmware %s, milestone %d", PUFFS_FW_VERSION, MILESTONE);
     ESP_LOGI(TAG, "iram: stacks main %u B, swdraw %u B (haptic 10 KB, ota_write 6 KB unchanged); drawer edit state in %s",
              (unsigned)CONFIG_ESP_MAIN_TASK_STACK_SIZE, (unsigned)CONFIG_LV_DRAW_THREAD_STACK_SIZE, nav_de_in_psram() ? "PSRAM" : "internal RAM");
-    // 21 Dec crash (93f4b0b, 4:46 PM): leaving the light dot, IDF's sleep code logged, newlib made the stdout lock
+    // 21 Dec crash (93f4b0b): leaving the light dot, IDF's sleep code logged, newlib made the stdout lock
     // right then, internal RAM was out and it aborted. Make the lock now, while there's room, and keep the sleep
     // code's "Incorrect wakeup source" line (printed on every dot exit, harmless) off the main task's stack.
     fflush(stdout);
@@ -892,7 +891,7 @@ void app_main(void)
         .lv_adapter_cfg = ESP_LV_ADAPTER_DEFAULT_CONFIG(),
         // LVGL on core 0, where the display bus interrupt was installed: a
         // frame queued from core 1 raced that interrupt on core 0 and crashed
-        // in spi_bus_lock (resume_dev_in_isr with no device, 8 Dec 21:31)
+        // in spi_bus_lock (resume_dev_in_isr with no device, 8 Dec)
         .lv_adapter_cfg.task_core_id = 0,
         // 12 KB, not the adapter's 8: an alert opening into chat left the LVGL task 252 bytes
         // (13 Dec). Internal RAM, not PSRAM: nav.c writes NVS from it, and a flash write from a
@@ -901,8 +900,8 @@ void app_main(void)
         .rotation = ESP_LV_ADAPTER_ROTATE_0,   // the adapter doesn't rotate QSPI panels
         .tear_avoid_mode = ESP_LV_ADAPTER_TEAR_AVOID_MODE_NONE,
         // upright (16 Dec, the bottom-band fix): the BSP's own touch flags; LVGL's display rotation
-        // turns the touch with the picture. Until 16 Dec 3:30 PM the upright build used plain
-        // bsp_display_start(), which left LVGL unpinned with 8 KB of stack (860 B left; the owner: "super laggy")
+        // turns the touch with the picture. Until 16 Dec the upright build used plain
+        // bsp_display_start(), which left LVGL unpinned with 8 KB of stack (860 B left)
         .touch_flags = {
             .swap_xy = CONFIG_PUFFS_ROTATION != 0,
             .mirror_x = CONFIG_PUFFS_ROTATION == 270 || CONFIG_PUFFS_ROTATION == 0,
@@ -910,7 +909,7 @@ void app_main(void)
         },
     };
     bsp_display_start_with_config(&disp_cfg);
-    // No touches until everything they can reach is made (28 Dec 9:26: a swipe down as Puffs started opened Alerts
+    // No touches until everything they can reach is made (28 Dec: a swipe down as Puffs started opened Alerts
     // before watch_init had made its lock, and it crashed). On again before the main loop.
     bsp_display_lock(-1);
     lv_indev_enable(NULL, false);
@@ -1017,7 +1016,7 @@ void app_main(void)
     // the two frame blocks, the face's and the player's, taken while PSRAM is one piece (26 Dec). (The clip JPEG buffer
     // is no longer kept from boot: taken from PSRAM's top at a clip's first frame, freed after the idle minute: 27 Dec)
     // PSRAM's last resort, a 64 KB block given up on any failed allocation and to a call for its length (27 Dec
-    // freezes): taken before the face comes back (27 Dec 16:59: after a freeze restart the first call started with PSRAM
+    // freezes): taken before the face comes back (27 Dec: after a freeze restart the first call started with PSRAM
     // at 82 KB, largest 78, the face reloading meanwhile), from PSRAM's top while it is one piece
     mem_rescue_init();
     avatar_init();
@@ -1078,13 +1077,13 @@ void app_main(void)
 #endif
     if (MILESTONE >= 5) mac_status_start();
     if (MILESTONE >= 5) sonos_find_init();   // any music by name (off until switched on)
-    if (MILESTONE >= 5) { live_kit_init(); live_kit_start(); }   // GPT calls with the Mac off (owner, 21 Dec 6:59 PM)
+    if (MILESTONE >= 5) { live_kit_init(); live_kit_start(); }   // GPT calls with the Mac off (21 Dec)
 #if CONFIG_PUFFS_LIVE_VOICE
     if (MILESTONE >= 5) mycal_init();         // long events for Now and the calendar card, read without the Mac (30 Dec)
     if (MILESTONE >= 5) mapbox_init();        // the calendar card\'s map and drive time, from Mapbox (30 Dec)
     if (MILESTONE >= 5) mailcal_init();       // Fastmail with the Mac off (29 Dec)
-    if (MILESTONE >= 5) house_notes_init();   // the camera notes (owner, 22 Dec 8:54 AM)
-    if (MILESTONE >= 5) { nest_init(); nest_start(); }   // camera alerts with the Mac off (owner, 22 Dec 1:09 PM)
+    if (MILESTONE >= 5) house_notes_init();   // the camera notes (22 Dec)
+    if (MILESTONE >= 5) { nest_init(); nest_start(); }   // camera alerts with the Mac off (22 Dec)
 #endif
     mem_mark("sync and Mac status");
     int wk_low0 = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024;
@@ -1107,7 +1106,7 @@ void app_main(void)
     enum { TALK_IDLE, TALK_ASKING, TALK_WAITING, TALK_SPEAKING } talk = TALK_IDLE;
     bool home_listening = false;   // home follow-up window, mics open
     bool listen_ui_home = false, listen_ui_chat = false;   // a follow-up's bars and arc: from its chime (the mic counts from +500 ms)
-    bool chat_listening_now = false;   // Messages' mic is open for your turn (the arc shows, owner 9 Dec)
+    bool chat_listening_now = false;   // Messages' mic is open for your turn (the arc shows, 9 Dec)
     bool ambient_before_talk = false;
     bool plugged = true;             // on USB power (shelf mode); assume so until read
     int batt_pct = -1;               // battery percent, -1 unknown
@@ -1214,7 +1213,7 @@ void app_main(void)
         static int64_t think_until;   // the laptop pose holds until then
         static int64_t wait_since;    // when the laptop pose began (0 = not waiting)
         // swiped the chat away by hand: closed for good. Checked before anything
-        // below can bring it back (owner, 10 Dec: while it waited, each swipe
+        // below can bring it back (10 Dec: while it waited, each swipe
         // came straight back down, "reply wait ... Messages in", 4 times)
         if (nav_chat_take_swiped_away() && (talk == TALK_WAITING || talk == TALK_SPEAKING) && !ask_dismissed) {
             talk_hush();
@@ -1229,7 +1228,7 @@ void app_main(void)
         if (talk == TALK_WAITING) {
             if (!wait_since) wait_since = now_ms();
             // the laptop plays ~1.5 loops (2.6 s clip), then Messages comes in and
-            // the answer types out there when it lands (owner, 9 Dec: 3-4 loops was too long)
+            // the answer types out there when it lands (9 Dec: 3-4 loops was too long)
             if (now_ms() - wait_since > 3900 && !nav_chat_open() && !ask_handsfree && !ask_dismissed && !n_deferred &&
                 voices_chat_replies()) {
                 ESP_LOGI(TAG, "reply wait: still waiting after 3.9 s, Messages in");
@@ -1267,15 +1266,15 @@ void app_main(void)
             case EV_BTN_NOTE:
                 owner_mark("button");
                 s_rest_req = 0;   // BOOT after PWR: you want it awake
-                if (nav_drawer_edit_button()) break;   // the drawer wiggling: the button is Done (owner, 22 Dec 6:50 PM)
+                if (nav_drawer_edit_button()) break;   // the drawer wiggling: the button is Done (22 Dec)
                 // A BOOT press starts listening; it ends when you pause, or at a
-                // second press (owner, 9 Dec). Holding BOOT still works as before.
+                // second press (9 Dec). Holding BOOT still works as before.
                 // A press while a note records stops the note.
                 if (MILESTONE >= 5 && watch_wants_boot() && talk == TALK_IDLE) {
                     watch_boot();   // a voice yes/no on the card, or a change to the draft
                 } else if (MILESTONE >= 5 && talk == TALK_SPEAKING && !barge) {
                     // interrupting: the voice stops, the whole answer shows, and the
-                    // mic opens for you as soon as this answer's line is closed (owner, 9 Dec)
+                    // mic opens for you as soon as this answer's line is closed (9 Dec)
                     barge = true;
                     talk_interrupt();
                     avatar_reply_flush();
@@ -1309,13 +1308,13 @@ void app_main(void)
                 break;
             case EV_TOUCH:
                 s_rest_req = 0;
-                // a tap on the pal bounces it (owner, 9 Dec; no hearts since 10 Dec)
+                // a tap on the pal bounces it (9 Dec; no hearts since 10 Dec)
                 if (!woke_screen && !watch_active() && !watch_just_closed() && !watch_badge_hit((ev.arg >> 1) & 1023, (ev.arg >> 11) & 1023)) avatar_tap((ev.arg >> 1) & 1023, (ev.arg >> 11) & 1023, ev.arg & 1);
                 break;
             case EV_BTN_PWR:
                 owner_mark("button");
                 // One PWR press puts it to rest at once: the time alone, plugged in or not
-                // (owner, 17 Dec 4:11 PM). A press that woke it only wakes it; the press that turned it
+                // (17 Dec). A press that woke it only wakes it; the press that turned it
                 // on isn't one. A conversation ends first, as a swipe-away does: Messages goes, and the
                 // dot comes once the turn is quiet. (It toggled always-on before; nothing listens on its own now.)
                 if (vnotes_app_dim()) {
@@ -1359,7 +1358,7 @@ void app_main(void)
                     break;
                 }
                 if (ev.type == EV_PTT_START && ev.arg == 3 && take_on) { take_press = true; break; }   // again: send it
-                // a press while an earlier question is still being worked on: record another (owner 20 Dec 6:57 PM).
+                // a press while an earlier question is still being worked on: record another (20 Dec).
                 // While it speaks with nothing waiting, the press cuts in as before (below)
                 if (MILESTONE >= 5 && ev.type == EV_PTT_START && ev.arg == 3 && voicechat_on() && !barge && !barge_ask &&
                     !audio_note_active() && (talk == TALK_WAITING || (talk == TALK_SPEAKING && takes.n))) {
@@ -1369,7 +1368,7 @@ void app_main(void)
                 }
                 // a BOOT press (buttons.c posts EV_PTT_START 3 the moment it goes down)
                 // over the camera player: Messages at that alert, listening there (Tell Puffs), never the video just
-                // collapsing (owner 20 Dec 3:25 PM). The listening starts from watch_tick once Messages is in.
+                // collapsing (20 Dec). The listening starts from watch_tick once Messages is in.
                 if (MILESTONE >= 5 && ev.type == EV_PTT_START && ev.arg == 3 && talk == TALK_IDLE && !barge_ask &&
                     !audio_note_active() && cam_alert_tell()) break;
                 // the talk button with a Gallery drawing full screen: it stays there under the bar till your first words
@@ -1386,13 +1385,13 @@ void app_main(void)
                         break;
                     }
                 }
-                if (ev.type == EV_PTT_START && ev.arg == 3 && voicechat_on()) home_mic_talk_pressed();   // the music icon goes at once (3:37 PM)
+                if (ev.type == EV_PTT_START && ev.arg == 3 && voicechat_on()) home_mic_talk_pressed();   // the music icon goes at once
                 if (ev.type == EV_PTT_START) watch_warm_free();   // an ask: the Alerts picture made ahead gives its PSRAM back first
                 if (ev.type == EV_PTT_START && ev.arg == 3 && !barge_ask)
                     ESP_LOGI(TAG, "BOOT press (talk %d, words still typing %d)", (int)talk, (int)avatar_reply_busy());
                 if (MILESTONE >= 5 && ev.type == EV_PTT_START && ev.arg == 3 && !barge_ask && talk == TALK_SPEAKING) {
                     // cutting in: the voice stops, the whole answer shows, and the mic
-                    // opens for you as soon as this answer's line is closed (owner, 9 Dec)
+                    // opens for you as soon as this answer's line is closed (9 Dec)
                     if (!barge) {
                         barge = true;
                         talk_interrupt();
@@ -1408,7 +1407,7 @@ void app_main(void)
                 } else if (MILESTONE >= 5 && ev.type == EV_PTT_START && ev.arg == 3 && !barge_ask && talk == TALK_IDLE &&
                            (chat_listening_now || (home_listening && now_ms() < home_conv_until))) {
                     // the follow-up mic is open, waiting for you: the press ends the conversation
-                    // (owner, 11 Dec 6:38), it doesn't start a new one
+                    // (11 Dec), it doesn't start a new one
                     s_boot_ended = true;
                     home_conv_until = 0;
                     end_chime();
@@ -1435,8 +1434,7 @@ void app_main(void)
                     reply_until = 0;
                     ask_started = now_ms();
                     ask_swiped = false;
-                    // the chime first, before anything that touches the card or the screen (owner, 10 Dec:
-                    // "a delay between pressing boot and the chime")
+                    // the chime first, before anything that touches the card or the screen (10 Dec)
                     if (!handsfree && !barge_ask) audio_chime(true);   // "I'm listening": rising notes (not when you cut in)
                     if (audio_note_active()) audio_note_stop(VN_END_STOP);   // a hold ends any note
                     // don't record our own question/answer as ambient audio
@@ -1445,7 +1443,7 @@ void app_main(void)
                     int64_t t_ui = now_ms();
                     if (!over) nav_close_extras();   // the answer plays out at home, or in the chat if it's open
                     // the alert stack slides away too: it sat over the listening arc, which stays hidden
-                    // while it's up, so a press there listened with nothing on screen (owner, 18 Dec 2:04 PM)
+                    // while it's up, so a press there listened with nothing on screen (18 Dec)
                     if (watch_active()) watch_idle_close("talk press");
                     if (!barge_ask) {     // cutting in: the answer you stopped stays up while you talk
                         avatar_talk_clear();
@@ -1499,10 +1497,10 @@ void app_main(void)
                     talk_finish(n);
                     talk = TALK_WAITING;
                     // thinking pose, "One sec..." and what you said so far, on the pal;
-                    // Messages pops in only when the answer arrives (owner, 9 Dec)
+                    // Messages pops in only when the answer arrives (9 Dec)
                     nav_chat_released();
                     if (!nav_chat_open() && voices_chat_replies() && !ask_handsfree && !ask_dismissed) {
-                        // one chat (owner, 10 Dec): it comes down as you let go, your words
+                        // one chat (10 Dec): it comes down as you let go, your words
                         // already in it and the typing dots under them, over the blurred pal
                         ESP_LOGI(TAG, "ask: let go, Messages in");
                         nav_chat_show();
@@ -1514,24 +1512,24 @@ void app_main(void)
                 }
                 break;
             case EV_MAC_WORKING:
-                break;   // the Mac works in the background: nothing on home (owner)
+                break;   // the Mac works in the background: nothing on home
             case EV_RAISE:
                 break;   // screen_wake() above did the work
             case EV_TAP:   // double-tap the case: another way to wake it
                 break;
             case EV_MAC_DONE:
                 // something the Mac did finished: in the background, no sound and no
-                // screen change (owner, 10 Dec: notifications arrive silently)
+                // screen change (10 Dec: notifications arrive silently)
                 ESP_LOGI(TAG, "the Mac finished something (silent)");
                 break;
             case EV_TALK_CAPTION:
                 // the Mac's transcript: the words at the bottom (home), your bubble (chat)
                 // (also while waiting: the Mac's final words replace the live guess,
-                // so home shows exactly what Messages will, owner 9 Dec)
+                // so home shows exactly what Messages will, 9 Dec)
                 ESP_LOGI(TAG, "transcript from the Mac: %d chars (live guess was %d)%s", (int)strlen(talk_heard()),
                          (int)strlen(talk_partial()), (talk == TALK_ASKING || talk == TALK_WAITING) ? "" : ", too late for home");
                 // never after the ask was closed (a late transcript put the words back on home), and never
-                // in UI v2: dictation is never shown on home there (owner, 19 Dec 3:22 PM)
+                // in UI v2: dictation is never shown on home there (19 Dec)
                 if ((talk == TALK_ASKING || talk == TALK_WAITING) && *talk_heard() && !nav_chat_open() &&
                     !ask_dismissed && !ask_swiped && !voicechat_on())
                     avatar_talk_heard(talk_heard());
@@ -1559,7 +1557,7 @@ void app_main(void)
                 sprites_hold(SPRITES_HOLD_TALK, false);
                 if (ev.arg == 2 && ask_handsfree) {
                     // a hands-free turn that caught no words ends the conversation: it used
-                    // to chime and listen again, send silence, and loop (owner, 11 Dec 7:44)
+                    // to chime and listen again, send silence, and loop (11 Dec)
                     ESP_LOGI(TAG, "hands-free: nothing said, conversation ended");
                     nav_chat_end(talk_heard(), NULL);
                     ask_handsfree = false;
@@ -1576,17 +1574,17 @@ void app_main(void)
                         ESP_LOGI(TAG, "hands-free: only noise, dropped; conversation ended");
                         nav_chat_end(talk_heard(), NULL);
                         ask_handsfree = false;
-                        s_boot_ended = true;   // no new turn by itself (owner, 11 Dec 7:44)
+                        s_boot_ended = true;   // no new turn by itself (11 Dec)
                         home_conv_until = 0;
                         end_chime();
                         break;
                     }
                 }
-                // the Mac unreachable (asleep or offline) is never a false wake's quiet end: say so (owner, 11 Dec:
+                // the Mac unreachable (asleep or offline) is never a false wake's quiet end: say so (11 Dec:
                 // the bridge was down and "Hey Puff" just seemed not to work)
                 if (ev.arg == 0 && !ask_tap_started && !*talk_heard() && !strstr(talk_last_error(), "asleep or offline")) {
                     // woken by the word, but nothing the Mac heard: most likely a false
-                    // wake (owner, 10 Dec: "hey Mark" to the dog from the kitchen gave
+                    // wake (10 Dec: a call to the dog to the dog from the kitchen gave
                     // "(not heard)" and "Upload failed"). Not an error: end it quietly.
                     ESP_LOGI(TAG, "wake word ask failed with nothing heard (%s): dropped quietly", talk_last_error());
                     nav_chat_end(NULL, NULL);
@@ -1601,7 +1599,7 @@ void app_main(void)
                     nav_chat_fail(talk_heard(), talk_last_error());
                     if (!ask_dismissed) audio_error_cue();
                     // Error's two long buzzes on every failed ask or alert answer (Skip, Accept, Done...),
-                    // sound on or off (owner, 17 Dec 4:07 PM: Skip off Wi-Fi only showed the line); once, never over a buzz
+                    // sound on or off (17 Dec: Skip off Wi-Fi only showed the line); once, never over a buzz
                     if (!ask_dismissed && !haptic_busy()) ui_micro_buzz("Error", false);
                 } else if (ev.arg != 1) nav_chat_end(talk_heard(), NULL);
                 if (ev.arg == 0) {
@@ -1623,11 +1621,11 @@ void app_main(void)
                         avatar_talk_reply(*talk_result_show() ? talk_result_show() : talk_answer());
                         reply_until = now_ms() + 5000;
                         // then listen for a follow-up on home: 1.2 s for the reply to settle, the
-                        // chime, then 2.5 s to start talking (owner, 9 Dec: 15 s was too long)
+                        // chime, then 2.5 s to start talking (9 Dec: 15 s was too long)
                         home_conv_until = now_ms() + 1200 + 450 + FOLLOWUP_MS;
                         ESP_LOGI(TAG, "home conversation: listening for a follow-up");
                     }
-                    // (no "saved" beep any more: sounds only start and end a conversation, owner 10 Dec)
+                    // (no "saved" beep any more: sounds only start and end a conversation, 10 Dec)
                 }
                 if (barge) {   // you pressed BOOT mid-answer: your turn now, no chime
                     barge = false;
@@ -1644,7 +1642,7 @@ void app_main(void)
                 break;
             case EV_SYNC_ACTIVE: syncing = true; break;
             case EV_SYNC_IDLE: syncing = false; break;
-            case EV_CAMERA_WAKE:   // a camera alert wakes the screen (owner, 18 Dec 7:06 AM; on battery too, 8:47 AM)
+            case EV_CAMERA_WAKE:   // a camera alert wakes the screen (18 Dec; on battery too)
                 {
                     used_since_boot = true;
                     const int from = app_alert_only() ? s_cam_from : s_screen;   // (a second alert over the first)
@@ -1658,15 +1656,15 @@ void app_main(void)
                     s_cam_from = from;
                 }
                 break;
-            case EV_CHAT_TAP: {   // No / Yes under an alert in Messages: the word is your turn (owner, 11 Dec 6:18)
+            case EV_CHAT_TAP: {   // No / Yes under an alert in Messages: the word is your turn (11 Dec)
                 char tid[24], word[24];
                 if (!nav_chat_take_tap(tid, sizeof(tid), word, sizeof(word))) break;
                 if (live_chat_tap(tid, word)) break;   // in a live call
-                if (!strcmp(word, "Ask") || !strcmp(word, "Tell Puffs")) {   // Ask (or a camera card's Tell Puffs) under an alert: the mic opens, as a press would (owner, 11 Dec 8:13)
+                if (!strcmp(word, "Ask") || !strcmp(word, "Tell Puffs")) {   // Ask (or a camera card's Tell Puffs) under an alert: the mic opens, as a press would (11 Dec)
                     ESP_LOGI(TAG, "Ask on %s: listening", tid);
                     if (!strcmp(word, "Tell Puffs")) nav_chat_camera_told(tid);   // every way in: its button goes
                     if (talk == TALK_IDLE && !audio_note_active()) {
-                        talk_ask_about(tid);   // the question carries the alert: "who is Sam?" (owner, 11 Dec 9:36)
+                        talk_ask_about(tid);   // the question carries the alert: a question about a name in it (11 Dec)
                         app_post(EV_PTT_START, 3);
                     } else if (voicechat_on() && !take_on && !barge && (talk == TALK_WAITING || talk == TALK_SPEAKING)) {
                         take_want = true;   // still on an earlier one: recorded now, asked after it, about this alert
@@ -1716,7 +1714,7 @@ void app_main(void)
                     overlay_until = now_ms() + WAKE_ANIM_MS;
                 }
             }
-            // a speaker is playing: wake to Music's Now playing instead of home (owner, 11 Dec 7:33)
+            // a speaker is playing: wake to Music's Now playing instead of home (11 Dec)
             if ((!s_first_wake || woke != WAKE_POWER_ON) && MILESTONE >= 5 && talk == TALK_IDLE && !audio_note_active())
                 music_on_wake();
             s_first_wake = false;
@@ -1837,7 +1835,7 @@ void app_main(void)
         // the home follow-up window while it's still open (never the background mic)
         else if (take_on || talk == TALK_ASKING || ((home_listening || listen_ui_home) && now_ms() < home_conv_until) || chat_listening_now ||
                  (listen_ui_chat && nav_chat_open())) mood = MOOD_ASKING;
-        else if (talk == TALK_WAITING)           mood = MOOD_WORKING;   // on its laptop (owner, 9 Dec)
+        else if (talk == TALK_WAITING)           mood = MOOD_WORKING;   // on its laptop (9 Dec)
         else if (talk == TALK_SPEAKING)          mood = MOOD_TALKING;
         else if (syncing)                        mood = MOOD_THINKING;
         else if (MILESTONE >= 5 && mac_working()) mood = MOOD_WORKING;
@@ -1854,7 +1852,7 @@ void app_main(void)
             shown = mood;
         }
         STAGE("mood");
-        {   // green line at the bottom after boot, gone once any sheet opens (owner, 9 Dec):
+        {   // green line at the bottom after boot, gone once any sheet opens (9 Dec):
             // repaint the whole screen once, a few seconds in, the way a sheet does
             static int64_t next_repaint = 5000;   // and every 10 s: nothing old stays on the edge
             if (now_ms() > next_repaint || board_margin_dirty() || flushwatch_take_lost()) {   // and right after a theme change
@@ -1907,7 +1905,7 @@ void app_main(void)
             on_battery = p.ok && p.battery && !p.usb;
             batt_pct = p.ok ? p.percent : -1;
             // plugging in or unplugging counts as using it: back to home, and the
-            // doze / dark timers start over (owner, 9 Dec: unplugging went
+            // doze / dark timers start over (9 Dec: unplugging went
             // straight to a dark screen, the USB timer had already run out)
             static int8_t was_batt = -1;
             bool plugged_edge = p.ok && was_batt == 1 && !on_battery;
@@ -1946,7 +1944,7 @@ void app_main(void)
                     static uint32_t taps_was;
                     uint32_t taps_now = haptic_quick_count();
                     tick_at = now_ms();
-                    static EXT_RAM_BSS_ATTR char line[240];   // off main's stack (it overflowed: 21 Dec 5:15 and 7:22 PM)
+                    static EXT_RAM_BSS_ATTR char line[240];   // off main's stack (it overflowed: 21 Dec)
                     snprintf(line, sizeof(line), "tick %d%% %dmV usb %d chg %d stage %s wifi %d rssi %d cpu %d bright %d mic %d amp %d iram %u low %u blk %u ble %s psram %u pblk %u nap %u taps %u mstk %u",
                              p.percent, p.battery_mv, p.usb, p.charging, screen_stage(),
                              sync_connected(), sync_connected() ? sync_rssi() : 0,
@@ -1967,7 +1965,7 @@ void app_main(void)
                     uint32_t ln = pwrsleep_light_sleeps();
                     if (ln != light_n) {   // the light dot: what its minute was like (asleep: the tick's "nap")
                         unsigned xf, xb;
-                        pwrsleep_exit_ram(&xf, &xb);   // internal RAM as the dot last let go (4:46 PM crash: it was out)
+                        pwrsleep_exit_ram(&xf, &xb);   // internal RAM as the dot last let go (crash: it was out)
                         snprintf(line, sizeof(line), "light dot: %u%% asleep, %u sleeps, Wi-Fi %s, Mac %s, iram at exit %u KB (blk %u)", nap_pct, (unsigned)(ln - light_n),
                                  sync_connected() ? "joined" : "not joined", mac_online() ? "answering" : "not answering", xf, xb);
                         batlog(line);
@@ -1985,7 +1983,7 @@ void app_main(void)
                     }
                 }
                 { char u[160]; while (use_log_take(u, sizeof(u))) batlog(u); }   // real-use fps (use_log.h)
-                {   // the SD card each minute: the face's reads and the recordings count (23 Dec 12:05 PM restart loop: a slow card
+                {   // the SD card each minute: the face's reads and the recordings count (23 Dec restart loop: a slow card
                     // and 3,766 old clips in the inbox, and none of it reached the Mac's logs)
                     static int64_t card_at;
                     {
@@ -2040,7 +2038,7 @@ void app_main(void)
             if (p.ok && plugged_edge) {   // USB just went in, not at boot (person, 17 Dec, #4)
                 avatar_bolt_pop();
             }
-            {   // ...and "Purr, quick", once it has stayed in (owner, 20 Dec 7:01 PM; plug_logic.c)
+            {   // ...and "Purr, quick", once it has stayed in (20 Dec; plug_logic.c)
                 static int64_t last_plug_buzz = -1;
                 int64_t now_ms = esp_timer_get_time() / 1000;
                 bool in = p.ok && plug_in_edge(&plug, p.usb, now_ms);
@@ -2051,19 +2049,19 @@ void app_main(void)
                 }
             }
             if (MILESTONE >= 4) {
-                // Wi-Fi while resting (owner, 18 Dec 8:59 AM, "save battery", cam_rest_wifi): plugged in or
+                // Wi-Fi while resting (18 Dec, to save battery, cam_rest_wifi): plugged in or
                 // awake on; on battery the time on, off (screen dark) off but up for 25 s every 5 minutes to ask
                 // the bridge for a camera alert, 9:30 PM to 7 AM up once an hour for the log and a waiting
-                // build only (owner, 20 Dec 10:59 PM): no alert, no screen, no sound. REST_WIFI_OFF (battery
+                // build only (20 Dec): no alert, no screen, no sound. REST_WIFI_OFF (battery
                 // test) treats the time like off. An unset clock isn't quiet here, so Wi-Fi can set it.
                 bool base = p.usb || !WIFI_ONLY_WHEN_CHARGING;
                 int stage = s_screen == SCREEN_AWAKE ? CAM_STAGE_AWAKE : s_screen == SCREEN_DOZING ? CAM_STAGE_ZZZ : CAM_STAGE_DOT;
                 bool quiet = time(NULL) > 1700000000 && cam_quiet_now();   // the same quiet hours as the alerts
                 cam_wifi_t rw = cam_rest_wifi(!p.usb, stage, quiet, REST_WIFI_OFF);
-                // Bluetooth nudges (owner, 19 Dec 11:30 AM; ble_logic.h): with the Mac linked, the
+                // Bluetooth nudges (19 Dec; ble_logic.h): with the Mac linked, the
                 // time and off keep Wi-Fi off and bring it up only when the Mac has something
                 // (plus a safety check every 30 min). No link: exactly the rules above.
-                ble_run(!p.usb && stage != CAM_STAGE_AWAKE);   // on battery, resting only (owner, 19 Dec 12:05 PM)
+                ble_run(!p.usb && stage != CAM_STAGE_AWAKE);   // on battery, resting only (19 Dec)
                 bool linked = ble_mac_linked();
                 static int8_t linked_was = -1;
                 rw = ble_rest_wifi(rw, !p.usb, stage, linked);
@@ -2157,7 +2155,7 @@ void app_main(void)
                 // and the next restart would undo the update (26 Dec: 11 minutes at most, if there's no Wi-Fi here: past
                 // 10 an unmarked build with no Wi-Fi gives itself back, ota_guard_logic.h, so it gets the whole 10 to join)
                 if (base && ota_settling() && now_ms() < OTA_NO_WIFI_MS + 60000) want = true;
-                // what a night check costs (owner, 20 Dec: "Will that consume a lot of energy?"): a line a minute after it
+                // what a night check costs (20 Dec): a line a minute after it
                 static int64_t n_on, n_say;
                 static int n_ms, n_mv0, n_mv1, n_got, n_sent;
                 if (!night) n_on = n_say = 0;
@@ -2208,12 +2206,12 @@ void app_main(void)
         // Wake word (shelf mode): listen only when idle, not muted, and (by
         // default) plugged in. A voice ask ends itself after a pause.
         if (MILESTONE >= 5) {
-            // on battery too (owner, 11 Dec: "Hey Puff" always, worth the battery),
+            // on battery too (11 Dec: "Hey Puff" always, worth the battery),
             // down to WAKE_LOW_PCT, where it stops so the battery lasts for an ask
             wake_arm(talk == TALK_IDLE && !audio_note_active() && wake_enabled() &&
                      (plugged || !WAKE_PLUGGED_ONLY || wake_on_battery(batt_pct)));
         }
-        // Hands-free conversation (owner, 9 Dec): while Messages is open and
+        // Hands-free conversation (9 Dec): while Messages is open and
         // quiet, speaking starts an ask (with the moment before kept) and a
         // pause sends it. Never while a reply is pending or typing out; the
         // chat's own 20 s idle close ends it. Separate from Always on: only
@@ -2226,12 +2224,12 @@ void app_main(void)
             static int hf_base = -1, hf_peak;   // the voice count when the mic opened (the chime's echo), the most since
             // a swipe, a panel or Messages opening ends the home conversation
             if (home_conv_until && (nav_panel_open() || nav_chat_open() || s_screen != SCREEN_AWAKE)) home_conv_until = 0;
-            {   // the answer set up a watch: once Puffs has said the plan, Cancel / Watch it (owner, 9 Dec)
+            {   // the answer set up a watch: once Puffs has said the plan, Cancel / Watch it (9 Dec)
                 static char prop_shown[16];
                 const char *wid = talk_result_watch();
                 if (*wid && strcmp(wid, prop_shown) && talk == TALK_IDLE && nav_chat_open()) {
-                    // in the chat: never taken out of it (owner, 10 Dec); the plan is in Puffs' reply,
-                    // Cancel / Watch it go under it (owner, 11 Dec 6:18: all of it in the chat)
+                    // in the chat: never taken out of it (10 Dec); the plan is in Puffs' reply,
+                    // Cancel / Watch it go under it (11 Dec: all of it in the chat)
                     strlcpy(prop_shown, wid, sizeof(prop_shown));
                     watch_propose(wid, talk_heard(), talk_result_plan());
                 } else if (*wid && strcmp(wid, prop_shown) && talk == TALK_IDLE && !avatar_reply_busy() && !ask_dismissed) {
@@ -2241,12 +2239,12 @@ void app_main(void)
                     watch_propose(wid, talk_heard(), talk_result_plan());
                 }
                 // an email draft written in the reply: shown to read and change, in
-                // the chat too (owner, 11 Dec: show it, don't read it out)
+                // the chat too (11 Dec: show it, don't read it out)
                 static char draft_shown[24];
                 const char *did = talk_result_draft();
                 if (*did && strcmp(did, draft_shown) && talk == TALK_IDLE && !avatar_reply_busy()) {
                     strlcpy(draft_shown, did, sizeof(draft_shown));
-                    // the email stays in Messages, as Puffs' bubble (owner, 11 Dec: no Watching screen)
+                    // the email stays in Messages, as Puffs' bubble (11 Dec: no Watching screen)
                     home_conv_until = 0;
                     if (!nav_chat_open()) nav_chat_show();
                     s_draft_turn = true;
@@ -2258,16 +2256,16 @@ void app_main(void)
             if (s_boot_ended) home_conv_until = 0;   // BOOT ended it: no home follow-up either
             bool home_hf = MILESTONE >= 5 && !watch_active() && talk == TALK_IDLE && !audio_note_active() && now_ms() < home_conv_until;
             // a turn happened since Chat opened (or this is home's follow-up): the
-            // mic opens quietly; the rising notes only start a conversation (owner, 9 Dec)
+            // mic opens quietly; the rising notes only start a conversation (9 Dec)
             static bool hf_turned;
             if (talk != TALK_IDLE) hf_turned = true;
             else if (!nav_chat_open() && !home_conv_until) hf_turned = false;
             // Messages listens only as the follow-up to an ask: swiping it open just
-            // shows the history, no mic, arc or chime (owner, 10 Dec)
+            // shows the history, no mic, arc or chime (10 Dec)
             bool ready = home_hf || (MILESTONE >= 5 && !s_boot_ended && !watch_active() && talk == TALK_IDLE && !audio_note_active() && hf_turned && nav_chat_ready_for_voice());
             // the mics are open only while something may listen: a turn, or a follow-up window
-            // open or coming (battery, owner 17 Dec 10:36 PM); closed, nothing reads them
-            // turn by turn (owner, 17 Dec 1:58 PM): not while it speaks, unless talking over is built
+            // open or coming (battery, 17 Dec); closed, nothing reads them
+            // turn by turn (17 Dec): not while it speaks, unless talking over is built
 #if CONFIG_PUFFS_TALK_OVER
             audio_mic_hold(AUDIO_MIC_MAIN, ready || talk != TALK_IDLE);
 #else
@@ -2277,13 +2275,13 @@ void app_main(void)
             static bool chat_hf_over;
             if (!ready) { hf_chimed = false; chat_hf_over = false; }
             // never over its own voice, and in chat never while the chime still plays: the mic opens once
-            // it has played out, plus the turn-by-turn 150 ms (owner, 17 Dec 5:18 PM)
+            // it has played out, plus the turn-by-turn 150 ms (17 Dec)
             bool hf = ready && now_ms() > hf_after && !(chat_hf_over && !home_hf) && audio_speaker_quiet(150) && audio_chime_done(150);
             if (hf && !hf_chimed) {
                 hf_chimed = true;
                 // Messages: every turn starts with the listening chime, just before the arc
-                // (owner, 11 Dec 6:09; was quiet after the first turn). Home's follow-ups stay quiet
-                // (owner, 9 Dec: chimes only start and end a conversation); the arc shows at once either way.
+                // (11 Dec; was quiet after the first turn). Home's follow-ups stay quiet
+                // (9 Dec: chimes only start and end a conversation); the arc shows at once either way.
                 bool quiet = home_hf;
                 listening_began();
                 if (!quiet) audio_chime_loud(true);   // a new conversation: "I'm listening"
@@ -2295,7 +2293,7 @@ void app_main(void)
                 s_draft_turn = false;
                 chat_hf_until = hf_after + FOLLOWUP_MS;
                 if (s_draft_until > chat_hf_until) chat_hf_until = s_draft_until;
-                // home: 2.5 s to start talking, counted from the end of the chime (owner, 9 Dec)
+                // home: 2.5 s to start talking, counted from the end of the chime (9 Dec)
                 if (home_hf && home_conv_until < hf_after + FOLLOWUP_MS) home_conv_until = hf_after + FOLLOWUP_MS;
                 ESP_LOGI(TAG, "hands-free: %s, mic open at +%d ms, window until +%lld ms%s", quiet ? "follow-up turn, no chime" : "chime",
                          quiet ? 200 : audio_chime_settle_ms(), (long long)((home_hf ? home_conv_until : chat_hf_until) - now_ms()), home_hf ? " (home)" : "");
@@ -2304,7 +2302,7 @@ void app_main(void)
             // nobody started talking: stop listening until the next answer. The
             // voice count leaks down slowly after you've talked (13.7 s of it at
             // the window's start, 10 Dec log), so "under 300 ms" never came and
-            // the arc stayed for 18 s (owner): now measured from when the mic
+            // the arc stayed for 18 s: now measured from when the mic
             // opened, and 3 s past the window it closes anyway.
             if (hf && !home_hf && now_ms() > chat_hf_until &&
                 (audio_voice_run_ms() < 300 || audio_voice_run_ms() - (hf_base < 0 ? 0 : hf_base) < 300 ||
@@ -2314,14 +2312,14 @@ void app_main(void)
                 ESP_LOGI(TAG, "hands-free (Messages): no follow-up in the window, stopped listening (the chat stays open; voice count %d ms)",
                          audio_voice_run_ms());
             }
-            // the arc and bars show with the chime, not when the mic opens 500 ms later (owner, 16 Dec
-            // 9:07 AM: "a delay in showing that equalizer": they waited for it and the turn ended
+            // the arc and bars show with the chime, not when the mic opens 500 ms later (16 Dec:
+            // the equalizer showed late: they waited for it and the turn ended
             // on "What's"); the voice count still starts once the chime has rung out
             bool listen_ui = ready && hf_chimed && !(chat_hf_over && !home_hf);
             listen_ui_home = listen_ui && home_hf;
             listen_ui_chat = listen_ui && !home_hf;
             nav_chat_handsfree((listen_ui && !home_hf) || live_chat_listening());   // (a live call: Messages' mic pulses while it hears you)
-            {   // Messages was listening and you swiped it away: the falling "stopped" beep (owner, 9 Dec)
+            {   // Messages was listening and you swiped it away: the falling "stopped" beep (9 Dec)
                 static bool chat_listening;
                 bool now_listening = hf && !home_hf;
                 if (chat_listening && !now_listening && !nav_chat_open() && talk == TALK_IDLE) {
@@ -2331,7 +2329,7 @@ void app_main(void)
                 chat_listening = now_listening;
                 chat_listening_now = now_listening && nav_chat_open();
             }
-            home_listening = hf && home_hf;   // the mic badge and bars say it, no text (owner, 9 Dec)
+            home_listening = hf && home_hf;   // the mic badge and bars say it, no text (9 Dec)
             // a real start of speech, not a bump, a cough or the chime itself: the
             // voice must have begun after the mic opened (the follow-up was ending
             // at once, the chime counted as you talking, 9 Dec)
@@ -2369,22 +2367,22 @@ void app_main(void)
                 avatar_talk_clear();
             }
         }
-        // swiping Messages away while it talks stops the voice at once (owner, 9 Dec)
+        // swiping Messages away while it talks stops the voice at once (9 Dec)
         {
             static bool chat_was_open;
             bool open = nav_chat_open();
             // swiping the chat away always ends the conversation with the falling notes
-            // (owner, 10 Dec): listening, talking or idle after the answer
+            // (10 Dec): listening, talking or idle after the answer
             if (chat_was_open && !open) {
                 bool timed_out = nav_chat_take_timed_out();   // closed itself after 20 s idle: quietly
                 ESP_LOGI(TAG, "Messages closed%s (talk %d)", timed_out ? " by itself, no chime" : ": end chime", (int)talk);
                 // only when it was listening or talking: idle after the answer, a swipe is
-                // silent (owner, 11 Dec: "that should've been removed")
+                // silent (11 Dec)
                 if (!timed_out && talk != TALK_IDLE) end_chime();
             }
             if (talk == TALK_ASKING && chat_was_open && !open && !ask_swiped) {
                 // swiped away while it listened (a press in the chat): the mic and
-                // arc stop now and nothing is sent (owner, 10 Dec; found by the tests)
+                // arc stop now and nothing is sent (10 Dec; found by the tests)
                 ask_swiped = true;
                 ESP_LOGI(TAG, "Messages swiped away while listening: cancelled");
             }
@@ -2396,7 +2394,7 @@ void app_main(void)
             chat_was_open = open;
             // once a swipe (or Messages) dismissed the answer, the rest of it still
             // streams in quietly: that's home again, so the next swipe opens the
-            // drawer instead of being taken as another cancel (owner, 9 Dec)
+            // drawer instead of being taken as another cancel (9 Dec)
             s_speaking_now = (!ask_dismissed && (talk == TALK_SPEAKING || talk == TALK_WAITING || avatar_reply_busy())) ||
                              (talk == TALK_ASKING && !nav_chat_open()) || home_listening;
             if (s_speaking_now && voicechat_on()) voicechat_wake();   // Voice chat (beta): the small pal's bob
@@ -2411,9 +2409,9 @@ void app_main(void)
                 }
             }
             // a swipe up on home while the pal speaks: stop the voice, the falling
-            // notes, and stay home; the drawer doesn't open (owner, 9 Dec).
+            // notes, and stay home; the drawer doesn't open (9 Dec).
             // While it listens (an ask, or the follow-up window) the same swipe
-            // cancels the dictation: the mic stops and nothing is sent (owner, 9 Dec)
+            // cancels the dictation: the mic stops and nothing is sent (9 Dec)
             if (nav_take_swipe_hush()) {
                 if (talk == TALK_ASKING) {
                     size_t n;
@@ -2441,7 +2439,7 @@ void app_main(void)
                     ask_dismissed = true;
                     end_chime();
                     avatar_talk_fly_away();   // the bubbles fly off the top; the words stop typing and are forgotten
-                    home_conv_until = 0;    // and no follow-up: back to the plain pal (owner, 9 Dec)
+                    home_conv_until = 0;    // and no follow-up: back to the plain pal (9 Dec)
                     home_listening = false;
                     reply_until = 0;
                     ESP_LOGI(TAG, "swiped up while talking: stopped, cleared, stayed home");
@@ -2478,22 +2476,22 @@ void app_main(void)
             // log), so "unchanged for 1.5 s" happened mid-sentence: 2.5 s now
             bool cap_quiet = cap_voice && now_ms() - cap_at >= 2500 && quiet >= 600;
             // the Mac's words stopped for 3 s: you're done, even if the room is
-            // never quiet (owner, 10 Dec: a follow-up with a noisy room ran 15 s
+            // never quiet (10 Dec: a follow-up with a noisy room ran 15 s
             // and was then thrown away)
             // ...but not while the mics still hear you: on a long dictation the Mac's
             // live words slow down (one every 1.6 s at 40 s), and a sign-off was cut
-            // off mid-word (owner, 11 Dec 5:54); a room that's never quiet still ends at 5 s
+            // off mid-word (11 Dec); a room that's never quiet still ends at 5 s
             bool cap_stalled = cl >= 8 && t > 3000 && now_ms() - cap_at >= 3000 &&
                                (quiet >= 600 || now_ms() - cap_at >= 5000);
             // Once you've started, only a real pause ends it: 1.2 s under the
             // level detector, and the Mac's live words not still growing (soft
             // syllables and breaths between phrases dip under the detector;
-            // 900 ms alone cut people off mid-sentence, owner 9 Dec)
-            // follow-ups get 1.6 s: people pause to think mid-reply (owner, 10 Dec: cut off)
+            // 900 ms alone cut people off mid-sentence, 9 Dec)
+            // follow-ups get 1.6 s: people pause to think mid-reply (10 Dec: cut off)
             const uint32_t end_quiet = ask_handsfree ? 1600 : WAKE_END_SILENCE > 1200 ? WAKE_END_SILENCE : 1200;
             bool words_growing = cl > 0 && now_ms() - cap_at < 2000;
             bool done = (ask_heard_voice && quiet >= end_quiet && !words_growing) ||
-                        cap_quiet || cap_stalled || t >= WAKE_MAX_MS;   // a press too: 58 s (was 15, owner 11 Dec)
+                        cap_quiet || cap_stalled || t >= WAKE_MAX_MS;   // a press too: 58 s (was 15, 11 Dec)
             bool nothing = !ask_heard_voice && t >= (ask_tap ? 15000 : WAKE_NO_SPEECH);
             if (tap_end) {   // second press: send what you said, or cancel if nothing yet
                 if (ask_heard_voice) done = true; else nothing = true;
@@ -2519,7 +2517,7 @@ void app_main(void)
                 ESP_LOGI(TAG, "ask: %s after %lld ms, %u samples (voice heard %d, quiet %u ms, words last changed %lld ms ago)",
                          nothing ? "cancelled, nothing sent" : "sent", t, (unsigned)n, ask_heard_voice, (unsigned)quiet,
                          now_ms() - cap_at);
-                // how it ended, on record even on battery (owner, 16 Dec 9:03 AM: a follow-up sent only
+                // how it ended, on record even on battery (16 Dec: a follow-up sent only
                 // "What's..." while the keychain was off USB, and nothing said why)
                 const char *why = tap_end ? "BOOT press"
                                 : ask_swiped || (ask_handsfree && nothing && t < WAKE_MAX_MS) ? "Messages closed"
@@ -2536,15 +2534,15 @@ void app_main(void)
                     avatar_set_mood(nothing ? MOOD_IDLE : MOOD_WORKING);
                     shown = nothing ? MOOD_IDLE : MOOD_WORKING;
                 }
-                end_chime();   // "stopped listening", every time (owner, 9 Dec)
+                end_chime();   // "stopped listening", every time (9 Dec)
                 // silence ends with the falling beep alone, no "didn't catch
-                // that" (owner, 9 Dec: not speaking is a choice, not a failure)
+                // that" (9 Dec: not speaking is a choice, not a failure)
                 ask_tap = tap_end = false;
                 talk_finish(nothing ? 0 : n);   // 0 = cancelled quietly
                 talk = TALK_WAITING;
                 nav_chat_released();
                 if (!nothing && !nav_chat_open() && voices_chat_replies() && !ask_handsfree && !ask_dismissed) {
-                    ESP_LOGI(TAG, "ask: sent, Messages in");   // one chat (owner, 10 Dec)
+                    ESP_LOGI(TAG, "ask: sent, Messages in");   // one chat (10 Dec)
                     nav_chat_show();
                 } else if (!nothing && !nav_chat_open() && !ask_dismissed && !voicechat_on()) {   // (v2: never on home)
                     avatar_talk_wait(talk_partial());
@@ -2616,7 +2614,7 @@ void app_main(void)
         music_tick();
         STAGE("screen");
         // any touch (a tap, a swipe up to Apps or down to Settings) wakes the
-        // screen to your brightness, and counts as use (owner, 9 Dec)
+        // screen to your brightness, and counts as use (9 Dec)
         if (lv_display_get_inactive_time(NULL) < 400) {
             if (s_screen != SCREEN_AWAKE) ESP_LOGI(TAG, "screen: touched while dozing");
             screen_wake();

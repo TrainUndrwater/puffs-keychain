@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""How smooth the keychain is in real use, per screen and per build (owner, 19 Dec 11:38 AM: "do you
-actually mine logs from human usage ... If not, we should start doing it").
+"""How smooth the keychain is in real use, per screen and per build (19 Dec).
+
 
 The keychain writes a line for every animation it times as you use it ("sheet messages on pals: 37.3
 fps (...)", Voice strip's "vstrip: 58 fps (...)", "vpal: N fps") into battery.log; the bridge keeps a
@@ -14,7 +14,7 @@ rose 9% or more (a speed-up that held in real use).
 
     tools/fps_report.py                     # ~/Documents/Puffs/Logs/puffs-battery.log
     tools/fps_report.py LOG [LOG...]
-Since 20 Dec it also says how the vibration did (owner, 7:43 PM: watch the haptic logs as well as fps): per build, the
+Since 20 Dec it also says how the vibration did (owner: watch the haptic logs as well as fps): per build, the
 minutes' "buzz:" counts and every "buzz cut short / slow / fault" line.
 
     tools/fps_report.py --brief             # only the flags and the slowest screens (preflash prints this)

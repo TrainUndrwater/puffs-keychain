@@ -1,4 +1,4 @@
-"""Owner 22 Dec 10:28 PM: "See how the caption is being cut off, there's a height restriction". The Gallery caption
+"""22 Dec: the caption was cut off.. The Gallery caption
 sizes to its words: the prompt in up to 2 lines (then "..."), the time on its own line, the box inside the round glass."""
 import math
 import re

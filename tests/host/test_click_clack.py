@@ -1,4 +1,4 @@
-"""The Click with the new speaker (owner, 17 Dec 11:06 AM): a brighter CLACK, louder at 100%, and
+"""The Click with the new speaker (17 Dec): a brighter CLACK, louder at 100%, and
 Click volume (its curve: test_click_curve.py) applied to the samples, not the codec."""
 import os, unittest
 

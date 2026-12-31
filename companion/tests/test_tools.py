@@ -104,7 +104,7 @@ class ToolsTest(unittest.TestCase):
         self.assertIn("Socks", self.tools.run("list_read", {"list": "christmas"})[0])
 
     def test_lists_in_context(self):
-        # owner, 16 Dec 8:43 AM: "presents for my kids" spent a round on list_read before answering
+        # 16 Dec: a question the lists could answer spent a round on list_read before answering
         self.assertIn("no lists yet", self.tools.context())
         self.tools.run("list_add", {"list": "christmas", "items": ["Lego set", "Scarf"]})
         self.tools.run("list_add", {"list": "groceries", "items": ["Milk"]})
@@ -320,7 +320,7 @@ class LoopTest(unittest.TestCase):
 
 
 class NewEmailNoSearch(unittest.TestCase):
-    """Owner, 16 Dec 9:33: "draft an email to my dad..." searched mail for 25 s first, said the draft
+    """16 Dec: a request to draft an email searched mail for 25 s first, said the draft
     was ready before draft_email ran, and the keychain gave up. A new email goes straight to a draft."""
 
     def test_prompt(self):
@@ -338,7 +338,7 @@ class NewEmailNoSearch(unittest.TestCase):
 
 
 class Contacts(unittest.TestCase):
-    """Read only, through Puffs Contacts (owner's yes, 21 Dec 2:08 PM). Made-up people only."""
+    """Read only, through Puffs Contacts (21 Dec). Made-up people only."""
 
     def run_with(self, answer, query="Robin's address"):
         import puffs_helpers

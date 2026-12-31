@@ -1,4 +1,4 @@
-"""iOS redesign 03 and 05 (owner approved 12 Dec, 10:12 PM): the shared chat keeps its structure
+"""iOS redesign 03 and 05 (12 Dec): the shared chat keeps its structure
 (solid blue and white bubbles, tails, the x 40..426 column, the pal at 50% behind); the timestamp
 drops to 16 px grey, the typing bubble's dots grow to the mockup's 11 px, soft black fades sit at
 the top and bottom edges (static, no blur), and the grabber becomes the slim home bar."""
@@ -17,11 +17,11 @@ class ChatLook(unittest.TestCase):
         self.assertIn("#define CHAT_FONT_STAMP (&inter_semibold_16)", NAV)
         self.assertIn("label(row, CHAT_FONT_STAMP, s_light ? 0x8E8E93 : CHAT_C_STAMP, t);", body("static void maybe_timestamp(void)", 1200))
         self.assertIn("label(row, CHAT_FONT_STAMP, s_light ? 0x8E8E93 : CHAT_C_STAMP, st);", NAV)   # restored ones too
-        self.assertIn("#define CHAT_C_STAMP    0xFFFFFD", NAV)   # white in dark mode (owner, 19 Dec 7:53 AM)
+        self.assertIn("#define CHAT_C_STAMP    0xFFFFFD", NAV)   # white in dark mode (19 Dec)
         self.assertIn("#define CHAT_FONT_TIME  (&inter_semibold_20)", NAV)                          # notes keep theirs
 
     def test_no_soft_fades(self):
-        # owner, 13 Dec: "get rid of soft fades" (see-through strips mixed over every scrolling frame)
+        # 13 Dec: no soft fades (see-through strips mixed over every scrolling frame)
         self.assertNotIn("s_chat_fade[", NAV)
         self.assertNotIn("s_chat_bfade", NAV)
         self.assertNotIn("CHAT_FADE_H", NAV)

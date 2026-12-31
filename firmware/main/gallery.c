@@ -35,7 +35,7 @@
 #include "sprites.h"
 #include "arena.h"   // arena_lend: the face's frame blocks lent while an app covers home (logged)
 #include "watch.h"   // watch_warm_free: Alerts' made-ahead picture gives way to a drawing
-#include "psram_top.h"   // psram_malloc_if_room: no failed asks when PSRAM is short (27 Dec 16:56)
+#include "psram_top.h"   // psram_malloc_if_room: no failed asks when PSRAM is short (27 Dec)
 #include "iram_logic.h"   // iram_room: the card buffer only with the floor left over
 #include "bigbuf.h"   // the two frame blocks (26 Dec): the grow, the open picture, the player's pair
 #include <stdio.h>
@@ -94,8 +94,8 @@ static int s_tiles;                     // tiles made (== s_n at the time)
 static uint16_t *s_full;                // the open drawing's pixels
 static lv_image_dsc_t s_fdsc;
 static uint32_t s_full_id;              // whose pixels s_full holds
-// Its neighbours, decoded full size once it has landed (23 Dec 7:35 AM: "Swiping left and right in the gallery is
-// super janky": 4-6 fps, each side a thumbnail scaled 3x every frame). [0] newer (left), [1] older (right): a swipe
+// Its neighbours, decoded full size once it has landed (23 Dec: swiping was jerky:
+// 4-6 fps, each side a thumbnail scaled 3x every frame). [0] newer (left), [1] older (right): a swipe
 // moves three 1:1 pictures and nothing is decoded or scaled while it moves; landing takes the one ready (no blur).
 static uint16_t *s_nb[2];
 static lv_image_dsc_t s_nbdsc[2];
@@ -124,7 +124,7 @@ static uint8_t *read_all(const char *p, int *n, int max)
     FILE *f = fopen(p, "rb");
     if (!f) return NULL;
     long len = fseek(f, 0, SEEK_END) == 0 ? ftell(f) : -1;
-    // only with room for it (27 Dec 16:56: 18 failed asks, the last 47 KB, and "no file" said for no room)
+    // only with room for it (27 Dec: 18 failed asks, the last 47 KB, and "no file" said for no room)
     uint8_t *b = len > 0 && len <= max && fseek(f, 0, SEEK_SET) == 0 ? psram_malloc_if_room(len, PSRAM_ROOM_SPARE) : NULL;
     if (!b && len > 0 && len <= max) *n = READ_NO_ROOM;
     if (b && fread(b, 1, len, f) != (size_t)len) { heap_caps_free(b); b = NULL; }
@@ -746,7 +746,7 @@ static void nb_drop(int k)
     bigbuf_put(s_nb[k]);
     s_nb[k] = NULL;
 }
-// The grow (owner, 22 Dec 7:33 PM: "expand animation in gallery needs to be smoother"): the full picture's decode waited
+// The grow (22 Dec): the full picture's decode waited
 // for nothing and ran beside it, and the thumbnail was scaled smooth every frame. Now: nearest-pixel scaling while it moves
 // (the smooth one again on its last frame), and the decode starts once it has landed. Frames counted: "gallery: grow".
 static lv_obj_t *s_side[2];   // full screen's neighbours while paging: [0] newer (left), [1] older (right)
@@ -876,7 +876,7 @@ void gallery_tick(void)
     s_call_held = false;
     anim_start();
 }
-// Swipe down to put it back (22 Dec 8:47 PM: "swiping down on an expanded gallery image is super janky"): the picture
+// Swipe down to put it back (22 Dec: swiping down was jerky): the picture
 // follows the finger 1:1 (moved, never scaled while it follows; the background holds still), then on letting go it
 // springs into its tile (the shared one), or springs back full screen if it hadn't gone far. Frames counted: "gallery: drag".
 #define DRAG_START_PX 10
@@ -934,8 +934,8 @@ static void drag_release(void)
         return;
     } else ui_grow_spring(s_vimg, back_exec, NULL, 1000, 0);
 }
-// Side to side on the shared swipe (owner, 22 Dec 10:29 PM: "the same swipe technology as like music ... the drag
-// follows my finger"): ui_drag 1:1, the neighbour beside it from its thumbnail (never black), the ends stretch on the
+// Side to side on the shared swipe (22 Dec):
+// ui_drag 1:1, the neighbour beside it from its thumbnail (never black), the ends stretch on the
 // shared band, a flick or half a page turns it on the shared curve. Frames counted: "gallery: page".
 static void page_put(int32_t off)
 {
@@ -944,8 +944,8 @@ static void page_put(int32_t off)
     if (s_side[1]) lv_obj_set_style_translate_x(s_side[1], off + UI_PAGER_W, 0);
 }
 // A drawing shown from its thumbnail while a finger moves it: the neighbour not decoded yet, and the one just turned to
-// (its full picture takes 0.6-0.9 s more). LVGL scaled each 3x through its transform in every frame: 4-7 fps on 28 Dec
-// 8:53, and the "enlarge once" of that morning needed a 424 KB block the open picture was still waiting for. Now drawn
+// (its full picture takes 0.6-0.9 s more). LVGL scaled each 3x through its transform in every frame: 4-7 fps on 28 Dec,
+// and the "enlarge once" of that morning needed a 424 KB block the open picture was still waiting for. Now drawn
 // as Faces does (pal_fast_blit): nearest-pixel rows straight into the strip, no block, so no room to run out of and
 // nothing to give back to a call. At rest LVGL draws it smooth as before.
 static void thumb_quick_cb(lv_event_t *e)   // LV_EVENT_DRAW_MAIN, before the image's own draw (PREPROCESS)
@@ -1014,8 +1014,8 @@ static void page_begin(lv_point_t p)
     s_side[1] = side_make(s_cur + 1, UI_PAGER_W);
     s_quick = 0;
 }
-// On the shared carousel (owner, 23 Dec 8:10 AM: "it snaps back to where I was dragging from and then displays the
-// full screen image ... the same carousel paradigm as the music switcher"; the settle ran to the wrong side, then the
+// On the shared carousel (23 Dec: it snapped back before showing the next picture; now the same carousel as Music;
+// the settle ran to the wrong side, then the
 // swap). ui_carousel: the strip's x across every drawing, the flick projected one page a swipe, Sonos' spring, and
 // the next drawing shown only once the spring has settled on it (page_settled).
 static int s_pg_to;
@@ -1129,8 +1129,8 @@ static void view_dots(void)   // the shared dots (ui_pager: small dots, the one 
     gallery_dots(s_tiles, s_cur, &f, &k);
     if (s_dots) lv_obj_delete(s_dots);
     s_dots = ui_dots_create(s_view, k);
-    // where every pager's dots sit, at the bottom of the glass (23 Dec 7:35 AM: "The carousel progress bubbles should
-    // be at the bottom of the screen"), under the caption (its bottom CAP_BOTTOM up)
+    // where every pager's dots sit, at the bottom of the glass (23 Dec: the dots belong at the bottom of the screen),
+    // under the caption (its bottom CAP_BOTTOM up)
     ui_dots_set(s_dots, s_cur - f);
 }
 static int s_slides;   // tiles on their way over a deleted one's place
@@ -1165,7 +1165,7 @@ static void view_show(int i)   // the drawing i full screen: its thumbnail scale
         if (s_pal_lent) arena_lend(SPR_LEND_GVIEW, true);
         s_pill = lv_obj_create(s_view);
         lv_obj_remove_style_all(s_pill);
-        // The caption sizes to its words (22 Dec 10:28 PM: "the caption is being cut off, there's a height restriction"):
+        // The caption sizes to its words (22 Dec: the caption was cut off):
         // the prompt in up to 2 lines (then "..."), the time on its own line under it, the box clear of the round edge
         lv_obj_set_size(s_pill, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
         lv_obj_set_style_pad_hor(s_pill, CAP_PAD_X, 0);
@@ -1337,7 +1337,7 @@ static void grow_from(lv_obj_t *tile)
     s_grow_us = esp_timer_get_time();
     ui_meas_begin("gallery grow");
     lv_image_set_antialias(s_vimg, false);   // nearest pixel while it moves
-    // (black: the view's own colour) a frame block, the face's lent ones first; only with room (27 Dec 16:56: PSRAM's
+    // (black: the view's own colour) a frame block, the face's lent ones first; only with room (27 Dec: PSRAM's
     // largest 32 KB): else the thumbnail grows, scaled by LVGL, as before the hand-drawn grow
     s_gbuf = bigbuf_get_if_room(466 * 466 * 2, PSRAM_ROOM_SPARE);
     if (s_gbuf) memset(s_gbuf, 0, 466 * 466 * 2);
@@ -1898,7 +1898,7 @@ static bool nb_next(void)
         }
     bsp_display_unlock();
     if (k < 0) return false;
-    // only at the glass's size, shown 1:1 (23 Dec 8:09 AM: 352 px sides, scaled every frame, swiped at 6 fps); no room
+    // only at the glass's size, shown 1:1 (23 Dec: 352 px sides, scaled every frame, swiped at 6 fps); no room
     // while the pal's frames are still going: asked again shortly, not given up on (8:09: "no room, largest 256 KB")
     size_t big = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
     int side = gallery_full_side(heap_caps_get_free_size(MALLOC_CAP_SPIRAM), big) == GALLERY_GLASS ? GALLERY_GLASS : 0;
@@ -1954,14 +1954,14 @@ static void worker(void *arg)
             int n = 0;
             char p[64];
             path(p, sizeof(p), full, ".jpg");
-            // the glass's own size when there's a piece for it (22 Dec 8:47 PM: "swiping down ... super janky"): shown
+            // the glass's own size when there's a piece for it (22 Dec: swiping down was jerky): shown
             // 1:1, moved by the finger without a scale every frame; else Messages' size, scaled as before
-            // Alerts' made-ahead picture (~434 KB, remade on home later) goes first (26 Dec 10:15: the first open after
+            // Alerts' made-ahead picture (~434 KB, remade on home later) goes first (26 Dec: the first open after
             // boot ran PSRAM dry, largest 49 KB, and drawing 20 showed no frame), as the camera player's still does
             watch_warm_free();
             for (int t = 0; t < 10 && s_pal_lent && !sprites_frames_released(); t++) vTaskDelay(pdMS_TO_TICKS(40));   // its room first
-            // the grow's own 424 KB picture goes first
-            // : its size was chosen while the grow still held it, so one 560 KB block gave 352 px
+            // the grow's own 424 KB picture goes first:
+            // its size was chosen while the grow still held it, so one 560 KB block gave 352 px
             // (largest 288 KB), 464 fitting 100 ms later; grow_done frees it on the LVGL side, the thumbnail standing in
             int gw = 0;
             for (; gw < GALLERY_GROW_WAIT_MS / 20 && s_gbuf; gw++) vTaskDelay(pdMS_TO_TICKS(20));   // a cap: then as before

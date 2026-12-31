@@ -1,5 +1,5 @@
-"""In a live call nothing in Messages is ever behind the waveform (owner, 21 Dec 11:59 AM: "GPT narrated a very long
-message, and that long white message actually spanned past the listening equalizer ... It's only above"). The real layout
+"""In a live call nothing in Messages is ever behind the waveform (21 Dec).
+The real layout
 code from nav.c, run in real LVGL."""
 import re
 import unittest
@@ -75,7 +75,7 @@ class UnderTheFrostedStrip(unittest.TestCase):
         got = {k: list(map(int, v)) for k, *v in out}
         cap = got["cap"][0]
         top, bottom, clip = got["long"]
-        self.assertEqual(clip, 466)                       # Messages runs under the frosted strip (owner, 22 Dec 7:58 AM)
+        self.assertEqual(clip, 466)                       # Messages runs under the frosted strip (22 Dec)
         self.assertAlmostEqual(bottom, cap - 14 - 18, delta=1)          # yet the last words rest above it, in view
         self.assertLess(top, 0)                           # and the start has gone up
         self.assertTrue(all(int(v[0]) < 80 for k, *v in out if k == "scroll"), out)   # so it keeps following

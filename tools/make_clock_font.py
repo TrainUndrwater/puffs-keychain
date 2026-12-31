@@ -1,6 +1,6 @@
 """The UI v2 face clock's font: Oswald at weight 500 (Medium), 180 px, digits and colon, 4 bpp, written
 into firmware/main/oswald_180_clock.c in place of lv_font_conv's glyphs (lv_font_conv can't pick a weight
-of a variable font). Owner, 19 Dec 4:12 PM: the clock on the device was skinnier than the mockup, which
+of a variable font). 19 Dec: the clock on the device was skinnier than the mockup, which
 drew weight 500. Source: firmware/fonts/Oswald-wght.ttf (sha256 5b38c246e255a12f5712d640d56bcced0472466fc68983d2d0410ec0457c2817) (SIL OFL 1.1, OFL-Oswald.txt), rendered with
 FreeType through Pillow at wght=500. Run with a Python that has Pillow:
     python -I tools/make_clock_font.py firmware/fonts/Oswald-wght.ttf firmware/main/oswald_180_clock.c

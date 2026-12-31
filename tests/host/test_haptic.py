@@ -130,7 +130,7 @@ class HapticLogic(unittest.TestCase):
                     self.assertGreaterEqual(s.ms, 50, name)
 
     def test_silent_on_is_the_crisp_switch(self):
-        # 16 Dec 6:00 PM: closer to an iPhone's ring switch: two short firm taps
+        # 16 Dec: closer to an iPhone's ring switch: two short firm taps
         on = self.lib.haptic_pattern(1).contents
         self.assertEqual([(s.level, s.ms) for s in on.steps[:on.n]], [(127, 25), (0, 70), (127, 25)])
 
@@ -221,7 +221,7 @@ class Make(ctypes.Structure):
 
 
 LAB = ["Silent on", "UI (every tap)", "Success", "Start", "Stop", "Error", "Heartbeat", "Purr on",
-       "Purr off", "Purr, quick"]   # Long and Silent, three gone (owner, 16 Dec 8:17 PM)   # Music up / down / up, fast gone (owner, 17 Dec 1:04 PM)
+       "Purr off", "Purr, quick"]   # Long and Silent, three gone (16 Dec)   # Music up / down / up, fast gone (17 Dec)
 BRAKE = (-100, 6)
 
 
@@ -271,7 +271,7 @@ class HapticLab(unittest.TestCase):
         return i, self.lib.hl_preset(i)
 
     def test_multi_pulse_presets_play_each_pulse(self):
-        """Owner, 20 Dec 12:24 PM: Start and Silent on felt like one pulse. Every multi-pulse preset: N
+        """20 Dec: Start and Silent on felt like one pulse. Every multi-pulse preset: N
         drive runs, a brake after each where the preset brakes, a real gap (>= 60 ms) between them, and
         (the player, haptic.c) each pulse after a braked pause starts fresh, from standby, with its kick."""
         seen = set()
@@ -340,7 +340,7 @@ class HapticLab(unittest.TestCase):
         def raw(name):
             _, p = self.preset(name)
             return [(s.level, s.ms) for s in p.contents.s[:p.contents.n]]
-        self.assertEqual(raw("UI (every tap)"), [(104, 4)])   # 30 % stronger (10:03 PM);                 # one cycle, then 30 % shorter (owner 7:37 PM)
+        self.assertEqual(raw("UI (every tap)"), [(104, 4)])   # 30 % stronger;                 # one cycle, then 30 % shorter
         self.assertEqual(raw("Start"), [(127, 4), (0, 70), (127, 4)])   # click click
         self.assertEqual(raw("Success"), [(70, 25), (0, 60), (127, 35)])   # kept exactly
         for gone in ("Tap", "Double tap", "Failure", "Retry", "Notification", "Music up", "Music down", "Music up, fast"):
@@ -350,8 +350,8 @@ class HapticLab(unittest.TestCase):
         self.assertEqual(len(purr), 30)                          # more steps than the firmware's patterns allow
         self.assertEqual(sum(ms for _, ms in purr), 600)
         lv = [l for l, _ in purr]
-        self.assertTrue(lv[0] < 50 and lv[-1] == 127 and lv == sorted(lv))   # fade to swell (10:17 PM)
-        self.assertEqual([l for l, _ in raw("Purr off")], lv[::-1])   # swell to fade (10:17 PM)
+        self.assertTrue(lv[0] < 50 and lv[-1] == 127 and lv == sorted(lv))   # fade to swell
+        self.assertEqual([l for l, _ in raw("Purr off")], lv[::-1])   # swell to fade
         q = raw("Purr, quick")   # 10:10 PM: half as long, low for 60 %, then the swell to full
         self.assertEqual(sum(ms for _, ms in q), 300)
         self.assertTrue(max(l for l, _ in q[:9]) < 60 and q[-1][0] == 127 and [l for l, _ in q] == sorted(l for l, _ in q))
@@ -495,7 +495,7 @@ class Dot(ctypes.Structure):
 
 
 class HapticDots(unittest.TestCase):
-    """Morse-style glyph (owner, 16 Dec 6:26 PM): merged pulses, dot or pill, fixed gaps, brightness."""
+    """Morse-style glyph (16 Dec): merged pulses, dot or pill, fixed gaps, brightness."""
     setUpClass = classmethod(HapticLab.setUpClass.__func__)
     tearDownClass = classmethod(HapticLab.tearDownClass.__func__)
     seq = HapticLab.seq
@@ -553,7 +553,7 @@ class HapticDots(unittest.TestCase):
 
 
 class HapticLabApp(unittest.TestCase):
-    def test_in_settings_and_built(self):   # owner, 21 Dec 12:53 PM: out of the drawer, into Settings
+    def test_in_settings_and_built(self):   # 21 Dec: out of the drawer, into Settings
         nav = (FW / "nav.c").read_text()
         self.assertNotIn("icon_tile(TILE_HAPTICS", nav)
         self.assertIn('"Haptics"', nav[nav.index("lv_obj_t *pg = s_mpage[MP_HOME] = m_page();"):nav.index("pg = s_mpage[MP_GENERAL] = m_page();")])
@@ -579,7 +579,7 @@ class HapticLabApp(unittest.TestCase):
         src = (FW / "haptic.c").read_text()
         play = src[src.index("static void play_seq"):]
         play = play[:play.index("\n}\n")]
-        self.assertIn("reverse = true;", play)   # 17 Dec 11:31 AM: always our reverse pulse, never the chip's rapid stop
+        self.assertIn("reverse = true;", play)   # 17 Dec: always our reverse pulse, never the chip's rapid stop
         self.assertNotIn("DA_CFG1_RAPID_STOP", play)
         self.assertIn("wr(DA_TOP_CFG1, base);   // at rest", play)
         self.assertIn("if (level < 0 && reverse)", src)              # reverse drive only off resonance
@@ -612,9 +612,9 @@ class HapticLabApp(unittest.TestCase):
 
 
 class TapClickNeverCutsARow(unittest.TestCase):
-    """16 Dec 10:21 PM, the test tap Click came back with: a model of the buzz queue (a newer item cuts
+    """16 Dec, the test tap Click came back with: a model of the buzz queue (a newer item cuts
     the one playing) runs every Haptics row with taps landing on every 5 ms of it; each row must still play
-    its own step list from start to end. Buttons in the Haptics app buzz too since 20 Dec 7:01 PM; what
+    its own step list from start to end. Buttons in the Haptics app buzz too since 20 Dec; what
     plays a pattern there carries UI_PRESS_OWN_HAPTIC (test_click_buzz.py)."""
     @classmethod
     def setUpClass(cls):
@@ -655,7 +655,7 @@ if __name__ == "__main__":
 
 
 class ChipFeatures(unittest.TestCase):
-    """The four DA7280 features the owner asked for on 16 Dec 6:39 PM: resonance kept, waveform
+    """The four DA7280 features the owner asked for on 16 Dec: resonance kept, waveform
     memory, Sharpness, and why amplitude PID stays off."""
     setUpClass = classmethod(HapticLab.setUpClass.__func__)
     tearDownClass = classmethod(HapticLab.tearDownClass.__func__)
@@ -808,8 +808,8 @@ class ChipFeatures(unittest.TestCase):
             self.assertIn(f'"{name}"', lab)
         self.assertIn("case PG_SET: build_settings(s_page[page]); break;", lab)
         self.assertIn("#define HAPTIC_CHIP_DEFAULT (HAPTIC_CHIP_TRACKING | HAPTIC_CHIP_KICK | HAPTIC_CHIP_CLICK)",
-                      (FW / "haptic.h").read_text())          # PID off; kick start on (7:09 PM): cfg1 at rest 0x1C
+                      (FW / "haptic.h").read_text())          # PID off; kick start on: cfg1 at rest 0x1C
         self.assertIn('nvs_set_u8(n, "hl_chip2"', c)
         self.assertIn("wr(DA_TOP_CFG1, cfg);", c)              # a switch change lands on the next buzz
-        self.assertNotIn("DA_CFG1_RAPID_STOP)", c)              # no chip rapid stop at all (17 Dec 11:31 AM)
+        self.assertNotIn("DA_CFG1_RAPID_STOP)", c)              # no chip rapid stop at all (17 Dec)
 

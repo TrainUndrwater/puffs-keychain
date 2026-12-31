@@ -1,4 +1,4 @@
-"""The bridge runs inside bridge.sb (audit fix 2, owner 18 Dec: "The full sandbox")."""
+"""The bridge runs inside bridge.sb (audit fix 2, 18 Dec)."""
 import os
 import re
 import shutil
@@ -28,7 +28,7 @@ class Profile(unittest.TestCase):
         self.assertIn("(deny appleevent-send)", sb)
         self.assertIn('(deny file-write* (literal (string-append (param "CONFIG") "/config.json")))', sb)
         self.assertNotIn('(subpath (param "HOME"))\n', sb.split("(allow file-read*", 1)[1])   # home never re-opened
-        # the Claude sign-in (~/.config/anthropic) is readable and refreshable, or asks fail (18 Dec 10:39)
+        # the Claude sign-in (~/.config/anthropic) is readable and refreshable, or asks fail (18 Dec)
         reads = sb.split("(allow file-read*", 1)[1].split("(allow file-write*", 1)[0]
         writes = sb.split("(allow file-write*", 1)[1].split(";;", 1)[0]
         self.assertIn('(subpath (param "ANTHROPIC"))', reads)
@@ -89,7 +89,7 @@ class Profile(unittest.TestCase):
         self.assertTrue(puffs_sync.BATTERY_LOG.name.startswith("puffs-"))
 
     def test_battery_copy_lives_in_the_puffs_folder(self):
-        # owner 20 Dec 8:34 AM: everything in one Puffs folder, nothing in ~/Library/Logs; the
+        # 20 Dec: everything in one Puffs folder, nothing in ~/Library/Logs; the
         # sandbox already lets the bridge write there (VAULT), so the copy keeps working
         import puffs_sync
         vault = Path(puffs_launch.params({}, sys.executable)["VAULT"])

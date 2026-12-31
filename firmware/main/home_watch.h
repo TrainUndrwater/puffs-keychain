@@ -1,11 +1,11 @@
-// The Watch home screen (owner approved 18 Dec 2026 8:37 PM, "Build it"; spec in the build kit,
+// The Watch home screen; spec in the build kit,
 // playground "Puffs Watch home screen"): a second home layout, Settings > Appearance > Home screen,
 // Pals (today's home, unchanged) or Watch. The Watch face is the pal blurred once into a picture,
 // the date on the left, a big Oswald clock on the right and a Smart Stack of cards under them
 // (alerts newest first, then weather, then now playing). Drag the stack up or down to flip cards;
 // tap one to open it. Everything else on home works as on Pals.
 //
-// Kept cheap on purpose (owner: "ensure performs well"): the pal doesn't play behind it, the
+// Kept cheap on purpose: the pal doesn't play behind it, the
 // backdrop is made once per pal and kept, nothing redraws between minutes, the minute repaints
 // only the clock's box, and each card is drawn once into a picture that is only moved while the
 // stack is dragged.

@@ -183,7 +183,7 @@ def wav_header(data_bytes: int, rate: int = 16000) -> bytes:
                        rate, rate * 2, 2, 16, b"data", data_bytes)
 
 
-# Words whisper should expect (owner, 11 Dec 6:41: it mishears a kid). The pals'
+# Words whisper should expect (11 Dec: it mishears a kid). The pals'
 # names and the things kids ask; family names go only in the local, uncommitted
 # ~/.config/puffs/word_hints.txt (one per line or comma-separated).
 WORD_HINTS = ("Puffs, Ollie, Juniper, Finn, Pip, snow, rain, sunny, "
@@ -200,7 +200,7 @@ def word_hints() -> str:
     return WORD_HINTS + (", " + extra if extra else "")
 
 
-# The asked question gets the bigger model (owner, 11 Dec 6:50: it mishears a kid);
+# The asked question gets the bigger model (11 Dec: it mishears a kid);
 # the live caption keeps the small, fast one. ~1.4 s for a 10 s ask on this Mac,
 # and the small one takes over if it's missing, fails or runs past FINAL_TIMEOUT_S.
 FINAL_MODEL = Path("~/Puffs/models/ggml-large-v3-turbo-q5_0.bin").expanduser()
@@ -223,7 +223,7 @@ def transcribe_final(cfg: dict, wav: Path) -> str:
     return transcribe(cfg, wav)
 
 
-# What Puffs just said, so the next ask is heard in context (owner, 13 Dec: a
+# What Puffs just said, so the next ask is heard in context (13 Dec: a
 # child said "singer" right after Puffs talked about singing, and it came out
 # "single" three times). Only for a few minutes; a new topic later starts fresh.
 _context = ("", 0.0)
@@ -270,7 +270,7 @@ def transcribe(cfg: dict, wav: Path, model: str | None = None, timeout: float | 
     return "" if is_hallucination(text) else text
 
 
-# What whisper says to silence or noise (owner, 10 Dec: "Just, just, just, just"
+# What whisper says to silence or noise (10 Dec: "Just, just, just, just"
 # came back from a quiet ask). The whole text must be one of these to be dropped.
 SILENCE_PHRASES = {
     "you", "bye", "thank you for watching", "thanks for watching", "thank you for watching bye",
@@ -503,7 +503,7 @@ def sync_once(cfg: dict, dev: Device) -> int:
                 continue
             is_note = NAME_RE.match(name).group(2) != "amb"
             if c_only_notes(cfg) and not is_note:
-                if old_always_on(name):   # owner, 23 Dec 2:38 PM: "Always on listening clips should be able to be removed"
+                if old_always_on(name):   # 23 Dec: always-on listening clips can be removed
                     dev.delete(name)
                     log(f"{name}: old always-on clip removed from the keychain (a copy is in sd-backup/2026-12-23-1357)")
                     done += 1
@@ -635,7 +635,7 @@ def collect_recordings(cfg: dict) -> int:
         log(warn)
     if not st.get("files_waiting"):
         return 0
-    return sync_once(c, dev)   # with the rest of Puffs (owner 20 Dec 8:34 AM)
+    return sync_once(c, dev)   # with the rest of Puffs (20 Dec)
 
 
 def append_battery_log(data: bytes, path: Path | None = None) -> bool:

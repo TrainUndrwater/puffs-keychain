@@ -1,4 +1,4 @@
-"""28 Dec 9:26: a swipe down while Puffs was starting opened Alerts before its lock was made: assert, restart.
+"""28 Dec: a swipe down while Puffs was starting opened Alerts before its lock was made: assert, restart.
 Touches are off from the screen's start until everything they can reach is made."""
 import pathlib, unittest
 M = (pathlib.Path(__file__).resolve().parents[2] / "firmware" / "main" / "main.c").read_text()

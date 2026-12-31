@@ -212,7 +212,7 @@ class Conversation(Base):
 
 class Refused(Base):
     def test_the_page_says_why_openai_refused_and_never_shows_a_key(self):
-        """Owner, 21 Dec 9:59 AM: "OpenAI couldn't start the conversation" gave them nothing to act on."""
+        """21 Dec: "OpenAI couldn't start the conversation" gave them nothing to act on."""
         send = self.ai.send
         self.ai.send = lambda o: send({"type": "error", "error": {"code": "credit_balance_exhausted", "message": "x"}}
                                       if o["type"] == "session.started" else o)
@@ -434,7 +434,7 @@ class Private(unittest.TestCase):
         return turn, ran
 
     def test_one_search_of_notes_mail_and_calendar_for_a_person(self):
-        """Owner, 21 Dec 1:44 PM: an address question searched only the notes."""
+        """21 Dec: an address question searched only the notes."""
         turn, ran = self.find({"voice_personal": True, "voice_private": True})
         self.assertIn("find_about", [d["name"] for d in turn.defs])
         said, bad = turn.run("find_about", {"query": "Robin address"})

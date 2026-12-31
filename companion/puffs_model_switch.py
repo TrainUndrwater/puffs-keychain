@@ -1,4 +1,4 @@
-"""The main switch: does Puffs run on Claude or on GPT? (owner, 21 Dec 2026)
+"""The main switch: does Puffs run on Claude or on GPT? (21 Dec 2026)
 
 "Switch to OpenAI", "use Anthropic", "switch to ChatGPT", "use Claude", "go back to Claude" and "which model are you using?" are
 answered on the Mac, with no model call and no restart. The choice is kept in
@@ -25,7 +25,7 @@ PROVIDER = {"api": "claude", "openai": "gpt"}    # -> cfg["provider"], which puf
 CHOICE_FILE = Path("~/.config/puffs/brain.json")
 
 # the names as whisper writes them ("chat GPT", "Chachi PT", "Cloud"). Shown and said as Anthropic
-# and OpenAI, like the guide (owner, 21 Dec 12:43 PM); Claude and GPT still work
+# and OpenAI, like the guide (21 Dec); Claude and GPT still work
 _OPENAI = r"(?:(?:the )?(?:chat ?g ?p ?t|chachi ?p ?t|g ?p ?t|open ?a ?i))"
 _CLAUDE = r"(?:claude|claud|clawed|clod|cloud|(?:(?:the )?mac (?:and |plus )?)?(?:anthropic|anthropics|and tropic|claude))"
 # The whole sentence has to be the request: "talk to Claude about dinner" is a normal ask.

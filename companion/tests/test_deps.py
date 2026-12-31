@@ -1,4 +1,4 @@
-"""Package guard (owner 18 Dec: enforced natively): lock verify, OSV audit, helper refusal, sandbox."""
+"""Package guard (18 Dec: enforced natively): lock verify, OSV audit, helper refusal, sandbox."""
 import json
 import sys
 import tempfile

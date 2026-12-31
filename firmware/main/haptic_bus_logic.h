@@ -1,6 +1,6 @@
 // The haptic bus's recovery: pure, so the host tests can drive it with fakes.
 //
-// 27 Dec 20:03: from the first I2C timeout on the DA7280's own bus every buzz failed, its stop included, until
+// 27 Dec: from the first I2C timeout on the DA7280's own bus every buzz failed, its stop included, until
 // a reboot ("haptics crashed"). After a dropped buzz whose stop write failed too: the driver's own reset
 // (i2c_master_bus_reset) first, then a check that the chip answers; if not, the bus and device are made anew (as at
 // boot: freed, the lines clocked free, a new controller and interrupt on the haptic task's core) and checked again.

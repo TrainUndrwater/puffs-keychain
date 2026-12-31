@@ -1,4 +1,4 @@
-"""Owner, 17 Dec 5:56 PM: make the notes search faster. vault_search answers from the notes kept in
+"""17 Dec: make the notes search faster. vault_search answers from the notes kept in
 memory (NoteIndex), with FileVault.search's rule, and a notes lookup says "Checking your notes" and
 gets the longer budget."""
 import sys

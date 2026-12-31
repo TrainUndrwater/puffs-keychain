@@ -1,5 +1,5 @@
-"""Turns answered without Claude stay in the conversation (owner, 20 Dec 6:57 PM: "it needs some sort of
-persistence in terms of a few messages"): Tell Puffs, a tapped alert and music were never in its history."""
+"""Turns answered without Claude stay in the conversation (20 Dec):
+Tell Puffs, a tapped alert and music were never in its history."""
 import sys
 import time
 import unittest

@@ -1,4 +1,4 @@
-"""A call never ends because the Mac went away (owner, 22 Dec 11:54 AM: "Lost your Mac, so I ended the call" after
+"""A call never ends because the Mac went away (22 Dec: "Lost your Mac, so I ended the call" after
 63 s at -71 to -74 dBm, and a "Mac not connected" notice while chatting; the goal is no Mac dependencies).
 The sound already goes straight to OpenAI, so Puffs carries the call on by itself with its own tools; a tool that
 needs the Mac is answered in words; the Mac's offline state is debounced and never shown during a call."""

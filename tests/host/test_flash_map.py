@@ -1,4 +1,4 @@
-"""No task with its stack in PSRAM maps flash: that stops the chip (30 Dec 1:55 PM, GET /api/ota; flash_reach.py says why)."""
+"""No task with its stack in PSRAM maps flash: that stops the chip (30 Dec, GET /api/ota; flash_reach.py says why)."""
 import pathlib
 import unittest
 

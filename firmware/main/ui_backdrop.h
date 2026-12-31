@@ -1,6 +1,6 @@
 #pragma once
 // A gradient backdrop made of opaque dithered bands: two colours across the top, a third
-// rising from below (the look of Music's backdrop, owner 11 Dec). Every frame is a plain copy
+// rising from below (the look of Music's backdrop, 11 Dec). Every frame is a plain copy
 // of small tiles that stay in the data cache, not a full-screen picture read from PSRAM and
 // not a see-through layer: the cheapest full-screen backdrop this panel can have. One object
 // copies the tile rows straight onto the strip (36 tiled images cost a draw call per 4 rows).
@@ -17,8 +17,7 @@
 #define UI_BD_H       466
 #define UI_BD_NBANDS  (1 + (UI_BD_H - UI_BD_GLOW_Y + UI_BD_BAND_H - 1) / UI_BD_BAND_H)
 
-// Messages' and Alerts' gradient, the same for every pal (owner, 22 Dec 12:25 PM: "just the same purple
-// 4-color gradient when the purple monster is shown ... it doesn't change, even if you switch avatars").
+// Messages' and Alerts' gradient, the same for every pal (22 Dec).
 // The purple monster's own colours, worked out as the keychain did per pal until then (avatar_pal_colours
 // at 65%: every other pixel, near-black left out), averaged over the 60 frames of its idle.bin.
 #define PUFFS_PURPLE_TL 0x786474   // top left
@@ -52,8 +51,8 @@ void ui_backdrop_free(ui_backdrop_t *b);
 bool ui_backdrop_ready(const ui_backdrop_t *b);
 size_t ui_backdrop_bytes(int w);
 
-// Text drawn straight over a gradient gets Music's faint soft shadow (owner, 11 Dec 12:28 for
-// Music; 13 Dec: "add that glow to all text and titles over a gradient"): the same text in
+// Text drawn straight over a gradient gets Music's faint soft shadow (11 Dec for
+// Music; 13 Dec: the glow on all text over a gradient): the same text in
 // black at ~35%, 1 px lower, drawn under the label by the label itself. No second object,
 // nothing to keep in step; inside a ui_cache row it is part of the row's one-time picture.
 #define UI_BD_SHADOW_OPA 90

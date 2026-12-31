@@ -1,5 +1,5 @@
-"""19 Dec 3:39 PM: Settings and Haptics closed while the owner was scrolling ("it feels like the bottom 25% is
-reserved for swipe away"). A close starts only in the bottom edge band (28 px) and needs a mostly-upward drag of
+"""19 Dec: Settings and Haptics closed while the owner was scrolling (the bottom quarter closed them).
+A close starts only in the bottom edge band (28 px) and needs a mostly-upward drag of
 40 px+; a press above the band is a plain scroll, however fast it flicks up."""
 import ctypes, pathlib, re, subprocess, tempfile, unittest
 
@@ -59,7 +59,7 @@ class PullDownOnlyOnThePanel(unittest.TestCase):
 
 
 class PullDownTurnedDownStaysAlone(unittest.TestCase):
-    """20 Dec 13:09, two panics (cause 28, address 0x30) in pull_down_tick: a press it turned down (mode -1) fell
+    """20 Dec, two panics (cause 28, address 0x30) in pull_down_tick: a press it turned down (mode -1) fell
     through to the drag and moved s_pd.panel, NULL before the first pull since boot (or the last app, or Messages).
     Only mode 2 moves anything."""
 
@@ -80,8 +80,8 @@ class PullDownTurnedDownStaysAlone(unittest.TestCase):
 
 
 class PullDownFromWhereTheFingerLanded(unittest.TestCase):
-    """Owner 20 Dec 1:49 PM: a pull down from the top of Messages was "inconsistent, even when I'm starting from
-    swiping off the screen". The 10 ms tick first saw a quick finger 10-30 px in, past the top band. Every pull is
+    """20 Dec: a pull down from the top of Messages was inconsistent..
+    The 10 ms tick first saw a quick finger 10-30 px in, past the top band. Every pull is
     now measured from where the touch landed (the touch read itself), for Messages and every app alike."""
 
     def test_landing_point(self):

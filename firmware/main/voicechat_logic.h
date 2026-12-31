@@ -1,6 +1,6 @@
 // Voice chat (beta), the maths with no LVGL in it (voicechat.c draws; tests/host/test_voicechat.py
 // compiles this file and runs it). Spec: voice-strip-kit/build-spec.md, the playground "Puffs voice
-// message playground" (owner approved 19 Dec 10:05 AM). All coordinates are the 466 px round screen.
+// message playground" (19 Dec). All coordinates are the 466 px round screen.
 //
 // The strip: VC_PILLS rounded pills across the whole dark pill, newest on the right, one new pill every VC_STEP_MS, sliding
 // left smoothly in between (frac). A pill is VC_PILL_W wide and VC_PILL_W + VC_PILL_MAXH * level
@@ -22,8 +22,8 @@
 #define VC_RIGHT      314.0f           // the newest pill's centre at rest; sliding in it ends at 322, clear of Stop (339)
 #define VC_X0         (VC_RIGHT - (VC_PILLS - 1) * VC_PITCH)   // 89: the oldest shown pill's centre x at rest
 #define VC_Y          354              // the strip's centre line (the buttons', 27 Dec)
-#define VC_PILL_W     4                // thinner, clearer gaps (owner's reference, 3:23 PM)
-#define VC_PILL_MAXH  46               // 4 + 46: a 50 px tallest bar (27 Dec; 48 since 19 Dec 3:37 PM)
+#define VC_PILL_W     4                // thinner, clearer gaps (owner's reference)
+#define VC_PILL_MAXH  46               // 4 + 46: a 50 px tallest bar (27 Dec; 48 since 19 Dec)
 #define VC_STEP_MS    85               // one pill per step
 #define VC_FADE_PX    15               // the left end: the oldest softens as it slides out (was 50: it read as empty)
 #define VC_QUIET      0.05f            // under this a pill is a quiet dot (half strength)
@@ -54,13 +54,13 @@ typedef struct {
     uint8_t hist[VC_HIST];   // levels 0..255, oldest first, the newest last
     uint8_t peak;            // the loudest level fed since the last push
     int64_t next_ms;         // when the next pill is due
-    // the level from your voice (owner photo, 19 Dec 12:53 PM: the bars were nearly all at full height):
+    // the level from your voice (owner photo, 19 Dec: the bars were nearly all at full height):
     // the RMS of each 85 ms window in dBFS, placed between a tracked noise floor and speech level
     float pow_sum;           // mean-square power fed since the last push (vc_strip_feed_db)
     int pow_n;
     float floor_db, speech_db;   // the tracked noise floor and speech level (dBFS)
     uint8_t last;            // the previous pill, for a little easing
-    // this recording, for one battery.log line at its end (tuning from the real mic, 3:22 PM)
+    // this recording, for one battery.log line at its end (tuning from the real mic)
     uint16_t n, n_voiced, n_hi, n_dot;   // windows; above the gate; above 80%; dots
     float sum_lvl, sum_db, max_db;       // levels (voiced); dBFS (voiced); the loudest window
     // a live call: Puffs' voice comes from its own sound, far louder than yours at the mic. Each keeps its own tracking
@@ -75,8 +75,8 @@ int vc_strip_tick(vc_strip_t *s, int64_t now_ms);           // pushes the pills 
 float vc_strip_frac(const vc_strip_t *s, int64_t now_ms);   // 0 just pushed .. 1 the next one is due
 float vc_level_from_dbfs(float db);                         // the voice arc's mapping: -60 dBFS 0 .. -42 1
 // The strip's voice level: one RMS reading in dBFS (any rate, ~one per audio frame). At the push, the
-// window's RMS is placed against the floor and the speech level (owner, 19 Dec 3:22 PM: "still a bit
-// more intense than it needs to be", and the Claude app's own strip as the feel): near the floor a dot;
+// window's RMS is placed against the floor and the speech level (19 Dec: a little calmer,
+// and the Claude app's own strip as the feel): near the floor a dot;
 // up to the speech level a short bar, at most ~33%; stressed syllables 55-70%; ~12 dB over it 80%, and
 // only past that toward full height. The speech level is a slow average of the voiced windows (quick in
 // the first second, so a loud first word doesn't set it), the floor drops fast and rises slowly.
@@ -150,7 +150,7 @@ vc_wave_t vc_wave_face_step(int64_t now_ms, int64_t last_ms, int64_t face_ms, in
 // (with the last one's). r[4] = x1, y1, x2, y2; false: nothing shown.
 bool vc_strip_rect(const uint8_t *hist, float frac, int r[4]);
 
-// ---- v2 (owner 19 Dec 10:32 AM: "do it all")
+// ---- v2 (19 Dec)
 // One frame's rows without the black at both ends (the sprites' packed rows): per row u16 first x,
 // u16 count, that many RGB565 pixels. Returns the bytes written (out holds at most h*4 + w*h*2).
 size_t vc_pack_rows(const uint16_t *px, int w, int h, uint8_t *out);
@@ -168,7 +168,7 @@ int vc_face_top(int pal_w, int pal_h, int scale, int pal_top, int scene_bottom);
 #define VC_SCENE_MIN_W 350   // art wider than this is a scene; creature's art is 341 px and stays a pal (23 Dec audit: 340 made it a scene)
 int vc_face_scale_for(int pal_w, int pal_want, int scene_want);
 
-// Face profiles (owner, 23 Dec 5:57 PM: "every face needs its own profile ... positioning, scale, height and width"):
+// Face profiles (23 Dec):
 // one line a face in the card's puffs/face-profiles.txt (from the Mac's ~/.config/puffs/face-profiles.txt),
 //   <face> [grow=P] [width=W] [top=Y] [bottom=Y] [dx=N] [start=F]      # comment
 // grow: P% of the automatic size, its foot where the automatic one is; width: the art's width on the screen;
@@ -192,7 +192,7 @@ int vc_still_frame(int frames);
 // the face at boot after freeze restarts in a row: 0 as saved, 1 the built-in set, 2 none from the card
 int vc_boot_face_mode(int freezes_in_a_row);
 
-// ---- the pal in a circle (owner 19 Dec 11:18 AM: "Puffs' guy needs to be in a circle"). Made once per pal.
+// ---- the pal in a circle (19 Dec). Made once per pal.
 // The pal's black backdrop (dark pixels joined to the picture's edge) is see-through: a 0, the pal 255.
 // stack holds w*h entries.
 void vc_bg_mask(const uint16_t *px, int w, int h, uint8_t *a, uint32_t *stack);
@@ -200,7 +200,7 @@ void vc_bg_mask(const uint16_t *px, int w, int h, uint8_t *a, uint32_t *stack);
 // (The frosted glass moved to ui_frost_logic.c, 27 Dec: half size, kept across strips.)
 
 
-// ---- the face's clock, drawn straight from the font's 4 bpp digits (owner photo, 19 Dec 2:22 PM: the
+// ---- the face's clock, drawn straight from the font's 4 bpp digits (owner photo, 19 Dec: the
 // clock had gone). It used to be an offscreen label pictured with a ~200 KB snapshot once a minute; when
 // PSRAM was in pieces after the record screen and Messages, the picture failed and the clock stayed
 // blank until home was shown again. Now its one buffer is made once, at the face's build, and each
@@ -222,19 +222,19 @@ int vc_clock_render_scaled(const char *text, const vc_glyph_t *g, const uint8_t 
                            int lh, int base, int pct, uint8_t *a, int aw);
 
 
-// The clock's grey stops with a touch of the pal's own colour (owner, 19 Dec 3:12 PM: "a slight color
-// similarity between clock and avatar ... all pals"): the pal's mean colour, brought to the stop's own
+// The clock's grey stops with a touch of the pal's own colour (19 Dec):
+// the pal's mean colour, brought to the stop's own
 // lightness, mixed in at up to VC_TINT_MIX, less the greyer the pal is. 0xRRGGBB in and out.
 #define VC_TINT_MIX 0.14f
 uint32_t vc_clock_tint(uint32_t stop, uint32_t pal);
 
-// The send / stop button's own tap (owner, 21 Dec 1:44 PM: "a few taps of the stop icon ... for it to actually
-// stop"): a release inside the button's hit box (half its side, about the centre) that moved less than
+// The send / stop button's own tap (21 Dec):
+// a release inside the button's hit box (half its side, about the centre) that moved less than
 // VC_TAP_SLOP from where it landed counts, whatever LVGL made of a small slide (a scroll or a drag eats its click)
 #define VC_TAP_SLOP 24
 bool vc_tap_counts(int x0, int y0, int x1, int y1, int cx, int cy, int half);
 
-// In a call, whose voice the strip shows (owner, 21 Dec 2:09 PM: "no waveform when I'm talking"): OpenAI's track
+// In a call, whose voice the strip shows (21 Dec): OpenAI's track
 // sends sound all the time, silence too, so "playing" alone meant Puffs always; Puffs only while it's audible
 #define VC_PUFFS_AUDIBLE_DB -55.0f
 bool vc_puffs_speaks(bool playing, float puffs_db);

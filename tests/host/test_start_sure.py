@@ -1,4 +1,4 @@
-"""30 Dec, 8:42 AM: "play it upstairs" asked every room till all agreed, one of them missed one question on weak Wi-Fi, and nothing
+"""30 Dec: a request for the upstairs rooms asked every room till all agreed, one of them missed one question on weak Wi-Fi, and nothing
 was ever ordered or tried again. Now only the leader is waited for, the others join as it goes on, and a request is tried for a
 minute. The real sonos_direct.c and music.c against a made-up home (start_world.py). Nothing goes to any speaker."""
 import re

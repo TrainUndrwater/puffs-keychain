@@ -1,4 +1,4 @@
-"""Crashes on battery, 13 Dec 1:28 and 1:33 PM: the reason sat in events.log, readable only over
+"""Crashes on battery, 13 Dec: the reason sat in events.log, readable only over
 Wi-Fi. Now its tail goes to serial at boot, and the battery is kept in it while the pal speaks."""
 import unittest
 from pathlib import Path

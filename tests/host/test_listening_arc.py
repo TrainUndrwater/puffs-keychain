@@ -1,4 +1,4 @@
-"""iOS redesign 02 (owner approved 12 Dec, 10:12 PM): the listening arc runs the full 10 to 2
+"""iOS redesign 02 (12 Dec): the listening arc runs the full 10 to 2
 o'clock across the top, a slim 30 px band in system purple with 25 short equaliser bars and the
 same soft drop shadow, still the only listening signal.
 Without the background (person, 17 Dec, micro-animation #10): no band, no shadow, the 25 bars alone
@@ -22,7 +22,7 @@ class ListeningArc(unittest.TestCase):
     def test_ten_to_two(self):
         self.assertEqual(float(define("V_A0")), 30.0)    # 2 o'clock
         self.assertEqual(float(define("V_A1")), 150.0)   # 10 o'clock
-        self.assertEqual(int(define("V_BAND")), 40)   # 30 until 17 Dec 7:05 PM (taller bars)
+        self.assertEqual(int(define("V_BAND")), 40)   # 30 until 17 Dec (taller bars)
         self.assertEqual(int(define("V_FAT")), 25)
         self.assertIn("#define SPRITES_VOICE_RGB 0xBF5AF2", H)
 
@@ -50,7 +50,7 @@ class ListeningArc(unittest.TestCase):
         self.assertLessEqual(inner_top, 40)
 
     def test_bars_alone_on_black(self):
-        """17 Dec (#10, "without the background"): purple bars, no band behind them, no shadow."""
+        """17 Dec (#10, no background): purple bars, no band behind them, no shadow."""
         draw = S[S.index("static void voice_draw("):S.index("// The arc as one image on the top layer")]
         self.assertNotIn("bar_sh", draw)
         self.assertNotIn("voice_band", S)

@@ -1,4 +1,4 @@
-"""Accept / Decline on a calendar invite answer the real event, never a draft (owner, 22 Dec 5:44 PM)."""
+"""Accept / Decline on a calendar invite answer the real event, never a draft (22 Dec)."""
 import sys
 import tempfile
 import time

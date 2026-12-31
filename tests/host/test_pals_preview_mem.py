@@ -1,4 +1,4 @@
-"""27 Dec 8:24: the Faces picker opened with 833 KB of PSRAM free and its pictures ran out after the first face
+"""27 Dec: the Faces picker opened with 833 KB of PSRAM free and its pictures ran out after the first face
 ("no room for a 270 px preview, largest block 9 KB") with the owner waiting. Each face was made at four sizes
 (~370 KB) for three faces; now only the dim small end and the full middle size are made (~190 KB a face), and
 a drag's in-between steps show the nearest end scaled."""

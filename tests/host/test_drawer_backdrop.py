@@ -1,4 +1,4 @@
-"""The drawer on the same purple gradient as Messages and Alerts (owner, 22 Dec 5:56 PM): one set of bands in PSRAM
+"""The drawer on the same purple gradient as Messages and Alerts (22 Dec): one set of bands in PSRAM
 (ui_backdrop), shown by three views; no copy per screen; opaque (a cover, no blend)."""
 import re
 import unittest

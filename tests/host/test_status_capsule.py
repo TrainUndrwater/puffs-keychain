@@ -1,4 +1,4 @@
-"""iOS redesign 18 (owner approved 12 Dec, 10:12 PM): problems on home show as one dark capsule
+"""iOS redesign 18 (12 Dec): problems on home show as one dark capsule
 with an icon, a short title and one grey line (was small grey text over the pal), and the battery
 % turns red with a low-battery glyph under 12% on battery, the drawer's rule."""
 import ctypes

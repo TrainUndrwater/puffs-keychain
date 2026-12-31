@@ -27,7 +27,7 @@ FROM_MS, MEAN_MS, WIN_MS, CLIMB_MS, FIRM, KEEP = 300, 40, 200, 100, 400, 32
 MOVE_PX, SWIPE_PX, LAND_MS = 46, 174, 150
 ROUND = ("push", "firmpush", "now", "hold", "tap", "slide")   # Teach of 30 Dec, with whole maps: looked at by hand first, so it never moves the rule by itself
 MARKED = ("push", "hold", "click", "now", "tap")   # now: a push right as it lands; tap: a light touch
-HOME = ("opened", "slip", "held", "none", "moved")  # home: a push opened it; left at once; opened by time (till 30 Dec, 7:30 AM); nothing came of it. Weak: only looked at
+HOME = ("opened", "slip", "held", "none", "moved")  # home: a push opened it; left at once; opened by time (till 30 Dec); nothing came of it. Weak: only looked at
 AGAIN_S, AGAIN_PX = 2, 60                # pressed again this soon, and this near
 _lock = threading.Lock()
 
@@ -123,7 +123,7 @@ def pops(sg: list, climb: int, shift: int) -> bool:
 def fit_now(presses: list, rule: dict) -> dict:
     """The height for pushes made right as they land: well clear (CLEAR) of the highest a hold or a light touch ever landed, so
     one more of those raises it. On only while it finds FEW pushes the climb misses, and, each hold and light touch judged by a
-    height set without it, the two together pop on no more of them than the climb alone does (29 Dec 7:36 PM: on rounds it hadn't
+    height set without it, the two together pop on no more of them than the climb alone does (29 Dec: on rounds it hadn't
     seen, 44 of 84 pushes became 56 with none of 36 others popping; a small logistic model popped on 7)."""
     was = rule.get("now", 0)
     seen = [(p["what"], first(p["reads"]), pops(signs(p["reads"]), rule["climb"], rule["shift"])) for p in presses]
@@ -201,7 +201,7 @@ def _keep(s: dict, folder: Path) -> None:
 
 
 def _labels(folder: Path) -> dict:
-    """What a press was when its line couldn't say: Teach asked for a push, nobody clicked, and up to 29 Dec 7:20 PM Puffs wrote
+    """What a press was when its line couldn't say: Teach asked for a push, nobody clicked, and up to 29 Dec Puffs wrote
     "unmarked" (since then the step itself says what it was). {"1798600686": "push"}; the lines stay as they came."""
     try:
         return {int(k): v for k, v in json.loads((folder / "labels.json").read_text()).items() if v in MARKED}

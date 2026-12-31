@@ -1,4 +1,4 @@
-"""Battery test (owner, 17 Dec 6:02 PM): rest shows only the Z's for now (a switch makes it the dot
+"""Battery test (17 Dec): rest shows only the Z's for now (a switch makes it the dot
 only), battery.log gets a line a minute plus every wake and rest, Wi-Fi off while resting is a
 switch left off, and tools/battery_report.py gives % per hour per stage."""
 import importlib.util
@@ -14,11 +14,11 @@ class BatteryTest(unittest.TestCase):
     def test_switches(self):
         k = (M / "Kconfig.projbuild").read_text()
         d = k.index("config PUFFS_BATTERY_DEEP_SLEEP")
-        self.assertIn("default n", k[d:d + 300])   # no deep sleep after a long rest (6:19 PM)
+        self.assertIn("default n", k[d:d + 300])   # no deep sleep after a long rest
         m = (M / "main.c").read_text()
         self.assertIn("bool dozed_long = REST_DEEP_SLEEP && s_screen != SCREEN_AWAKE", m)
         self.assertIn("batt_pct >= 0 && batt_pct <= REST_SLEEP_PCT", m)   # the floor: never run flat
-        self.assertIn("#define REST_SLEEP_PCT 10 ", m)   # resting deep sleep at 10 % (owner 19 Dec 2:21 PM)
+        self.assertIn("#define REST_SLEEP_PCT 10 ", m)   # resting deep sleep at 10 % (19 Dec)
         self.assertIn("batlog(\"power off (low battery)\");", m)   # the 3.3 V clean power-off stays
         self.assertIn("        if (on_battery && MILESTONE >= 1 && talk == TALK_IDLE &&", m)   # ...even with deep sleep off
         self.assertIn('"settings rest %s deepsleep %d wifioff %d ble %d"', m)

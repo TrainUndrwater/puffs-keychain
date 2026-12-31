@@ -83,7 +83,7 @@ and the header GPIOs.
 | Render mode | Partial. Video and frames bypass LVGL and write the panel directly | Partial |
 | TE | GPIO13 any-edge ISR, period and blank learnt (`muse_lcd_bands.c:1297-1319`), per-band hold (`te_band :672-710`) | Off (`PUFFS_LCD_TE_GPIO=-1`, `PUFFS_LCD_TE_WAIT` n). Experimental code in `firmware/main/board.c:290-355,380-404` |
 | Send task | `lcd_send`, priority UI+1 (6), pinned to the UI core 1, 4 KB stack (`muse_lcd_bands.c:797,842`) | none |
-| SPI ISR core | The bus is set up from a task pinned to the UI core so the ISR lands there (`muse_lcd_bands.h:37-45`; boot task pinned at `esp32/main/muse_glue.c:1004`) | LVGL is pinned to core 0 *because* the ISR is on core 0 (`firmware/main/main.c:427-430`, crash of 8 Dec 21:31) |
+| SPI ISR core | The bus is set up from a task pinned to the UI core so the ISR lands there (`muse_lcd_bands.h:37-45`; boot task pinned at `esp32/main/muse_glue.c:1004`) | LVGL is pinned to core 0 *because* the ISR is on core 0 (`firmware/main/main.c:427-430`, crash of 8 Dec) |
 
 ### 1.2 How they get PSRAM bands to the wire fast
 
@@ -209,7 +209,7 @@ Nothing in their tree names this symptom. These mechanisms are the relevant ones
    our log shows the done.
 3. **Small pieces, each with its own window** (`:743-775`). If the CO5300 mishandles one long
    RAMWR whose window ends at the last visible row under MV, 8-row pieces change that. GUESSED.
-   Counter-evidence: on 16 Dec 9:52 our last strip was already two windows (432-455, 456-465)
+   Counter-evidence: on 16 Dec our last strip was already two windows (432-455, 456-465)
    and the band still went stale (`docs/perf/bottom-strip-2026-12-16-0952.txt`).
 4. **QSPI clock.** Waveshare's BSP and Meta's 1.75C run 40 MHz; the StopWatch runs 80 MHz on
    the same glass. A misread opcode or window at 80 MHz would make the controller ignore a whole

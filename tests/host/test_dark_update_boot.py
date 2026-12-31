@@ -33,7 +33,7 @@ class DarkUpdateBoot(unittest.TestCase):
         self.assertIn("ramp_start(s_screen == SCREEN_OFF);", w)
 
     def test_every_way_of_waking_still_lights_it(self):
-        # (coordinator, 26 Dec 8:27 AM) a touch, the raise or a tap of the case, both buttons, a camera alert
+        # (coordinator, 26 Dec) a touch, the raise or a tap of the case, both buttons, a camera alert
         touch = MAIN[MAIN.index("if (lv_display_get_inactive_time(NULL) < 400) {"):][:200]
         self.assertIn("screen_wake();", touch)
         ev = MAIN[MAIN.index("// things you do wake the screen; background events"):]

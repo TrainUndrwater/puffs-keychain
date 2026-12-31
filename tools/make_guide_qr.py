@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The Guide app's QR code (owner, 19 Dec 1:19 PM: "a QR code people can scan to navigate to
+"""The Guide app's QR code (19 Dec: "a QR code people can scan to navigate to
 guide.html"; mockup project files firmware/mockups/guide-qr/, OK'd 1:52 PM).
 
 Made once, here, never on the keychain: the code for GUIDE_URL, error correction M (version 4,

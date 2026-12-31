@@ -1,4 +1,4 @@
-"""So weak that it hardly works (29 Dec 3:44 PM: Puffs stayed on one access point at -82 while another was at -75, and
+"""So weak that it hardly works (29 Dec: Puffs stayed on one access point at -82 while another was at -75, and
 said "Weak Wi-Fi"): at -80 or worse a look every 2 minutes, not 10, and 5 dB better is enough, still in both scans."""
 import ctypes
 import unittest
@@ -40,7 +40,7 @@ class Poor(unittest.TestCase):
         self.assertEqual(bar([-78, -78], [-78, -78], 1, -82), 8)      # the scans heard it louder
         self.assertEqual(bar([0, 0], [0, 0], -1, 0), 8)
 
-    def test_carried_the_strongest_right_now(self):   # 29 Dec 5:38 PM; 5:12 PM: the average still said -78 at -83
+    def test_carried_the_strongest_right_now(self):   # 29 Dec; the average still said -78 at -83
         L = self.L
         i8 = lambda v: (ctypes.c_int8 * 2)(*v)
         pick = lambda s1, s2, live: L.roam_pick_moving(i8(s1), i8(s2), 2, 0, live, I64(0), I64(900000))
@@ -53,7 +53,7 @@ class Poor(unittest.TestCase):
         L.roam_moving_full_ok.restype = ctypes.c_bool
         self.assertEqual([L.roam_moving_full_ok(*a) for a in ((0, 5000), (600000, 659999), (600000, 660000))], [True, False, True])
 
-    def test_a_walk_between_two_moves_twice_not_four_times(self):   # 29 Dec 7:14 PM
+    def test_a_walk_between_two_moves_twice_not_four_times(self):   # 29 Dec
         L = self.L
         i8 = lambda v: (ctypes.c_int8 * 2)(*v)
         walk = [(0, (-73, -57), (0, -59)), (15, (-66, -72), (-66, 0)), (21, (-72, -65), (0, -66)), (31, (-71, -71), (-71, -71)),

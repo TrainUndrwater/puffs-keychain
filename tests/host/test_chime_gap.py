@@ -1,4 +1,4 @@
-"""27 Dec 16:59: the start chime choppy just after a restart, a call starting beside it (PSRAM 72-82 KB, the face's card
+"""27 Dec: the start chime choppy just after a restart, a call starting beside it (PSRAM 72-82 KB, the face's card
 reads up to 906 ms). Each chime now says its gaps ("chime: N pieces, gaps G, worst W ms", from the I2S driver's
 empty-buffer event), copies its pieces through internal RAM, and a call waits (100 ms at most) for the chime's first
 60 ms to be in the speaker's queue before it starts. The face's card reads are not paused and no priority changes."""

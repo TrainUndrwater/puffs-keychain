@@ -1,4 +1,4 @@
-// One press feel for every button (owner, 11 Dec 7:43: shared drag and press code,
+// One press feel for every button (11 Dec: shared drag and press code,
 // none duplicated per screen): a quick squish in to 86% while held, then a springy
 // pop back past full size on release.
 #pragma once
@@ -13,20 +13,20 @@ void ui_press_reset(lv_obj_t *o);
 void ui_press_add(lv_obj_t *o);
 
 // Call before lv_indev_reset(): LVGL 9's reset sends no PRESS_LOST, so the button under the finger
-// stayed squished at 86% for good (owner, 11 Dec 12:37: a Speakers card inset, narrower and shorter).
+// stayed squished at 86% for good (11 Dec: a Speakers card inset, narrower and shorter).
 void ui_press_cancel(void);
 
 // The squish, and cb(ud) runs ~220 ms after the tap, once the pop has been seen
-// (for buttons whose action removes them: the alert actions, owner 9 Dec).
+// (for buttons whose action removes them: the alert actions, 9 Dec).
 void ui_press_add_then(lv_obj_t *o, lv_event_cb_t cb, void *ud);
 
-// The squish plus a halo, for an icon-only button (owner, 13 Dec: "not clear when I actually touch
-// something"): a light circle behind it, ~1.3x the button, grows in with the squish and fades and
+// The squish plus a halo, for an icon-only button (13 Dec):
+// a light circle behind it, ~1.3x the button, grows in with the squish and fades and
 // shrinks back on release, same timing. One halo object is shared (one finger), made on first use
 // in the button's parent, right behind the button; it has no children, so no layer.
 void ui_press_add_halo(lv_obj_t *o);
 
-// "< Title" at the top of a page (owner, 17 Dec 4:09 PM): chevron and title are one button,
+// "< Title" at the top of a page (17 Dec): chevron and title are one button,
 // UI_BACK_H tall, 16 px more to tap on every side, with the halo (a pill, it's wide) while pressed.
 // Centred in header; cb(ud) on a tap. Every page with a back title uses this.
 #define UI_BACK_H 64

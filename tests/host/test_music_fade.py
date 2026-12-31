@@ -1,4 +1,4 @@
-"""29 Dec 1:58 PM: the colours behind Music jumped to a new song's. They fade over two seconds now, in the bands' own
+"""29 Dec: the colours behind Music jumped to a new song's. They fade over two seconds now, in the bands' own
 memory, in few steps, a third of the screen a frame, and give way to a finger."""
 import re
 import sys

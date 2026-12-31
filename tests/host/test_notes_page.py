@@ -1,4 +1,4 @@
-"""The Cameras app's Notes page (owner's "Build it", 22 Dec 9:21 AM, mockup notes-screen.png), laid out by real LVGL
+"""The Cameras app's Notes page, 22 Dec, mockup notes-screen.png), laid out by real LVGL
 from cameras_app.c's own code: the newest first, a long note readable to its end, a tap asks before deleting, Keep
 keeps, Delete deletes that very line. NOTES_PPM=folder writes the pictures."""
 import os

@@ -57,7 +57,7 @@ class Guard(unittest.TestCase):
 
 
 class Changes(unittest.TestCase):
-    """29 Dec, 7:36 AM: three changes in a row to a drawing were refused as repeats, and nothing was drawn or logged."""
+    """29 Dec: three changes in a row to a drawing were refused as repeats, and nothing was drawn or logged."""
     FIRST = "a fluffy corgi doing the twist, disco style"
 
     def setUp(self):

@@ -2,7 +2,7 @@
 #pragma once
 #include <stdbool.h>
 
-#define TICK_SHOW_MS   1000   // about a second (owner, 22 Dec 3:42 PM)
+#define TICK_SHOW_MS   1000   // about a second (22 Dec)
 #define TICK_WAIT_MS   15000  // a save waits this long for the turn's voice to end, then it's dropped
 
 typedef enum { TICK_WAIT, TICK_SHOW, TICK_DROP } tick_act_t;

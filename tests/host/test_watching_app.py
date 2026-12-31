@@ -1,4 +1,4 @@
-"""iOS redesign 10 (owner approved 12 Dec, 10:12 PM): the Watching app only manages watches. The
+"""iOS redesign 10 (12 Dec): the Watching app only manages watches. The
 "Waiting on you" section, the New watch row and the drafts leave; each watch is a card from the
 shared library (house rule) with its chip, title, latest result and a 46 px pause / play button;
 paused ones go grey and say "Paused"; a swipe left over red deletes it with the alert cards' own

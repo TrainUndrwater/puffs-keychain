@@ -1,4 +1,4 @@
-"""28 Dec 8:51: OpenAI answered 0.7 s after the press, the sound's link never came up, 20 s of nothing and the words lost.
+"""28 Dec: OpenAI answered 0.7 s after the press, the sound's link never came up, 20 s of nothing and the words lost.
 Now that link alone is closed and made once more, the words kept; then as before, well under 20 s in all."""
 import ctypes
 import pathlib

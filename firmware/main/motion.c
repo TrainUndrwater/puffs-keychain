@@ -180,7 +180,7 @@ static void IRAM_ATTR on_int2(void *arg)
 // cares about left/right/up/down in screen terms must turn X/Y to match.
 
 #if CONFIG_PUFFS_AUTO_ROTATE
-// Auto-rotate (owner, 16 Dec): once held still and clearly tilted (gravity at least half a g in
+// Auto-rotate (16 Dec): once held still and clearly tilted (gravity at least half a g in
 // the screen's plane, within 30 degrees of one of its axes), the picture turns so that side is
 // down. Lying flat, or held near a diagonal, keeps what it has.
 static int s_quarter = -1;
@@ -231,7 +231,7 @@ static void burst(int64_t *clock)
         // falling over. Walking, handling or one jolt never gets there.
         if (energy > SHAKE_LEVEL) { shaking_ms += POLL_MS; calm_ms = 0; }
         else if ((calm_ms += POLL_MS) > 250) shaking_ms = 0;
-        (void)shaking_ms;   // shake no longer does anything (dizzy/fall removed, owner 9 Dec)
+        (void)shaking_ms;   // shake no longer does anything (dizzy/fall removed, 9 Dec)
 
         // raise: gravity's direction moves 30+ degrees, then holds still
         for (int i = 0; i < 3; i++) slow[i] = slow[i] * 0.8f + g[i] * 0.2f;

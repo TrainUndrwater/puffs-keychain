@@ -1,4 +1,4 @@
-"""Who holds internal RAM as a call takes the most (30 Dec 8:41 AM: 7 KB left, and no log could say why)."""
+"""Who holds internal RAM as a call takes the most (30 Dec: 7 KB left, and no log could say why)."""
 import ctypes
 import pathlib
 import subprocess

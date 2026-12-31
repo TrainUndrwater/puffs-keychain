@@ -1,7 +1,7 @@
-// The weather card in the shared chat (owner, 10 Dec): Puffs answers a weather
+// The weather card in the shared chat (10 Dec): Puffs answers a weather
 // question with this instead of a white bubble.
 //
-// Glance layout (owner, 19 Dec: the old card was ~810 px tall, 1.7 screens): one
+// Glance layout (19 Dec: the old card was ~810 px tall, 1.7 screens): one
 // line "City · condition", then a big icon, the temperature and today's high and
 // low, then one panel with the next three days side by side. No hours, no paging,
 // no captions, no bars, no gradient: about 28 objects and
@@ -9,13 +9,13 @@
 // children's box, about 350 x 226 px) is under ui_cache's picture limit, so the
 // chat draws it once and then only moves the picture while you scroll.
 //
-// A message bubble (owner, 22 Dec: "the new kind of like weather and drawing icon"): as wide as a Puffs text bubble
+// A message bubble (22 Dec): as wide as a Puffs text bubble
 // can be (MEDIA_BUBBLE_W, as the drawings and camera clips), with a text bubble's corners (radius, from nav.c), left at
 // the chat's column; its height follows what's on it (about 280 px). The days are 104 px each to fit inside it.
 //
-// Frosted (owner, 22 Dec 9:03 AM, option B of the mockup): the voice strip's glass, a smoky tint Messages' gradient
+// Frosted (22 Dec, option B of the mockup): the voice strip's glass, a smoky tint Messages' gradient
 // shows through (no live blur: the tint only, as the strip), a 1 px white rim at 30%, white ink, the secondary words at
-// 78% white. It was tuned over the weather skies (gone 22 Dec 12:00 PM, the look kept): over the brightest sky (sun)
+// 78% white. It was tuned over the weather skies (gone 22 Dec, the look kept): over the brightest sky (sun)
 // white text was 6.4:1 and the 78% words 4.7:1. Over the plain chat gradient (the pal's colours at 65%, so no channel
 // above 0xA6) it reads better: white 8.4:1 and the 78% words 5.9:1 even over a 0xA6A6A6 grey, about 15:1 and 10:1 over
 // the default purples. The rim is what sets it off the dark gradient (the tint alone is only 1.2-1.4:1 against it).
@@ -54,7 +54,7 @@ static const char *TAG = "weather";
 #define CARD_IN     (CARD_W - 2 * CARD_PAD_H)   // 332: what fits inside it
 #define ICON        34           // the days' icons
 #define ICON_BIG    56           // the icon by the temperature
-#define DAYS        3            // owner, 19 Dec: only the next three days
+#define DAYS        3            // 19 Dec: only the next three days
 #define DAY_W       104          // one day's column
 #define PANEL_PAD_H 10
 #define PANEL_W     (DAYS * DAY_W + 2 * PANEL_PAD_H)   // 332: the card's inside, edge to edge
@@ -64,7 +64,7 @@ _Static_assert(PANEL_W <= CARD_IN, "the days fit inside the bubble");
 #define OPA_RIM     77           // the 1 px rim: white at 30%
 #define OPA_RULE    64           // the line over the days: white at 25%
 
-// The icon set (owner, 10 Dec): every weather type, one simple style
+// The icon set (10 Dec): every weather type, one simple style
 enum { IC_SUN, IC_MOON, IC_PARTLY, IC_PARTLY_NIGHT, IC_CLOUD, IC_FOG, IC_DRIZZLE, IC_RAIN, IC_HEAVY_RAIN,
        IC_SLEET, IC_SNOW, IC_STORM, IC_WIND, IC_COUNT };
 static const char *const ICON_NAME[IC_COUNT] = {

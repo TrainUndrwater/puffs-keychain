@@ -1,5 +1,5 @@
 #pragma once
-// Internal RAM rules shared by the code that may take it (22 Dec 11:21 AM: free internal hit 6 KB in the minute a
+// Internal RAM rules shared by the code that may take it (22 Dec: free internal hit 6 KB in the minute a
 // Mac-off call ended, a drawing landed and the camera player opened three times; aborts came near 7 KB before).
 // Host-tested (tests/host/test_iram_low.py).
 #include <stdbool.h>

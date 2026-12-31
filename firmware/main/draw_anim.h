@@ -1,5 +1,5 @@
-// draw_anim.h: an animated drawing's GIF made into the camera player's frames (owner OK'd "Build animated drawings on
-// Puffs, as in this mockup?", 23 Dec 4:18 PM). The draw task's: low priority, yielding between rows. Each frame is
+// draw_anim.h: an animated drawing's GIF made into the camera player's frames,
+// 23 Dec). The draw task's: low priority, yielding between rows. Each frame is
 // decoded a row at a time (gif_logic.h) and written as it is, dir/NN.idx (clip8_logic.h, 29 Dec: no JPEG to make, none
 // to unpack each time round). Frame 0 is also made a JPEG, the drawing's still. A GIF that isn't 464 px, or needs a
 // canvas, is JPEGs as before (dir/NN.jpg, as nest.c's stills). A "done" file (when, frames, ms a frame, the .idx frames'

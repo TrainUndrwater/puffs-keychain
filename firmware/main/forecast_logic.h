@@ -1,4 +1,4 @@
-// The forecast fetched by Puffs itself, with the Mac off (owner, 22 Dec 8:54 AM). Open-Meteo, as on the Mac
+// The forecast fetched by Puffs itself, with the Mac off (22 Dec). Open-Meteo, as on the Mac
 // (companion/puffs_forecast.py): free, no key; it gets a rough location (two decimals) and nothing about who asks.
 // The parts that need no hardware, compiled and tested on the Mac (tests/host/test_solo_tools.py), which also checks
 // that this file and puffs_forecast.build() make the same card from the same answer.
@@ -18,7 +18,7 @@ typedef struct {
     bool ok;
 } wx_place_t;
 
-// ---- home, from the Mac's kit (live_kit.c), kept as one line: "47.61|-122.33|Area/City|Town"
+// ---- home, from the Mac's kit (live_kit.c), kept as one line: "40.11|-100.33|Area/City|Town"
 bool wx_place_set(wx_place_t *p, const char *city, double lat, double lon, const char *tz);
 bool wx_place_line(char *out, size_t n, const wx_place_t *p);
 bool wx_place_read(wx_place_t *p, const char *line);

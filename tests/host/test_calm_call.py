@@ -1,4 +1,4 @@
-"""Calm under a call (28 Dec 19:06: the face came back mid-call behind Messages; internal RAM fell to 11 KB, block 3).
+"""Calm under a call (28 Dec: the face came back mid-call behind Messages; internal RAM fell to 11 KB, block 3).
 The face's return waits only while a call is live AND Messages or the drawer covers home whole; a call from home keeps
 the face moving, and home never sits without a face: home in sight or the call over, and the return goes on at once.
 The 8 KB card-read buffer and the JPEG tables are not taken from internal RAM during a call; the decoder goes when the
@@ -93,7 +93,7 @@ class Wired(unittest.TestCase):
 
 
 class CrashRecord(unittest.TestCase):
-    def test_it_fits(self):   # 29 Dec 3:57 PM: a panic with no record (64 KB kept for it)
+    def test_it_fits(self):   # 29 Dec: a panic with no record (64 KB kept for it)
         d = (FW.parent / "sdkconfig.defaults").read_text()
         self.assertIn("\nCONFIG_ESP_COREDUMP_MAX_TASKS_NUM=10\n", d)
         self.assertIn("\nCONFIG_ESP_COREDUMP_LOGS=n\n", d)

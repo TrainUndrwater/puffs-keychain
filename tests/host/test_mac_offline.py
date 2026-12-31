@@ -1,5 +1,5 @@
-"""Owner, 17 Dec 5:51 PM: with the Mac's lid closed an ask waited the whole timeout and said "took too
-long". Now a closed or sleeping Mac is said fast and plainly: "Your Mac is asleep or offline."
+"""17 Dec: with the Mac's lid closed an ask waited the whole timeout and said too slow.
+Now a closed or sleeping Mac is said fast and plainly: "Your Mac is asleep or offline."
 """
 import unittest
 from pathlib import Path
@@ -44,7 +44,7 @@ class MacOffline(unittest.TestCase):
 
 
 class MusicHidesStatus(unittest.TestCase):
-    """Owner, 17 Dec 5:49 PM: the status bar covered the speaker pill on Now playing."""
+    """17 Dec: the status bar covered the speaker pill on Now playing."""
     def test_hold(self):
         self.assertIn("#define UI_STATUS_HOLD_MUSIC 2", rd("ui_status.h"))
         self.assertIn("ui_status_hold(UI_STATUS_HOLD_MUSIC, s_music && s_panel == s_music && !lv_obj_has_flag(s_music, LV_OBJ_FLAG_HIDDEN));", rd("nav.c"))

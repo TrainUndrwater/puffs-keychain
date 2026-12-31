@@ -38,7 +38,7 @@ NAMES = ("kokoro", "chatterbox", "camhelper")
 # ------------------------------------------------------------------ how each helper starts
 
 def voice_argv(py: Path, script: Path, models: Path) -> list[str] | None:
-    """How a voice server starts: always inside voice.sb on the Mac (owner, 18 Dec: sandbox the
+    """How a voice server starts: always inside voice.sb on the Mac (18 Dec: sandbox the
     voices). The sandbox lets it read its own venv, its script, speaker_eq.py, the pinned weights
     and ~/.config/puffs/voices, answer on 127.0.0.1, and nothing else: no other files in the home
     folder, no writes there, no other programs, no internet. None = don't start it."""

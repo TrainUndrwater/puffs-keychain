@@ -1,4 +1,4 @@
-"""Each answer round gets its own 5 s to start (owner, 16 Dec 8:43 AM: "presents for my kids" looked
+"""Each answer round gets its own 5 s to start (16 Dec: a question the lists could answer looked
 in the lists and the notes, both quick, and round 2 was cut off at 5.0 s from the question)."""
 import sys
 import time

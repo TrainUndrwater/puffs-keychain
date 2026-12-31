@@ -1,4 +1,4 @@
-// The Gallery app's drawer icon (owner, 22 Dec 5:40 PM): warm orange to pink, Lucide's "images" glyph, watchOS
+// The Gallery app's drawer icon (22 Dec): warm orange to pink, Lucide's "images" glyph, watchOS
 // round like the other drawer icons. Pixels written by tools/make_drawer_icons.py from tools/drawer-icons/gallery.png
 // (made by tools/make_gallery_icon.py). RGB565 + 8-bit alpha, drawn 1:1.
 #include "lvgl.h"

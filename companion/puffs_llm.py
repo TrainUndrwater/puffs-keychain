@@ -1,4 +1,4 @@
-"""One door to the model, Claude or GPT (owner, 21 Dec 2026: "a master toggle").
+"""One door to the model, Claude or GPT (21 Dec 2026).
 
 Every call Puffs makes to Claude asks client() for its client. With Claude chosen that is the Anthropic
 client, exactly as before. With GPT chosen it is a stand-in that takes the same call, sends it to OpenAI's

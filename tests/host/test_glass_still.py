@@ -1,4 +1,4 @@
-"""28 Dec: calls in Messages fell from 40 fps (26 Dec) to 20 the day the talking bar became glass (27 Dec, 9:40 AM). Every
+"""28 Dec: calls in Messages fell from 40 fps (26 Dec) to 20 the day the talking bar became glass (27 Dec). Every
 waveform frame over a chat that wasn't moving "changed" the glass: a pair of pixels cut by the band's right edge was kept as
 its left pixel alone, the whole bar's redraw put their average back, and so on, a blur and a whole-bar redraw every 60 ms.
 And a new message's own glide in a call (the newest row alone, no scroll) blurred all the way. Real LVGL, the real glass."""

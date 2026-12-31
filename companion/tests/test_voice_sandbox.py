@@ -1,4 +1,4 @@
-"""Voice servers start only inside voice.sb (owner 18 Dec: sandbox the voices)."""
+"""Voice servers start only inside voice.sb (18 Dec: sandbox the voices)."""
 import sys
 import unittest
 from pathlib import Path

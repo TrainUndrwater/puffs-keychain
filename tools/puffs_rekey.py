@@ -1,4 +1,4 @@
-"""The link password swap, once (owner, 22 Dec 6:02 PM "Yes, swap it once"; 6:42 PM "Claude changes that one line").
+"""The link password swap, once (22 Dec).
 
   python3 tools/puffs_rekey.py swap          the bridge hands Puffs a new key and switches (companion/puffs_rekey.py)
   python3 tools/puffs_rekey.py secrets-line  firmware/config/secrets.cfg's CONFIG_PUFFS_SYNC_TOKEN line to the new token,

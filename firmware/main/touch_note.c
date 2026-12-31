@@ -32,7 +32,7 @@ void touch_note_read(bool down, int x, int y, bool made_up)
     if (tn_look(&s_t, now) && motion_accel_mg(mg)) tn_moved(&s_t, mg);
     char l[240];
     int what = s_t.what;
-    if (!down && tn_line(&s_t, now, l, sizeof(l)) > 0) {   // (a hold's stays when the log overflows: 29 Dec 5:14 PM's was lost)
+    if (!down && tn_line(&s_t, now, l, sizeof(l)) > 0) {   // (a hold's stays when the log overflows: 29 Dec's was lost)
         if (what >= TN_ALMOST) use_log_keep("%s", l);
         else use_log("%s", l);
     }

@@ -413,7 +413,7 @@ def world(kind: str, seed: int) -> World:
         w.down = [(a, a + r.randint(3000, 7000))]
     elif kind == "Wi-Fi switches as the order goes out":
         w.down_at_order = r.randint(3000, 7000)
-    elif kind == "this morning":                    # 30 Dec 8:42 AM: one speaker without an answer, weak Wi-Fi, gone for 4 s at 19 s
+    elif kind == "this morning":                    # 30 Dec: one speaker without an answer, weak Wi-Fi, gone for 4 s at 19 s
         dumb = r.choice([x for x in sorted(w.want) if x != "Loft"])
         w.late = lambda room, a: int(r.lognormvariate(5.6, .7))
         w.lose = lambda room, a: (room == dumb and w.now() < 12000) or r.random() < .08

@@ -2,7 +2,7 @@
 
     companion/.venv/bin/python companion/puffs_live_direct.py
 
-The keychain will work the same way (owner, 21 Dec 2026, 10:12 AM): the browser stands in for it here.
+The keychain will work the same way (21 Dec 2026): the browser stands in for it here.
 This program starts the call and joins it for lookups and the limit; the sound never passes through it,
 and the key never reaches the page. puffs_live_mac.py is the older version, with the sound through the Mac.
 """

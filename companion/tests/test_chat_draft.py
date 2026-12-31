@@ -1,5 +1,5 @@
 """An email draft written in a reply is shown on the keychain's draft screen
-and changed there in place (owner, 11 Dec). Made-up people, no network."""
+and changed there in place (11 Dec). Made-up people, no network."""
 import sys
 import tempfile
 import unittest
@@ -77,7 +77,7 @@ class ChatDraftTest(unittest.TestCase):
 
 class InviteWordingTest(unittest.TestCase):
     def test_invite_asks_to_accept(self):
-        # 11 Dec 6:15: "if it's a calendar invite, the question should be, should I accept on your behalf?"
+        # 11 Dec: for a calendar invite, ask whether to accept
         import puffs_watch
         self.assertIn('"Should I accept on your behalf?"', puffs_watch.CLASSIFY)
         self.assertIn("never a draft", puffs_watch.CLASSIFY)

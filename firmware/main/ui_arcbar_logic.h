@@ -3,7 +3,7 @@
 #pragma once
 #include <stdbool.h>
 
-#define ARCBAR_SPAN   500   // -25 to +25 degrees (owner spec, 22 Dec 3:42 PM)
+#define ARCBAR_SPAN   500   // -25 to +25 degrees (owner spec, 22 Dec)
 #define ARCBAR_MIN    80    // the shortest thumb, 8 degrees (~32 px at r 226), so it stays visible
 
 typedef struct { bool show; int a0, a1; } arcbar_thumb_t;

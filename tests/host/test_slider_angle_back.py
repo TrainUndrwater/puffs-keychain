@@ -1,4 +1,4 @@
-"""Owner, 17 Dec 4:09 PM: (1) every slider decides by the first 10 px: within ±35° of sideways it takes
+"""17 Dec: (1) every slider decides by the first 10 px: within ±35° of sideways it takes
 the drag and keeps it till lift; steeper, the page scrolls. (2) "< Title" is one big back button with
 a light pill while pressed, on every page. (3) The brightness drag sends the panel at most one level per frame."""
 import ctypes

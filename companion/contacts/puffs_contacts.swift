@@ -1,6 +1,6 @@
 // Puffs contacts reader: finds people in the Contacts app by name, read-only, via the
 // Contacts framework. A tiny app of its own, so macOS asks for (and remembers) Contacts
-// access for "Puffs Contacts" (owner's yes, 21 Dec 2:08 PM). It never changes a contact.
+// access for "Puffs Contacts" (21 Dec). It never changes a contact.
 // Output: one line per person, at most 8: name<TAB>organisation<TAB>phones<TAB>emails<TAB>addresses<TAB>birthday
 // The last line is "#end" so a caller reading the output knows it is complete.
 // Exit 3 = no Contacts permission (prints "#denied").

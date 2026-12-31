@@ -1,4 +1,4 @@
-"""Real-use fps from battery.log (owner, 19 Dec 11:38-11:39 AM: mine the usage logs, proactively):
+"""Real-use fps from battery.log (19 Dec: mine the usage logs, proactively):
 tools/fps_report.py groups each timed screen by build and flags real changes; preflash prints it."""
 import json
 import importlib.util
@@ -45,7 +45,7 @@ class FpsReport(unittest.TestCase):
 
 
 class Buzzes(unittest.TestCase):
-    """Owner, 20 Dec 7:43 PM: watch the haptic logs as well as fps."""
+    """20 Dec: watch the haptic logs as well as fps."""
 
     def test_reads_what_the_keychain_writes(self):
         import re

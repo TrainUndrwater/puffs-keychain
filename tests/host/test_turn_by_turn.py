@@ -4,7 +4,7 @@ rd = lambda f: open(os.path.join(M, f)).read()
 
 
 class TurnByTurn(unittest.TestCase):
-    """Owner, 17 Dec 1:58 PM: no always-on listening (it picked up its own voice). Talk-over and its echo
+    """17 Dec: no always-on listening (it picked up its own voice). Talk-over and its echo
     canceller are behind PUFFS_TALK_OVER, default off; with it off nothing listens to the mics while an answer plays."""
     def test_default_off(self):
         k = rd('Kconfig.projbuild')

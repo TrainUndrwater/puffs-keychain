@@ -1,5 +1,5 @@
-"""Watch-type alerts show a magnifier (owner, 13 Dec 2:10 PM: the binoculars "looked like a bra";
-"I like the magnifier best"). The Watching app's own icons stay as they were."""
+"""Watch-type alerts show a magnifier (13 Dec: the binoculars were unclear;
+the magnifier was picked). The Watching app's own icons stay as they were."""
 import unittest
 from pathlib import Path
 

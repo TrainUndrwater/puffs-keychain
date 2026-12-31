@@ -1,5 +1,5 @@
 import os
-"""Directions QR on the place card's full-screen map (owner, 22 Dec 3:42 PM): a 52 px #0A84FF button in the name pill
+"""Directions QR on the place card's full-screen map (22 Dec): a 52 px #0A84FF button in the name pill
 opens a QR code of https://maps.apple.com/?daddr=<the place's address>, destination only (never home, never a start
 point); made at tap time in PSRAM with a 2-module quiet zone and whole-pixel modules, about 259 px; the longest address
 still scans (the Mac's own reader, Vision); no address, no button; a tap or a swipe up goes back to the map."""
@@ -13,7 +13,7 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 FW = ROOT / "firmware" / "main"
 LV = ROOT / "firmware" / "managed_components" / "lvgl__lvgl"
-LONGEST = ("#4000 Example Boulevard Northeast, Suite #1200 & Annex, Sampletown/Upper, WA 98000, United Sta")[:95]
+LONGEST = ("#4000 Example Boulevard Northeast, Suite #1200 & Annex, Sampletown/Upper, IL 62000, United Sta")[:95]
 
 MAIN = r"""#include <stdio.h>
 #include <stdlib.h>
@@ -49,8 +49,8 @@ class Code(unittest.TestCase):
         return n, side, out[1], pgm
 
     def test_destination_only(self):
-        n, side, url, _ = self.make("400 Broad St, Seattle, WA")
-        self.assertEqual(url, "https://maps.apple.com/?daddr=400%20Broad%20St%2C%20Seattle%2C%20WA")
+        n, side, url, _ = self.make("400 Cedar St, Sampton, IL")
+        self.assertEqual(url, "https://maps.apple.com/?daddr=400%20Cedar%20St%2C%20Sampton%2C%20IL")
         for word in ("saddr", "sll", "home", "&"):
             self.assertNotIn(word, url)
 
@@ -79,7 +79,7 @@ class Code(unittest.TestCase):
         if not scan.exists():
             subprocess.run(["swiftc", "-O", str(ROOT / "tests" / "host" / "tools" / "qr_scan.swift"), "-o", str(scan)],
                            check=True, capture_output=True)
-        for addr in (LONGEST, "%" * 95, "Space Needle, 400 Broad St, Seattle, WA 98109"):
+        for addr in (LONGEST, "%" * 95, "Sample Tower, 400 Cedar St, Sampton, IL 62109"):
             n, side, url, pgm = self.make(addr)
             got = subprocess.run([str(scan), str(pgm)], capture_output=True, text=True, check=True).stdout.strip()
             self.assertEqual(got, url, addr[:20])

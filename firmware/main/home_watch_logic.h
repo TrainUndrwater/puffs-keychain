@@ -1,6 +1,5 @@
 // The Watch home screen's rules, with no LVGL (host tests compile this file):
-// the Smart Stack's order, the clock and date words, and when a drag flips a card.
-// (owner approved the Watch home screen, 18 Dec 2026 8:37 PM: "Build it")
+// the Smart Stack's order, the clock and date words, and when a drag flips a card.)
 #pragma once
 #include <stdbool.h>
 #include <stddef.h>

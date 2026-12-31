@@ -1,5 +1,5 @@
-"""Opening a drawing full screen keeps its bubble's picture when there's room (owner, 22 Dec 9:27 PM: "tapping an image
-removes the image and shows a black message bubble ... after a few seconds the image appears")."""
+"""Opening a drawing full screen keeps its bubble's picture when there's room (22 Dec).
+"""
 import unittest
 from pathlib import Path
 

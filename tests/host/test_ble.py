@@ -1,4 +1,4 @@
-"""Bluetooth LE nudges (owner, 19 Dec 11:30 AM; docs/BLE.md): on battery the keychain rests with
+"""Bluetooth LE nudges (19 Dec; docs/BLE.md): on battery the keychain rests with
 Wi-Fi off while the Mac is linked over Bluetooth, and turns it on only when the Mac nudges it.
 Without the link, exactly the old rules. ble_logic.c is compiled and run here; the bridge's own
 frames (companion/puffs_ble.py) go through it, so both sides agree on the layout."""
@@ -133,7 +133,7 @@ class Firmware(unittest.TestCase):
         self.assertIn("if (!s_key_ok) {", self.BLE)   # no real token: Bluetooth stays off
 
     def test_battery_only_and_strangers_dropped(self):
-        # on battery and resting only (owner, 19 Dec 12:05 PM): never while you use it or on the charger
+        # on battery and resting only (19 Dec): never while you use it or on the charger
         self.assertIn("ble_run(!p.usb && stage != CAM_STAGE_AWAKE);", self.MAIN)
         self.assertIn("OFF_AFTER_MS", self.BLE)
         self.assertIn("ble_gap_terminate(s_conn, BLE_ERR_REM_USER_CONN_TERM)", self.BLE)

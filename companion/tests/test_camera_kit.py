@@ -1,4 +1,4 @@
-"""Camera alerts with the Mac off (owner, 22 Dec 1:09 PM: "Picture and AI summary"): what the Mac hands Puffs once, and
+"""Camera alerts with the Mac off (22 Dec): what the Mac hands Puffs once, and
 the subscription it makes for Puffs beside its own. No network: Google is a dict here."""
 import http.client, json, sys, tempfile, time, unittest, urllib.error
 from pathlib import Path

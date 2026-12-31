@@ -74,14 +74,14 @@ BRIDGE_DEFAULTS = {
     "openai_personal_context": False,  # only enable for a private test: Puffs may be used by children
     "claude_bin": "claude",
     "claude_tools": "Read(./**),Write(./**),Edit(./**),Glob,Grep",   # vault only
-    "api_model": "claude-sonnet-5-5",   # talk brain: Sonnet for speed (owner, 9 Dec)
+    "api_model": "claude-sonnet-5-5",   # talk brain: Sonnet for speed (9 Dec)
     "brain_cmd": "",               # for brain = "command": reads prompt on stdin
     # "say" (macOS voice), "chatterbox" (chatterbox_server.py, falls back to Kokoro, then say),
     # "kokoro" (kokoro_server.py, falls back to say) or "command"
     "tts": "say",
     "chatterbox_url": "http://127.0.0.1:8768/tts",
     "chatterbox_idle_minutes": 10,
-    "speaker_eq": "pui",           # voice shaping: pui (the PUI speaker fitted 17 Dec), warm (stock speaker, owner's pick 10 Dec), warm_bass, clear, keychain, off
+    "speaker_eq": "pui",           # voice shaping: pui (the PUI speaker fitted 17 Dec), warm (stock speaker, 10 Dec), warm_bass, clear, keychain, off
     "speaker_eq_gains": {},        # overrides, e.g. {"warmth_db": 5, "target_dbfs": -18} (speaker_eq.py)   # the voice model (3-5 GB) unloads after this long with no asks
     "kokoro_url": "http://127.0.0.1:8766/tts",
     "voice": "",                   # e.g. "Samantha"; empty = system default
@@ -108,7 +108,7 @@ BRIDGE_DEFAULTS = {
     "voice_monthly_usd": 15,
     "voice_brain": "openai",   # who looks things up in live voice; "claude" also works
     "gpt_pictures": False,     # may GPT see camera pictures, when it is the one chosen? Until then Claude looks at them
-    # OpenAI can keep what it is sent for 30 days; on only once zero data retention is approved (owner, 21 Dec)
+    # OpenAI can keep what it is sent for 30 days; on only once zero data retention is approved (21 Dec)
     "voice_personal": False,   # live voice may use the notes, lists, memories and the recent talk; needed for the next two
     "voice_private": False,   # live voice may use mail and the calendar
     "voice_cameras": False,   # live voice may hear what the cameras and alerts said, names included
@@ -117,15 +117,14 @@ BRIDGE_DEFAULTS = {
     "watch_model": "claude-haiku-5-5",   # the to-do sort (18 Dec: cheaper, to fit $5 a month)
     "monthly_usd": 15,   # Claude only; background jobs and watches stop at 60%
     "openai_monthly_usd": 15,  # independent estimated API-equivalent ChatGPT plan usage
-    "home_address": "",   # the place card's drive time starts here (owner, 22 Dec 1:16 PM); empty: no drive time. Never logged
+    "home_address": "",   # the place card's drive time starts here (22 Dec); empty: no drive time. Never logged
     "home_coords": [],    # [lat, lon] of home_address, geocoded once: weather (Mac and Mac-off) and drive time all start here. Never logged
     **puffs_tools.TOOL_DEFAULTS,
 }
 SAMPLE_RATE = 16000
 
-# Lists in Messages only when the content is one (owner, 22 Dec 12:23 PM: a recipe "should be formatted. It's like
-# here are the ingredients and here are the steps ... If it's just back-and-forth narrative, we don't need any proper
-# formatting"). The keychain lays these lines out (firmware chat_fmt_logic.h); speakable() keeps the markers unheard.
+# Lists in Messages only when the content is one (22 Dec: a recipe is laid out as ingredients and steps; plain talk gets no formatting).
+# The keychain lays these lines out (firmware chat_fmt_logic.h); speakable() keeps the markers unheard.
 LIST_RULE = (
     "Use a short list only when the answer is naturally a list or steps (a recipe: ingredients, then numbered steps; "
     "directions; a checklist): a short lead sentence, then a heading line like \"Ingredients:\" or \"Steps:\", "
@@ -331,9 +330,9 @@ def draft_bubble(d: dict) -> str:
     return device_text((head + "\n" + str(d.get("body") or "").strip()).strip()) or ""
 
 
-def echo_line(question: str, width: int = 2400) -> str:   # a dictated email whole (owner, 11 Dec: cut at 400)
+def echo_line(question: str, width: int = 2400) -> str:   # a dictated email whole (11 Dec: cut at 400)
     """Whisper's transcript for the screen, minus filler. All of it: the bubbles
-    have no cap (owner, 9 Dec: "Seattle or..." was cut at 60 characters)."""
+    have no cap (9 Dec: a question was cut at 60 characters)."""
     text = re.sub(r",?\s*\b(um+|uh+|erm|you know)\b[,.]?", "", question, flags=re.I)
     text = re.sub(r"\s+", " ", text).strip(" ,.") or question.strip()
     text = text[:1].upper() + text[1:]
@@ -552,8 +551,8 @@ def prefetch(gen):
     return items()
 
 
-# The short label a long job shows on the keychain's "working" chip (Voice chat beta, owner
-# 19 Dec: "do it all"), by tool: the API's own tools and Claude Code's. None: no label (the chip
+# The short label a long job shows on the keychain's "working" chip (Voice chat beta, 19 Dec),
+# by tool: the API's own tools and Claude Code's. None: no label (the chip
 # says "Working on it").
 JOB_LABELS = {
     "mail_search": "Searching mail", "mail_read": "Reading mail",
@@ -646,7 +645,7 @@ DRAW_TEST_GIF = Path("~/.cache/puffs/draw-test.gif").expanduser()   # inside the
 DRAW_TEST_PIECE = 48 * 1024
 
 
-# Face profiles (owner, 23 Dec 5:57 PM: "every face needs its own profile"): one line a face, kept on this Mac (face
+# Face profiles (23 Dec): one line a face, kept on this Mac (face
 # names stay out of git); the check-in carries a stamp of it and the keychain fetches a new one onto its card
 # (firmware voicechat.c, voicechat_logic.h for the words)
 FACE_PROFILES = Path("~/.config/puffs/face-profiles.txt").expanduser()
@@ -723,8 +722,8 @@ def music_now(sonos, action: str) -> tuple[str, dict | None]:
 
 
 WEATHER_WORDS = re.compile(r"\b(weather|rain\w*|umbrella|forecast|temperature|snow\w*|sunny|cold|warm|hot|jacket|coat)\b", re.I)
-# "What's your favorite weather?" is a chat about weather, not a forecast (owner,
-# 11 Dec 6:42: a kid's question got the weather card). Opinions and play get the
+# "What's your favorite weather?" is a chat about weather, not a forecast (11 Dec:
+# a kid's question got the weather card). Opinions and play get the
 # pal's own answer; a question about real conditions (now, today, a place, what
 # to wear) still gets the card.
 WEATHER_OPINION = re.compile(
@@ -736,7 +735,7 @@ WEATHER_REAL = re.compile(
     r"forecast|temperature|how (hot|cold|warm)|what('s| is) the weather|weather (in|for|at))\b", re.I)
 
 
-# A weather ask that wants more than "now and today" (owner, 19 Dec): Claude still answers
+# A weather ask that wants more than "now and today" (19 Dec): Claude still answers
 # these, after Puffs has already said today's line as the card appears
 WEATHER_MORE = re.compile(
     r"\b(tomorrow|tonight|weekend|week|later|afternoon|evening|morning|next|monday|tuesday|wednesday|"
@@ -744,7 +743,7 @@ WEATHER_MORE = re.compile(
     r"how long|outside|walk|run|bike|play)\b", re.I)
 
 
-# Asking for a picture (owner, 22 Dec 10:22 AM: "draw me a picture of the weather" gave the weather card and the
+# Asking for a picture (22 Dec: asking for a picture of the weather gave the weather card and the
 # drawing): a draw ask is only a drawing, even of the weather. The keychain's own list: firmware draw_logic.c DRAW_WORDS.
 DRAW_ASK = re.compile(
     r"\b(draw|draws|drawing|drew|sketch|sketches|sketching|paint|paints|painting|illustrate|illustration|doodle|"
@@ -770,7 +769,7 @@ def weather_ask(question: str) -> bool:
 
 class Weather:
     """Open-Meteo when ~/.config/puffs/weather.json gives a rough location
-    (owner, 10 Dec: the forecast for the weather card); otherwise Apple Weather
+    (10 Dec: the forecast for the weather card); otherwise Apple Weather
     through the Shortcut. Fetched on first need, never at startup; then
     refreshed when stale (older than weather_minutes), and on a weather
     question when it's over 10 minutes old."""
@@ -841,7 +840,7 @@ class Weather:
 
     def premake(self) -> None:
         """Make today's line in Puffs' voice now, when the forecast arrives, so a weather
-        question can start talking the moment its card is sent (owner, 19 Dec). Made again
+        question can start talking the moment its card is sent (19 Dec). Made again
         only when the line or the voice changes."""
         text, voice = getattr(self, "say", None), current_voice()
         if not text or getattr(self, "said", (None, None, b""))[:2] == (text, voice):
@@ -895,7 +894,7 @@ class Weather:
         """Another town named in a weather question ("weather in <town>,
         <state>"): that town's forecast from Open-Meteo, as the full build()
         result (card and the line for Claude). None when no place is named, it's
-        home, or it can't be found (owner, 11 Dec 7:38: home's card came instead)."""
+        home, or it can't be found (11 Dec: home's card came instead)."""
         where = puffs_forecast.place_in(question)
         home = puffs_forecast.location()
         if not where or (home and where[0].lower() == home["city"].split(",")[0].strip().lower()):
@@ -1009,7 +1008,7 @@ class Brain:
 
     def follow_up(self, text: str) -> dict | None:
         """The camera video this turn still belongs to, though it doesn't say so: spoken within a few turns
-        of Tell Puffs and worded as a correction (owner, 20 Dec 6:57 PM: "no, that was my wife")."""
+        of Tell Puffs and worded as a correction (20 Dec)."""
         a = self.last_about
         if not a:
             return None
@@ -1172,18 +1171,18 @@ class Brain:
             return "Sorry, Claude Code ran into a problem on the Mac."
         return answer
 
-    ANSWER_BUDGET = 5.0    # seconds for Claude to start answering (owner, 10 Dec: "not gonna wait 30 seconds")
+    ANSWER_BUDGET = 5.0    # seconds for Claude to start answering (10 Dec)
     SLOW_BUDGET = 15.0     # ...when it needs the calendar or the web, after saying it's checking
-    MAIL_BUDGET = 30.0     # ...and mail, which takes longest (owner, 10 Dec: mail asks kept timing out)
+    MAIL_BUDGET = 30.0     # ...and mail, which takes longest (10 Dec: mail asks kept timing out)
     RETRY_WORDS = re.compile(r"^\W*(yes|yeah|yep|sure|ok(ay)?|please)?\W*(please\W*)?(try( it| that)? again|"
                              r"retry|again|go ahead|yes|yeah|yep|sure|ok(ay)?|do it|please do)\b[\w\s,.!']{0,24}$", re.I)
     SLOW_TOOLS = {"mail_search": "Checking your mail.", "mail_read": "Checking your mail.",
                   "draft_email": "Writing your draft.",
-                  "draft_read": "Checking your drafts.",   # owner, 11 Dec: "look at my draft" timed out at 5 s   # a long email takes a while to write (owner, 11 Dec)
+                  "draft_read": "Checking your drafts.",   # 11 Dec: reading a draft timed out at 5 s   # a long email takes a while to write (11 Dec)
                   "calendar": "Checking your calendar.", "web_search": "Looking that up.",
                   "web_fetch": "Looking that up.",
                   # notes: quick from memory now, but Claude's own round before it can use up the 5 s
-                  # (owner, 17 Dec 5:50 PM: "took too long" at the notes search)
+                  # (17 Dec: too slow at the notes search)
                   "vault_search": "Checking your notes.", "vault_read": "Checking your notes.",
                   "voice_notes": "Checking your voice notes."}
     @classmethod
@@ -1200,11 +1199,11 @@ class Brain:
         import puffs_llm
 
         # a stalled answer gives up after 40 s of silence instead of the SDK's 10
-        # minutes: "How old is my daughter?" hung with the API connection open and
+        # minutes: a question about the family hung with the API connection open and
         # nothing arriving, and the keychain showed "Empty reply" (10 Dec)
         client = puffs_llm.client(timeout=40.0, max_retries=1)
         self._drop_old_thinking()
-        # "Yes" / "try again" after a timeout retries THAT request (owner, 10 Dec:
+        # "Yes" / "try again" after a timeout retries THAT request (10 Dec:
         # the timed-out mail ask was dropped from the history, so "yes, try
         # again" got an answer about the topic before it)
         timed_out = getattr(self, "timed_out", None)
@@ -1229,11 +1228,11 @@ class Brain:
 
     def _gave_up(self, start: int, text: str):
         """The turn ran out of time: keep the question (not the half-done tool
-        calls) and the "took too long" in the history, so the next turn knows
+        calls) and the too slow in the history, so the next turn knows
         what "try again" means."""
         del self.history[start:]
         line = "Sorry, that took too long. Try again?"
-        if getattr(getattr(self, "tools", None), "last_draft", None):   # the draft is written: never "try again" (owner, 11 Dec)
+        if getattr(getattr(self, "tools", None), "last_draft", None):   # the draft is written: never "try again" (11 Dec)
             line = "Your draft is saved. Have a look."
         self.history.append({"role": "user", "content": text})
         self.history.append({"role": "assistant", "content": [{"type": "text", "text":
@@ -1283,8 +1282,8 @@ class Brain:
         if extra:
             system.append({"type": "text", "text": extra})
         # Claude gets 5 s to start answering, or 15 s after it has said it's
-        # checking mail, the calendar or the web (owner, 10 Dec: "How old is my
-        # daughter?" ran eight vault searches, one round stalled 46 s, and the
+        # checking mail, the calendar or the web (10 Dec: a question about the family
+        #  ran eight vault searches, one round stalled 46 s, and the
         # keychain gave up). Once it is answering, it may finish.
         t0 = time.time()
         st = {"deadline": t0 + self.ANSWER_BUDGET, "said": False, "t0": t0}
@@ -1424,7 +1423,7 @@ class Brain:
                     # the Mac's own quick tools (notes, lists) answered: Claude gets its 5 s to start
                     # answering from here, not from the question. The budget was one 5 s for the whole
                     # question, so a first round that only looked things up left the answer 2 s
-                    # (owner, 16 Dec 8:43 AM: "presents for my kids": list_read and vault_search back
+                    # (16 Dec: a question the lists could answer: list_read and vault_search back
                     # at 3.0 s, round 2 cut off at 5.0 s, "Sorry, that took too long"). Bounded: at
                     # most MAX_TOOL_ROUNDS rounds, each gets 5 s.
                     st["deadline"] = max(st["deadline"], time.time() + self.ANSWER_BUDGET)
@@ -1596,9 +1595,9 @@ def split_sentences(text: str) -> list[str]:
 
 def screen_text(text: str) -> str:
     """What the chat bubble shows for a spoken piece: like speakable(), but
-    list lines ("- item") become bullet lines (owner, 10 Dec: lists as bullets), and
+    list lines ("- item") become bullet lines (10 Dec: lists as bullets), and
     numbered steps ("1. Mix") and headings ("## Steps", "Ingredients:") keep their own
-    lines, for the keychain to lay out (firmware chat_fmt_logic.h; owner, 22 Dec 12:23 PM)."""
+    lines, for the keychain to lay out (firmware chat_fmt_logic.h, 22 Dec)."""
     lines = [ln.strip() for ln in text.split("\n")]
     out = []   # (words, on a line of its own)
     for ln in lines:
@@ -2133,7 +2132,7 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                                                     "live": live_link.can if live_link else None,   # may a live call be about a video or an alert?
                                                     "features": features(cfg, watcher, sonos, cameras)}).encode(),
                                    "application/json")
-            if path == "/live/kit":   # the key, for GPT calls while the Mac is off (owner, 21 Dec 7:00 PM)
+            if path == "/live/kit":   # the key, for GPT calls while the Mac is off (21 Dec)
                 if not self._sealed_home():
                     return self._reply(403, b"sealed, from the home network only")
                 if live_link is None:
@@ -2158,7 +2157,7 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                 import puffs_sonos_signin
                 code, body = puffs_sonos_signin.kit((urllib.parse.parse_qs(query).get("have") or [""])[0][:32])
                 return self._reply(code, body, "application/json")
-            if path == "/camera/kit":   # Google's sign-in, for camera alerts while the Mac is off (owner, 22 Dec 1:09 PM)
+            if path == "/camera/kit":   # Google's sign-in, for camera alerts while the Mac is off (22 Dec)
                 if not self._sealed_home():
                     return self._reply(403, b"sealed, from the home network only")
                 if cameras is None:
@@ -2226,7 +2225,7 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                 if dr:   # a drawing asked as a call closed (puffs_live_link.py): drawn now, not at the next call
                     extras["draw"] = dict(dr, subject=device_text(dr["subject"]))
                 return status_payload(jobs, extras)
-            # The Mac speaks up (owner, 19 Dec: option 4): with ?wait=N&v=<key> the answer is held until
+            # The Mac speaks up (19 Dec: option 4): with ?wait=N&v=<key> the answer is held until
             # something the keychain shows changes, or N seconds pass, so a resting keychain asks about
             # once a minute instead of every 5 to 20 s, and hears of a camera event within a second.
             q = urllib.parse.parse_qs(query)
@@ -2311,7 +2310,7 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                 bk = (urllib.parse.parse_qs(self.path.partition("?")[2]).get("backup") or [""])[0]
                 try:
                     out = puffs_rekey.rekey(cfg, _board_ip, CONFIG_FILE, log=log, backup=bk, write=not bk)
-                except Exception as e:   # always an answer (22 Dec 8:46 PM: the tool got a closed connection)
+                except Exception as e:   # always an answer (22 Dec: the tool got a closed connection)
                     out = {"ok": False, "step": f"rekey failed ({type(e).__name__})"}
                 log(f"rekey: {out['step']}")
                 return self._reply(200 if out["ok"] else 502, json.dumps(out).encode(), "application/json")
@@ -2342,7 +2341,7 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                 log("music bench: armed, told at the keychain's next battery.log push")
                 return self._reply(200, b"{}", "application/json")
             if self.path == "/api/screen-pass" and self.client_address[0] in ("127.0.0.1", "::1"):   # tools/screen_pass.py
-                try:   # {"rounds": N}: a soak, the same steps N times (owner 19 Dec 4:53 PM)
+                try:   # {"rounds": N}: a soak, the same steps N times (19 Dec)
                     rounds = int(json.loads(self.rfile.read(content_length(self.headers, 256) or 0) or b"{}").get("rounds", 1))
                 except (ValueError, AttributeError):
                     rounds = 1
@@ -2492,9 +2491,9 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                 except OSError:
                     pass
                 return
-            # Incognito on the keychain: no voice at all, so none is made (owner, 10 Dec)
+            # Incognito on the keychain: no voice at all, so none is made (10 Dec)
             self._silent = self.headers.get("X-Puffs-Silent", "") == "1"
-            # a tap in Messages (No / Yes under an alert, owner 11 Dec): words, not audio
+            # a tap in Messages (No / Yes under an alert, 11 Dec): words, not audio
             typed = urllib.parse.unquote(self.headers.get("X-Puffs-Text", ""))[:200].strip()
             if typed:
                 self._read_body()
@@ -2509,7 +2508,7 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
             if body is None:
                 return self._reply(400, b"bad upload")
             with lock:
-                # Ask under an alert (owner, 11 Dec 9:36): the spoken question is about that alert
+                # Ask under an alert (11 Dec): the spoken question is about that alert
                 self._answer(body, about=self.headers.get("X-Puffs-Alert", "")[:24])
 
         # ------------------------------------------------ music (puffs_sonos)
@@ -2616,7 +2615,7 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                     i = int((q.get("i") or ["0"])[0] or 0)
                 except ValueError:
                     return self._reply(400, b"bad frame number")
-                if (q.get("f") or [""])[0] == "still":   # the alert's one sharp picture, 352 px (18 Dec 5:21 PM)
+                if (q.get("f") or [""])[0] == "still":   # the alert's one sharp picture, 352 px (18 Dec)
                     data = cameras.still_jpg(eid)
                     return self._reply(200, data, "image/jpeg") if data else self._reply(404, b"no picture yet")
                 if (q.get("f") or [""])[0] == "jpg":   # the keychain decodes it (a raw frame is 8x the bytes)
@@ -2697,7 +2696,7 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                         return js({"ok": saved, "saved": saved, "count": watcher.summary()["count"]})
                     elif a in ("cancel", "stop"):
                         watcher.stop(iid)
-                    elif a in ("pause", "resume"):   # the Watching app's Pause (owner, 11 Dec 6:18)
+                    elif a in ("pause", "resume"):   # the Watching app's Pause (11 Dec)
                         watcher.pause(iid, a == "pause")
                     elif a == "keep":
                         pass
@@ -2834,7 +2833,7 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
 
         def _chunk(self, data: bytes):
             # the keychain went away mid-reply (restarted, out of Wi-Fi): say so
-            # once and stop sending, not two tracebacks (owner, 9 Dec)
+            # once and stop sending, not two tracebacks (9 Dec)
             if not data or getattr(self, "_gone", False):
                 return
             try:
@@ -2865,7 +2864,7 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
             return True
 
         def _place_fallback(self, brain, answer: str):
-            """No show_place, but the answer gave a street address ("at 4100 First Avenue South"): its card after the
+            """No show_place, but the answer gave a street address ("at 4100 Third Avenue South"): its card after the
             words. Only with the Mac's map maker: without a map it adds nothing to what was said."""
             tools = getattr(brain, "tools", None)
             places = getattr(tools, "places", None)
@@ -2930,7 +2929,7 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
             self.end_headers()
             self.close_connection = True
             weather_card_sent = False
-            narr = None   # today's weather line, said as the card appears (owner, 19 Dec)
+            narr = None   # today's weather line, said as the card appears (19 Dec)
             if question:
                 # the echo: what the Mac heard, on screen before Claude answers
                 self._frame(b"T", echo_line(question).encode())
@@ -2944,7 +2943,7 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                         weather_card_sent = True
                         narr = None if place_w else weather.narration()
 
-            if not question:   # only noise, no words: close quietly (owner, 9 Dec)
+            if not question:   # only noise, no words: close quietly (9 Dec)
                 log("nothing said: no reply")
                 self._frame(b"Z", b"")
                 try:
@@ -2993,7 +2992,7 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                         quick = cameras.teach(about, question)   # Tell Puffs: "that's the mail truck" (18 Dec)
                         brain.talked_about(about, question)
                     elif not about and not typed and question and cameras is not None:
-                        was = brain.follow_up(question)   # "no, that was ...": still about that video
+                        was = brain.follow_up(question)   # a correction: still about that video
                         if was and cameras.knows(was["id"]):
                             quick = cameras.teach(was["id"], question, fix=was["said"])
                             kept = f"{question} {cameras.about(was['id'])}"
@@ -3003,7 +3002,7 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                                 log("tell puffs: a follow-up on the same video")
                     if place_w:   # the named town's forecast, so Claude can answer at once (no lookup)
                         said += f" (Weather there from Open-Meteo: {place_w['claude']})"
-                    switch = getattr(brain, "switch", None)   # "switch to ChatGPT", "which model is this?" (owner, 21 Dec)
+                    switch = getattr(brain, "switch", None)   # "switch to ChatGPT", "which model is this?" (21 Dec)
                     switched = switch.said(question) if switch and question and not quick and not about else None
                     quick = quick or switched
                     fast = puffs_sonos.fast_command(question) if sonos is not None and sonos.zones and not about else None
@@ -3013,7 +3012,7 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                         if fast == "pause" and getattr(brain, "tools", None):
                             brain.tools.music_off = True
                         log(f"music (no Claude): {question} -> {quick}")
-                    if quick:   # Skip, Snooze, Done, Got it, Stop watching: done here, no brain (owner, 11 Dec 8:13)
+                    if quick:   # Skip, Snooze, Done, Got it, Stop watching: done here, no brain (11 Dec)
                         if not fast and not switched:
                             log(f"alert {about}: {question} -> {quick}")
                         tick = getattr(watcher, "tick", "") if typed and about and watcher else ""
@@ -3098,7 +3097,7 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
             ld = getattr(getattr(brain, "tools", None), "last_draft", None)
             if ld and not getattr(self, "_silent", False):
                 # an email draft written or read this turn: the email itself, whole, as Puffs'
-                # bubble in Messages, and 30 s to answer with changes (owner, 11 Dec: stay in chat,
+                # bubble in Messages, and 30 s to answer with changes (11 Dec: stay in chat,
                 # no Watching screen, no summary)
                 try:
                     self._frame(b"L", draft_bubble(ld)[:4000].encode())
@@ -3200,7 +3199,7 @@ def build_line() -> str:
 def allow_icloud_downloads() -> bool:
     """The vault is in iCloud Drive (~/Documents) and macOS evicts files it hasn't used
     ("dataless"). Started by launchd, reading one fails with EDEADLK (Errno 11, "Resource
-    deadlock avoided") instead of downloading it (11 Dec 7:28): this lets the bridge
+    deadlock avoided") instead of downloading it (11 Dec): this lets the bridge
     download them, as it could from Terminal."""
     if sys.platform != "darwin":
         return False
@@ -3236,7 +3235,7 @@ def own_packages_problems(prefix: str | None = None, here: Path | None = None) -
 
 
 def already_running(port: int) -> int | None:
-    """The pid of a bridge already answering on this port, else None (owner, 11 Dec 7:22:
+    """The pid of a bridge already answering on this port, else None (11 Dec:
     a second start printed an "Address already in use" traceback)."""
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=2) as r:
@@ -3246,7 +3245,7 @@ def already_running(port: int) -> int | None:
 
 
 def calendar_rsvp(item: dict, status: str):
-    """An invite's Accept / Decline on the real event in Fastmail (owner, 22 Dec 10:15 PM: "Fastmail").
+    """An invite's Accept / Decline on the real event in Fastmail (22 Dec).
     None when no calendar sign-in is kept yet (Puffs then says so), else True / False."""
     import puffs_caldav
     import puffs_secrets

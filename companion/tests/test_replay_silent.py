@@ -1,4 +1,4 @@
-"""30 Dec 7:09 AM: a silent speaker was asked for the same list four times, 10 s each, long after Puffs had given up. No answer is no
+"""30 Dec: a silent speaker was asked for the same list four times, 10 s each, long after Puffs had given up. No answer is no
 refusal: the first silence ends it. A refusal still tries the other forms. Made-up speaker, nothing is sent."""
 import sys
 import unittest

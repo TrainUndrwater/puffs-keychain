@@ -114,9 +114,9 @@ class PressForce(unittest.TestCase):
         self.assertIn("press_force_arm(", (FW.parents[1] / "docs" / "PUSH.md").read_text())
         for f in FW.glob("*.c"):
             if f.name not in ("press_force.c", "ui_micro.c"):
-                self.assertNotIn("ui_micro_hold_card(", f.read_text(), f.name)      # twice cut the first short (29 Dec 8:20 PM)
+                self.assertNotIn("ui_micro_hold_card(", f.read_text(), f.name)      # twice cut the first short (29 Dec)
 
-    def test_the_buzz_waits_for_nothing(self):   # 29 Dec 8:53 PM, two real pushes: 25 and 37 ms, all of it the screen's task drawing
+    def test_the_buzz_waits_for_nothing(self):   # 29 Dec, two real pushes: 25 and 37 ms, all of it the screen's task drawing
         t = (FW / "touch_sig.c").read_text()
         i = t.index("s_press_pop();")
         self.assertLess(t.index("why = pf_feed(&f, ms, &k, x, y);"), i)

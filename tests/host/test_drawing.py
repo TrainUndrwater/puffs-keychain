@@ -1,6 +1,5 @@
-"""Drawings (owner, 21 Dec 7:07 PM: "I want you to draw XYZ, and then it draws XYZ as like in the same style as a video
-card, and then if I click on it, it occupies the full screen ... keep file size quite low"; 7:20 PM: "Too precious.
-Just use the simple loading icon"). Puffs asks OpenAI's image API itself with the kept key. The decisions
+"""Drawings (21 Dec: a drawing in the style of the video card, full screen on a tap,
+with the simple loading icon). Puffs asks OpenAI's image API itself with the kept key. The decisions
 (draw_logic.c) run here as compiled C: the request, the streamed base64, retries, the card, the shrink, the GPT tool.
 The hooks are checked in the sources: buffers taken once, the task in PSRAM, the key and the subject kept out of logs."""
 import base64
@@ -207,16 +206,16 @@ def body(src, head):
 
 
 class SeenAtOnce(unittest.TestCase):
-    def test_card_goes_in_during_a_call(self):   # 21 Dec 8:14 and 8:16 PM: no loading card until the call ended
+    def test_card_goes_in_during_a_call(self):   # 21 Dec: no loading card until the call ended
         n = read("nav.c")
         cm = body(n, "static bool card_make(const char *id, const char *title, const char *sub, const char *when, bool focus, bool drawing)")
-        # a drawing never waits for a turn (22 Dec 1:29 PM): in a call Puffs' turn ends first (drawing_turn_end)
+        # a drawing never waits for a turn (22 Dec): in a call Puffs' turn ends first (drawing_turn_end)
         self.assertIn("if (drawing) drawing_turn_end();\n    else if (s_turn != TURN_NONE || (s_live && s_live_shown < s_live_len)) { bsp_display_unlock(); return false; }", cm)
         self.assertIn("s_turn = TURN_NONE;", body(n, "static void drawing_turn_end(void)"))
         self.assertIn("if (focus || drawing || !sheet_open(SHEET_CHAT)) scroll_newest();", cm)   # a drawing: in view as it starts
         self.assertIn("return card_make(id, subject, \"\", when, false, true);", body(n, "bool nav_chat_drawing(const char *id, const char *subject, const char *when)"))
 
-    def test_full_screen_is_the_picture_alone(self):   # owner, 21 Dec 8:16 PM: no description, no x; tap or swipe up
+    def test_full_screen_is_the_picture_alone(self):   # 21 Dec: no description, no x; tap or swipe up
         c = read("cam_alert.c")
         self.assertNotIn("LV_SYMBOL_CLOSE", c)
         self.assertNotIn("close_cb", c)
@@ -333,14 +332,14 @@ class Hooks(unittest.TestCase):
         self.assertIn("draw_card_tap(s_camcards[k].id)", body(n, "static void camcard_tap_cb(lv_event_t *e)"))
         c = read("cam_alert.c")
         self.assertIn("s_clip_wait = !s_still_only || s_clip_id[0];", c)   # a drawing has no clip, unless it's animated (test_drawing_anim)
-        self.assertIn("lv_obj_add_flag(s_hint, LV_OBJ_FLAG_HIDDEN);", c)   # no x now (owner, 21 Dec 8:16 PM)
+        self.assertIn("lv_obj_add_flag(s_hint, LV_OBJ_FLAG_HIDDEN);", c)   # no x now (21 Dec)
         self.assertIn("if (d == LV_DIR_BOTTOM) leave(false);", c)   # a swipe down closes it
         self.assertIn("cam_alert_picture(id, subject, px, side);", read("draw.c"))
 
 
 
 class StopsAtThePicturesEnd(unittest.TestCase):
-    """22 Dec 8:20 AM: answers of 1.9 and 3.0 MB for 98 and 166 KB JPEGs; the rest is left unread."""
+    """22 Dec: answers of 1.9 and 3.0 MB for 98 and 166 KB JPEGs; the rest is left unread."""
 
     def test_the_read_loop_breaks_once_the_picture_is_whole(self):
         a = (FW / "draw.c").read_text()
@@ -360,7 +359,7 @@ if __name__ == "__main__":
     unittest.main()
 
 
-class FailureSaysWhy(unittest.TestCase):   # 22 Dec 6:49 AM: "failed, 200 ... 0 KB" twice, no reason
+class FailureSaysWhy(unittest.TestCase):   # 22 Dec: "failed, 200 ... 0 KB" twice, no reason
     def test_reasons_and_smaller_jpeg(self):
         src, lg = read("draw.c"), read("draw_logic.c")
         for why in ('", cut off"', '", not a picture"', '", no picture in the answer"', '", couldn\'t write it"'):
@@ -425,7 +424,7 @@ class StreamedToTheCard(unittest.TestCase):   # 22 Dec: the answer's JPEG goes t
             self.assertEqual(f.count("jpeg_get("), 1)
 
 
-class FrostedStrip(unittest.TestCase):   # owner, 22 Dec 6:50 AM: the waveform on Messages as frosted glass
+class FrostedStrip(unittest.TestCase):   # 22 Dec: the waveform on Messages as frosted glass
     def test_strip_is_glass(self):
         src = (pathlib.Path(__file__).resolve().parents[2] / "firmware" / "main" / "voicechat.c").read_text()
         self.assertIn("pic_alloc(&s_strip_pic, VC_BAND_W, VC_BAND_H, true)", src)

@@ -1,5 +1,5 @@
-// The one motion curve (owner, 20 Dec 7:17-7:18 PM: "the same way that an audio form becomes a messages bubble ...
-// just a standard library motion curve used across the framework"). Maths only, no LVGL: the voice message's fold
+// The one motion curve (20 Dec).
+// Maths only, no LVGL: the voice message's fold
 // (voicechat_logic.c), and every list that closes up or makes room (ui_motion.c) move on it.
 #pragma once
 #define UI_MOTION_FOLD_MS  650   // the voice message folding into its bubble

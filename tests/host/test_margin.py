@@ -1,4 +1,4 @@
-"""Bottom line (owner photo 13 Dec 11:21 AM; fbtrace showed LVGL's own rows clean): the controller
+"""Bottom line (owner photo 13 Dec; fbtrace showed LVGL's own rows clean): the controller
 rows LVGL never writes are filled with a copy of the LVGL edge row next to them, not black."""
 import ctypes, subprocess, tempfile, unittest
 from pathlib import Path
@@ -55,7 +55,7 @@ class MarginWiring(unittest.TestCase):
 
 
 class EveryControllerRowWritten(unittest.TestCase):
-    """Coordinator ask, 13 Dec 1:30 PM: sweep every window the flush and the margin painter send,
+    """Coordinator ask, 13 Dec: sweep every window the flush and the margin painter send,
     in controller addresses (the CO5300 driver adds the gap and sends RASET y_start..y_end-1),
     and check no row 0..479 is left unwritten and none is written past the end."""
     GAP, LINES = 8, 36   # the shipped strip height (config/m5-talk.cfg, 16 Dec)
@@ -94,7 +94,7 @@ class EveryControllerRowWritten(unittest.TestCase):
 
 
 class RuntimeProbe(unittest.TestCase):
-    """Coordinator ask, 13 Dec 1:34 PM: the margin probe switches on at run time
+    """Coordinator ask, 13 Dec: the margin probe switches on at run time
     (GET /api/perf?probe=1) so one photo names the rows without another flash."""
 
     def test_probe_slots(self):
@@ -124,7 +124,7 @@ class RuntimeProbe(unittest.TestCase):
 
 
 class TrailingWrite(unittest.TestCase):
-    """13 Dec 2:22 PM photo: Music's pink bottom row stayed under the black drawer. A changed
+    """13 Dec photo: Music's pink bottom row stayed under the black drawer. A changed
     edge row inside the 100 ms gap was dropped, and a still screen never flushed it again."""
 
     @classmethod
@@ -182,8 +182,8 @@ class TrailingWrite(unittest.TestCase):
         self.assertIn("margin_written(&s_sched, esp_timer_get_time());", b)
 
     def test_probe_on_request_only(self):
-        # 13 Dec 7:09 PM: a minute of probe colours on rows 0-7 and 474-479, none of it on the glass
-        # (owner: "nothing showed up"): the glass shows exactly LVGL's 466 rows. No probe at boot now.
+        # 13 Dec: a minute of probe colours on rows 0-7 and 474-479, none of it on the glass:
+        # the glass shows exactly LVGL's 466 rows. No probe at boot now.
         b = (FW / "board.c").read_text()
         self.assertIn("#define PROBE_SHOW_MS 60000", b)
         self.assertNotIn("board_margin_probe_show();", (FW / "main.c").read_text())
@@ -231,7 +231,7 @@ class LastWindowPastEdgeSwitch(unittest.TestCase):
 
 class PanelClock80(unittest.TestCase):
     """16 Dec: 40 MHz did not clear the bottom band (MADCTL MV did it); back to 80, which halves the wire
-    time the software-turned picture waits on (owner 3:28 PM: "super laggy")."""
+    time the software-turned picture waits on."""
     def test_default_80(self):
         k = (FW / "Kconfig.projbuild").read_text()
         i = k.index("config PUFFS_LCD_PCLK_MHZ")

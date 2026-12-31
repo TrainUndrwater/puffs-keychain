@@ -1,5 +1,5 @@
-"""The app drawer laid out by real LVGL from nav.c's own build_apps(), then measured (owner photos, 20 Dec 7:07 PM "Don't
-like this overlap" and 7:15 PM "Wrong direction. Everything needs to move down": every number in the code looked right
+"""The app drawer laid out by real LVGL from nav.c's own build_apps(), then measured (owner photos, 20 Dec overlap
+ and 7:15 PM everything had to move down: every number in the code looked right
 while the pill sat behind the grab bar). DRAWER_PPM=file also writes a picture of it."""
 import os
 import re
@@ -113,7 +113,7 @@ class DrawerLayout(unittest.TestCase):
         self.assertGreaterEqual(pill[0], self.at["page"][0])    # and none of it is cut off
         self.assertEqual(self.at["page"][0], bar[1] + 8)        # scrolled, it stops short of the bar
 
-    def test_last_nights_grid(self):   # owner, 21 Dec 2:14 PM: "revert the app ui to last night" (742b71f)
+    def test_last_nights_grid(self):   # 21 Dec: back to the layout of the night before (742b71f)
         icons = [r for r in self.full if r[0] == "icon"]
         self.assertEqual([r[2] - r[1] for r in icons], [100] * 9)
         self.assertEqual([r[4] - r[3] for r in icons], [100] * 9)
@@ -123,11 +123,11 @@ class DrawerLayout(unittest.TestCase):
         for n in ("Chat", "Faces", "Sonos", "Cameras", "Settings", "Guide"):   # name boxes as last night's
             self.assertIn(self.box[n][0], (246, 248, 412, 414), n)
 
-    def test_silent_pill_as_last_night(self):   # bell at the far left, Silent at the right (owner, 16 Dec)
+    def test_silent_pill_as_last_night(self):   # bell at the far left, Silent at the right (16 Dec)
         self.assertIn("lv_obj_align(s_incog_icon, LV_ALIGN_LEFT_MID, 18, 0);", NAV)
         self.assertIn("lv_obj_align(s_incog_label, LV_ALIGN_RIGHT_MID, -22, 0);", NAV)
 
-    def test_order(self):   # owner, 21 Dec 12:53 PM: no Haptics or Live tile
+    def test_order(self):   # 21 Dec: no Haptics or Live tile
         self.assertEqual([r[0] for r in self.rows if r[0] in ("Chat", "Faces", "Sonos", "Haptics", "Live", "Settings", "Cameras", "Guide")],
                          ["Chat", "Faces", "Sonos", "Cameras", "Settings", "Guide"])
 

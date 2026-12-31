@@ -1,5 +1,5 @@
-"""Haptics: one cheap check per feature or fix the owner asked for (owner, 16 Dec 7:03 PM: "every new
-light feature gets a small test to ensure that it made it into some larger branch"). Each fails if a
+"""Haptics: one cheap check per feature or fix the owner asked for (16 Dec).
+Each fails if a
 merge or another thread's work drops that change. Deeper tests live in test_haptic.py and
 test_silent_bell.py. Add a line with every new Haptics feature, in the same commit."""
 import unittest
@@ -21,12 +21,12 @@ def has(test, src, *needles):
 
 
 class HapticFeatures(unittest.TestCase):
-    def test_opens_from_settings_not_the_drawer(self):   # owner, 21 Dec 12:53 PM: Haptics left the drawer for Settings
+    def test_opens_from_settings_not_the_drawer(self):   # 21 Dec: Haptics left the drawer for Settings
         self.assertNotIn("TILE_HAPTICS", NAV)
         has(self, NAV, 'r = m_row(pg, LV_SYMBOL_BARS, "Haptics", NULL);', "haptics_row_cb, LV_EVENT_CLICKED",
             "static void haptics_row_cb(lv_event_t *e) { (void)e; hlab_open_from_settings(); }")
 
-    def test_back_chevron_and_slides(self):   # chevron back; 6:27 PM slide 250 ms both ways
+    def test_back_chevron_and_slides(self):   # chevron back; slide 250 ms both ways
         has(self, LAB, "#define SLIDE_MS   250", "LV_DIR_RIGHT) hlab_back();", "show_dir(PG_FEEL, 1);")
         has(self, NAV, "void nav_hlab_to_settings(void)", "#define HLAB_SLIDE_MS 250", "lv_anim_set_duration(&a, HLAB_SLIDE_MS);")
 
@@ -49,7 +49,7 @@ class HapticFeatures(unittest.TestCase):
 
     def test_rapid_stop_and_tracking(self):   # 6:35 PM
         has(self, HAP_H, "#define DA_TOP_CFG1_VAL  0x18", "#define DA_CFG1_RAPID_STOP 0x02")
-        has(self, HAP, "reverse = true;", "uint8_t cfg = wide ? (base & ~(DA_CFG1_TRACKING | DA_CFG1_ACCEL)) : base;")   # 17 Dec 11:31 AM: our 6 ms reverse pulse
+        has(self, HAP, "reverse = true;", "uint8_t cfg = wide ? (base & ~(DA_CFG1_TRACKING | DA_CFG1_ACCEL)) : base;")   # 17 Dec: our 6 ms reverse pulse
         self.assertNotIn("| DA_CFG1_RAPID_STOP", HAP)
 
     def test_click_and_tap(self):
@@ -89,7 +89,7 @@ class HapticFeatures(unittest.TestCase):
         has(self, HAP, "o->vdd_mv = s_vdd_mv;", "da_vdd_mv(rd(DA_ADC_VDD_H), rd(DA_ADC_VDD_L))", "o->imp_mohm =")
         has(self, (FW / "test.c").read_text(), '\\"vdd_mv\\":%d')
         has(self, LAB, "h.vdd_mv / 1000")
-        has(self, (FW / "sync.c").read_text(), 'reply[512];')   # the longer "haptic info" fits (7:20 PM)
+        has(self, (FW / "sync.c").read_text(), 'reply[512];')   # the longer "haptic info" fits
 
     def test_click_sound(self):   # 7:09 PM: a tiny tick with Click, never in Silent or over a sound
         audio = (FW / "audio.c").read_text()
@@ -100,13 +100,13 @@ class HapticFeatures(unittest.TestCase):
         has(self, audio, "#define CLICK_LEAD_MS 250", "buf[lead + i] = (int16_t)(f[i] / peak * CLICK_PEAK * gain * 32767);", "void audio_click_warm(void)")   # 7:22/7:37 PM: audible
         has(self, LAB, "void hlab_shown(void) { audio_click_warm();")
 
-    def test_sonos_volume_clicks(self):   # 17 Dec 1:04 PM: a click per 1 %, no Music up / down on release
+    def test_sonos_volume_clicks(self):   # 17 Dec: a click per 1 %, no Music up / down on release
         m = (FW / "music.c").read_text()
         has(self, m, "ui_detent_begin(&s_vdet, v_now, 0, 100);", "ui_detent_move(&s_vdet, v, 0, 100);", "ui_detent_end();")
         self.assertNotIn("HL_UP", m)
         self.assertNotIn("HL_DOWN", m)
 
-    def test_long_and_silent_three_gone(self):   # owner, 16 Dec 8:17 PM (the 8:57 PM rollback had brought them back)
+    def test_long_and_silent_three_gone(self):   # 16 Dec (the 8:57 PM rollback had brought them back)
         self.assertNotIn('"Silent, three"', LOGIC)
         self.assertNotIn('{ "Long",', LOGIC)
         h = (FW / "haptic.c").read_text()
@@ -152,30 +152,30 @@ class HapticFeatures(unittest.TestCase):
             "lv_obj_get_width(o) >= 440 || lv_obj_get_event_count(o) == 0")
         has(self, (FW / "nav.c").read_text(), "ui_micro_tap_everywhere();")
 
-    def test_haptics_full_height(self):   # 17 Dec 11:29 AM: no black band at the bottom
+    def test_haptics_full_height(self):   # 17 Dec: no black band at the bottom
         has(self, LAB, "lv_obj_set_size(s_scroll, 466, 466);")   # 20 Dec: no close strip (NoBottomEdgeClose)
 
-    def test_sliders_let_the_page_scroll(self):   # 17 Dec 11:31 AM
+    def test_sliders_let_the_page_scroll(self):   # 17 Dec
         has(self, LAB, "mode = d > 0 ? 1 : 2;", "if (code == LV_EVENT_PRESSED) { p0 = p; mode = s->vol && drag_from_top(p.y) ? 2 : 0; s->start = *s->v; if (!s->quiet) ui_detent_begin(&s->det, *s->v, s->min, s->max); return; }")
         self.assertNotIn("if (code == LV_EVENT_PRESSED) lv_obj_remove_flag(s_scroll, LV_OBJ_FLAG_SCROLLABLE);", LAB)
 
-    def test_sliders_skinnier(self):   # 17 Dec 11:35 AM: room either side to drag
+    def test_sliders_skinnier(self):   # 17 Dec: room either side to drag
         has(self, LAB, "#define SLIDER_W   300", "lv_obj_set_ext_click_area(s->track, 6);")
 
-    def test_off_resonance_brake_in_step(self):   # 17 Dec 11:35 AM: 184 Hz + crisp still long
+    def test_off_resonance_brake_in_step(self):   # 17 Dec: 184 Hz + crisp still long
         has(self, HAP, "if (i && q->s[i].level < 0 && !sm) {", "base & ~(DA_CFG1_TRACKING | DA_CFG1_ACCEL)")
 
-    def test_volumes_never_buzz(self):   # 17 Dec 11:38 AM
+    def test_volumes_never_buzz(self):   # 17 Dec
         has(self, LAB, "static void click_vol_done(void) { audio_click_at(false); }")
         has(self, NAV, "ui_press_own_haptic(pl->track);")
 
-    def test_resonance_static_once_saved(self):   # 17 Dec 11:39 AM
+    def test_resonance_static_once_saved(self):   # 17 Dec
         has(self, HAP, "else if (track && !s_res_saved) res_measure(false);")
 
-    def test_every_buzz_logged(self):   # 17 Dec 11:53 AM
-        has(self, HAP, '(haptic_quick(name) ? haptic_log_serial : storage_event)("haptic: %s steps %d/%d want %d ms took %d ms cfg 0x%02x sharp %d kick %d wm %d res %d Hz str %d ev 0x%02x",')   # taps and detents: serial only (1:03 PM)
+    def test_every_buzz_logged(self):   # 17 Dec
+        has(self, HAP, '(haptic_quick(name) ? haptic_log_serial : storage_event)("haptic: %s steps %d/%d want %d ms took %d ms cfg 0x%02x sharp %d kick %d wm %d res %d Hz str %d ev 0x%02x",')   # taps and detents: serial only
 
-    def test_clicks_keep_kick(self):   # 17 Dec 12:39 PM: without the kick taps were all over the place
+    def test_clicks_keep_kick(self):   # 17 Dec: without the kick taps were all over the place
         self.assertNotIn("if (drive_ms <= 20) cfg &= ~DA_CFG1_ACCEL;", HAP)
 
 
@@ -184,7 +184,7 @@ if __name__ == "__main__":
 
 
 class HapticsHomeAndVolumeFeel(unittest.TestCase):
-    """Owner, 17 Dec 9:52 AM ("build it", mock-up v3): Haptics opens on a home of Strength and Click
+    """17 Dec (, mock-up v3): Haptics opens on a home of Strength and Click
     volume, then Taps (today's cards under group headers, tap plays, hold tunes) and Settings (every chip
     switch and the motor readings). Plus the Volume feel experiment: three practice sliders A/B/C."""
     @classmethod
@@ -214,7 +214,7 @@ class HapticsHomeAndVolumeFeel(unittest.TestCase):
         self.L.hl_group.argtypes = [ctypes.c_char_p]
         g = {n: self.L.hl_group(n.encode()) for n in ("UI (every tap)", "Start", "Stop", "Silent on",
              "Success", "Error", "Heartbeat", "Purr on", "Purr off", "Purr, quick")}
-        self.assertEqual(sorted(set(g.values())), [0, 1, 3, 4])   # no Music group (17 Dec 1:04 PM)
+        self.assertEqual(sorted(set(g.values())), [0, 1, 3, 4])   # no Music group (17 Dec)
         self.assertEqual(g["Purr off"], g["Purr on"])
 
     def test_settings(self):
@@ -229,6 +229,6 @@ class HapticsHomeAndVolumeFeel(unittest.TestCase):
                          [13, 25, 38, 51, 64, 76, 89, 102, 114, 127, 127, 127])
         self.assertEqual(self.L.hl_ramp_level(0), 13)
 
-    def test_volume_feel_gone(self):   # 17 Dec 1:04 PM: B is every slider now
+    def test_volume_feel_gone(self):   # 17 Dec: B is every slider now
         for gone in ("build_volume", "PG_VOL", "vol_a_done", "s_vol["):
             self.assertNotIn(gone, self.src)

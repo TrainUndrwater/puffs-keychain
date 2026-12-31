@@ -65,7 +65,7 @@ static const struct { const char *cmd; int wait; } STEPS[] = {
     { "m1500:stroke 110 300 110 120 260", 2000 }, { "m1500:stroke 110 120 110 300 260", 2000 },   // Alerts, on
     { "m1500:stroke 233 460 233 60 260", 2200 },                // Alerts close
     { "m1500:home", 2000 },
-    // the Nest player (19 Dec 5:06 and 5:17 PM: two crashes when it swapped screens): from home, then over the
+    // the Nest player (19 Dec: two crashes when it swapped screens): from home, then over the
     // settled Alerts list; a panel opening sends it away (cam_alert.c leave), then home. Silent; marks nothing.
     { "m3000:camplayer", 9000 },
     { "m1500:stroke 233 460 233 60 260", 2200 },                // the player closed, as a swipe does
@@ -76,7 +76,7 @@ static const struct { const char *cmd; int wait; } STEPS[] = {
     { "m1500:stroke 233 460 233 60 260", 2200 },                // the player closed, as a swipe does
     { "m1500:apps", 2500 },
     { "m1500:home", 2000 },
-    // the drawer wiggling (22 Dec 6:50 PM): its frames for 3 s, no touch (a stroke would move the owner's icons), Done
+    // the drawer wiggling (22 Dec): its frames for 3 s, no touch (a stroke would move the owner's icons), Done
     { "m1500:apps", 2500 },
     { "drawedit 1", 3000 },
     { "drawedit 0", 800 },
@@ -103,7 +103,7 @@ static const struct { const char *cmd; int wait; } STEPS[] = {
 
 static volatile bool s_armed, s_running;
 static int64_t s_armed_at;   // ms; a pass not started 10 min after arming is dropped (26 Dec)
-static volatile int s_rounds = 1;   // a soak (owner 19 Dec 4:53 PM): the same steps, round after round
+static volatile int s_rounds = 1;   // a soak (19 Dec): the same steps, round after round
 bool screen_pass_running(void) { return s_running; }
 void screen_pass_arm(void) { if (!s_running) { s_armed = true; s_armed_at = esp_timer_get_time() / 1000; } }
 void screen_pass_set_rounds(int n) { if (!s_running) s_rounds = n < 1 ? 1 : n > SCREEN_PASS_MAX_ROUNDS ? SCREEN_PASS_MAX_ROUNDS : n; }
@@ -132,7 +132,7 @@ static void st_task(void *arg)
         if (split) { bsp_display_lock(-1); ui_meas_begin(STEPS[i].cmd); bsp_display_unlock(); }
         if (owner_guard_refuse(STEPS[i].cmd)) { aborted = true; break; }   // a button, a call, the dock: not only a touch
         if (!nav_show(STEPS[i].cmd)) use_log("st %.40s: refused", STEPS[i].cmd);
-        // a real finger stops it at once (coordinator, 19 Dec 4:18 PM: never fight the person holding it)
+        // a real finger stops it at once (coordinator, 19 Dec: never fight the person holding it)
         for (int w = 0; w < STEPS[i].wait && !aborted; w += 100) {
             vTaskDelay(pdMS_TO_TICKS(100));
             aborted = touched_since(t0) || owner_guard_refuse(STEPS[i].cmd);

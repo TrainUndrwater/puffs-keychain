@@ -1,4 +1,4 @@
-"""A screenshot asked for on the Mac, sent by the keychain at its check-in (owner, 23 Dec 10:57 AM)."""
+"""A screenshot asked for on the Mac, sent by the keychain at its check-in (23 Dec)."""
 import struct
 import sys
 import tempfile
@@ -37,7 +37,7 @@ class Shot(unittest.TestCase):
         self.assertIsNone(puffs_shot.wanted())   # once
 
     def test_a_folder_it_cant_write_is_said_not_raised(self):
-        # 23 Dec 11:16: the sandbox (bridge.sb) refused the repo and Application Support; the handler threw and nothing was said
+        # 23 Dec: the sandbox (bridge.sb) refused the repo and Application Support; the handler threw and nothing was said
         self.assertIn(".cache/puffs/screens", str(puffs_shot.SCREENS_DIR))
         sid = puffs_shot.arm()
         with tempfile.TemporaryDirectory() as d:
@@ -55,7 +55,7 @@ class Shot(unittest.TestCase):
         self.assertEqual(puffs_shot.part({"id": ["x"]}, b"")[0], 400)
 
     def test_a_named_screen_only_from_the_list_and_never_at_night(self):
-        # owner, 23 Dec 11:25 AM: "a screenshot of that specific screen"; no sound or buzz, never 9:30 PM-7 AM
+        # 23 Dec: a screenshot of the screen that changed; no sound or buzz, never 9:30 PM-7 AM
         from unittest import mock
         with mock.patch.object(puffs_shot, "quiet_hours", return_value=False):
             sid = puffs_shot.arm("pals")
@@ -77,7 +77,7 @@ class Shot(unittest.TestCase):
         self.assertIn('moved = nav_show_lvgl(s_shot_screen) && strcmp(s_shot_screen, "home");', sync)   # home is opened too
 
     def test_every_install_ends_with_a_picture(self):
-        # owner, 23 Dec 11:25 AM: screenshots are part of deploying, not something they check by hand
+        # 23 Dec: screenshots are part of deploying, not something they check by hand
         ota = (ROOT / "tools" / "puffs_ota.py").read_text()
         self.assertIn('ap.add_argument("--screens", default="home"', ota)
         self.assertIn("return screens_after(args.screens)", ota)

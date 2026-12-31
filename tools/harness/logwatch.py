@@ -50,7 +50,7 @@ def parse(lines):
                 e.at = first.at - dt.timedelta(seconds=first.up - e.up) if first else before and before + dt.timedelta(seconds=1 + e.up)
         evs[:] = [e for e in evs if e.at]
         before = evs[-1].at if evs else before
-    said = [[(e.at, e.up, e.text) for e in evs] for evs in boots]      # one start copied again and again is one start (26 Dec 6:42 PM: 5 copies)
+    said = [[(e.at, e.up, e.text) for e in evs] for evs in boots]      # one start copied again and again is one start (26 Dec: 5 copies)
     boots = [evs for i, evs in enumerate(boots) if i + 1 == len(boots) or not evs or said[i] != said[i + 1][:len(evs)]]
     out, after = [], None
     for evs in reversed(boots):          # newest first, so a boot too short to set its clock is placed before the next one
@@ -356,7 +356,7 @@ def camera_clip(evs, r, fps=3.0):
             r.saw(e)
             stuck = e
         elif stuck and re.match(r"camera clip: (playing|\d+ frames shown)|perf .*camclip", e.text):
-            stuck = None                              # it got its room a moment later and played (25 Dec 2:04 PM)
+            stuck = None                              # it got its room a moment later and played (25 Dec)
         elif stuck and re.match(r"camera player close|pal: coming back \(camera player closed\)|boot ", e.text):
             r.hit(stuck, "A camera video never started: only its still showed")
             stuck = None

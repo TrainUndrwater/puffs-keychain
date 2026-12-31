@@ -3,7 +3,7 @@
 #include <math.h>
 
 #define CLICK_DB_RANGE 24.0f   // the 17 Dec curve: 1 .. 100 spans -24 dB .. 0 dB, even dB steps
-// Owner, 20 Dec 6:17 PM: every click too loud, only about the bottom 20 % of the slider useful. The
+// 20 Dec: every click too loud, only about the bottom 20 % of the slider useful. The
 // loudest quarter is gone (100 % now is the 17 Dec curve's 75, -6 dB) and the quiet end gets more of
 // the travel: what was the bottom 20 % now takes the bottom third (34 %).
 #define CLICK_TOP      75.0f

@@ -5,28 +5,28 @@
 
 // (strength 0-127, ms), 0 = pause. Silent switch matches HAPTIC_SILENT_ON in haptic_logic.c.
 static const hl_preset_t PRESETS[] = {
-    { "Silent on", "Like an iPhone's ring switch", true, 3, { { 127, 25 }, { 0, 70 }, { 127, 25 } } },   // two again (owner, 16 Dec 10:17 PM)
-    // owner 7:25 PM: Click shorter still, about one cycle at resonance (HL_CLICK_MS, the one step
+    { "Silent on", "Like an iPhone's ring switch", true, 3, { { 127, 25 }, { 0, 70 }, { 127, 25 } } },   // two again (16 Dec)
+    // owner: Click shorter still, about one cycle at resonance (HL_CLICK_MS, the one step
     // allowed under HL_MIN_STEP_MS); Tap, Double tap, Failure and Retry gone; Start is click click;
     // Up and Down ramp from soft to a clearly stronger end; Notification is now Error
     { HL_CLICK, "A light tap", true, 1, { { HL_CLICK_LV, HL_CLICK_MS } } },
     { "Success", "Rising da-DUM", false, 3, { { 70, 25 }, { 0, 60 }, { 127, 35 } } },
     { "Start", "Click, click", true, 3, { { 127, HL_CLICK_MS }, { 0, 70 }, { 127, HL_CLICK_MS } } },
     { "Stop", "One firm push", false, 1, { { 127, 90 } } },
-    // Music up / down and Music up, fast are gone (owner, 17 Dec 1:04 PM): a volume clicks once per 1 % like any slider
+    // Music up / down and Music up, fast are gone (17 Dec): a volume clicks once per 1 % like any slider
     { "Error", "Something went wrong", false, 3, { { 127, 120 }, { 0, 100 }, { 127, 120 } } },
     { "Heartbeat", "Lub-dub, twice", false, 7, { { 127, 25 }, { 0, 90 }, { 80, 25 }, { 0, 400 }, { 127, 25 }, { 0, 90 }, { 80, 25 } } },
-    { "Purr on", "Faint, swelling to full", false, 30, {   // fade to swell, 43 -> 127 over 600 ms (owner, 16 Dec 10:17 PM)
+    { "Purr on", "Faint, swelling to full", false, 30, {   // fade to swell, 43 -> 127 over 600 ms (16 Dec)
         { 43, 20 }, { 44, 20 }, { 45, 20 }, { 47, 20 }, { 49, 20 }, { 51, 20 }, { 54, 20 }, { 57, 20 }, { 60, 20 }, { 64, 20 },
         { 68, 20 }, { 72, 20 }, { 76, 20 }, { 81, 20 }, { 85, 20 }, { 89, 20 }, { 94, 20 }, { 98, 20 }, { 102, 20 }, { 106, 20 },
         { 110, 20 }, { 113, 20 }, { 116, 20 }, { 119, 20 }, { 121, 20 }, { 123, 20 }, { 125, 20 }, { 126, 20 }, { 127, 20 }, { 127, 20 } } },
-    // Long and Silent, three gone (owner, 16 Dec 8:17 PM; the 8:57 PM rollback had brought them back)
-    // Purr on's inverse (owner, 16 Dec 10:17 PM): swell to fade, 127 -> 43; listed right below Purr on
+    // Long and Silent, three gone (16 Dec; the 8:57 PM rollback had brought them back)
+    // Purr on's inverse (16 Dec): swell to fade, 127 -> 43; listed right below Purr on
     { "Purr off", "Full, fading to faint", false, 30, {
         { 127, 20 }, { 127, 20 }, { 126, 20 }, { 125, 20 }, { 123, 20 }, { 121, 20 }, { 119, 20 }, { 116, 20 }, { 113, 20 }, { 110, 20 },
         { 106, 20 }, { 102, 20 }, { 98, 20 }, { 94, 20 }, { 89, 20 }, { 85, 20 }, { 81, 20 }, { 76, 20 }, { 72, 20 }, { 68, 20 },
         { 64, 20 }, { 60, 20 }, { 57, 20 }, { 54, 20 }, { 51, 20 }, { 49, 20 }, { 47, 20 }, { 45, 20 }, { 44, 20 }, { 43, 20 } } },
-    // experimental (owner, 16 Dec 10:10 PM): Purr's range in half the time, lopsided: the first 60 %
+    // experimental (16 Dec): Purr's range in half the time, lopsided: the first 60 %
     // stays low and faint, the last 40 % swells to full
     { "Purr, quick", "Low, then a late swell", false, 15, {
         { 43, 20 }, { 44, 20 }, { 45, 20 }, { 47, 20 }, { 49, 20 }, { 51, 20 }, { 53, 20 }, { 56, 20 }, { 59, 20 }, { 72, 20 }, { 88, 20 }, { 103, 20 }, { 115, 20 }, { 123, 20 }, { 127, 20 } } },
@@ -103,7 +103,7 @@ hl_tune_t hl_tune_clamp(hl_tune_t t)
 void hl_tune_apply(const hl_preset_t *p, const hl_tune_t *tin, hl_seq_t *out)
 {
     if (!out) return;
-    if (!p || !tin) { *out = (hl_seq_t){ 0 }; return; }   // no such pattern: nothing to play, never a crash (17 Dec 1:06 PM)
+    if (!p || !tin) { *out = (hl_seq_t){ 0 }; return; }   // no such pattern: nothing to play, never a crash (17 Dec)
     hl_tune_t t = hl_tune_clamp(*tin);
     int tempo = t.tempo;
     // slower, but never past 2 s: the tempo stops where the whole still fits

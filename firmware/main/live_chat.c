@@ -132,7 +132,7 @@ bool live_chat_press(const char *from)
     bool home = !strcmp(from, "talk") && !talk_about_alert() && !nav_chat_open() && nav_talk_base() && !watch_active();
     if (talk_busy() || live_busy()) return false;   // (live_start's own refusals, before any chime)
     // the start chime first, its first 60 ms in the speaker's queue before the call takes the CPU, the card and PSRAM
-    // (27 Dec 16:59: the chime choppy as a call started just after a restart); at most CALL_CHIME_WAIT_MS added
+    // (27 Dec: the chime choppy as a call started just after a restart); at most CALL_CHIME_WAIT_MS added
     audio_chime(true);                 // from here on you are heard: words said while it connects are kept
     int cushion_ms = audio_chime_cushion(CALL_CHIME_WAIT_MS);
     if (!live_start(live_voice_id(), from, talk_about_id())) return false;
@@ -190,7 +190,7 @@ bool live_chat_stop(const char *who)
         return true;
     }
     if (s_on) s_you_ended = true;
-    if (s_on && !s_sending) s_send_unsent = live_kept_ms();   // a hang-up says what it left unsent too (10:43 AM: ~1.8 s)
+    if (s_on && !s_sending) s_send_unsent = live_kept_ms();   // a hang-up says what it left unsent too (~1.8 s)
     live_stop_by(who);
     return false;
 }
@@ -290,8 +290,8 @@ static void words_in(void)
         if (you) {
             s_mus_you = now_ms();
             s_turn_words = true; s_asked = false; s_again_off = true;   // its words came: no line, the row is text
-            // no bubble from sound alone
-            // : the voice message's fold runs now, as its words arrive (never into a Messages that isn't up yet)
+            // no bubble from sound alone:
+            // the voice message's fold runs now, as its words arrive (never into a Messages that isn't up yet)
             if (s_wave_due && !on_home) { s_wave_due = false; if (nav_chat_live_turn_none()) nav_chat_live_wave(); }
         }
         else { if (s_wave_due) s_answered = true; s_turn_words = false; }
@@ -303,7 +303,7 @@ static void words_in(void)
         }
         if (t == LIVE_TURN_NEW) {      // you again: the answer before this is finished (or you cut in)
             // a cut-in only while Puffs is still heard: a new turn after Puffs finished is just the next turn (21 Dec
-            // 7:04 PM call: 5 counted, OpenAI saw none; every turn after a reply was counted)
+            //  call: 5 counted, OpenAI saw none; every turn after a reply was counted)
             if (s_puffs[0] && live_speaking()) live_note_cut_in();
             turn_done();
         }
@@ -418,7 +418,7 @@ void live_chat_tick(void)
     // the wake word misheard something: nobody spoke, so it doesn't stay on the line (a call is paid)
     if (s_wake && !s_any && live_state() == LIVE_LISTENING && now_ms() - s_since > WAKE_ALONE_MS) live_stop();
     // hung up: the call ends here (chime, "Call ended") as soon as the speaker is let go, while the line still closes
-    // behind it (owner, 21 Dec 2:11 PM: it went on 1-2 s after stop). A tap meanwhile finds live_busy() and only stops
+    // behind it (21 Dec: it went on 1-2 s after stop). A tap meanwhile finds live_busy() and only stops
     if (live_busy() && !live_hung()) return;
     words_in();
     live_why(s_why, sizeof(s_why));

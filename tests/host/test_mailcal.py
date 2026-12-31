@@ -200,7 +200,7 @@ class Logic(unittest.TestCase):
 
     # ---- the calendar
     def cal(self, *answers, days=7, step=7, failed=0):
-        now = 1798560000                                                   # Tue Dec 29 2026, 8:00 AM Pacific
+        now = 1798560000                                                   # Tue Dec 29 2026, Pacific
         a, b, c, out = C.c_int64(), C.c_int64(), C.create_string_buffer(65536), C.create_string_buffer(2600)
         self.l.mc_cal_range(C.c_int64(now), days, C.byref(a), C.byref(b))
         self.l.mc_cal_start(c, a, b)

@@ -103,7 +103,7 @@ def check(evs, about, kept, r):
             pairs.append((c["e"], c, a))
             used.add(id(c))
         elif not c and evs[0].at <= a[0] <= evs[-1].at and not any(p[2] is a or (p[1] and abs((p[1]["e"].at - a[0]).total_seconds()) <= 15) for p in pairs):
-            pairs.append((max((e for e in evs if e.at <= a[0]), key=lambda e: e.at), None, a))      # Puffs restarted before its lines were kept (25 Dec 10:07 AM)
+            pairs.append((max((e for e in evs if e.at <= a[0]), key=lambda e: e.at), None, a))      # Puffs restarted before its lines were kept (25 Dec)
     for s, c, m in sorted(pairs, key=lambda p: p[0].at):
         if not c and not m and (evs[-1].at - s.at).total_seconds() < CALL_WITHIN_S + 60:
             continue                                     # still going on

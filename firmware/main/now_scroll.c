@@ -86,7 +86,7 @@ static void cells_find(void)
 }
 static void ahead_off(void) { if (s.ahead) { lv_timer_delete(s.ahead); s.ahead = NULL; } }
 static bool held(bool scrolls);
-// The scroll's first frame had a picture to take and four cards to draw: it stood still for 41 to 61 ms (30 Dec 5:08 PM). A finger
+// The scroll's first frame had a picture to take and four cards to draw: it stood still for 41 to 61 ms (30 Dec). A finger
 // needs about that long to become a scroll, so they are taken meanwhile, and shown only once it does. Let go before: they go
 static void ahead_cb(lv_timer_t *t)
 {

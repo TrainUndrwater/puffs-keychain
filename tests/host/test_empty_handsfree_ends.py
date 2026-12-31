@@ -1,5 +1,5 @@
 """A hands-free turn in Messages that catches no words ends the conversation
-(owner, 11 Dec 7:44: it chimed, listened, sent silence, showed thinking, and
+(11 Dec: it chimed, listened, sent silence, showed thinking, and
 listened again, over and over)."""
 import unittest
 from pathlib import Path

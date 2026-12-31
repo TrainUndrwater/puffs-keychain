@@ -55,7 +55,7 @@ class OtaInUse(unittest.TestCase):
         g = off.index("ota_refuse(busy, sizeof(busy), push, app_idle_ms(), app_screen_awake(), app && !strcmp(app, \"Music\"), live_busy(),")
         self.assertIn("talk_busy(), camplay_busy(), audio_note_active()))", off)
         self.assertIn('else if (idle_ms >= 0 && idle_ms < OTA_FINGER_MS) snprintf(buf, n, "in use: a finger down");',
-                      (FW / "ota_space_logic.c").read_text())   # (27 Dec 5:06 PM: no 2-minute touch wait any more)
+                      (FW / "ota_space_logic.c").read_text())   # (27 Dec: no 2-minute touch wait any more)
         self.assertIn("report_code(\"refused\", busy, 0, OTA_INUSE_CODE);", off)
         self.assertLess(g, off.index("xTaskCreatePinnedToCoreWithCaps(pull_task"))   # before the pull starts
         self.assertNotIn("s_offer_size = -1;\n        return;\n    }\n    s_offer_size", off[g:])   # a restage is taken

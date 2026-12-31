@@ -49,7 +49,7 @@ HOME_KIND = {"moon": "sun", "partly": "cloud", "partly_night": "cloud", "wind": 
 
 
 def home_coords(path: Path | None = None) -> tuple[float, float] | None:
-    """config.json's home_coords [lat, lon]: the one home every feature uses (owner, 22 Dec 3:38 PM: hard-coded
+    """config.json's home_coords [lat, lon]: the one home every feature uses (22 Dec: hard-coded
     to home until Puffs can go other places). None when unset. Never logged."""
     try:
         c = json.loads((path or CONFIG_FILE).read_text()).get("home_coords")
@@ -133,7 +133,7 @@ def build(data: dict, city: str, now: dt.datetime | None = None) -> dict:
         days.append({"d": name, "k": k, "lo": round(daily["temperature_2m_min"][i]),
                      "hi": round(daily["temperature_2m_max"][i])})
     hi, lo = days[0]["hi"], days[0]["lo"]
-    # the keychain's Glance card (owner, 19 Dec): now, today's high and low, the next 3 days.
+    # the keychain's Glance card (19 Dec): now, today's high and low, the next 3 days.
     # The hours and the later days still go to Claude below, not to the card.
     card = {"city": city, "temp": temp, "cond": cond, "kind": kind, "hi": hi, "lo": lo,
             "daily": days[:3]}
@@ -149,7 +149,7 @@ def build(data: dict, city: str, now: dt.datetime | None = None) -> dict:
                      for i, d in enumerate(days))
     claude = (f"{city}: now {temp}°F and {cond.lower()}, today high {hi}° low {lo}°. "
               f"Coming hours: {next_hours}. Next days: {week}.")
-    # what Puffs says out loud as the card appears, without asking Claude (owner, 19 Dec:
+    # what Puffs says out loud as the card appears, without asking Claude (19 Dec:
     # the voice came 4-11 s after the card, waiting on Claude and then the voice)
     say = f"It's {temp} and {cond.lower()} in {city.split(',')[0].strip()}" if city else f"It's {temp} and {cond.lower()}"
     say += f", with a high of {hi} and a low of {lo}."
@@ -165,7 +165,7 @@ def code_words(hourly: dict, i: int) -> str:
 
 
 # "weather in <town>, <state>" / "forecast for Paris": the place named in a
-# weather question (owner, 11 Dec 7:38: it showed home's card for another town)
+# weather question (11 Dec: it showed home's card for another town)
 PLACE = re.compile(r"\b(?:in|for|at|near)\s+((?:[A-Z][\w'.-]*)(?:[ ,]+(?:[A-Z][\w'.-]*))*)")
 NOT_PLACES = {"the", "today", "tomorrow", "tonight", "monday", "tuesday", "wednesday", "thursday", "friday",
               "saturday", "sunday", "december", "january", "the morning", "the afternoon", "the evening"}

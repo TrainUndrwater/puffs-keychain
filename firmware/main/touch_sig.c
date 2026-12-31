@@ -134,7 +134,7 @@ static void end(void)                     // every way out comes through here
     s_on = false;
     if (!ok || !s_hush) use_log("touch signal: back to normal after %d ms, the chip %s", (int)(in / 1000), ok ? "answers" : "didn't answer");
 }
-// What the chip says it is. Now and then the answer is garbage (29 Dec 3:56 PM: 256 x 171 lines, which then sized the maps
+// What the chip says it is. Now and then the answer is garbage (29 Dec: 256 x 171 lines, which then sized the maps
 // written to the card: 36 s past the end of them, and a panic): asked three times, and only one that makes sense is passed on
 static bool info(tsig_info_t *out, FILE *f)
 {
@@ -392,7 +392,7 @@ void tsig_rule_take(const char *w)        // from the Mac, "80 60 2900" (the thi
 #define CURVE_N 640                       // 10 s of reads
 typedef struct { uint16_t ms, total; int16_t x, y; } curve_t;
 #define PRESS_MAPS 256                    // the last 4 s of a press: 33 KB
-// Every press's whole maps too (30 Dec, 3:06 PM), taken as they're read and written when the finger has gone: a line saying whose
+// Every press's whole maps too (30 Dec), taken as they're read and written when the finger has gone: a line saying whose
 // they are (as its line in train.log begins; then how many, the lines each way, the order of the bytes), then for each its ms and the
 // chip's own bytes. A file is about 1 MB, the last MAPS_KEPT are kept; maps/maps.at says the newest. The Mac takes them over (puffs_forcefit.py)
 #define MAPS_DIR   STORAGE_ROOT "/puffs/maps"
@@ -472,7 +472,7 @@ static void train_save(const char *where, const char *what, int ms, int click, i
     use_log("force train: %s, %s; %d marked in all", where, what, s_marked);
 }
 // Practice: a click while it's pushed, or up to TM_AFTER_MS after, says "this was a push"; a tap after it says it went wrong: a pop
-// that wasn't meant, or a push that was missed (29 Dec 6:47 PM: five taps in a first run). Without either nobody knows
+// that wasn't meant, or a push that was missed (29 Dec: five taps in a first run). Without either nobody knows
 #define TM_AFTER_MS 700                   // a click counts this long after the finger left: they come nearly together
 typedef struct { const curve_t *c; int n, ms, pop, click; int64_t t_down, t_up; bool wrong; maps_t *maps; } done_t;
 static int done_what(const done_t *d) { return d->click >= 0 ? 1 : !d->wrong ? 0 : d->pop >= 0 ? 2 : 1; }   // 1 a push, 2 not one
@@ -983,7 +983,7 @@ bool tsig_teach(void)
     return started(b, xTaskCreatePinnedToCoreWithCaps(teach_task, "touchsig", 5120, b, 4, NULL, 1, MALLOC_CAP_SPIRAM));
 }
 
-// ------------------------------------------------------------------ after the panic of 29 Dec, 3:57 PM
+// ------------------------------------------------------------------ after the panic of 29 Dec
 // That run wrote memory from past its maps into its own file for 36 s. A full run's is 0.3 MB; one over TIDY_BYTES is written
 // over with zeros, whole, and then cut to nothing. Its size is said, never what's in it
 #define TIDY_BYTES (1024 * 1024)

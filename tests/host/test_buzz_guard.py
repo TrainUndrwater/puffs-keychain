@@ -1,4 +1,4 @@
-"""26 Dec 20:28: a 9 ms detent took 210 ms, ten 20 ms I2C timeouts in a row (ESP_ERR_INVALID_STATE, lines high).
+"""26 Dec: a 9 ms detent took 210 ms, ten 20 ms I2C timeouts in a row (ESP_ERR_INVALID_STATE, lines high).
 One timeout now ends the buzz: no more transfers, one stop write, the rest skipped, one short line. And the haptic
 bus is made on core 1 (its interrupt there, with the haptic task). Plus the ring hold's two log lines (Music)."""
 import re
@@ -30,7 +30,7 @@ class BuzzGuard(unittest.TestCase):
         self.assertIn("DA_TOP_CTL1, DA_MODE_INACTIVE | DA_STANDBY_EN", g)
         self.assertNotIn("for (", g)
         self.assertIn('use_log("buzz dropped: %.15s, I2C timeout on 0x%02x at %d ms; stop %s%s"', g)
-        # 27 Dec 20:03: a stop that failed means a stuck bus: recovered (hb_recover), then stopped again
+        # 27 Dec: a stop that failed means a stuck bus: recovered (hb_recover), then stopped again
         self.assertIn("rec = bus_recover_after_timeout(&e);", g)
 
     def test_both_players_end_on_it(self):

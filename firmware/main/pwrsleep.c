@@ -76,7 +76,7 @@ wake_reason_t pwrsleep_boot(void)
 }
 
 // ---------------------------------------------------------------- the green dot's naps
-// Owner, 20 Dec 8:36 AM: in the green dot the processor should do nothing but watch the
+// 20 Dec: in the green dot the processor should do nothing but watch the
 // accelerometer and come up for the 5-minute Wi-Fi check. Last night the dot drained ~10 %/h
 // with Wi-Fi off: the chip ran at 240 MHz doing nothing. Light sleep stops both cores and their
 // clocks; RAM, PSRAM and every task stay as they are, and the panel keeps showing the dot from its

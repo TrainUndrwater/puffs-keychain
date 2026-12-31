@@ -56,7 +56,7 @@ lv_obj_t *ui_card_create(lv_obj_t *parent, int w)
         lv_label_set_text(l, "");
         lv_obj_align(l, i ? LV_ALIGN_RIGHT_MID : LV_ALIGN_LEFT_MID, 0, 0);
     }
-    lv_obj_t *m = line(col, &inter_semibold_24, UI_CARD_MAIN_COL);   // T_MAIN (24: owner, 13 Dec, 26 read large)
+    lv_obj_t *m = line(col, &inter_semibold_24, UI_CARD_MAIN_COL);   // T_MAIN (24: 13 Dec, 26 read large)
     lv_obj_set_style_margin_bottom(m, UI_CARD_MAIN_GAP, 0);   // a little air before the sub line
     line(col, &inter_regular_23, UI_CARD_SUB_COL);     // T_SUB
     return c;
@@ -84,8 +84,8 @@ void ui_card_set_top(lv_obj_t *card, const char *left, const char *right)
     lv_obj_t *l = lv_obj_get_child(top, 0), *r = lv_obj_get_child(top, 1);
     lv_label_set_text(l, left ? left : "");
     lv_label_set_text(r, right ? right : "");
-    // the left words end in dots before the right ones, never under them (owner's photo, 18 Dec
-    // 9:37 PM: "2. Front Yard Camera" ran into "6:03 PM" on the Cameras app's Today page)
+    // the left words end in dots before the right ones, never under them (owner's photo, 18 Dec:
+    // "2. Front Yard Camera" ran into "6:03 PM" on the Cameras app's Today page)
     // laid-out pixels, not the style width (that can be LV_PCT or content); the right words in their
     // own font and spacing; the left starts after a top icon when there is one
     lv_obj_update_layout(card);

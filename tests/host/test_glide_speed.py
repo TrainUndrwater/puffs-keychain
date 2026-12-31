@@ -163,7 +163,7 @@ int main(void)
     lv_obj_set_style_bg_grad_color(bg, lv_color_hex(0x242E4C), 0); lv_obj_set_style_bg_grad_dir(bg, LV_GRAD_DIR_VER, 0);
     for (int i = 0; i < 7; i++) {                                     // bubbles: rounded, some see-through, with words
         lv_obj_t *b = box(sheet, i % 2 ? 120 : 20, 20 + i * 62, 320, 54, i % 2 ? 0x0A84FF : 0xFFFFFF, i % 3 ? LV_OPA_COVER : 160, 27);
-        lv_obj_t *l = lv_label_create(b); lv_label_set_text(l, "Seattle: a little sun later, 9 degrees"); lv_obj_center(l);
+        lv_obj_t *l = lv_label_create(b); lv_label_set_text(l, "Sampton: a little sun later, 9 degrees"); lv_obj_center(l);
     }
     lv_obj_t *s = box(sheet, 60, 380, 200, 60, 0x1C1C1E, 200, 30);   // a shadow: something past an object's edge
     lv_obj_set_style_shadow_width(s, 20, 0); lv_obj_set_style_shadow_opa(s, LV_OPA_50, 0);

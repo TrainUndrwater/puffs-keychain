@@ -1,4 +1,4 @@
-"""20 Dec 8:36 AM (owner): in the green dot the processor only watches the accelerometer and comes up
+"""20 Dec: in the green dot the processor only watches the accelerometer and comes up
 every 5 minutes for Wi-Fi, and a pick-up still wakes it. The dot light-sleeps in 2 s naps; a pick-up
 (IMU INT2), a touch or the rest button ends a nap at once."""
 import ctypes, pathlib, subprocess, tempfile, unittest

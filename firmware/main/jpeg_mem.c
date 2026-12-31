@@ -1,6 +1,6 @@
 // The JPEG library's own memory (esp_new_jpeg, linked with --wrap in CMakeLists.txt). It asks for its tables "internal
 // first" (~9 KB a decoder plus its Huffman tables), and the decoder is kept a minute after its last picture
-// (camplay.c), so they sat in internal RAM through a drawing and the camera player (22 Dec 11:21 AM: 6 KB left).
+// (camplay.c), so they sat in internal RAM through a drawing and the camera player (22 Dec: 6 KB left).
 // Now they go internal only while IRAM_JPEG_FLOOR stays free after them, PSRAM otherwise: as fast as before when there
 // is room, and never the allocation that takes internal RAM to the bottom. What it holds internally shows in the
 // tripwire's line (iram_trip.c).

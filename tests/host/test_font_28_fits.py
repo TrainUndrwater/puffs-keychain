@@ -1,5 +1,5 @@
 """Drawer names, Incognito, Settings rows and Watching in Inter Regular 28, one
-size above the chat's 26 (owner, 11 Dec 8:00, on the card); the chat and the
+size above the chat's 26 (11 Dec, on the card); the chat and the
 weather card stay as they are. Widths are measured from the font's own glyph
 table, so nothing clips at the new size."""
 import re
@@ -29,10 +29,10 @@ class Font28Test(unittest.TestCase):
     def test_drawer_names(self):
         tile = self.nav[self.nav.index("static lv_obj_t *icon_tile("):]
         tile = tile[:tile.index("return t;")]
-        self.assertIn("drawer_label(u, name)", tile)   # in its unit (22 Dec 8:28 PM)   # not SemiBold 16 any more
+        self.assertIn("drawer_label(u, name)", tile)   # in its unit (22 Dec)   # not SemiBold 16 any more
         self.assertIn("#define APP_LABEL_FONT (&inter_regular_28)", self.nav)
         tiles = re.findall(r'icon_tile\(TILE_\w+, APPS_COL\((\d)\), APPS_ROW\((\d)\)[^"]+"([^"]+)"\)', self.nav)
-        self.assertIn("Settings", [t[2] for t in tiles])   # (Watching, the longest, went 18 Dec 8:14 PM)
+        self.assertIn("Settings", [t[2] for t in tiles])   # (Watching, the longest, went 18 Dec)
         w = lambda s: width(self.f, s)   # every name in one style now (23 Dec: Faces, drawer_label)
         rows = {}
         for c, r, n in tiles:

@@ -1,6 +1,5 @@
-"""Rows glide to their new places on the voice message's own curve (owner, 20 Dec 7:17 PM: "the same way that an audio
-form becomes a messages bubble, whenever messages move up, can they also do a slide up animation"; 7:18 PM "ditto for
-alerts ... just a standard library motion curve"). The real ui_motion.c, run frame by frame in real LVGL."""
+"""Rows glide to their new places on the voice message's own curve (20 Dec: they slide when messages move up, as the voice message does,
+and Alerts the same way). The real ui_motion.c, run frame by frame in real LVGL."""
 import re
 import unittest
 
@@ -179,7 +178,7 @@ class OneCurve(unittest.TestCase):
         self.assertRegex(read("CMakeLists.txt"), r'"ui_motion\.c"')
 
     def test_nothing_glides_under_the_strip_or_its_fold(self):
-        # 20 Dec 7:33 PM: Messages gliding under the voice message's fold took it from 26 to 15 fps
+        # 20 Dec: Messages gliding under the voice message's fold took it from 26 to 15 fps
         n = read("nav.c")
         self.assertIn("void nav_chat_newest(void) { bsp_display_lock(-1); scroll_newest_ms(0);", n)
         self.assertIn("chat_card_mid(s_fold_stay)) scroll_newest_ms(0);", n)

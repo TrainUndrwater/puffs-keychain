@@ -1,6 +1,6 @@
 """16 Dec: the panel stays upright (MADCTL MV left the frame's last strip stale for a week and a half),
 and accelerometer auto-rotate stays off (its first build held the display lock in the motion task
-and restarted the keychain four times, 2:17-2:19 PM)."""
+and restarted the keychain four times)."""
 import pathlib
 import re
 import unittest
@@ -46,7 +46,7 @@ class SwapInTheTurn(unittest.TestCase):
 
 
 class NothingTurned(unittest.TestCase):
-    """Owner, 16 Dec 7:31 PM ("do it"): the picture in the panel's own direction, USB on the side;
+    """16 Dec (): the picture in the panel's own direction, USB on the side;
     turning every frame cost about half of it."""
     def test_default_unturned(self):
         self.assertEqual(default_of("PUFFS_ROTATE_START"), "0")

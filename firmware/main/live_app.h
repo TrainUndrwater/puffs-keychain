@@ -1,4 +1,4 @@
-// The Live app (owner, 21 Dec 2026): opening it starts a call with GPT-Live, leaving it hangs up.
+// The Live app (21 Dec 2026): opening it starts a call with GPT-Live, leaving it hangs up.
 #pragma once
 #include "lvgl.h"
 

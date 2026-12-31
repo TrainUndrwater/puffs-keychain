@@ -172,7 +172,7 @@ class Store(unittest.TestCase):
         self.assertEqual(rows, ["log vnote id=20260110T100000Z_note from=app end=restart rec_s=2.0 pause_s=0.0 lost_ms=0 peak_db=-90 saved=yes",
                                 "log vnote id=20260110T100001Z_note from=app end=restart rec_s=0.0 pause_s=0.0 lost_ms=0 peak_db=-90 saved=no"])
         s = (FW / "storage.c").read_text()
-        self.assertIn("vnotes_recovered(to + sizeof(STORAGE_INBOX), bytes, kept);", s[s.index("Leftover .part files"):s.index("One time (owner, 9 Dec")])
+        self.assertIn("vnotes_recovered(to + sizeof(STORAGE_INBOX), bytes, kept);", s[s.index("Leftover .part files"):s.index("One time (9 Dec")])
 
     def test_only_what_the_mac_has_makes_room(self):
         self.has("old page gone 1 unsent kept 1 sound in inbox 1 low room 1")

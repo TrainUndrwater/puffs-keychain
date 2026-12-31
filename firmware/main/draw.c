@@ -7,10 +7,10 @@
 // picture is decoded straight into its media bubble's four parts (379 x 274 with its tail, 217 KB, the largest 78 KB:
 // cam_alert_logic.h media_pic_t), taken only once the drawing exists and freed when its card drops it (the three most
 // recently seen keep theirs while Messages is out and PSRAM has room: nav.c, draw_logic.h draw_pic_drop). Its card goes
-// into the chat only once that picture is whole (owner, 22 Dec 10:26 AM: "don't even show the draw message until the
-// image has returned"): till then the status pill's "Drawing" says it's coming; then it's the newest row, at the end. No room: once in the log, then again calmly (1, 2, 4,
+// into the chat only once that picture is whole (22 Dec):
+// till then the status pill's "Drawing" says it's coming; then it's the newest row, at the end. No room: once in the log, then again calmly (1, 2, 4,
 // 8 s, and at once when a call ends or Messages opens), the pill still on; after 20 s the card lands as "Tap to show
-// the drawing" (22 Dec 10:22 AM: 45 tries in 22 s, the card loading for good). The full-screen picture is the camera
+// the drawing" (22 Dec: 45 tries in 22 s, the card loading for good). The full-screen picture is the camera
 // player's own buffer (taken as a camera still's is, freed by the player when it closes). The task's stack
 // is in PSRAM; nothing here is in internal RAM but a few words. The key is never logged; the subject at most 40 chars.
 #include "bigbuf.h"
@@ -85,7 +85,7 @@ static uint32_t s_seq;
 static atomic_uint s_job_draw, s_job_open, s_job_show, s_bind, s_job_gid;   // a drawing's seq, 0: none
 static atomic_uint s_reveal;             // the open job is that drawing's big reveal (nav_chat_drawing_state)
 static atomic_bool s_task_on, s_drawing;
-// One drawing at a time, the newest wins (owner, 22 Dec 12:24 PM: "make it hazier, like a Glimmer Glass filter" while it
+// One drawing at a time, the newest wins (22 Dec: the old one goes hazy while it
 // drew): a new ask replaces the one being drawn. Its connection is shut from the asking task (s_sock, s_mux; s_sock_held
 // while that shutdown runs, so the socket is never closed and reused under it) and it leaves no card
 static atomic_uint s_now;                // the drawing being asked of OpenAI, 0: none
@@ -99,13 +99,13 @@ static atomic_int s_step;                // the one being asked: what the waitin
 static uint8_t *s_ram;
 static size_t s_ram_n;
 static uint32_t s_ram_seq;
-// the card's picture is taken when shown and given back when its card drops it, as a camera still's (21 Dec
-// 7:41 PM: a second kept 242 KB was too much with memory the crash cause)
+// the card's picture is taken when shown and given back when its card drops it, as a camera still's (21 Dec:
+// a second kept 242 KB was too much with memory the crash cause)
 static media_pic_t s_card_pic;          // decoded, waiting for its card (bound or freed by draw_tick; s_mux): its four
                                         // parts' RGB565 filled, the corners' alpha nav's to make
 static atomic_uint s_pending;           // drawn, its picture not yet in the chat (or "Tap to show"): the pill stays on
 static int64_t s_pending_ms;            // since when (s_mux): after PENDING_MAX_MS it lands as "Tap to show" whatever
-#define PENDING_MAX_MS 30000            // happened (the pill never sticks: 22 Dec 10:22 AM, "this thinking icon is stuck")
+#define PENDING_MAX_MS 30000            // happened (the pill never sticks: 22 Dec, the thinking icon stuck)
 // Full screen first (owner via the coordinator, 22 Dec 11:5x: no blank bubble before the reveal): a new picture is
 // decoded straight to full screen; its card goes into the chat under it as a dark placeholder (s_full) and takes its
 // picture once full screen closes. No room for full screen even then (s_nofull): the bubble first, the reveal later
@@ -271,7 +271,7 @@ static bool dl_more(dl_t *d)   // the next piece; false: the picture's end, a cu
     draw_fmt_feed(&d->fmt, s_chunk, d->k);
     if (d->use) draw_usage_feed(d->use, s_chunk, d->k);
     d->rx += d->k;
-    // stop at the picture's end: the answer goes on for megabytes after it (22 Dec 8:20 AM: Content-Length
+    // stop at the picture's end: the answer goes on for megabytes after it (22 Dec: Content-Length
     // 1.9 MB for a 98 KB JPEG, 3.0 MB for 166 KB; about 100 KB/s here, so most of each drawing's wait)
     if (draw_scan_complete(&d->sc)) { d->left = d->clen > 0 ? d->clen - d->rx : -1; d->over = true; }
     if (d->sc.bad) d->over = true;
@@ -452,10 +452,10 @@ static int ask(uint32_t seq, const char *key, int body_n, bool anim, const edit_
             s_ram_seq = seq;
         } else heap_caps_free(d->sk.ram);
         if (*got) *bytes = (int)d->sc.n;
-        // why a 200 brought no picture, in the use log (22 Dec 6:49 AM: two "failed, 200 ... 0 KB" with no reason)
+        // why a 200 brought no picture, in the use log (22 Dec: two "failed, 200 ... 0 KB" with no reason)
         s_why = *got ? "" : d->sk.why ? d->sk.why : draw_scan_why(&d->sc, k < 0);
         if (!*got) ESP_LOGW(TAG, "the answer brought no picture%s (%u bytes in)", s_why, (unsigned)d->sc.n);
-        // what came, per drawing (22 Dec 7:50 AM drawn at 78 KB, 7:51 one past 192 KB): does OpenAI skip jpeg sometimes?
+        // what came, per drawing (22 Dec drawn at 78 KB, 7:51 one past 192 KB): does OpenAI skip jpeg sometimes?
         use_log("drawing answer: %lld KB long, read %lld KB (%lld left), %u B decoded, %02X%02X%02X%02X %s, format %s",
                 d->clen / 1024, d->rx / 1024, d->left / 1024, (unsigned)d->sc.n, d->sc.head[0], d->sc.head[1], d->sc.head[2], d->sc.head[3],
                 draw_magic(&d->sc), d->fmt.v[0] ? d->fmt.v : "not seen");
@@ -835,8 +835,8 @@ static int full_show(uint32_t seq, bool reveal)
     if (d) memcpy(subject, d->subject, sizeof(subject));
     portEXIT_CRITICAL(&s_mux);
     id_of(seq, id, sizeof(id));
-    // The bubble keeps its picture when there's room as it is (owner, 22 Dec 9:27 PM: "tapping an image removes the
-    // image and shows a black message bubble ... after a few seconds the image appears": its 217 KB was let go first,
+    // The bubble keeps its picture when there's room as it is (22 Dec: a tap on a picture turned its bubble black for some seconds:
+    // its 217 KB was let go first,
     // every time, and made again from the SD card after). Only when there isn't: the other drawings' pictures, then its own.
     card_pic_set(NULL);   // (one decoded but not yet on its card)
     int side = 0;
@@ -847,7 +847,7 @@ static int full_show(uint32_t seq, bool reveal)
         px = full_px_now(&side);
     }
     if (!px) {
-        nav_chat_drawing_drop_all();   // one decoded drawing at a time (21 Dec 8:16 PM: no room to open after a call)
+        nav_chat_drawing_drop_all();   // one decoded drawing at a time (21 Dec: no room to open after a call)
         use_log("drawing %u: its bubble's picture let go for full screen (no room otherwise)", (unsigned)seq);
     }
     cam_alert_make_room(true);
@@ -875,7 +875,7 @@ static int full_show(uint32_t seq, bool reveal)
     char clip[12];
     clip_of(gid, clip, sizeof(clip));
     cam_alert_set_anim(id, gid ? clip : NULL);   // an animated one loops over its still
-    if (reveal) {   // stays up till a tap or a swipe (owner, 22 Dec 11:26 AM), in a call too
+    if (reveal) {   // stays up till a tap or a swipe (22 Dec), in a call too
         atomic_store(&s_revealed, seq);
         cam_alert_reveal(id, subject, px, side);
         use_log("drawing %u: revealed%s, %d px (PSRAM at its peak: free %u KB, largest %u KB)", (unsigned)seq,
@@ -1207,7 +1207,7 @@ static bool card_ready(uint32_t seq)   // full screen, its picture decoded and w
     return gave;
 }
 
-// One line a drawing, the first time it's in the chat (never on a later decode: 22 Dec 11:47, "-1 ms" lines on each
+// One line a drawing, the first time it's in the chat (never on a later decode: 22 Dec, "-1 ms" lines on each
 // scroll-back): how long after it was drawn, and whether the chat went to it. The pill goes off
 static void landed(uint32_t seq, const char *how)
 {
@@ -1229,7 +1229,7 @@ static int wait_step(uint32_t seq) { return atomic_load(&s_now) == seq ? atomic_
 void draw_tick(void)
 {
     bool busy = draw_busy();   // a picture on its way: the pill, through talking, a call ending, any screen (the only
-                               // progress signal: the glow went, owner 22 Dec 11:23 AM)
+                               // progress signal: the glow went, 22 Dec)
     ui_status_drawing(busy);
     if (!busy) {   // the one waiting its turn, once the last has landed (or failed)
         static EXT_RAM_BSS_ATTR char qs[DRAW_SUBJECT_MAX + 1], qa[48], qc[DRAW_CHANGE_MAX + 1];   // (the main task's alone, and its stack is small)
@@ -1270,7 +1270,7 @@ void draw_tick(void)
         char id[16], when[16];
         id_of(d.seq, id, sizeof(id));
         if (!d.card) {   // made once its picture is whole (or it failed, or there's still no room after 20 s), so it lands
-                         // at the bottom as the newest (22 Dec 10:26 AM); till then the pill says it's coming
+                         // at the bottom as the newest (22 Dec); till then the pill says it's coming
             if (d.st == DC_NONE || d.drop) continue;   // the waiting bubble from the start, at the bottom
             if (d.st == DC_PICTURE && !card_ready(d.seq)) continue;
             when_now(when, sizeof(when));

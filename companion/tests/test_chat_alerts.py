@@ -1,4 +1,4 @@
-"""Watching alerts in the one chat (owner, 11 Dec 6:18): alerts are in the chat brain's
+"""Watching alerts in the one chat (11 Dec): alerts are in the chat brain's
 context, a tap under one is a typed turn, alert_done takes it off the list. Made-up people."""
 import http.client
 import sys

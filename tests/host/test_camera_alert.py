@@ -1,6 +1,6 @@
-"""Camera alerts full screen (owner, 17 Dec 10:32 PM, mockup camera-alerts-v2.png): the bridge's
+"""Camera alerts full screen (17 Dec, mockup camera-alerts-v2.png): the bridge's
 picture fills an awake home for 30 s, then slides into the alert stack. No sound, no buzz
-(owner, 17 Dec night). cam_alert_logic.c is compiled and run here."""
+(17 Dec night). cam_alert_logic.c is compiled and run here."""
 import ctypes, pathlib, re, subprocess, tempfile, unittest
 
 import lvgl_host as H
@@ -37,7 +37,7 @@ class Logic(unittest.TestCase):
             self.assertFalse(self.lib.cam_alert_parse(bad, buf, 24), bad)
 
     def test_a_sleeping_keychain(self):
-        # owner, 18 Dec 7:06 AM: plugged in, the alert wakes the screen; on battery it doesn't,
+        # 18 Dec: plugged in, the alert wakes the screen; on battery it doesn't,
         # but shows if you wake it within 5 minutes; older, the card only
         WAIT, TRY, DROP, WAKE = 0, 1, 2, 3
         p = self.lib.cam_alert_pending
@@ -45,7 +45,7 @@ class Logic(unittest.TestCase):
         self.assertEqual(p(False, False, False, 0), WAKE)
         self.assertEqual(p(False, False, True, 1000), WAIT)
         self.assertEqual(p(False, False, True, 6000), DROP)
-        # owner 18 Dec 8:47 AM: on battery it wakes the screen too
+        # 18 Dec: on battery it wakes the screen too
         self.assertEqual(p(False, True, False, 0), WAKE)
         self.assertEqual(p(False, True, True, 6000), WAIT)        # didn't wake: shows if you wake it soon
         self.assertEqual(p(False, True, True, 299000), WAIT)
@@ -60,7 +60,7 @@ class Logic(unittest.TestCase):
 
 
 class App(unittest.TestCase):
-    """The Cameras app (mockup cameras-app.png, OK'd 17 Dec 10:58 PM): screens 1, 2 and 4."""
+    """The Cameras app (mockup cameras-app.png, OK'd 17 Dec): screens 1, 2 and 4."""
 
     def test_in_the_drawer_and_freed_on_close(self):
         n = (FW / "nav.c").read_text()
@@ -76,7 +76,7 @@ class App(unittest.TestCase):
                   '"s=thumb"', "cam_alert_play("):
             self.assertIn(r, a)
         self.assertIsNone(re.search(r"\b(audio_|haptic_|chime)", a))   # no sound, no buzz
-        self.assertNotIn('"s=tile"', a)   # no grid, no tiles fetched (owner's card, 18 Dec 9:40 PM)
+        self.assertNotIn('"s=tile"', a)   # no grid, no tiles fetched (18 Dec)
 
     def test_id_check(self):
         so = pathlib.Path(tempfile.mkdtemp()) / "c.so"
@@ -104,9 +104,9 @@ class Presence(unittest.TestCase):
         self.assertIn("30000", (FW / "cam_alert_logic.h").read_text())
 
     def test_tell_puffs_opens_messages_listening(self):
-        # owner, 18 Dec 6:51 AM: one Tell Puffs button on the full screen; Messages opens with the
+        # 18 Dec: one Tell Puffs button on the full screen; Messages opens with the
         # alert and listens about it (Ask's path), instead of the pal reading the alert out
-        # (the button went 21 Dec 8:20 PM, and came back over the video as Add context, owner 22 Dec 9:11 AM)
+        # (the button went 21 Dec, and came back over the video as Add context, 22 Dec)
         src = (FW / "cam_alert.c").read_text()
         self.assertNotIn('"Tell Puffs"', src)
         self.assertIn('text(s_hint, &inter_semibold_20, 0xFFFFFF, "Add context");', src)
@@ -127,7 +127,7 @@ class Presence(unittest.TestCase):
 
 
 class Surfaces(unittest.TestCase):
-    """Owner, 18 Dec 8:30-8:38 AM (camera-surfaces.png, camera-replay-banner.png): the clip plays
+    """18 Dec (camera-surfaces.png, camera-replay-banner.png): the clip plays
     on the full screen, the newest card and the Messages card; replay from the first frame;
     tapping a camera alert opens the Messages card; a small pill on other screens (option A),
     never over the app drawer."""
@@ -152,20 +152,20 @@ class Surfaces(unittest.TestCase):
         self.assertIn("return card_make(id, title, sub, when, focus, false);", self.nav)   # one card, shared with drawings (21 Dec)
         card = self.nav[self.nav.index("static bool card_make("):]
         card = card[:card.index("\n}\n")]
-        self.assertNotIn('"Tell Puffs"', card)   # owner, 21 Dec 8:20 PM: no Tell Puffs under it
+        self.assertNotIn('"Tell Puffs"', card)   # 21 Dec: no Tell Puffs under it
         self.assertNotIn("camplay_start", card)   # its own still, from the worker (nav_chat_camera_set)
         self.assertNotIn("lv_image_set_scale", card)
 
     # test_newest_card_thumbnail_plays: retired 18 Dec evening (no clips: Sharp still + Live on tap, camera-still-live.png)
 
     def test_messages_clip_keeps_playing(self):
-        # owner, 18 Dec 10:56 AM: the clip played on home but not in Messages. The stack's thumbnail,
+        # 18 Dec: the clip played on home but not in Messages. The stack's thumbnail,
         # rebuilt behind Messages, took the one player away from the card.
         play = (FW / "camplay.c").read_text()
         self.assertIn("if (size == CAMPLAY_THUMB && big) return;", play)
 
     def test_jpeg_frames(self):
-        # owner, 18 Dec 10:56 AM: ~0.5 fps. Raw 166 KB frames -> ~20 KB JPEGs decoded on the keychain;
+        # 18 Dec: ~0.5 fps. Raw 166 KB frames -> ~20 KB JPEGs decoded on the keychain;
         # an older event (no JPEGs) falls back to raw; the gap counts from the request
         play = (FW / "camplay.c").read_text()
         self.assertIn('"/camera/frame?id=%s&i=%d&f=jpg"', play)
@@ -181,7 +181,7 @@ class Surfaces(unittest.TestCase):
         self.assertIn("esp_new_jpeg", (FW / "CMakeLists.txt").read_text())
 
     def test_clips_on_the_sd_card(self):
-        # owner, 18 Dec 12:31 PM: keep camera clips on the SD card, gone after ~48 h, so a tap plays at once
+        # 18 Dec: keep camera clips on the SD card, gone after ~48 h, so a tap plays at once
         play = (FW / "camplay.c").read_text()
         self.assertIn('#define CAMDIR STORAGE_ROOT "/puffs/cams"', play)
         self.assertIn("#define CAMPLAY_KEEP_S (48 * 3600)", (FW / "camplay.h").read_text())
@@ -202,10 +202,9 @@ class Surfaces(unittest.TestCase):
     # test_replay_button_big_touch_and_white_press: retired 18 Dec evening (no clips: Sharp still + Live on tap, camera-still-live.png)
 
     def test_clip_keeps_screen_on_and_no_ring(self):
-        # owner, 18 Dec 1:20 PM: "get rid of the outside progress and only keep the horizontal
-        # progress keep the screen awake whenever there's video playing"
+        # 18 Dec: only the horizontal progress stays, and the screen stays awake while a video plays
         cam = (FW / "cam_alert.c").read_text()
-        # the rim ring is back on a live alert (owner, 19 Dec 9:27 AM), still no bar
+        # the rim ring is back on a live alert (19 Dec), still no bar
         self.assertNotIn("camplay_bar", cam)   # no clips, no bar (camera-still-live.png)
         main = (FW / "main.c").read_text()
         keep = main[main.index("if (s_screen == SCREEN_AWAKE && camplay_holds_awake())"):]
@@ -215,7 +214,7 @@ class Surfaces(unittest.TestCase):
     # test_full_screen_laid_out_like_the_messages_card: retired 18 Dec evening (no clips: Sharp still + Live on tap, camera-still-live.png)
 
     def test_messages_clip_starts_fast(self):
-        # owner, 18 Dec 1:25 PM: tap -> Messages -> picture -> playing "still a bit laggy"
+        # 18 Dec: tap -> Messages -> picture -> playing slow
         play = (FW / "camplay.c").read_text()
         start = play[play.index("void camplay_start("):play.index("bool camplay_playing(")]
         self.assertIn("if (s_wake) s_wake();", start)   # no half-second nap before frame 0
@@ -234,11 +233,11 @@ class Surfaces(unittest.TestCase):
 
 class MessagesClipSize(unittest.TestCase):
     def test_square(self):
-        # owner, 18 Dec 10:41 AM: the clip in Messages was "a little skinny" (camera-messages-size.png)
+        # 18 Dec: the clip in Messages was narrow (camera-messages-size.png)
         nav = (FW / "nav.c").read_text()
-        # owner, 18 Dec 1:06 PM: "What about 350px. Do it and ship it." (scaled from the 288 px frames)
-        # 18 Dec 5:21 PM: the Mac's still at its exact size; 22 Dec 7:02 AM: the media bubble made from that still;
-        # 8:22 AM: a full message bubble, 366 x 274, a centre crop (never stretched)
+        # 18 Dec: 350 px (scaled from the 288 px frames)
+        # 18 Dec: the Mac's still at its exact size; 22 Dec: the media bubble made from that still;
+        #  a full message bubble, 366 x 274, a centre crop (never stretched)
         self.assertIn("#define CAMCARD_SRC_PX CAM_STILL_PX", nav)
         self.assertIn("#define CAMCARD_W      MEDIA_BUBBLE_W", nav)
         self.assertIn("#define CAMCARD_H      MEDIA_BUBBLE_H", nav)
@@ -246,13 +245,13 @@ class MessagesClipSize(unittest.TestCase):
 
 
 class TellPuffsTap(unittest.TestCase):
-    """Owner, 18 Dec 9:53 AM: Tell Puffs took a tap or two. The full screen is on the top layer,
+    """18 Dec: Tell Puffs took a tap or two. The full screen is on the top layer,
     so home's drag flag can be stale there; its buttons judge a tap by their own touch."""
 
     def test_own_tap_check_and_press_feel(self):
         a = (FW / "cam_alert.c").read_text()
         self.assertNotIn("nav_last_was_drag()", a)
-        self.assertEqual(a.count("if (s_leaving || s_opening || !was_tap()) return;"), 1)   # Add context (owner, 22 Dec 9:11 AM)
+        self.assertEqual(a.count("if (s_leaving || s_opening || !was_tap()) return;"), 1)   # Add context (22 Dec)
         self.assertIn("ui_press_add(s_hint);", a)
         self.assertIn("lv_obj_add_event_cb(s_hint, down_cb, LV_EVENT_PRESSED, NULL);", a)
         self.assertIn("lv_obj_add_event_cb(s_hint, tell_cb, LV_EVENT_CLICKED, NULL);", a)
@@ -261,7 +260,7 @@ class TellPuffsTap(unittest.TestCase):
 
 
 class QuietHours(unittest.TestCase):
-    """Owner, 18 Dec 8:58 AM: no screen wake at night; 8:59 AM: 9:30 PM to 7 AM. An unset clock is quiet."""
+    """18 Dec: no screen wake at night; 9:30 PM to 7 AM. An unset clock is quiet."""
 
     def test_edges_and_unset_clock(self):
         so = pathlib.Path(tempfile.mkdtemp()) / "q.so"
@@ -276,7 +275,7 @@ class QuietHours(unittest.TestCase):
             self.assertTrue(lib.cam_quiet_hours(False, hour, 0))   # no SNTP yet: night
 
     def test_wifi_while_resting(self):
-        # owner, 18 Dec 8:59 AM: on battery the Z's keep Wi-Fi on, the green dot checks every
+        # 18 Dec: on battery the Z's keep Wi-Fi on, the green dot checks every
         # 5 minutes, 9:30 PM to 7 AM off; plugged in always on
         so = pathlib.Path(tempfile.mkdtemp()) / "w.so"
         subprocess.run(["cc", "-shared", "-fPIC", "-o", str(so), str(FW / "cam_alert_logic.c")], check=True)
@@ -289,7 +288,7 @@ class QuietHours(unittest.TestCase):
         self.assertEqual(w(True, 0, True, False), ON)      # awake: on, even at night
         self.assertEqual(w(True, 1, False, False), ON)     # the Z's
         self.assertEqual(w(True, 2, False, False), CHECK)  # off
-        self.assertEqual(w(True, 1, True, False), NIGHT)   # night: hourly (owner, 20 Dec 10:59 PM), off before that
+        self.assertEqual(w(True, 1, True, False), NIGHT)   # night: hourly (20 Dec), off before that
         self.assertEqual(w(True, 2, True, False), NIGHT)
         self.assertEqual(w(True, 2, True, True), NIGHT)
         self.assertEqual(w(True, 1, False, True), CHECK)   # battery-test switch: the Z's like the dot
@@ -312,7 +311,7 @@ class QuietHours(unittest.TestCase):
 
 
 class StillFirst(unittest.TestCase):
-    """Owner, 18 Dec 5:21 PM picked "Sharp still + Live on tap", 5:57 PM approved camera-still-live.png:
+    """18 Dec picked the sharp still first, live on a tap, approved camera-still-live.png:
     Google's words in ~2 s over a shimmering square, then one sharp still at the screen's exact size,
     Claude's line as the second line (one line, never wrapping into the round edge). No clips."""
     def setUp(self):
@@ -336,11 +335,11 @@ class StillFirst(unittest.TestCase):
         self.assertIn('"/camera/frame?id=%s&f=still"', self.watch)
 
     def test_shimmer_then_picture_drawn_one_to_one(self):
-        # no "Getting the picture" words since 19 Dec 9:27 AM: the shimmer alone
+        # no "Getting the picture" words since 19 Dec: the shimmer alone
         self.assertIn("LV_ANIM_REPEAT_INFINITE", self.cam)
         self.assertIn("#define CAM_FULL_PX CAM_STILL_PX", self.cam)
         self.assertNotIn("lv_image_set_scale(s_img, 256", self.cam)
-        # the clip plays once over the still, then holds (owner, 18 Dec 9:02 PM: "The event's clip, smooth")
+        # the clip plays once over the still, then holds (18 Dec)
         self.assertIn("camplay_start(s_img, clip, CAMPLAY_FULL, s_px ? &s_dsc : NULL, s_opened ? 0 : 1);", self.cam)
 
     def test_second_line_is_one_line(self):
@@ -432,8 +431,8 @@ int main(void) {
 
 
 class TellPuffsGoesOnceUsed(unittest.TestCase):
-    """Owner, 20 Dec 7:16 PM: "if I come from a tell puffs button click, I should not see the tell puffs message in
-    messages": every way in (the player's button, the talk press, the card's own) takes the card's button away."""
+    """20 Dec: the Tell Puffs message isn't shown in Messages after its button:
+    every way in (the player's button, the talk press, the card's own) takes the card's button away."""
     def test_every_way_in(self):
         n, m = (FW / "nav.c").read_text(), (FW / "main.c").read_text()
         told = n[n.index("void nav_chat_camera_told(const char *id)"):]
@@ -464,7 +463,7 @@ if __name__ == "__main__":
 
 
 class ClipOnOpen(unittest.TestCase):
-    """Owner, 18 Dec 9:02 PM (card): opening a camera alert plays the event's clip, smooth, from the
+    """18 Dec (card): opening a camera alert plays the event's clip, smooth, from the
     SD card, then holds. 2.5 s at 10 fps at the still's size, saved to the card when it arrives."""
 
     def setUp(self):
@@ -476,7 +475,7 @@ class ClipOnOpen(unittest.TestCase):
 
     def test_smooth_and_sharp(self):
         self.assertIn("#define GAP_MS 50", self.play)
-        self.assertIn("#define CAM_ALERT_PX      464", self.logic)   # full screen again (19 Dec 9:27 AM)
+        self.assertIn("#define CAM_ALERT_PX      464", self.logic)   # full screen again (19 Dec)
 
     def test_saved_to_the_card_on_arrival(self):
         job = self.watch[self.watch.index("static bool camera_job("):]
@@ -495,23 +494,23 @@ class ClipOnOpen(unittest.TestCase):
 
 
 class CamerasAppNames(unittest.TestCase):
-    """Owner's photo, 18 Dec 9:35 PM ("Some overlapping text"): a tile's name wrapped onto the time."""
+    """Owner's photo, 18 Dec (overlapping text): a tile's name wrapped onto the time."""
 
     def test_name_is_one_line(self):
         app = (FW / "cameras_app.c").read_text()
-        self.assertNotIn("fill_cams", app)   # the grid went (owner's card, 18 Dec 9:40 PM)
-        self.assertIn("enum { PG_TODAY, PG_SET, PG_NOTES, PG_N };", app)   # Notes: owner's card, 22 Dec 9:21 AM
+        self.assertNotIn("fill_cams", app)   # the grid went (18 Dec)
+        self.assertIn("enum { PG_TODAY, PG_SET, PG_NOTES, PG_N };", app)   # Notes: owner's card, 22 Dec
         self.assertIn("ui_press_add_then(k, mute_cb", app)    # mute moved to Settings
         self.assertIn("ui_press_add_then(p, pause_cb, NULL);", app)
         self.assertIn('!strcasecmp(buf + L - 7, " camera")', app)
-        self.assertIn("ui_card_set_top(c, short_name(e->where, wb, sizeof(wb))", app)   # Today too (9:37 PM)
+        self.assertIn("ui_card_set_top(c, short_name(e->where, wb, sizeof(wb))", app)   # Today too
         card = (FW / "ui_card.c").read_text()
         top = card[card.index("void ui_card_set_top("):]
         self.assertIn("lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);", top[:top.index("\n}\n")])
 
 
 class TopLineFits(unittest.TestCase):
-    """Owner's photo, 18 Dec 9:37 PM: a long camera name ran under the time on the Today page. The
+    """Owner's photo, 18 Dec: a long camera name ran under the time on the Today page. The
     left words now get only what's left of the laid-out row after the time and a gap, and end in dots."""
 
     @classmethod
@@ -553,7 +552,7 @@ class TopLineFits(unittest.TestCase):
 
 
 class OnePlayer(unittest.TestCase):
-    """Owner, 19 Dec 8:37 AM (mockup "Camera alerts: one player, stills elsewhere", OK'd 8:41 AM):
+    """19 Dec (mockup "Camera alerts: one player, stills elsewhere", OK'd 8:41 AM):
     the clip plays in ONE place, the full-screen player. A camera alert tapped in the stack (or its
     pill) and a still tapped in Messages open it; it plays once and holds; a tap closes it, back
     where you were. Messages and the stack show stills only. No long press."""
@@ -594,7 +593,7 @@ class OnePlayer(unittest.TestCase):
 
 
 class LiveTakesOver(unittest.TestCase):
-    """Owner, 19 Dec 8:50 AM: "if puffs is next to me, I want puffs to show me what's happening."
+    """19 Dec: Puffs shows what's happening when it's near
     The 8:47 and 8:48 AM events reached the keychain while it wasn't on a plain home, so the old
     rule gave only a 3 s pill. A live event now takes over full screen from ANY screen (only an ask
     in progress holds it); missed events stay tap-to-play cards. The pill is gone."""
@@ -644,7 +643,7 @@ class ClipRetriedWhenNotReady(unittest.TestCase):
 
 
 class FullScreenSmooth(unittest.TestCase):
-    """Owner, 19 Dec 9:27 AM (photo of the inset 352 px player): the clip barely moved; go back to
+    """19 Dec (photo of the inset 352 px player): the clip barely moved; go back to
     the full round screen and the line round the rim; show the still at once while the clip caches.
     Cause of the crawl: the takeover started the clip at once, so every frame was its own Wi-Fi
     request on the same worker that was also saving the clip to the card. Now the clip starts only
@@ -705,7 +704,7 @@ class ClipPsramFloor(unittest.TestCase):
 
 
 class NoRimWithoutPicture(unittest.TestCase):
-    """Owner, 19 Dec 10:08 AM (photo): no picture for ~10 s while the rim was already counting down.
+    """19 Dec (photo): no picture for ~10 s while the rim was already counting down.
     Cause: Google's words opened the takeover before any still existed, and the rim counts from the
     moment it opened. Now a live alert waits (screen not woken) until its still is here; the rim and
     the 30 s start with the picture; no still in CAM_STILL_WAIT_MS = only the card."""
@@ -729,7 +728,7 @@ class NoRimWithoutPicture(unittest.TestCase):
 
 
 class WordsClearTheEdgeAndMic(unittest.TestCase):
-    """Owner, 19 Dec 11:19 AM (photo): the words pill's corners touched the round edge; wants room
+    """19 Dec (photo): the words pill's corners touched the round edge; wants room
     between them. Tell Puffs gets a mic before it."""
 
     def test_words_corners_inside_the_circle(self):
@@ -741,7 +740,7 @@ class WordsClearTheEdgeAndMic(unittest.TestCase):
         self.assertLessEqual(math.hypot(cx, cy), 233 - 12)   # at least 12 px of screen round the corner
         self.assertIn("lv_obj_align(s_words, LV_ALIGN_BOTTOM_MID, 0, CAM_WORDS_Y);", (FW / "cam_alert.c").read_text())
 
-    def test_mic_before_add_context(self):   # Tell Puffs, back as Add context (owner, 22 Dec 9:11 AM)
+    def test_mic_before_add_context(self):   # Tell Puffs, back as Add context (22 Dec)
         cam = (FW / "cam_alert.c").read_text()
         self.assertEqual(cam.count("mic_glyph(s_hint);"), 1)
         self.assertLess(cam.index("mic_glyph(s_hint);"), cam.index('"Add context");'))
@@ -784,7 +783,7 @@ class WordsClearTheEdgeAndMic(unittest.TestCase):
 
 
 class RimFollowsTheClip(unittest.TestCase):
-    """Owner, 19 Dec 11:20 AM: the progress line on the rim shows the clip playing, and the player you
+    """19 Dec: the progress line on the rim shows the clip playing, and the player you
     opened loops until you close it."""
 
     def test_rim_is_playback(self):
@@ -801,7 +800,7 @@ class RimFollowsTheClip(unittest.TestCase):
 
 
 class LoopingPlayerStillSleeps(unittest.TestCase):
-    """An opened player loops until closed (owner, 19 Dec 11:20 AM), but it may only keep the screen
+    """An opened player loops until closed (19 Dec), but it may only keep the screen
     awake for its first few passes: then the normal timeout runs, sleep ends the loop, and it never
     plays on forever under the Z's."""
 
@@ -818,8 +817,8 @@ class LoopingPlayerStillSleeps(unittest.TestCase):
 
 
 class PlayerPushedUp(unittest.TestCase):
-    """Owner, 20 Dec 6:16 PM: Alerts and the video share one swipe-up library and the mirrored grab bar. From anywhere
-    on the player, over an app too. (19 Dec 2:27 PM: a lost press left it halfway up; the library reads the pointer, so
+    """20 Dec: Alerts and the video share one swipe-up library and the mirrored grab bar. From anywhere
+    on the player, over an app too. (19 Dec: a lost press left it halfway up; the library reads the pointer, so
     there is no event to lose.)"""
 
     def setUp(self):
@@ -842,13 +841,13 @@ class PlayerPushedUp(unittest.TestCase):
         fa = fa[:fa.index("\n}\n")]
         self.assertIn("s_drag = false;", fa)
         self.assertIn("gp_spring_stop(&s_y);", fa)          # no spring moves the next player
-        self.assertNotIn("watch_open_alert_messages(", self.cam)   # a swipe up is never Messages (19 Dec 2:26 PM crash)
+        self.assertNotIn("watch_open_alert_messages(", self.cam)   # a swipe up is never Messages (19 Dec crash)
         self.assertIn("if (s_leaving || s_opening || s_drag || !was_tap()) return;", self.cam)
         self.assertIn("if (s_root && !s_leaving && !s_drag) {", self.cam)
 
 
 class TitleAloneAndFaster(unittest.TestCase):
-    """Owner, 19 Dec 12:48 PM (photo): "Person at the front yard / Front Yard - UPS driver dropped
+    """19 Dec (photo): "Person at the front yard / Front Yard - UPS driver dropped
     off a package" says it twice; the title alone should say what happened. And play the frames
     more quickly so it looks animated."""
 
@@ -864,7 +863,7 @@ class TitleAloneAndFaster(unittest.TestCase):
 
 
 class CamerasTodayShowsEvents(unittest.TestCase):
-    """Owner, 20 Dec 4:28 PM: "Nothing showing up on camera today view". The Mac was asleep (16:13-16:30), one ask
+    """20 Dec: Today was empty. The Mac was asleep (16:13-16:30), one ask
     failed, and Today stayed a bare title for good: no words, no retry, and the list from before thrown away."""
 
     def setUp(self):
@@ -895,8 +894,8 @@ class CamerasTodayShowsEvents(unittest.TestCase):
 
 
 class CamerasPagesSlide(unittest.TestCase):
-    """Owner, 20 Dec 4:28 PM: "Need a slide animation and use the small / long icons at the bottom. Use whatever
-    style we have for music and repurpose it here. Make this a reusable component"."""
+    """20 Dec: a slide, small and long page icons, as in Music..
+    """
 
     def setUp(self):
         self.p, self.a, self.m = ((FW / f).read_text() for f in ("ui_pager.c", "cameras_app.c", "music.c"))
@@ -938,7 +937,7 @@ class CamerasPagesSlide(unittest.TestCase):
 
 
 class TodayRowOpensThePlayer(unittest.TestCase):
-    """Owner, 19 Dec 12:51 PM: tapping an event in the Cameras app's Today didn't play the video, and
+    """19 Dec: tapping an event in the Cameras app's Today didn't play the video, and
     there was no Tell Puffs. Cause: the row used the old replay (no clip caching, "Tap to close", and
     with no still kept the clip never started). Now it opens the same player as everywhere."""
 
@@ -959,7 +958,7 @@ class TodayRowOpensThePlayer(unittest.TestCase):
 
 
 class ClipNeverCutShortByAHiccup(unittest.TestCase):
-    """19 Dec 1:14 PM: a driveway alert's still showed but the clip never moved (the Mac had all 25
+    """19 Dec: a driveway alert's still showed but the clip never moved (the Mac had all 25
     frames). Two keychain causes: a failed frame request counted as the clip's end (and a short pass
     was saved as the whole clip), and the JPEG block buffer grew for 464 px frames in internal RAM,
     which had no 22 KB block left. Now only a 404 ends a clip, other failures retry, and the block
@@ -984,7 +983,7 @@ class ClipNeverCutShortByAHiccup(unittest.TestCase):
 
 
 class ClipStartsEvenWhenPsramIsTight(unittest.TestCase):
-    """19 Dec 2:24 PM: the still showed and the clip never started (no rim), with the Mac's frames all
+    """19 Dec: the still showed and the clip never started (no rim), with the Mac's frames all
     served. Unconfirmed (no keychain log reachable): two 464 px buffers (~860 KB PSRAM) not there.
     Now one buffer is enough to play, a refused start retries a second later (5 times), and both
     cases leave a perf note with the largest PSRAM block."""
@@ -1000,8 +999,8 @@ class ClipStartsEvenWhenPsramIsTight(unittest.TestCase):
 
 
 class PlayerModeFreesBehindTheClip(unittest.TestCase):
-    """Owner, 19 Dec 2:37 PM: "if we're playing a video, can't we dump everything else from memory, and
-    then as soon as the video is swiped away, we reload memory?" (memory audit 19 Dec, #5). Once the
+    """19 Dec: everything else leaves memory while a video plays
+     (memory audit 19 Dec, #5). Once the
     full-screen player has landed, the pal's frames, stage and quick-ask stills, the Watch face's
     backdrop and card pictures and the Messages card's still copy go back to PSRAM; closing builds
     them again. One owner flag; one perf note per player; a failed rebuild never crashes."""
@@ -1096,7 +1095,7 @@ class PlayerOpensLikeItCloses(unittest.TestCase):
 
 
 class NoPictureSaysSo(unittest.TestCase):
-    """Owner, 19 Dec 3:54 PM: the 3:42 Front Yard alert, tapped in the stack, opened on a dark empty
+    """19 Dec: the 3:42 Front Yard alert, tapped in the stack, opened on a dark empty
     square (both live view tries had failed on the Mac, and the keychain's still fetch never reached
     it). An opened player with no still says so at once, never waiting on a fetch; the clip still gets
     its try and hides the words if it plays. A live alert still never takes over without a picture."""
@@ -1158,7 +1157,7 @@ class OneDecoderOneAtATime(unittest.TestCase):
 
 
 class CameraPlayerSlidesStill(unittest.TestCase):
-    """Owner 20 Dec 12:33 PM: the player opened from Cameras > Today was very laggy: the still was re-scaled every
+    """20 Dec: the player opened from Cameras > Today was very laggy: the still was re-scaled every
     frame while the black faded in over a pal still drawing. Now the still is made full size once, the opaque player
     slides on a held pal, the clip starts once it has landed, and leaving freezes the clip's frame and slides it up."""
 
@@ -1192,7 +1191,7 @@ class CameraPlayerSlidesStill(unittest.TestCase):
 
 
 class CameraPlayerDecodesStraightTo464(unittest.TestCase):
-    """20 Dec 17:35 real use: a camera alert woke a docked keychain with ~735 KB of PSRAM free and slid at 10.6 fps:
+    """20 Dec real use: a camera alert woke a docked keychain with ~735 KB of PSRAM free and slid at 10.6 fps:
     the 352 px still (242 KB) was made first, and the slide's 464 px buffer no longer fitted over the 300 KB floor. The
     player's still is now decoded into that buffer itself (GF, option b); no room: the 352 px still, as before."""
 
@@ -1255,7 +1254,7 @@ class CameraPlayerDecodesStraightTo464(unittest.TestCase):
 
 
 class CameraClipsReallyPlay(unittest.TestCase):
-    """Owner, 20 Dec 6:42 PM: "it doesn't look like the videos are actually playing". Every clip since 19 Dec took
+    """20 Dec: videos didn't seem to play.. Every clip since 19 Dec took
     ~14.6 s for 25 frames: after each frame the task that decodes them napped 500 ms, whatever the screen did."""
 
     def setUp(self):
@@ -1315,7 +1314,7 @@ class CameraClipsReallyPlay(unittest.TestCase):
 
 
 class CameraClipsSavedAhead(unittest.TestCase):
-    """20 Dec 7:15 PM: a Today video open for 3.2 s never moved, its clip not on the SD card. Saved when the alert
+    """20 Dec: a Today video open for 3.2 s never moved, its clip not on the SD card. Saved when the alert
     arrives; a download cut short or an alert that came while away was never tried again."""
 
     def setUp(self):
@@ -1386,7 +1385,7 @@ int run(void) {
 
 
 class PlayStopsTheVoice(unittest.TestCase):
-    """Owner, 20 Dec 7:34 PM: "if you are talking and then I click play, I should stop hearing you"."""
+    """20 Dec: a tap on play stops the talk.."""
 
     def fn(self, src, head):
         f = src[src.index(head):]
@@ -1433,7 +1432,7 @@ int run(void) {
 
 
 class LiveAlertReplaysSmooth(unittest.TestCase):
-    """Owner's card, 20 Dec 7:39 PM, "Play slow, then replay smooth": a live alert's video plays at once behind its
+    """Owner's card, 20 Dec, slow at first, then smooth: a live alert's video plays at once behind its
     download, then once more at full speed when it's saved, then holds."""
 
     def test_the_real_pass_counting(self):

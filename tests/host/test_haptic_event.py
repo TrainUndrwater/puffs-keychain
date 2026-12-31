@@ -1,4 +1,4 @@
-"""Haptics phase 2 (owner, 17 Dec 1:06 PM): the event engine (haptic_event.c), host-tested.
+"""Haptics phase 2 (17 Dec): the event engine (haptic_event.c), host-tested.
 Each named haptic is valid and short, intensity / sharpness land in register range, and the old
 presets (Haptics app and firmware patterns) are byte-identical to before phase 2."""
 import ctypes, hashlib, subprocess, tempfile, unittest
@@ -112,7 +112,7 @@ class Engine(unittest.TestCase):
 
 
 class ExperimentalSection(unittest.TestCase):
-    """The mock-up (owner, 17 Dec 1:10 PM): an Experimental row on Haptics home, the list, the Feel pad,
+    """The mock-up (17 Dec): an Experimental row on Haptics home, the list, the Feel pad,
     the editor; its Intensity / Sharpness sliders and the pad never give the standard 1 % slider clicks."""
     LAB = (FW / "haptic_lab.c").read_text()
 
@@ -120,7 +120,7 @@ class ExperimentalSection(unittest.TestCase):
         L = self.LAB
         self.assertIn('nav_card(pg, "Experimental", "Named haptics, like iOS", PG_EXP);', L)
         self.assertIn('"PHASE 2"', L)
-        self.assertIn("PG_EXP, PG_PAD, PG_XEDIT, PG_ADV, PG_N", L)   # Advanced holds it (21 Dec 12:53 PM)
+        self.assertIn("PG_EXP, PG_PAD, PG_XEDIT, PG_ADV, PG_N", L)   # Advanced holds it (21 Dec)
         self.assertIn("case PG_LIB: case PG_SET: case PG_EXP: return PG_ADV;", L)
         for f in ("case PG_EXP: build_exp(", "case PG_PAD: build_pad(", "case PG_XEDIT: build_xedit("):
             self.assertIn(f, L)
@@ -147,7 +147,7 @@ class ExperimentalSection(unittest.TestCase):
 
 
 class SelectionIsTheClick(unittest.TestCase):
-    """Owner, 17 Dec 2:01 PM: Experimental's Selection is the click everywhere: every tap, the slider
+    """17 Dec: Experimental's Selection is the click everywhere: every tap, the slider
     detents, the prize-wheel ticks, the touch buzzes and the UI (every tap) row."""
 
     def test_call_sites(self):
@@ -170,7 +170,7 @@ class SelectionIsTheClick(unittest.TestCase):
 
 
 class RealTime(unittest.TestCase):
-    """Owner, 17 Dec 2:05 PM: feedback on touch-down, live sliders; the every-tap click on press outside
+    """17 Dec: feedback on touch-down, live sliders; the every-tap click on press outside
     lists that scroll, on release inside them."""
 
     def test_experimental_on_press(self):

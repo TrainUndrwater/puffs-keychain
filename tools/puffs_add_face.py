@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""One command for a new full-screen face (owner, 23 Dec 6:12 PM: "one last experimental reindeer ... call it
-Christmas"; 6:13 PM: "a reworked version of 115 so use the same display profile as 115"):
+"""One command for a new full-screen face (23 Dec):
 
     companion/.venv-faces/bin/python tools/puffs_add_face.py christmas            # check, convert, upload
     companion/.venv-faces/bin/python tools/puffs_add_face.py christmas --dry-run  # everything but the upload
@@ -33,7 +32,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(ROOT / "companion"))
 import puffs_faces  # noqa: E402  (the settings file as Puffs gets it; how a face was drawn)
 
-# name -> (scale, px the base sits past the screen's bottom edge). "115": reindeer7-115, approved 23 Dec 3:05 PM.
+# name -> (scale, px the base sits past the screen's bottom edge). "115": reindeer7-115, approved 23 Dec.
 PROFILES = {"115": (1.15, 20), "native": (1.0, 0)}
 SIDE = 466
 BUST = 380          # 380x380 frames: no profile, one row straight to the converter
@@ -198,7 +197,7 @@ def mockup(sheet_frames: list, out: Path) -> None:
             c.paste(fr, ((SIDE - fw) // 2, SIDE - fh))
             return c
         sheet_frames = [on_glass(fr) for fr in sheet_frames]
-    ref = ROOT / "build" / "screens" / "home-20261223-144828.png"   # a home with the clock and alerts line (2:48 PM)
+    ref = ROOT / "build" / "screens" / "home-20261223-144828.png"   # a home with the clock and alerts line
     shots = [ref] if ref.exists() else []
     base = Image.open(shots[0]).convert("RGB") if shots else Image.new("RGB", (SIDE, SIDE))
     bg = base.copy()

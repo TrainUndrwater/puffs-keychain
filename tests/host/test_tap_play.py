@@ -1,4 +1,4 @@
-"""30 Dec, 7:09 AM: "play again" on Now did nothing. The Mac was asked first, the speaker was silent for 40 s, and one call with no
+"""30 Dec: playing again on Now did nothing. The Mac was asked first, the speaker was silent for 40 s, and one call with no
 answer ended it. Now a finger's order goes straight to the speaker and is watched as one by voice is. The real code from music.c on
 a made-up clock, with a made-up Mac and speaker. Nothing is sent anywhere."""
 import ctypes

@@ -1,5 +1,5 @@
-// Recordings made while Puffs still works on an earlier one (owner 20 Dec 6:57 PM: "press the voice record button at any
-// point in time ... transcribed in order of which they were received"). Each is kept whole, first in, first out: main
+// Recordings made while Puffs still works on an earlier one (20 Dec).
+// Each is kept whole, first in, first out: main
 // asks the next one once the one before it is answered. Plain C, host-tested (tests/host/test_take_queue.py).
 #pragma once
 #include <stdbool.h>

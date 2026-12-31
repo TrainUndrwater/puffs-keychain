@@ -1,4 +1,4 @@
-"""Alerts as a stack with three buttons each (owner, 11 Dec 8:13): the type picks
+"""Alerts as a stack with three buttons each (11 Dec): the type picks
 the buttons, and the ones that need no writing are done by the bridge itself."""
 import json
 import sys

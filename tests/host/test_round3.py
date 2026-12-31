@@ -1,4 +1,4 @@
-"""Round 3 from the test sheet (owner, 11 Dec 9:31-9:39): the drawer's text clears the
+"""Round 3 from the test sheet (11 Dec): the drawer's text clears the
 next row; alert cards with icons, a red bin under a drag, the rest sliding up, a squeeze
 on tap; a blurred pal behind the stack; a long alert opens at its first line; Ask carries
 the alert; every screen goes home after a minute untouched."""
@@ -29,7 +29,7 @@ class DrawerGap(unittest.TestCase):
     icon: icon ends 296, letters 319-339, next row's icon starts 354 (22 px above the
     name, 14 below). Moving the box up 14 px gives 8 and 28."""
     def test_gaps(self):
-        # last night's drawer (owner, 21 Dec 2:14 PM): 100 px icons, the name's box right at the icon's bottom, rows 166
+        # last night's drawer (21 Dec): 100 px icons, the name's box right at the icon's bottom, rows 166
         # apart (where they really land, measured by LVGL: test_drawer_layout.py)
         self.assertIn("lv_obj_align(l, LV_ALIGN_TOP_MID, 0, UNIT_ICON_Y + APP_ICON + APP_LABEL_DY - lv_obj_get_height(l) / 2);", NAV)   # in its unit
         self.assertIn("#define APP_LABEL_DY   18 ", NAV)
@@ -38,7 +38,7 @@ class DrawerGap(unittest.TestCase):
 
 
 class Cards(unittest.TestCase):
-    def test_mockup_values(self):   # 10:26 mockup, then the card library (owner approved, 13 Dec)
+    def test_mockup_values(self):   # 10:26 mockup, then the card library (13 Dec)
         self.assertRegex(WATCH, r"#define CARD_W\s+386")
         self.assertIn("#define CARD_GAP UI_CARD_GAP", WATCH)
         cols = body(WATCH, "static uint32_t alert_colour(")
@@ -46,7 +46,7 @@ class Cards(unittest.TestCase):
             self.assertIn(c, cols)
         self.assertIn("return 0xFFB340;", cols)   # a question
         card = (body(WATCH, "static lv_obj_t *alert_slot(") + body(WATCH, "static void alert_card_in("))
-        # Apple Watch style (owner, 18 Dec 7:37 PM "Ship it", watch-alerts.png): the kind's icon white
+        # Apple Watch style (18 Dec, watch-alerts.png): the kind's icon white
         # on a tile in its colour over the card's corner, the age top right, title bold, words under
         for v in ("box(slot, CARD_W, LV_SIZE_CONTENT, UI_CARD_RADIUS + 2, AW_FILL)",
                   "alert_icon_in(tile, w->type, w->source, 0xFFFFFF)",
@@ -99,7 +99,7 @@ class Cards(unittest.TestCase):
         self.assertIn("card_squeeze(c, true);", cb)
 
     def test_pal_gradient_behind_the_stack(self):
-        # 13 Dec (owner: the gradient library on several surfaces): the pal's colours as opaque
+        # 13 Dec: the gradient library on several surfaces): the pal's colours as opaque
         # bands, not the 434 KB blurred picture read under every frame
         bd = body(WATCH, "static void stack_backdrop(bool on)")
         # 22 Dec: one purple for every pal, Messages' own bands (27 Dec: held while shown, nav frees them)
@@ -237,7 +237,7 @@ class PalsFreedOnClose(unittest.TestCase):
 
 class PalsBorrowStills(unittest.TestCase):
     """The picker borrows the quick-ask stills' PSRAM while open, so all three of its
-    pictures fit (11 Dec 7:05: grey circles after 50 rounds)."""
+    pictures fit (11 Dec: grey circles after 50 rounds)."""
     def test_lent_on_open_returned_after_freeing(self):
         nav = (ROOT / "firmware/main/nav.c").read_text()
         self.assertRegex(nav, r"s_pals_open = true;\s*sprites_lend_stills\(true\);")
@@ -250,7 +250,7 @@ class PalsBorrowStills(unittest.TestCase):
 
 
 class PalsSwipeOverWifi(unittest.TestCase):
-    """palnext/palprev/palpick drive the picker for the swipe test (owner, 11 Dec 7:15)."""
+    """palnext/palprev/palpick drive the picker for the swipe test (11 Dec)."""
     def test_commands(self):
         nav = (ROOT / "firmware/main/nav.c").read_text()
         i = nav.index('if (!strncmp(what, "pal", 3) && strcmp(what, "pals"))')
@@ -259,7 +259,7 @@ class PalsSwipeOverWifi(unittest.TestCase):
 
 
 class SharedPress(unittest.TestCase):
-    """One press feel, in ui_press.c, for every screen (owner, 11 Dec 7:43)."""
+    """One press feel, in ui_press.c, for every screen (11 Dec)."""
     def test_no_copies_left(self):
         nav = (ROOT / "firmware/main/nav.c").read_text()
         watch = (ROOT / "firmware/main/watch.c").read_text()
@@ -278,7 +278,7 @@ class SharedPress(unittest.TestCase):
 
 class SharedDrag(unittest.TestCase):
     """One drag feel, ui_drag.c: 1:1 follow, a flick projected, past half a page it goes
-    (owner, 11 Dec 7:43). Alert cards now clear on a fast fling too."""
+    (11 Dec). Alert cards now clear on a fast fling too."""
     def test_cards_and_pals_use_it(self):
         watch = (ROOT / "firmware/main/watch.c").read_text()
         nav = (ROOT / "firmware/main/nav.c").read_text()
@@ -316,7 +316,7 @@ class EdgeSwipeOption(unittest.TestCase):
 
 
 class DeviceTestsShareOneGestureHelper(unittest.TestCase):
-    """Device tests drive gestures through Device.swipe only (owner, 7:59)."""
+    """Device tests drive gestures through Device.swipe only."""
     def test_no_raw_swipe_commands(self):
         runs = (ROOT / "tests/device/run_tests.py").read_text()
         self.assertNotIn('cmd("swipe', runs)
@@ -324,7 +324,7 @@ class DeviceTestsShareOneGestureHelper(unittest.TestCase):
 
 
 class FrameMeterAndMemAudit(unittest.TestCase):
-    """One swipe frame meter for every screen, and PSRAM marks (owner, 11 Dec 9:38)."""
+    """One swipe frame meter for every screen, and PSRAM marks (11 Dec)."""
     def test_fpsswipe_feeds_the_real_touch_path_and_times_frames(self):
         fps = (ROOT / "firmware/main/ui_fps.c").read_text()
         self.assertIn("lv_indev_set_read_cb(s_in, read_cb);", fps)
@@ -340,7 +340,7 @@ class FrameMeterAndMemAudit(unittest.TestCase):
 
 
 class FadeFreedWhenCovered(unittest.TestCase):
-    """11 Dec 1:24: Music re-opened ~184 KB short. The pal's fade snapshot (s_w*s_h*2) was taken
+    """11 Dec: Music re-opened ~184 KB short. The pal's fade snapshot (s_w*s_h*2) was taken
     as the panel closed, then the pal was covered again and the snapshot stayed allocated."""
     def test_cover_frees_the_fade(self):
         src = (Path(__file__).resolve().parents[2] / "firmware/main/sprites.c").read_text()
@@ -353,9 +353,9 @@ class FadeFreedWhenCovered(unittest.TestCase):
 
 
 class BarShadows(unittest.TestCase):
-    """Test sheet #42: one soft shadow behind the whole equalizer arc (owner, 13 Dec: not one per
+    """Test sheet #42: one soft shadow behind the whole equalizer arc (13 Dec: not one per
     bar). Made once as a blurred mask; voice_draw draws only the band and white bars."""
-    # 17 Dec (#10, "without the background"): the arc's shadow and band are gone; the bars stand
+    # 17 Dec (#10, no background): the arc's shadow and band are gone; the bars stand
     # alone in purple on black (tests/host/test_listening_arc.py, test_micro_anim.py)
     def test_no_per_bar_shadow(self):
         src = (ROOT / "firmware/main/sprites.c").read_text()

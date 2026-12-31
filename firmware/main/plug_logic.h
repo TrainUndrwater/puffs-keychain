@@ -1,6 +1,6 @@
 #pragma once
-// Plugging in USB plays "Purr, quick" as tuned in Taps (owner, 20 Dec 7:01 PM; Music up before, 19 Dec
-// 3:41 PM): once per real plug-in, never at boot or after an OTA restart, not within PLUG_BUZZ_GAP_MS of
+// Plugging in USB plays "Purr, quick" as tuned in Taps (20 Dec; Music up before, 19 Dec):
+// once per real plug-in, never at boot or after an OTA restart, not within PLUG_BUZZ_GAP_MS of
 // the last one, never in the quiet hours (9:30 PM to 7 AM, or the clock unset), never over the Haptics app
 // or another buzz. In Silent too: it's a vibration. Host-tested (tests/host/test_plug_buzz.py).
 #include <stdbool.h>

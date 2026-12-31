@@ -1,4 +1,4 @@
-"""Owner, 19 Dec 7:29 / 7:32 AM: no buzz on the BOOT press; Thinking plays once, the moment the listening
+"""19 Dec: no buzz on the BOOT press; Thinking plays once, the moment the listening
 equalizer starts: in sprites_set_voice, before the arc's start, only on the off -> on edge, never repeating."""
 import unittest
 from pathlib import Path

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""[TEST] watches and alerts for trying Watching on the keychain (owner, 11 Dec 7:46).
+"""[TEST] watches and alerts for trying Watching on the keychain (11 Dec).
 
     tools/seed_test_watches.py --seed    add them (replaces any earlier [TEST] ones)
     tools/seed_test_watches.py --clear   take them all out again

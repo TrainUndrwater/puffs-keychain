@@ -1,4 +1,4 @@
-"""19 Dec 4:00 PM: one light screen pass on the keychain, armed from the Mac with no cable (the bridge's answer
+"""19 Dec: one light screen pass on the keychain, armed from the Mac with no cable (the bridge's answer
 to the battery.log push). It never taps, never drags across a control, plays nothing, changes nothing."""
 import ctypes, pathlib, re, subprocess, tempfile, unittest
 
@@ -44,7 +44,7 @@ class PassIsSafe(unittest.TestCase):
 
 
 class NestPlayerStep(unittest.TestCase):
-    """19 Dec 5:06/5:17 PM: the player swapping screens crashed the keychain twice. The pass opens it from home and over
+    """19 Dec: the player swapping screens crashed the keychain twice. The pass opens it from home and over
     the settled Alerts list, silently, marking nothing."""
     def test_player_steps(self):
         cmds = [c for c, _ in steps()]
@@ -72,7 +72,7 @@ class StrokeSplit(unittest.TestCase):
 
 
 class PassMarksNothing(unittest.TestCase):
-    """20 Dec 9:43 AM: an alert was cleared during a pass. While a pass runs nothing sends done / no."""
+    """20 Dec: an alert was cleared during a pass. While a pass runs nothing sends done / no."""
     def test(self):
         w = (FW / "watch.c").read_text()
         self.assertIn("if (!screen_pass_running()) return true;", w)
@@ -80,7 +80,7 @@ class PassMarksNothing(unittest.TestCase):
         self.assertEqual(len(acts), 2)
         for l in acts:
             self.assertIn("may_mark(", l)
-        # and the pal never reads an alert out during a pass (20 Dec 9:43 AM: it read one out)
+        # and the pal never reads an alert out during a pass (20 Dec: it read one out)
         says = [l for l in w.splitlines() if "post_job(J_SAY" in l]
         self.assertTrue(says)
         for l in says:
@@ -133,7 +133,7 @@ class PickerGlides(unittest.TestCase):
 
 
 class Soak(unittest.TestCase):
-    """Owner 19 Dec 4:53 PM ("Can you soak test wirelessly?"): the same allowlisted steps, round after round, armed the same way."""
+    """19 Dec (run over Wi-Fi): the same allowlisted steps, round after round, armed the same way."""
     def test_rounds(self):
         task = SP[SP.index("static void st_task(void *arg)"):]
         self.assertIn("for (r = 0; r < rounds && !aborted && !night; r++) {", task)

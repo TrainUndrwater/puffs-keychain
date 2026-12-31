@@ -5,7 +5,7 @@ import SwiftUI
 /// property wrapper itself, so Apple's command line tools are still enough.
 typealias ViewState = SwiftUI.State
 
-/// The menu bar panel (mockup "Puffs Mac panel refresh", OK'd 26 Dec 2:45 PM).
+/// The menu bar panel (mockup "Puffs Mac panel refresh", OK'd 26 Dec).
 struct PanelView: View {
     @EnvironmentObject var bridge: Bridge
     @EnvironmentObject var link: KeychainLink

@@ -1,4 +1,4 @@
-// gallery.h: the Gallery app (owner, 22 Dec 5:40 PM, approved mockup: "Ship it"). Every drawing made by voice is
+// gallery.h: the Gallery app (22 Dec, approved mockup). Every drawing made by voice is
 // kept on the SD card under /puffs/gallery: <id>.jpg, <id>.json (its name and time) and <id>.thm, a 155 px RGB565
 // thumbnail made ONCE when it's saved (never scaled per frame). Drawings from before the app are brought in the
 // first time it opens, their thumbnails made as they first come into view. The app: a sheet from the drawer, 3

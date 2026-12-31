@@ -1,5 +1,5 @@
-"""The new cell (16 Dec 10:45 PM): YTKavq 102535, 800 mAh, 425 mA max charge. Charge at 400 mA (0.5C),
-never above the cell's 425 mA; still to 4.1 V (owner, 9 Dec: no 100% charge)."""
+"""The new cell (16 Dec): YTKavq 102535, 800 mAh, 425 mA max charge. Charge at 400 mA (0.5C),
+never above the cell's 425 mA; still to 4.1 V (9 Dec: no 100% charge)."""
 import re
 import unittest
 from pathlib import Path

@@ -1,5 +1,5 @@
-"""The drawer's order, like iOS (owner, 22 Dec 6:50 PM: "can we build a hold-wiggling-move app within the app drawer?
-similar to ios?"; 6:51 PM: "when it takes, trigger a music down haptic"). The maths (drawer_edit_logic.c, run here)
+"""The drawer's order, like iOS (22 Dec: hold, wiggle and move, like iOS;
+a haptic when it takes). The maths (drawer_edit_logic.c, run here)
 and the wiring in nav.c / main.c."""
 import ctypes
 import subprocess
@@ -71,7 +71,7 @@ class Logic(unittest.TestCase):
         self.assertEqual(s(-50, -90), 0)
         self.assertEqual(s(170, 146), 0)                                      # nearer the first column
 
-    def test_last_row_centred(self):   # owner, 23 Dec 7:36 AM: "a single icon on a single row ... centered"
+    def test_last_row_centred(self):   # 23 Dec: a single icon in a row is centred
         x = lambda slot, n: self.L.de_slot_x(slot, n, 109, 124)
         self.assertEqual([x(i, 7) for i in range(7)], [109, 233, 357, 109, 233, 357, 233])   # 7: one in the middle
         self.assertEqual([x(6, 8), x(7, 8)], [171, 295])                                     # 8: two, centred between
@@ -85,7 +85,7 @@ class Logic(unittest.TestCase):
         self.assertEqual(s(357, 312, 8), 5)                                                 # full rows as before
         self.assertIn("de_slot_x(slot, s_order_n,", NAV)                                    # nav.c places tiles by it
 
-    def test_apples_curve(self):   # coordinator's research, 8:49 PM: sine, ±3° here, 130 ms each way, no bob (10:27 PM: up and down)
+    def test_apples_curve(self):   # coordinator's research, sine, ±3° here, 130 ms each way, no bob (up and down)
         L = self.L
         L.de_angle.restype = ctypes.c_float
         L.de_angle.argtypes = [ctypes.c_uint32, ctypes.c_uint32]
@@ -99,7 +99,7 @@ class Logic(unittest.TestCase):
         self.assertEqual({L.de_sway(t, 0) for t in range(0, 260, 5)}, {-2, -1, 0, 1, 2})   # side to side, with the swing
         self.assertNotEqual(L.de_angle(10, 0), L.de_angle(10, 100))          # its own phase
 
-    def test_levels_all_on_one_canvas(self):   # Characters pulsed (8:49 PM): every tilt the same size, scale 1
+    def test_levels_all_on_one_canvas(self):   # Characters pulsed: every tilt the same size, scale 1
         L = self.L
         L.de_level_deg.restype = ctypes.c_float
         L.de_level_deg.argtypes = [ctypes.c_int, ctypes.c_int]
@@ -123,7 +123,7 @@ class Logic(unittest.TestCase):
         self.assertEqual(nav.count("de_frame(&s_de.dsc["), 2)                 # the upright one and the tilts: one size
         self.assertIn("de_frame(&s_de.dsc[id][mid], px, DE_UNIT_W, DE_UNIT_H);", mk)
 
-    def test_held_icon_wiggles_till_it_moves(self):   # Characters "expanding and contracting" (8:49 PM): it lifted on the hold
+    def test_held_icon_wiggles_till_it_moves(self):   # Characters they grew and shrank: it lifted on the hold
         cb = fn(NAV, "static void tile_edit_cb(lv_event_t *e)")
         lp = cb[cb.index("if (c == LV_EVENT_LONG_PRESSED) {"):cb.index("if (!s_de.on) return;")]
         self.assertNotIn("de_lift(", lp)
@@ -176,7 +176,7 @@ class Wiring(unittest.TestCase):
             self.assertNotIn("set_style_transform_scale(t, LV", body)
         self.assertIn("lv_obj_set_style_transform_scale(s_tile_img[id], 256, 0);", fn(NAV, "static void de_lift(int id)"))
 
-    def test_icon_and_name_one_unit(self):   # owner, 7:33 PM: "as if they were vibrating together"; 8:25 PM "wiggle more"
+    def test_icon_and_name_one_unit(self):   # owner: icon and name move as one; more wiggle
         tile = fn(NAV, "static lv_obj_t *icon_tile(int i")
         self.assertIn("lv_obj_t *t = lv_image_create(u);", tile)
         self.assertIn("lv_obj_t *l = drawer_label(u, name);", tile)
@@ -195,7 +195,7 @@ class Wiring(unittest.TestCase):
 
     def test_done_button_and_closing_exit(self):
         self.assertIn("if (drawer_editing()) { drawer_edit_end(); return; }", fn(NAV, "static void incog_cb(lv_event_t *e)"))
-        pill = fn(NAV, "static void de_pill_show(void)")   # its own pill, over the page (owner, 7:33 PM: "there's no done button")
+        pill = fn(NAV, "static void de_pill_show(void)")   # its own pill, over the page
         self.assertIn('label(s_de_done, &inter_regular_28, 0x000001, "Done")', pill)
         self.assertIn("lv_obj_move_foreground(s_de_done);", pill)
         self.assertIn("s_de_done = box(s_apps,", pill)                      # not in the scrolling page
@@ -211,7 +211,7 @@ if __name__ == "__main__":
 
 
 class TiltsAlwaysFit(unittest.TestCase):
-    """Owner 22 Dec 10:27 PM: "icons are going up and down instead of wiggling left and right". The log: "1 tilts a
+    """22 Dec: the icons went up and down, not left and right.. The log: "1 tilts a
     unit, PSRAM 1014 KB free": no tilt fitted, only the bob moved. The pal's frames are lent while the drawer covers
     it, the tilts are sized after they went, there's no bob, and a sway side to side only if still nothing fits."""
 
@@ -226,7 +226,7 @@ class TiltsAlwaysFit(unittest.TestCase):
 
     def test_seven_apps_get_three_tilts_with_the_pal_lent(self):
         frame = 136 * 152 * 3
-        free_after = (1014 + 860) * 1024        # 22 Dec 10:27 PM's free PSRAM plus the pal's two 434 KB frames
+        free_after = (1014 + 860) * 1024        # 22 Dec's free PSRAM plus the pal's two 434 KB frames
         keep = 512 * 1024
         self.assertGreaterEqual((free_after - keep) // (7 * frame), 3)
         self.assertIn("#define DE_PSRAM_KEEP (512 * 1024)", (FW / "drawer_edit_logic.h").read_text())

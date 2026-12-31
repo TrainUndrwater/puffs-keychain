@@ -129,7 +129,7 @@ int main(int n, char **v) {
 }
 """
 
-# touch_sig.c itself against a made-up chip, on a made-up clock. 29 Dec 3:57 PM: in the third stay the chip's answer to
+# touch_sig.c itself against a made-up chip, on a made-up clock. 29 Dec: in the third stay the chip's answer to
 # "who are you" was garbage (256 x 171 lines), the presses kept so far were written with that size, 36 s of them, then a panic
 CHIP_H = r"""
 #pragma once
@@ -294,7 +294,7 @@ class TouchSignal(unittest.TestCase):
         self.assertEqual(order, sorted(order))
         self.assertIn("#define TSIG_MS      10000", (FW / "touch_sig_logic.h").read_text())
 
-    def test_only_finished_maps(self):             # a third of the fast reads were half the next scan (29 Dec 2:09 PM)
+    def test_only_finished_maps(self):             # a third of the fast reads were half the next scan (29 Dec)
         s = (FW / "touch_sig.c").read_text()
         w = s[s.index("static bool whole("):]
         w = w[:w.index("\n}\n")]
@@ -314,7 +314,7 @@ class TouchSignal(unittest.TestCase):
         self.assertIn("if (top > QUIET_MOST) { q = 0;", t)                          # not begun with a finger still there
         self.assertIn("vTaskDelay(pdMS_TO_TICKS(50));", t[:t.index("if (!begin())")])   # Get ready: before the chip changes mode
 
-    def test_try_it(self):   # 29 Dec 3:27 PM: a push or a roll pops. Recorded presses, kept off GitHub
+    def test_try_it(self):   # 29 Dec: a push or a roll pops. Recorded presses, kept off GitHub
         import json
         if not (pathlib.Path(__file__).parent / "force_presses.json").exists():
             self.skipTest("the recorded presses aren't here")
@@ -329,7 +329,7 @@ class TouchSignal(unittest.TestCase):
                 fired, at, most, moved, quiet = map(int, out)
                 self.assertFalse(moved, kind)
                 self.assertEqual((fired, quiet), (1, 0) if kind in ("harder", "harder2", "roll") else (0, 1), (kind, out))   # (hard from the start is a hold)
-            # 29 Dec 6:34 PM: 23 presses, marked with the lower button, what the rule was made from; then 5:44 PM's ("-plain": no click)
+            # 29 Dec: 23 presses, marked with the lower button, what the rule was made from; then 5:44 PM's ("-plain": no click)
             pops = {}
             for part in (pathlib.Path(__file__).parent / "force_presses_29dec.txt").read_text().split("press ")[1:]:
                 kind, _, reads = part.partition("\n")

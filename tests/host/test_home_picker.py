@@ -316,7 +316,7 @@ class HomePicker(unittest.TestCase):
         self.assertEqual(v.count("place_of("), 3)
 
     def test_a_face_forgotten_is_placed_again(self):
-        # 29 Dec 10:02 AM: the first check-in after a restart fetched the profiles, the home face forgot its place and the
+        # 29 Dec: the first check-in after a restart fetched the profiles, the home face forgot its place and the
         # paused tick never found it again: home had no numbers to give the picker, so the hold did nothing
         v = read("voicechat.c")
         self.assertIn("vcface_forget(); home_picker_forget(); s_place_due = true; voicechat_wake(); }", v)
@@ -405,7 +405,7 @@ class CarriedInTheHand(unittest.TestCase):   # 29 Dec
 
 
 class RoomForTheNeighbours(unittest.TestCase):
-    """29 Dec 1:45 PM, right after Music: a face's 280 KB refused while home's own picture held the last big piece, and
+    """29 Dec, right after Music: a face's 280 KB refused while home's own picture held the last big piece, and
     both neighbours stayed empty. No ask without the room; shrunk() gives that piece back and asks then."""
     def test_wired(self):
         h = read("home_picker.c")

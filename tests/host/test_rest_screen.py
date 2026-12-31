@@ -160,7 +160,7 @@ class Stages(unittest.TestCase):
         mus = (pathlib.Path(__file__).resolve().parents[2] / "firmware/main/music.c").read_text()
         self.assertLess(mus.index("if (!s_open && (app_alert_only() || cam_alert_showing())) {"), mus.index("} else if (s_want_open || (home"))
 
-    def test_day_and_night_level(self):   # 30 Dec 11:08 AM: 7% sunrise to sunset, 5% at night
+    def test_day_and_night_level(self):   # 30 Dec: 7% sunrise to sunset, 5% at night
         self.assertEqual(self.end("usb", "dark", 62), "time 5")
         self.assertEqual(self.end("usb", "noplace", 62), "time 5")
         self.assertEqual(self.end("usb", "15:55", 62), "time 7")                       # sunset there: 15:58
@@ -229,7 +229,7 @@ class Stages(unittest.TestCase):
 
 
 class Sun(unittest.TestCase):
-    """7% sunrise to sunset, 5% at night (30 Dec 11:08 AM), from the time and the place alone. Times: public tables."""
+    """7% sunrise to sunset, 5% at night (30 Dec), from the time and the place alone. Times: public tables."""
     @classmethod
     def setUpClass(cls):
         cls.f = staticmethod(cc(r'''#include <stdio.h>
@@ -245,7 +245,7 @@ int main(int c, char **v) { double la = atof(v[1]), lo = atof(v[2]); int64_t t =
         return r, [datetime.fromtimestamp(x, z) for x in r[1:3]]
 
     def test_the_two_times(self):
-        for lat, lon, zone, day, up, down in ((47.61, -122.33, "America/Los_Angeles", (2026, 12, 30, 12), "7:57", "16:28"), (47.61, -122.33, "America/Los_Angeles", (2026, 6, 21, 12), "5:12", "21:10"),
+        for lat, lon, zone, day, up, down in ((39.74, -104.99, "America/Denver", (2026, 12, 30, 12), "7:21", "16:45"), (39.74, -104.99, "America/Denver", (2026, 6, 21, 12), "5:33", "20:32"),
                                               (51.5, -0.13, "Europe/London", (2026, 6, 21, 12), "4:43", "21:21"), (-33.87, 151.21, "Australia/Sydney", (2026, 12, 21, 12), "5:41", "20:05")):
             r, got = self.at(lat, lon, zone, *day)
             for g, want in zip(got, (up, down)):
@@ -255,13 +255,13 @@ int main(int c, char **v) { double la = atof(v[1]), lo = atof(v[2]); int64_t t =
             self.assertEqual(r[3:], [5, 7, 7, 5, 7, 5])                                # a minute before and after both; no place: 5
 
     def test_midnight_summer_time_and_no_clock(self):
-        S = (47.61, -122.33, "America/Los_Angeles")
+        S = (39.74, -104.99, "America/Denver")
         for h, pct in ((0, 5), (3, 5), (6, 5), (9, 7), (12, 7), (16, 7), (18, 5), (23, 5)):
             self.assertEqual(self.at(*S, 2026, 12, 30, h)[0][7], pct, h)
         a, b = self.at(*S, 2026, 3, 7, 12)[1], self.at(*S, 2026, 3, 8, 12)[1]           # the clocks go forward that night
         self.assertEqual([(y.hour - x.hour) in (0, 1) for x, y in zip(a, b)], [True, True])
         self.assertLess(abs((b[0].timestamp() - a[0].timestamp()) - 86400), 200)
-        self.assertEqual(self.f(47.61, -122.33, 100000).split()[7], "5")               # no clock yet
+        self.assertEqual(self.f(39.74, -104.99, 100000).split()[7], "5")               # no clock yet
         self.assertEqual(self.at(69.6, 18.9, "Europe/Oslo", 2026, 12, 21, 12)[0][0], 0)  # no sun at all that day, and no loop
         self.assertEqual(self.at(69.6, 18.9, "Europe/Oslo", 2026, 6, 21, 12)[0][0], 0)
 

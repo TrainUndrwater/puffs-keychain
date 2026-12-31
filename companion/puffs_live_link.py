@@ -18,7 +18,7 @@ The answer stays open for the whole conversation, in frames of [type][length, 3 
   (the first 'L' after 'S' carries "sid": the session's id, for a hang-up of the keychain's own)
 
 A frame comes at least once every BEAT_S. If they stop once the call is up, the keychain carries it on by
-itself (22 Dec 11:54 AM: "Lost your Mac, so I ended the call" on weak Wi-Fi): its sound never came through
+itself (22 Dec: "Lost your Mac, so I ended the call" on weak Wi-Fi): its sound never came through
 here. If this request breaks mid-call, the Mac lets go of the lookups (the keychain answers them) but keeps
 watching: the quiet minute, ten minutes and the month's limit still end it. The keychain ends a call itself
 with session.close, so neither side can leave a paid call running alone.
@@ -269,7 +269,7 @@ def start(cfg: dict, tools, weather, log=print, brain=None, cameras=None, watche
 
     def hello(pick: str) -> bytes:
         """The voice you tapped, then the others while you listen: making one takes 8 to 11 s, and the owner had
-        tapped on before the first was ready (21 Dec 11:57 AM). Each is tried once, then kept (puffs_live.hello)."""
+        tapped on before the first was ready (21 Dec). Each is tried once, then kept (puffs_live.hello)."""
         pcm = puffs_live.hello(pick, ledger, log=log)   # (one that fails starts no more)
         tried.add(pick)
         rest = [v for v in puffs_live.VOICES if v not in tried]
@@ -308,14 +308,14 @@ def start(cfg: dict, tools, weather, log=print, brain=None, cameras=None, watche
     link.again = again
 
     def kit(have: str = "") -> tuple[int, bytes]:
-        """For calls while the Mac is off: the key and the call's settings, for the keychain to keep (owner, 21 Dec
-        7:00 PM: the Mac's own key, copied; it never leaves home). 410 when there's no key: the keychain forgets its
+        """For calls while the Mac is off: the key and the call's settings, for the keychain to keep (21 Dec:
+        the Mac's own key, copied; it never leaves home). 410 when there's no key: the keychain forgets its
         copy. 204 when the keychain's copy, named by its version, is current. Never in a log."""
         key = puffs_live.key()
         if not key:
             return 410, b"{}"
         session = puffs_live.solo_session(puffs_live.voice())
-        place = puffs_forecast.location()     # home, two decimals: Puffs fetches the forecast itself (owner, 22 Dec 8:54 AM)
+        place = puffs_forecast.location()     # home, two decimals: Puffs fetches the forecast itself (22 Dec)
         v = hashlib.sha256(json.dumps([key, session, place], sort_keys=True).encode()).hexdigest()[:16]
         if have == v:
             return 204, b""

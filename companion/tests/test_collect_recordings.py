@@ -62,7 +62,7 @@ class Collect(unittest.TestCase):
 
 
 class OldAlwaysOnClips(unittest.TestCase):
-    """Owner, 23 Dec 2:38 PM: "Always on listening clips should be able to be removed"."""
+    """23 Dec: always-on listening clips can be removed."""
     def test_which(self):
         f = puffs_sync.old_always_on
         self.assertTrue(f("20261210T081500Z_amb.wav"))

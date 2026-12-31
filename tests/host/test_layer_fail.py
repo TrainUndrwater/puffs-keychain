@@ -1,4 +1,4 @@
-"""27 Dec 16:56: Gallery closed with PSRAM's largest piece 32 KB, then 20 s frozen in 'screen' and a freeze restart.
+"""27 Dec: Gallery closed with PSRAM's largest piece 32 KB, then 20 s frozen in 'screen' and a freeze restart.
 LVGL 9.4 dispatches a draw task whose layer buffer it can't get again at once, forever (lv_refr.c draw_buf_flush:
 "while(layer->draw_task_head)"), holding the display lock. flushwatch.c's wrap of lv_draw_layer_alloc_buf now frees
 what it can, waits a tick at a time for at most LAYER_FAIL_GIVEUP_MS, then drops the layer's tasks. The model: that

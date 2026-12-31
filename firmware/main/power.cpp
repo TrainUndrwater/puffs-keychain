@@ -33,8 +33,8 @@ extern "C" esp_err_t power_init(void)
     s_pmu.enableTemperatureMeasure();   // the chip's own die temperature (Settings > Battery, 17 Dec)
     s_pmu.enableBattDetection();
 
-    // Charging profile, fixed and gentle for a long life (owner, 9 Dec: no "charge
-    // to 100%" option). The cell since 16 Dec 10:45 PM: YTKavq 102535, 800 mAh
+    // Charging profile, fixed and gentle for a long life (9 Dec: no "charge
+    // to 100%" option). The cell since 16 Dec: YTKavq 102535, 800 mAh
     // (label 850), 425 mA max charge: 400 mA (0.5C) to fill (was 200 mA for the old
     // 320 mAh EEMB LP402535), 25 mA to start a flat cell and to call it full, and to
     // 4.1 V (~85-90% of the cell's capacity). The AXP2101's gauge has no capacity
@@ -51,7 +51,7 @@ extern "C" esp_err_t power_init(void)
     // the PMU's own last-resort cut-off; the firmware turns off cleanly first, at 3.3 V
     s_pmu.setSysPowerDownVoltage(3000);
     power_log_regs();
-    {   // the old "Charge to 100%" setting is gone (owner, 9 Dec): drop its key
+    {   // the old "Charge to 100%" setting is gone (9 Dec): drop its key
         nvs_handle_t n;
         if (nvs_open("puffs", NVS_READWRITE, &n) == ESP_OK) {
             if (nvs_erase_key(n, "chg100") == ESP_OK) nvs_commit(n);
@@ -139,7 +139,7 @@ extern "C" power_status_t power_read(void)
     return st;
 }
 
-// Settings > Battery (owner, 17 Dec 11:12 AM): the readings, made by a small task once a second while
+// Settings > Battery (17 Dec): the readings, made by a small task once a second while
 // Settings asks for them (power_detail_watch), never on the screen's task; nothing is read otherwise
 static power_detail_t s_det;
 static portMUX_TYPE s_det_mux = portMUX_INITIALIZER_UNLOCKED;

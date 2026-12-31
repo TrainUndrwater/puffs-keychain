@@ -58,7 +58,7 @@ static void rescue_task(void *arg)
         bool failed = n != seen;
         if (failed) {
             seen = n;
-            // the pool's spare frame blocks (its own lock, never the display's), only when it holds some (27 Dec 14:42:
+            // the pool's spare frame blocks (its own lock, never the display's), only when it holds some (27 Dec:
             // "pool trimmed" on every wake with nothing pooled)
             size_t pooled = bigbuf_pooled();
             if (pooled) bigbuf_trim_all();

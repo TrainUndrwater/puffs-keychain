@@ -1,5 +1,5 @@
 """A kid's "what's your favorite weather?" gets the pal's answer, not the forecast card
-(owner, 11 Dec 6:42); real weather questions still get the card."""
+(11 Dec); real weather questions still get the card."""
 import sys, unittest
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))

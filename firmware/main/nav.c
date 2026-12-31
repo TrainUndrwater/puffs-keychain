@@ -164,7 +164,7 @@ LV_FONT_DECLARE(inter_semibold_27);   // Settings: the character's name
 #define T_INK        0x2A2724
 #define T_SOON       0x6E6963
 #define CHAT_MAX     CONFIG_PUFFS_CHAT_MAX
-#define CHAT_LIST_H  466      // the chat runs to the very bottom edge (owner, 10 Dec): content scrolls under the round glass
+#define CHAT_LIST_H  466      // the chat runs to the very bottom edge (10 Dec): content scrolls under the round glass
 #define CHAT_GRAB_Y  400      // the grabber's swipe zone floats over the bottom of it
 
 static lv_obj_t *s_home, *s_apps, *s_pals, *s_notes, *s_chat_list, *s_settings;
@@ -176,15 +176,15 @@ static void drawer_edit_begin(void);
 #define CHAT_PAD_BOTTOM_MIN (12 + CHAT_LIST_H - CHAT_GRAB_Y)   // the newest bubble rests above the grabber
 // Voice chat (beta): higher, over its mic and small pal (voicechat.h); Classic keeps the line above
 // In a live call the waveform's pill stays up and Messages ends just above it, as far as two bubbles are apart: nothing
-// is ever behind it (owner, 21 Dec 11:59 AM). Your words wait a little lower while you speak: once you pause they
+// is ever behind it (21 Dec). Your words wait a little lower while you speak: once you pause they
 // float up by that much, on the shared curve (ui_motion.c)
 #define CHAT_GAP_GROUP  14                               // between senders
 #define LIVE_LIST_H (VC_CAP_TOP - CHAT_GAP_GROUP)
 #define LIVE_FLOAT_PX 18
 static bool s_live_call;
 static lv_obj_t *s_faint;               // the label of your words while you speak them
-// Messages runs the full height in a call too, under the frosted strip (owner, 22 Dec 7:58 AM: "make sure
-// that messages scroll the full height of the window and they go underneath the waveform"): the strip's
+// Messages runs the full height in a call too, under the frosted strip (22 Dec):
+// the strip's
 // height goes in the bottom pad instead, so the newest words still rest just above it.
 #define LIVE_UNDER (CHAT_LIST_H - LIVE_LIST_H)
 static inline int chat_pad_bottom_min(void)
@@ -195,8 +195,8 @@ static inline int chat_pad_bottom_min(void)
 #undef CHAT_PAD_BOTTOM_MIN
 #define CHAT_PAD_BOTTOM_MIN chat_pad_bottom_min()
 static int kind_of(lv_obj_t *o);
-// Anchored at the bottom, like iOS Messages (owner, 19 Dec 8:33 AM, mockup chat-bottom.png, "All of
-// Messages"; replaces the 10 Dec top-aligned chat and the 17 Dec newest-at-the-middle opening): the
+// Anchored at the bottom, like iOS Messages (19 Dec, mockup chat-bottom.png;
+// replaces the 10 Dec top-aligned chat and the 17 Dec newest-at-the-middle opening): the
 // newest row rests just above the grabber and older ones stack upward, a scroll away. A chat
 // shorter than the screen sits low too (the room goes above it). Only a newest row taller than the
 // screen (a long weather card) shows its top first, the rest a scroll away.
@@ -242,7 +242,7 @@ static void chat_show_row(lv_obj_t *row)
     if (dy < -above) dy = -above;   // nor above its start (an older card near the top)
     lv_obj_scroll_by(s_chat_list, 0, -dy, LV_ANIM_OFF);
 }
-// Whatever was there slides up to make room, on the voice message's curve (owner, 20 Dec 7:17 PM); only with
+// Whatever was there slides up to make room, on the voice message's curve (20 Dec); only with
 // Messages fully out: on its way in it's already moving
 static bool chat_fully_out(void);
 static const char *s_scroll_why = "";   // what the last scroll_newest did, for the drawing's log line
@@ -261,7 +261,7 @@ static void scroll_newest_ms(int ms)
 }
 static void scroll_newest(void) { scroll_newest_ms(UI_MOTION_GLIDE_MS); }
 int nav_chat_glide_off(void) { return ui_glide_off(s_chat_list); }
-// Opening Messages: the same, the newest above the grabber (owner, 19 Dec: all of Messages)
+// Opening Messages: the same, the newest above the grabber (19 Dec: all of Messages)
 static void scroll_open_mid(void) { scroll_newest(); }
 static int s_chat_count;
 // The waiting bubble: a drawing's card is in Messages from the moment it's asked for, the newest
@@ -361,8 +361,8 @@ static void panel_drop(lv_obj_t *o, const char *why)   // one the books let go o
     use_log("panel: %s hidden (%s)", panel_name(o), why);
     panel_closed(&(lv_anim_t){ .var = o });
 }
-// Real-use fps of a panel sliding open (19 Dec: "the first tap on Settings janks, the second is
-// smooth"): frames from the tap to the settle, the slowest frame and the first one, and which open
+// Real-use fps of a panel sliding open (19 Dec: the first tap on Settings stuttered, the second didn't):
+// frames from the tap to the settle, the slowest frame and the first one, and which open
 // of that panel since boot it was. One line to battery.log (use_log), no serial.
 static int64_t s_pm_t0, s_pm_r0;
 static int s_pm_frames, s_pm_max, s_pm_first = -1;
@@ -572,7 +572,7 @@ static void panel_leave(int32_t to)
 {
     lv_obj_t *p = s_panel;
     if (s_music && p == s_music) music_slide_end();
-    // the app it was sliding in over goes too: it never landed, so nothing else would hide that one (22 Dec 10:23 AM)
+    // the app it was sliding in over goes too: it never landed, so nothing else would hide that one (22 Dec)
     panel_drop(pl_leave(&s_pl), "the app over it left before it landed");
     panel_pic_begin(p);              // (a pull has it already). Before home's frames come back for the room
     pal_uncover();
@@ -590,7 +590,7 @@ static void go(lv_obj_t *target, lv_screen_load_anim_t anim)
     (void)anim;
     if (target == s_home) {
         if (!s_panel) return;
-        panel_leave(466);   // every app drops down and away, as a pull down takes it (owner 20 Dec 12:29 PM)
+        panel_leave(466);   // every app drops down and away, as a pull down takes it (20 Dec)
         return;
     }
     if (s_panel == target) return;
@@ -653,7 +653,7 @@ static int64_t s_sm_prep_us;   // (sheet_meas_begin, below)
 static EXT_RAM_BSS_ATTR ui_slide_t s_open_pic;   // (PSRAM: no internal RAM for it)
 #define s_open_back s_open_pic.over
 static bool open_held(void) { return s_open_pic.pic.n > 0; }   // there is a picture
-// for a call's memory (live_task, another task: 26 Dec 7:37 PM a call took its room as Messages opened as one 432 KB
+// for a call's memory (live_task, another task: 26 Dec a call took its room as Messages opened as one 432 KB
 // picture, and ended at once): which sheet moves and which picture is held, set here, read by nav_sheet_busy
 #define SB_OPEN_PIC 1
 #define SB_FOLD_PIC 2
@@ -780,7 +780,7 @@ static void apply_sheet(int which, float v)
             sprites_hold(HOLD_DRAG, false);
         }
     } else {
-        // Messages rises from the bottom like every app and a pull down takes it home (owner 20 Dec 12:29 PM)
+        // Messages rises from the bottom like every app and a pull down takes it home (20 Dec)
         if (shown <= 0) open_shot_drop();   // back down: nothing to show
         bool stays = s_ms_chat && shown <= 0;   // closed, but left showing where it is till Music covers it (ms_chat_away)
         if (!stays) lv_obj_set_style_translate_y(s_open_back ? s_open_back : s_chat_sheet, (int32_t)((1.0f - v) * 466), 0);
@@ -959,7 +959,7 @@ static void settle_done(void *obj)
     sprites_hold(HOLD_SHEET, false);
     anim_clock_log("sheet settle");
     // the chat settled (open or shut): one full redraw, so no stale strip of it
-    // can stay behind at the bottom edge (owner, 10 Dec: blue from the weather
+    // can stay behind at the bottom edge (10 Dec: blue from the weather
     // card under the home bar)
     if (obj == &s_v[SHEET_CHAT]) lv_obj_invalidate(lv_screen_active());
     if (obj == &s_v[SHEET_TRAY] && s_v[SHEET_TRAY] >= 1.0f) apps_became_panel();
@@ -979,7 +979,7 @@ static void settle_v(int which, bool open, float v_open)
     if (which == SHEET_CHAT && (open ? s_v[which] <= 0 : s_v[which] >= 1.0f)) open_shot_take();   // from shut, or from open: a drag has it already
     sprites_hold(HOLD_SHEET, true);
     anim_clock_start();
-    // fast first, then slowing, no long glide (owner, 16 Dec 10:04 PM; drag_logic.h)
+    // fast first, then slowing, no long glide (16 Dec; drag_logic.h)
     if (v_open > DRAG_SHEET_VMAX) v_open = DRAG_SHEET_VMAX;
     if (v_open < -DRAG_SHEET_VMAX) v_open = -DRAG_SHEET_VMAX;
     gp_spring(&s_v[which], sheet_apply, settle_done, s_v[which] * SHEET_D, open ? SHEET_D : 0, v_open,
@@ -987,8 +987,8 @@ static void settle_v(int which, bool open, float v_open)
     if (!open) gp_spring_leaves(&s_v[which]);
 }
 static void settle(int which, bool open) { settle_v(which, open, 0); }
-// Opening a closed sheet is easy (owner, 16 Dec 3:39 PM: "it takes a few times", "make it more
-// sensitive"): 40 px toward open is enough unless the finger was heading back. A slow frame can
+// Opening a closed sheet is easy (16 Dec):
+// 40 px toward open is enough unless the finger was heading back. A slow frame can
 // leave the drag one or two samples, so its flick speed reads low and a quarter of the screen
 // was rarely reached by a quick swipe from the edge.
 #define SHEET_OPEN_PX 40
@@ -1127,7 +1127,7 @@ static void drag_cb(lv_event_t *e)
                 watch_pull_move(dy);
                 return;
             }
-            else if (nav_talking_hook && nav_talking_hook()) {   // the pal is speaking: the swipe stops it, no drawer (owner, 9 Dec)
+            else if (nav_talking_hook && nav_talking_hook()) {   // the pal is speaking: the swipe stops it, no drawer (9 Dec)
                 s_drag = DRAG_IGNORE;
                 s_swipe_hush = true;
                 return;
@@ -1192,7 +1192,7 @@ static void drag_cb(lv_event_t *e)
 
 // The alerts badge sits on the top layer, right where a pull down starts. A press there went to the
 // badge alone, and with LVGL's press lock its CLICKED came on release wherever the finger went: the pull
-// opened alerts instead of the chat (owner, 16 Dec 8:25 PM, "two or three tries"). The badge now feeds
+// opened alerts instead of the chat (16 Dec). The badge now feeds
 // home's drag too, and only a press that stayed a tap opens alerts.
 void nav_home_drag_attach(lv_obj_t *o)
 {
@@ -1230,7 +1230,7 @@ static void theme_toggle(void);
 #define A_INK     0xF3EDE4
 #define A_MUTED   0x8A847C
 #define A_GREEN   0x34D36B
-// no Haptics or Live tile: Haptics opens from Settings, Live is the AI page's OpenAI side (owner, 21 Dec 12:53 PM)
+// no Haptics or Live tile: Haptics opens from Settings, Live is the AI page's OpenAI side (21 Dec)
 enum { TILE_CHAT, TILE_PALS, TILE_SETTINGS, TILE_CAMERA, TILE_THEME, TILE_REC, TILE_WATCH, TILE_MUSIC, TILE_CAMS, TILE_GUIDE, TILE_GALLERY, TILE_NOTES, TILE_FORCE, TILE_ALERTS, TILES_N };
 
 
@@ -1241,7 +1241,7 @@ static void m_show(int page);
 static void pal_row_bake_cb(lv_timer_t *t);
 static void m_show_sound(void);
 static void m_show_voice(void);   // Settings > Sound & voice > Voice
-// Settings' pages (owner, 21 Dec 12:53 PM): Display was Appearance; General took Connectivity and Device
+// Settings' pages (21 Dec): Display was Appearance; General took Connectivity and Device
 enum { MP_HOME, MP_LOOK, MP_AI, MP_SOUND, MP_GENERAL, MP_CHIME, MP_BATT, MP_VOICE, MP_COUNT };
 static void apps_became_panel(void)
 {
@@ -1273,8 +1273,8 @@ static void force_open_panel(void);
 #define TILE_TAP_GAP_US 350000   // a double tap on a tile opens its app once
 static void tile_cb(lv_event_t *e)
 {
-    // the app slides in on the tap itself; the tile's pop-back plays under it (owner, 19 Dec 7:49 AM:
-    // "still a lag between clicking settings and that screen dragging up": the 140 ms wait went)
+    // the app slides in on the tap itself; the tile's pop-back plays under it (19 Dec:
+    // a lag between the tap and the screen moving: the 140 ms wait went)
     // one open per tap: a second tap while the app is still sliding in over the tiles is ignored
     static int64_t last_us;
     if (drawer_editing()) return;   // wiggling: a tap opens nothing (drawer_edit)
@@ -1315,14 +1315,13 @@ static void tile_open(int which)
 extern lv_image_dsc_t icon_chat, icon_pals, icon_settings, icon_music, icon_cameras, icon_guide, icon_gallery, icon_notes, icon_force, icon_alerts;   // icons_inflate.h
 #define APPS_CLIP 62   // the drawer's page starts here: 8 px under its grab bar (48..54)
 #define PD_TOP_BAND APPS_CLIP   // above this, a pull down is the app's, never its list's (see PD_CHAT_BAND)
-#define APP_ICON 100   // drawer icons, pre-rendered at this size (tools/make_drawer_icons.py); last night's look again (owner, 21 Dec 2:14 PM)
-#define APP_LABEL_FONT (&inter_regular_28)    // tile names: Regular 28, one size above the chat (owner, 11 Dec 8:00)
+#define APP_ICON 100   // drawer icons, pre-rendered at this size (tools/make_drawer_icons.py); last night's look again (21 Dec)
+#define APP_LABEL_FONT (&inter_regular_28)    // tile names: Regular 28, one size above the chat (11 Dec)
 #define APP_LABEL_DY   18                      // the label's box starts right at the icon's bottom; Inter 28's letters sit 8 px into it
 static void chat_tile_pressed_cb(lv_event_t *e) { (void)e; camcards_prefetch(); }
 // The drawer's page: cx, cy is where the centre lands on the SCREEN with the page at its top. Measured from the page's
 // top, not with at(): that counts from the middle of the page less its bottom padding, so everything sat 24 px higher
-// than it said, the Silent pill behind the grab bar, and making the page shorter moved it all up again (owner photos,
-// 20 Dec 7:07 and 7:15 PM: "Wrong direction. Everything needs to move down").
+// than it said, the Silent pill behind the grab bar, and making the page shorter moved it all up again (20 Dec).
 static void page_at(lv_obj_t *o, int cx, int cy)
 {
     lv_obj_update_layout(o);
@@ -1354,21 +1353,21 @@ static void tile_icon_show(int i)
 static void tile_edit_hook(lv_obj_t *t, int i);   // hold to wiggle and move (the drawer's order, after build_apps)
 static void drawer_order_load(void);
 static void incog_show(void);
-// An app in the drawer: one unit, its icon and its name in one box (owner, 22 Dec 7:33 PM: "as if they were vibrating
-// together"), placed by its icon's middle; the unit's own picture (s_tile_frame) shows only while it wiggles
+// An app in the drawer: one unit, its icon and its name in one box (22 Dec),
+// placed by its icon's middle; the unit's own picture (s_tile_frame) shows only while it wiggles
 static void unit_at(lv_obj_t *u, int cx, int cy)
 {
     lv_obj_align(u, LV_ALIGN_TOP_MID, cx - 233, cy - (UNIT_ICON_Y + APP_ICON / 2) - APPS_CLIP);
 }
-// Every name under a drawer icon, one style (owner, 23 Dec 7:36 AM: "Make whatever text font styling we're using for
-// cameras standard for all text below an app icon"): Cameras' own, Inter Regular 28, #F2F2F2, no letter spacing, the
+// Every name under a drawer icon, one style (23 Dec):
+// Cameras' own, Inter Regular 28, #F2F2F2, no letter spacing, the
 // backdrop's faint shadow. No tile has its own any more (Characters had 26 px and 1 px tighter); the wiggle's tilts
 // are snapshots of these labels, so they match.
 static lv_obj_t *drawer_label(lv_obj_t *unit, const char *name)
 {
-    lv_obj_t *l = label(unit, APP_LABEL_FONT, 0xF2F2F2, name);   // was SemiBold 16 (owner, 11 Dec 7:39: "still the old size")
+    lv_obj_t *l = label(unit, APP_LABEL_FONT, 0xF2F2F2, name);   // was SemiBold 16 (11 Dec)
     lv_obj_set_style_text_letter_space(l, 0, 0);
-    ui_backdrop_text_shadow(l);   // over the shared gradient (22 Dec 5:56 PM): Music's faint shadow, as every text on it
+    ui_backdrop_text_shadow(l);   // over the shared gradient (22 Dec): Music's faint shadow, as every text on it
     return l;
 }
 static lv_obj_t *icon_tile(int i, int cx, int cy, const lv_image_dsc_t *img, const char *name)
@@ -1391,7 +1390,7 @@ static lv_obj_t *icon_tile(int i, int cx, int cy, const lv_image_dsc_t *img, con
     ui_press_add(t);
     lv_obj_t *l = drawer_label(u, name);
     // the label's box starts right at the icon's bottom; Inter 28's letters sit 8 px
-    // into it, so 8 px of black between icon and name (owner, 11 Dec 6:29)
+    // into it, so 8 px of black between icon and name (11 Dec)
     lv_obj_update_layout(l);
     lv_obj_align(l, LV_ALIGN_TOP_MID, 0, UNIT_ICON_Y + APP_ICON + APP_LABEL_DY - lv_obj_get_height(l) / 2);
     lv_obj_t *f = lv_image_create(u);   // the unit's tilted or lifted picture, while it wiggles
@@ -1448,7 +1447,7 @@ typedef struct {
     lv_obj_t *track, *fill;
     int pct, min;
     void (*apply)(int pct, bool done);   // done: the finger lifted (save it)
-    ui_detent_t det;   // a click per 1 % while dragged (owner, 17 Dec 1:04 PM)
+    ui_detent_t det;   // a click per 1 % while dragged (17 Dec)
     bool vol;          // a volume: moved by the finger, never to it; a tap or a pull from the top edge does nothing (29 Dec)
     int w, h;          // 0: BRIGHT_W x BRIGHT_H
     void (*held)(bool on);   // a finger is on it; off once it lifts, or turns out to swipe
@@ -1478,7 +1477,7 @@ static void pill_cb(lv_event_t *e)
 {
     pill_t *pl = lv_event_get_user_data(e);
     lv_event_code_t code = lv_event_get_code(e);
-    // The first 10 px decide (owner, 17 Dec 4:09 PM): within ±35° of sideways the slider takes the
+    // The first 10 px decide (17 Dec): within ±35° of sideways the slider takes the
     // drag (the list stops scrolling) and keeps it till the finger lifts; steeper, it lets go and the
     // list scrolls. Nothing moves before that; a tap still sets it where it lands.
     static lv_point_t p0;
@@ -1539,7 +1538,7 @@ static void pill_build(lv_obj_t *parent, pill_t *pl)
     pl->fill = box(pl->track, pl->w, pl->h, LV_RADIUS_CIRCLE, 0xFEFEFE);   // white; blue in light mode
     lv_obj_align(pl->fill, LV_ALIGN_LEFT_MID, 0, 0);
     lv_obj_remove_flag(pl->fill, LV_OBJ_FLAG_CLICKABLE);
-    ui_press_own_haptic(pl->track);   // a volume or brightness drag never buzzes (owner, 17 Dec 11:38 AM)
+    ui_press_own_haptic(pl->track);   // a volume or brightness drag never buzzes (17 Dec)
     lv_obj_add_event_cb(pl->track, pill_cb, LV_EVENT_PRESSED, pl);
     lv_obj_add_event_cb(pl->track, pill_cb, LV_EVENT_PRESSING, pl);
     lv_obj_add_event_cb(pl->track, pill_cb, LV_EVENT_RELEASED, pl);
@@ -1547,9 +1546,9 @@ static void pill_build(lv_obj_t *parent, pill_t *pl)
     pill_show(pl);
 }
 
-static lv_obj_t *s_bright_val;   // "60%" at the right of the Brightness row, like Volume (owner, 11 Dec 6:30)
+static lv_obj_t *s_bright_val;   // "60%" at the right of the Brightness row, like Volume (11 Dec)
 // The panel's brightness is a command on the same bus as the frames: sent from the drag it waited
-// for the frame going out, on every 1 % (owner, 17 Dec 4:09 PM: the drag lagged). Now the drag only
+// for the frame going out, on every 1 % (17 Dec: the drag lagged). Now the drag only
 // notes the level; once per drawn frame, after it's out, the newest level is sent, if it changed.
 static volatile int s_bright_want = -1, s_bright_sent = -1;
 static void bright_frame_cb(lv_event_t *e)
@@ -1665,7 +1664,7 @@ lv_obj_t *nav_bright_cell(lv_obj_t *page, int x, int y, int w, int h)
 #if CONFIG_PUFFS_SPEAKER
 // Speaker volume: same pill; a little chime on release so you hear the level.
 static pill_t s_vol_pill = { .min = 10, .vol = true };   // never silent: Incognito is the mute (10 Dec)
-static lv_obj_t *s_vol_val;   // "45%" at the right of the Volume row, live (owner, 10 Dec)
+static lv_obj_t *s_vol_val;   // "45%" at the right of the Volume row, live (10 Dec)
 static void vol_apply(int pct, bool done)
 {
     audio_set_volume(pct, done);
@@ -1675,10 +1674,10 @@ static void vol_apply(int pct, bool done)
 void nav_volume_changed(void) { s_vol_pill.pct = audio_volume(); pill_show(&s_vol_pill); if (s_vol_val) lv_label_set_text_fmt(s_vol_val, "%d%%", s_vol_pill.pct); }   // Messages' buttons (hw_volume.c)
 #endif
 
-// Incognito (owner, 10 Dec, approved mockup): a pill at the top of the drawer.
+// Incognito (10 Dec, approved mockup): a pill at the top of the drawer.
 // On: no chimes, no voice, replies as text only. Off: dark grey, grey text;
 // on: white, black text.
-// Its icon (16 Dec 6:17 PM): a bell, slashed while Silent is on, that rings once when tapped
+// Its icon (16 Dec): a bell, slashed while Silent is on, that rings once when tapped
 // (bell_anim.h; frames pre-drawn by tools/make_bell_icon.py). Only the icon redraws, 40 ms a frame
 // for under half a second; nothing runs at rest.
 extern const lv_image_dsc_t icon_bell_40, icon_bell_slash_40;
@@ -1713,7 +1712,7 @@ static void incog_show(void)
     bool on = audio_incognito();
     bell_stop();   // a change from elsewhere (the Mac's quiet / loud) shows at once, no ring
     lv_image_set_src(s_incog_icon, on ? &icon_bell_slash_40 : &icon_bell_40);
-    // on: the status strip's orange (owner, 19 Dec 7:42 AM: the white pill was easy to miss)
+    // on: the status strip's orange (19 Dec: the white pill was easy to miss)
     lv_obj_set_style_bg_color(s_incog_pill, lv_color_hex(on ? 0xFF9F0A : 0x2C2C2E), 0);
     uint32_t ink = on ? 0xFFFFFD : 0x8E8E93;   // 0xFFFFFD: white on orange in light mode too (the theme swaps 0xFFFFFF)
     lv_obj_set_style_text_color(s_incog_label, lv_color_hex(ink), 0);
@@ -1733,7 +1732,7 @@ static void incog_cb(lv_event_t *e)
 }
 
 // The drawer stopped scrolling: what LVGL last sent for the bottom rows goes to the log, then the
-// whole drawer is redrawn once (owner photo, 13 Dec 2:22 PM: a pink piece of the Music icon from an
+// whole drawer is redrawn once (owner photo, 13 Dec: a pink piece of the Music icon from an
 // earlier scroll stayed at rows ~428-440 under black; chat has done the same since 11 Dec)
 static void apps_scroll_end_cb(lv_event_t *e)
 {
@@ -1747,24 +1746,24 @@ static void build_apps(void)
 {
     s_apps = new_screen();   // opaque, full screen, hidden
     lv_obj_set_style_bg_color(s_apps, lv_color_hex(A_BG), 0);
-    // the same purple gradient as Messages and Alerts (owner, 22 Dec 5:56 PM): one more view of the same bands,
+    // the same purple gradient as Messages and Alerts (22 Dec): one more view of the same bands,
     // opaque tiles copied straight onto the strip (no blend, nothing more in PSRAM); first child, under everything
     s_apps_bg = ui_backdrop_create(nav_chat_bands(), s_apps, 466);
     nav_chat_bands_view(s_apps_bg);
 
-    // Three across (owner, 10 Dec, mockup incognito-3across): iOS-style icons
+    // Three across (10 Dec, mockup incognito-3across): iOS-style icons
     // pre-rendered on the Mac (tools/make_icons.py), drawn 1:1, 24 px apart.
-    // The whole drawer is one page that scrolls together (owner, 10 Dec): the
+    // The whole drawer is one page that scrolls together (10 Dec): the
     // status row, the Incognito pill and the icons; no part stays fixed. Lower
     // rows may clip at the round edge on purpose. Pulling down (with the page
     // at its top) still closes the drawer (notes_drag_cb).
     #define APPS_GRID_Y  186                 // just under the pill
-    // last night's drawer (742b71f; owner 21 Dec 2:14 PM: "revert the app ui to last night"): 100 px icons, 24 px gaps,
+    // last night's drawer (742b71f, 21 Dec): 100 px icons, 24 px gaps,
     // columns 109, 233, 357, rows 166 apart; today's six apps in it, two full rows that scroll as before
     #define APPS_COL(c)  (233 + ((c) - 1) * 124)
     // Grabber, Silent pill and icons stack under the status strip (ui_status.h), equal gaps apart
-    // (owner, 19 Dec 7:48 AM: "make the distance equal"). They start below UI_STATUS_BOTTOM: at
-    // y 27 the grabber and the pill's top sat under the strip (owner photo, 19 Dec 8:31 AM).
+    // (19 Dec). They start below UI_STATUS_BOTTOM: at
+    // y 27 the grabber and the pill's top sat under the strip (19 Dec).
     #define APPS_GAP       18                                    // grabber -> pill -> icons
     #define APPS_GRAB_H    6
     #define APPS_PILL_H    56
@@ -1784,18 +1783,18 @@ static void build_apps(void)
     lv_obj_set_scrollbar_mode(s_apps_grid, LV_SCROLLBAR_MODE_OFF);
     lv_obj_add_event_cb(s_apps_grid, apps_scroll_end_cb, LV_EVENT_SCROLL_END, NULL);
     ui_meas_scroll(s_apps_grid, "drawer scroll");   // tear meter (27 Dec)
-    // Six apps, two full rows (owner, 21 Dec 12:53 PM): Haptics moved into Settings, Live into Settings > AI.
+    // Six apps, two full rows (21 Dec): Haptics moved into Settings, Live into Settings > AI.
     // Bottom row's names: Inter 28 boxes at y 360-396, inside the circle (r 233) every name in one style (drawer_label);
     // test_drawer_layout renders the drawer and checks no name's ink falls outside it.
     icon_tile(TILE_CHAT, APPS_COL(0), APPS_ROW(0) + APPS_GRID_Y, &icon_chat, "Chat");
-    icon_tile(TILE_PALS, APPS_COL(1), APPS_ROW(0) + APPS_GRID_Y, &icon_pals, "Faces");   // Faces (owner's card, 23 Dec 7:36 AM; was Characters); code names stay
-    icon_tile(TILE_MUSIC, APPS_COL(2), APPS_ROW(0) + APPS_GRID_Y, &icon_music, "Sonos");   // named Sonos, Sonos logo icon (owner, 19 Dec 11:42 AM)
-    // Cameras (Google Home camera alerts, mockup cameras-app.png OK'd 17 Dec 10:58 PM)
+    icon_tile(TILE_PALS, APPS_COL(1), APPS_ROW(0) + APPS_GRID_Y, &icon_pals, "Faces");   // Faces (owner's card, 23 Dec; was Characters); code names stay
+    icon_tile(TILE_MUSIC, APPS_COL(2), APPS_ROW(0) + APPS_GRID_Y, &icon_music, "Sonos");   // named Sonos, Sonos logo icon (19 Dec)
+    // Cameras (Google Home camera alerts, mockup cameras-app.png OK'd 17 Dec)
     icon_tile(TILE_CAMS, APPS_COL(0), APPS_ROW(1) + APPS_GRID_Y, &icon_cameras, "Cameras");
     icon_tile(TILE_SETTINGS, APPS_COL(1), APPS_ROW(1) + APPS_GRID_Y, &icon_settings, "Settings");
-    // Guide: a QR code for guide.html that people scan (owner, 19 Dec 1:19 PM; mockup guide-qr OK'd 1:52 PM)
+    // Guide: a QR code for guide.html that people scan (19 Dec; mockup guide-qr OK'd 1:52 PM)
     icon_tile(TILE_GUIDE, APPS_COL(2), APPS_ROW(1) + APPS_GRID_Y, &icon_guide, "Guide");
-    // Gallery: every drawing, 3 across with no gaps (owner, 22 Dec 5:40 PM "Ship it"; gallery.c), a third row
+    // Gallery: every drawing, 3 across with no gaps (22 Dec; gallery.c), a third row
     icon_tile(TILE_GALLERY, APPS_COL(1), APPS_ROW(2) + APPS_GRID_Y, &icon_gallery, "Gallery");
 #if CONFIG_PUFFS_VOICE_NOTES
     // Voice notes
@@ -1808,9 +1807,9 @@ static void build_apps(void)
     drawer_order_load();   // the owner's own order (hold an icon to move it), new apps at the end
     // Incognito: a big pill, as tall as Watching's Change / Looks good buttons
     // (56 px), 40 px glyph, 26 px label; 30 px under the status row and 30 px
-    // above the icons (owner, 10 Dec)
+    // above the icons (10 Dec)
     s_incog_pill = box(s_apps_grid, 220, APPS_PILL_H, LV_RADIUS_CIRCLE, 0x2C2C2E);
-    page_at(s_incog_pill, 233, APPS_PILL_TOP + APPS_PILL_H / 2);   // centre 100 (owner, 19 Dec 7:47 AM: "no reason this needs 30% of the screen")
+    page_at(s_incog_pill, 233, APPS_PILL_TOP + APPS_PILL_H / 2);   // centre 100 (19 Dec)
     lv_obj_set_flex_flow(s_incog_pill, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(s_incog_pill, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_column(s_incog_pill, 8, 0);
@@ -1819,24 +1818,23 @@ static void build_apps(void)
     lv_obj_add_event_cb(s_incog_pill, incog_cb, LV_EVENT_CLICKED, NULL);
     s_incog_icon = lv_image_create(s_incog_pill);
     lv_image_set_src(s_incog_icon, &icon_bell_40);
-    lv_obj_add_flag(s_incog_icon, LV_OBJ_FLAG_FLOATING);   // out of the row: at the far left (owner, 16 Dec 8:28 PM)
+    lv_obj_add_flag(s_incog_icon, LV_OBJ_FLAG_FLOATING);   // out of the row: at the far left (16 Dec)
     lv_obj_align(s_incog_icon, LV_ALIGN_LEFT_MID, 18, 0);
     lv_obj_set_style_image_recolor_opa(s_incog_icon, LV_OPA_COVER, 0);
     s_incog_label = label(s_incog_pill, &inter_regular_28, 0x8E8E93, "Silent");
-    lv_obj_add_flag(s_incog_label, LV_OBJ_FLAG_FLOATING);   // bell on one side, Silent on the other (owner, 16 Dec 10:06 PM)
+    lv_obj_add_flag(s_incog_label, LV_OBJ_FLAG_FLOATING);   // bell on one side, Silent on the other (16 Dec)
     lv_obj_align(s_incog_label, LV_ALIGN_RIGHT_MID, -22, 0);
     ui_press_add(s_incog_pill);
     ui_press_own_haptic(s_incog_pill);   // it plays Silent on/off itself
     incog_show();
-    // no Watching icon any more (owner, 18 Dec 8:14 PM): the unread count is the home badge's alone
+    // no Watching icon any more (18 Dec): the unread count is the home badge's alone
     // Dark mode, Recording and Brightness live in Settings (owner, layout A)
     // its grab bar is the shared one (apply_sheet, ui_sheet_grabber), in the room kept by APPS_GRAB_TOP
 }
 
 // ------------------------------------------------- the drawer's order: hold, wiggle, move (like iOS)
-// Owner, 22 Dec 6:50 PM: "can we build a hold-wiggling-move app within the app drawer? similar to ios?"; 6:51 PM: "when
-// it takes, trigger a music down haptic"; 7:33 PM: "the icons and titles should switch, as if they were vibrating
-// together"; 8:25 PM (the mockup): "Can we have them wiggle more?"; 8:28 PM "Looks good. Push."
+// 22 Dec: hold, wiggle and move, like iOS; a haptic when it takes,
+// icon and title moving as one.
 // Each app is one unit (icon and name in one box: s_tile_unit) that wiggles and moves as one. Hold an icon: music.down
 // plays once, every unit wiggles (Apple's: a sine swing, ±3°, 130 ms each way, no bob: side to side only, each at
 // a random phase), a white Done shows, taps open nothing. Drag one: it lifts (a 1.15 picture of it), the others slide
@@ -1844,7 +1842,7 @@ static void build_apps(void)
 // drawer ends it; the order is kept in NVS ("drawer_order", tile ids), new apps at the end. Nothing turns live: each
 // unit's upright picture is put together once (its icon's own pixels and a snapshot of its name), up to 8 tilts are made
 // from it a couple a tick on the same canvas (de_rotate565a8, PSRAM; fewer when PSRAM is short), and swapped in. The held
-// icon wiggles on until it moves (22 Dec 8:49 PM: Faces, then Characters, "expanding and contracting": it lifted on the hold).
+// icon wiggles on until it moves (22 Dec: Faces, then Characters, they grew and shrank: it lifted on the hold).
 static const int8_t s_drawer_known[] = { TILE_CHAT, TILE_PALS, TILE_MUSIC, TILE_CAMS, TILE_SETTINGS,
 #if CONFIG_PUFFS_VOICE_NOTES
     TILE_NOTES,
@@ -2115,7 +2113,7 @@ static void de_render_cb(lv_event_t *e)
     s_de.frames++;
     if (s_de.lifted) s_de.drag_frames++;
 }
-// Done (owner, 22 Dec 7:33 PM: "there's no done button on the app rearranger"): a white pill of its own on the drawer,
+// Done (22 Dec): a white pill of its own on the drawer,
 // over the page and everything on it, where the Silent pill sits (that one hides while it shows); made on first use
 static lv_obj_t *s_de_done;
 static void de_done_cb(lv_event_t *e) { (void)e; drawer_edit_end(); }
@@ -2150,10 +2148,10 @@ static void drawer_edit_begin(void)
     s_de.snap_next = 0;
     s_de.make_next = 0;
     s_de.on_us = esp_timer_get_time();
-    if (!screen_pass_running()) haptic_play_named("music.down");   // when it takes (owner, 6:51 PM); a pass is silent
+    if (!screen_pass_running()) haptic_play_named("music.down");   // when it takes; a pass is silent
     camcards_release(true);   // the camera cards' pictures go (made again when wanted): room for the tilts
-    // The drawer covers the pal: its frames (~870 KB) are lent for the tilts and come back at Done (22 Dec 10:27 PM:
-    // "going up and down instead of wiggling left and right": with 1 MB free no tilt fitted, only the bob showed)
+    // The drawer covers the pal: its frames (~870 KB) are lent for the tilts and come back at Done (22 Dec:
+    // it went up and down, not left and right: with 1 MB free no tilt fitted, only the bob showed)
     s_de.pal_freed = sprites_active();   // its own hold (26 Dec): never brought back under another's
     if (s_de.pal_freed) arena_lend(SPR_LEND_DRAWER, true);
     s_de.started = false;
@@ -2360,7 +2358,7 @@ static void pals_scan(void)
     PALS_N = n;
     ESP_LOGI("nav", "pals: %d on the card", n);
 }
-// Settings' character row (owner, 21 Dec 12:53 PM): the pal's head and face, centred in a filled 84 px circle
+// Settings' character row (21 Dec): the pal's head and face, centred in a filled 84 px circle
 // (owner photo, 21 Dec: the old Pals tile's crop showed only the top of the dog's head), baked once per pal from
 // its first idle frame into PSRAM (RGB565 + alpha: outside the circle is see-through, right on either theme). Drawn 1:1: nothing is scaled or masked per frame. Made at boot, after a pick
 // (pal_pick_home, once home has slid in) and once Settings has slid in if the pal wasn't up yet; never in a draw or
@@ -2428,7 +2426,7 @@ static int s_pal_i;
 // Pal pictures, pre-scaled once into PSRAM at the exact sizes they're shown
 // (big in the middle, small and dimmed at the sides): sliding them is then a
 // plain copy per frame, no live resampling or recolouring.
-// Tap-to-pick (owner, 13 Dec 10:18 PM: the kids press the pal, not Choose): the middle pal is the
+// Tap-to-pick (13 Dec: the kids press the pal, not Choose): the middle pal is the
 // button, 300 px; neighbours peek in from the edges, dimmed to ~45%
 #define PAL_SMALL 150
 #define PAL_PAGE  230   // drag distance for one page turn (Cover Flow)
@@ -2440,7 +2438,7 @@ static int s_pal_i;
 // full size (PAL_STEPS - 1); a drag picks the nearest size each frame, so the
 // incoming pal grows with no live resizing (~0.5 MB of PSRAM per pal)
 #define PAL_STEPS 4   // 150, 190, 230, 270 px (PAL_BIG 270 since 19 Dec): ~430 KB per pal, three pals kept (the question buffer is no longer held, 13 Dec)
-// Only the two ends are made (27 Dec 8:24: with 833 KB of PSRAM free the picker's four sizes, ~370 KB a pal for three
+// Only the two ends are made (27 Dec: with 833 KB of PSRAM free the picker's four sizes, ~370 KB a pal for three
 // pals, ran out after the first: "no room for a 270 px preview, largest block 9 KB", with the owner waiting). The steps
 // between use the nearest end, scaled, during a drag only: ~190 KB a pal.
 // The old four sizes come back only for the screen pass's comparison (27 Dec): "palsizes 4" asks for them from the
@@ -2455,7 +2453,7 @@ static bool s_pal_tried[PALS_MAX];
 #define PAL_RA_WAIT_MS 400   // a 270 px preview short of room waits this long for the face's read-ahead to go
 #define PAL_SHORT_US (10 * 1000000LL)   // a pal whose picture found no room: not asked for again this soon (27 Dec)
 static int64_t s_pal_short_until[PALS_MAX];
-// Every pal's small picture, made once in the background after boot and kept (owner, 13 Dec: the
+// Every pal's small picture, made once in the background after boot and kept (13 Dec: the
 // pal itself always, never a grey circle with its name): until a slot's real size is ready it
 // shows this one scaled up. PAL_THUMB^2 * 2 bytes each: 12.5 KB, ~100 KB for 8 pals.
 #define PAL_THUMB 80
@@ -2569,7 +2567,7 @@ static uint16_t *pal_preview(const char *dir, int *side)
     return pv;
 }
 
-// Pictures are made off the screen's thread (owner, 10 Dec: the switcher
+// Pictures are made off the screen's thread (10 Dec: the switcher
 // was janky): a small task reads the card and makes the sizes, then hands
 // them over. A swipe never waits on the card; a pal not ready yet shows its
 // name in a soft circle. Kept: the pal in the middle and its neighbours, and
@@ -2689,11 +2687,11 @@ static void pal_prep_task(void *arg)
             vTaskDelay(pdMS_TO_TICKS(20));
         }
         if (!res) full = pal_preview(job.dir, &side);
-        // The biggest size first, shown at once (owner, 16 Dec 10:06 PM: pals "very pixelated" when the
+        // The biggest size first, shown at once (16 Dec: pals blurry when the
         // picker opens, then sharp): until a pal's set was made, every slot showed its 80 px small
         // picture scaled up to 300. The 300 px one, scaled down, is sharp in every slot meanwhile.
         if (full && !res) px[PAL_STEPS - 1] = scale_still_ex(full, side, side, PAL_BIG, 256, false, light);
-        // no room for the 270 (27 Dec 14:42: "no room for a 270 px preview" x6, PSRAM largest 132 KB, each pass asking
+        // no room for the 270 (27 Dec: "no room for a 270 px preview" x6, PSRAM largest 132 KB, each pass asking
         // again): a smaller one, shown scaled up (s_slot_scale); none fits: this pal waits PAL_SHORT_US (its small
         // picture stands in), not asked for again at every refresh
         int big_n = PAL_BIG;
@@ -2721,7 +2719,7 @@ static void pal_prep_task(void *arg)
             int n = PAL_SMALL + (PAL_BIG - PAL_SMALL) * k / (PAL_STEPS - 1);
             px[k] = scale_still_ex(full, side, side, n, 115 + 141 * k / (PAL_STEPS - 1), false, light);   // sides at ~45%
         }
-        if (full && !res) heap_caps_free(full);   // never the kept block (27 Dec 15:59 panic: once the slot took it, px was NULL
+        if (full && !res) heap_caps_free(full);   // never the kept block (27 Dec panic: once the slot took it, px was NULL
                                                   // and the block was freed here, then again as the sheet closed)
         bsp_display_lock(-1);
         bool keep = job.i < PALS_N && !strcmp(PAL_DIR[job.i], job.dir) && light == s_light && pal_wanted(job.i);
@@ -2884,7 +2882,7 @@ static void pals_show(void)
 {
     // slot 0: left neighbour, 1: centre, 2: right neighbour; pal_layout() spreads them out
     pal_live_stop();
-    pal_still_sized(s_pal_i, 0);   // the middle pal's pictures are made first (16 Dec 10:06 PM)
+    pal_still_sized(s_pal_i, 0);   // the middle pal's pictures are made first (16 Dec)
     for (int k = 0; k < 3; k++) {
         int i = (s_pal_i + k - 1 + PALS_N) % PALS_N;
         pal_still_sized(i, 0);   // asks for the real sizes if they aren't made yet
@@ -2908,7 +2906,7 @@ static void pals_show(void)
     pal_live_arm();   // the middle pal moves a moment later
 }
 
-// ---- the middle pal moves (owner, 17 Dec 9:57 AM: "Animate the middle pal"). The sharp still shows
+// ---- the middle pal moves (17 Dec). The sharp still shows
 // first; PAL_LIVE_MS later the sprite player plays this pal's idle row into s_pal_live with home's own
 // two frame buffers (home is covered: no new PSRAM). A touch, a pick or closing puts the still back.
 #define PAL_LIVE_MS 150
@@ -3044,7 +3042,7 @@ static void pal_layout(int32_t dx)
     for (int k = 0; k < 3; k++) if (s_slot_step[k] > best) { best = s_slot_step[k]; front = k; }
     // only when the order changes: every reorder invalidates the whole row (466 x 466), and
     // doing it each frame (the check went last, so the picture always "moved") redrew the
-    // full screen on every frame of a swipe (owner, 16 Dec: improve the switcher's fps)
+    // full screen on every frame of a swipe (16 Dec: improve the switcher's fps)
     int ci = lv_obj_get_index(s_pal_check);
     if (lv_obj_get_index(s_pal_img[front]) != ci - 1 || lv_obj_get_index(s_pal_none[front]) != ci - 2) {
         lv_obj_move_foreground(s_pal_none[front]);
@@ -3146,7 +3144,7 @@ static bool s_pal_cmd; // the glide is a command's ("palswipe"): no Click
 static void pal_glide_done(lv_anim_t *a)
 {
     (void)a;
-    anim_clock_log("pals glide");   // frames per glide (owner, 16 Dec: the switcher's fps)
+    anim_clock_log("pals glide");   // frames per glide (16 Dec: the switcher's fps)
     if (a) pals_move_end("glide");   // (not a glide landed early by a touch or a command)
     ui_meas_end("pals glide");      // finger and glide, with the tear meter's line (27 Dec)
     if (s_pal_go) {
@@ -3190,7 +3188,7 @@ static void pals_swipe_cb(lv_event_t *e)
             if (s_pal_go) pal_glide_done(NULL);   // a glide still running: land it now
             ui_meas_begin("pals glide");
             ui_drag_begin(&g, p.x);
-            audio_click_warm();   // the ticks after a swipe play at once (8:04 PM)
+            audio_click_warm();   // the ticks after a swipe play at once
             p0 = p;
             if (pals_tap_action(0, p.x, p.y) == 0) { pal_squeeze(true); squeezed = true; }   // the middle pal: squish
         }
@@ -3220,7 +3218,7 @@ static void pals_swipe_cb(lv_event_t *e)
         ESP_LOGI("nav", "pals swipe: dx %d, projected %d, go %d, tap %d", dx, (int)ui_drag_rest(&g), s_pal_go, tap);
         if (tap == 0) {   // the middle pal: picked (it stays squished until the bounce)
             pal_layout(0);
-            ui_micro_tap();   // a whole-screen panel: the tap hook skips it (20 Dec 7:01 PM)
+            ui_micro_tap();   // a whole-screen panel: the tap hook skips it (20 Dec)
             pals_choose_cb(NULL);
             break;
         }
@@ -3274,7 +3272,7 @@ static void pal_pick_home(lv_timer_t *t)
         // Settings' row gets the new face once home has slid in: the card read waits out the slide
         lv_timer_set_repeat_count(lv_timer_create(pal_row_bake_cb, PAL_ROW_BAKE_MS, NULL), 1);
         pals_show();
-        go(s_home, LV_SCR_LOAD_ANIM_NONE);   // straight home to meet the new pal (owner, 9 Dec)
+        go(s_home, LV_SCR_LOAD_ANIM_NONE);   // straight home to meet the new pal (9 Dec)
     } else {
         pals_show();   // it vanished from the card ("Not on card"), or no room to switch: the current pal stays, ticked
     }
@@ -3355,7 +3353,7 @@ static void build_pals(void)
     s_pal_hint = label(s_pals, &inter_semibold_20, A_MUTED, "Tap to pick");
     at(s_pal_hint, 233, PAL_HINT_Y);
     lv_obj_move_foreground(s_pal_title);   // the name always draws above the pictures
-    // no bar at the bottom: a pull down closes it, and the pal took its room (owner 20 Dec 4:26 PM)
+    // no bar at the bottom: a pull down closes it, and the pal took its room (20 Dec)
     lv_obj_add_event_cb(s_pals, pals_swipe_cb, LV_EVENT_PRESSED, NULL);
     lv_obj_add_event_cb(s_pals, pals_swipe_cb, LV_EVENT_RELEASED, NULL);
     lv_obj_add_event_cb(s_pals, pals_swipe_cb, LV_EVENT_PRESSING, NULL);
@@ -3434,24 +3432,24 @@ static void pals_closed(void)
 #define CHAT_C_BG       0x000000
 #define CHAT_C_YOU      0x0A84FF   // iMessage blue (Puffs orange: 0xFF8A1F)
 #define CHAT_C_YOU_INK  0xFFFFFF
-#define CHAT_C_PAL      0xFDFDFD   // Puffs answers in white with black ink (owner, 10 Dec); not 0xFFFFFF, which the theme swaps on big objects
+#define CHAT_C_PAL      0xFDFDFD   // Puffs answers in white with black ink (10 Dec); not 0xFFFFFF, which the theme swaps on big objects
 #define CHAT_C_PAL_INK  0x000000
 #define CHAT_C_PAL_LIGHT 0xE8E8EA  // the same bubble in light mode
 #define CHAT_C_TIME     0x8E8E93   // the empty-chat hint
-#define CHAT_C_STAMP    0xFFFFFD   // a conversation's timestamp: white (owner, 19 Dec 7:53 AM); FD so the theme leaves it
+#define CHAT_C_STAMP    0xFFFFFD   // a conversation's timestamp: white (19 Dec); FD so the theme leaves it
 #define CHAT_C_DOTS     0x8E8E93   // typing indicator dots
 #define CHAT_C_GRABBER  0xFFFFFF   // the slim home bar, white at 34% (iOS redesign 05; was a #9A9A9A grabber)
 #define CHAT_HOMEBAR_OPA 87
 #define CHAT_C_SCROLL   0xFFFFFF
 
-#define CHAT_FONT_BASE  inter_regular_26    // bubble text: Inter Regular 26, a step larger and not bold, like the laptop (owner, 11 Dec; was Medium 22)
+#define CHAT_FONT_BASE  inter_regular_26    // bubble text: Inter Regular 26, a step larger and not bold, like the laptop (11 Dec; was Medium 22)
 #define CHAT_FONT_TIME  (&inter_semibold_20)   // grey notes in the chat
 #define CHAT_FONT_STAMP (&inter_semibold_16)   // the conversation's timestamp: 16 px grey, so it stops competing (iOS redesign 05)
 #define CHAT_FONT_HINT  (&s_chat_font)
 
 // Layout (466 x 466 round glass). The column is 426 wide, x 20..446 (bubbles may clip on the round edge); the newest
 // bubble's bottom edge sits at y = 388 (78 px up from the bottom).
-#define CHAT_COL_X      40   // one fixed column, x 40..426 (owner, 10 Dec): bubbles move only up and down; near the top and bottom the round glass clips them
+#define CHAT_COL_X      40   // one fixed column, x 40..426 (10 Dec): bubbles move only up and down; near the top and bottom the round glass clips them
 #define CHAT_MIC_ROOM   0    // no mic badge any more (the arc alone shows listening)
 #define CHAT_COL_W      386
 #define CHAT_LIST_W     466                              // full width: only the round glass clips your bubbles
@@ -3464,11 +3462,11 @@ static void pals_closed(void)
 #define CHAT_GAP_SAME   5                                // same sender, stacked
 #define CHAT_GAP_TIME   18                               // above a timestamp
 #define CHAT_GAP_AFTER_TIME 8
-// between bubbles (text, drawings, videos, place cards, the weather card): +50% (owner, 22 Dec 5:34 PM), tails unchanged
+// between bubbles (text, drawings, videos, place cards, the weather card): +50% (22 Dec), tails unchanged
 #define CHAT_BUBBLE_SAME  8                              // same sender, stacked (was 5)
 #define CHAT_BUBBLE_GROUP 21                             // between senders (was 14)
 #define CHAT_BUBBLE_CARD  33                             // around the weather card (was 22)
-#define CHAT_GAP_CALL   32                               // above "Call ended" (owner, 21 Dec 11:31 AM: more space)
+#define CHAT_GAP_CALL   32                               // above "Call ended" (21 Dec: more space)
 #define CHAT_TAIL_OUT   13                               // how far the tail tip sticks out
 #define CHAT_TAIL_UP    24                               // where the tail leaves the bubble's side
 #define CHAT_CONV_GAP_MS (30 * 60 * 1000)                // a pause this long starts a new conversation
@@ -3488,7 +3486,7 @@ static int64_t s_last_msg_ms;      // uptime of the newest bubble, 0 = no conver
 static float s_tail_lap = 1.0f;   // px the tail overlaps the bubble's corner (0 for see-through glass: no darker seam)
 // (the shape is cam_alert_logic.c's bubble_tail_inside, so the media bubbles' baked tails are the same; the squared-off
 // corner is only the bit outside the bubble's own rounded corner: the tail sits on top of the bubble, so painting the
-// whole square hid the bottom of the last letter, owner 9 Dec)
+// whole square hid the bottom of the last letter, 9 Dec)
 static bool tail_inside(float x, float y, float r) { return bubble_tail_inside(x, y, r, CHAT_TAIL_OUT, CHAT_TAIL_UP, s_tail_lap); }
 
 static void make_tail_r(lv_image_dsc_t *dsc, uint32_t rgb, bool left, int r);
@@ -3551,7 +3549,7 @@ static void regroup(void)
                 : k == KIND_CALL ? CHAT_GAP_CALL
                 : k == KIND_TIME || k == KIND_LINE ? CHAT_GAP_TIME
                 : prev == KIND_TIME || prev == KIND_LINE || prev == KIND_CALL ? CHAT_GAP_AFTER_TIME
-                : k == KIND_CARD || prev == KIND_CARD ? CHAT_BUBBLE_CARD   // clear space around the weather card (owner, 10 Dec)
+                : k == KIND_CARD || prev == KIND_CARD ? CHAT_BUBBLE_CARD   // clear space around the weather card (10 Dec)
                 : k == KIND_ACT     ? 10   // the No / Yes pills, just under their message
                 : prev == k         ? CHAT_BUBBLE_SAME : CHAT_BUBBLE_GROUP;
         if (lv_obj_get_style_margin_top(row, 0) != gap) lv_obj_set_style_margin_top(row, gap, 0);
@@ -3571,7 +3569,7 @@ static void regroup(void)
 
 // Chat scrolls itself (LVGL momentum, a rubber band at the ends); the grabber
 // strip at the bottom closes it. Each press logs how far it can scroll, so a
-// "it won't scroll" report can be measured (owner, 9 Dec).
+// "it won't scroll" report can be measured (9 Dec).
 static void chat_press_cb(lv_event_t *e)
 {
     (void)e;
@@ -3579,7 +3577,7 @@ static void chat_press_cb(lv_event_t *e)
     ESP_LOGI("nav", "chat press: can scroll %ld px up, %ld px down, %d exchanges",
              (long)lv_obj_get_scroll_top(s_chat_list), (long)lv_obj_get_scroll_bottom(s_chat_list), s_chat_count);
 }
-// the bottom-strip hunt (owner, 16 Dec 9:52: in chat "the bottom area ... isn't redrawing"): the
+// the bottom-strip hunt (16 Dec: in chat the bottom wasn't redrawn): the
 // colour LVGL sent for rows 420-465 just before the scroll-end repaint and just after it. Blue after
 // the repaint: LVGL itself drew the bubble there; black or the bar while the glass shows blue: the
 // panel never took the strip.
@@ -3634,13 +3632,13 @@ lv_obj_t *nav_chat_list(void) { return s_chat_list; }   // perf.c
 static void chat_hint(void)
 {
     lv_obj_t *empty = label(s_chat_list, CHAT_FONT_HINT, CHAT_C_TIME, "Hold the button\nto ask Claude.");
-    if (!s_light) ui_backdrop_text_shadow(empty);   // text straight on the gradient (owner, 13 Dec)
+    if (!s_light) ui_backdrop_text_shadow(empty);   // text straight on the gradient (13 Dec)
     lv_obj_set_style_text_align(empty, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_user_data(empty, (void *)(intptr_t)KIND_HINT);
 }
 
 // The chat's backdrop: a gradient (ui_backdrop: opaque dithered bands, the shared library Music's look
-// came from). Since 22 Dec 12:25 PM (owner) the same purple for every pal (PUFFS_PURPLE_*, shared with
+// came from). Since 22 Dec the same purple for every pal (PUFFS_PURPLE_*, shared with
 // Alerts, the drawer and Voice notes, which draw these very bands: nav_chat_bands). No pal picture is read at an open.
 // (Until 13 Dec it was a blurred picture of the pal; 13-22 Dec the gradient took the pal's own colours at every open.)
 // Since 27 Dec the bands (~141 KB) are held only while a view of them shows: taken at an open before anything
@@ -3648,8 +3646,8 @@ static void chat_hint(void)
 // a few seconds (chat_bands_logic.h). Too short even after the rescue: a flat colour (chat_backdrop), never black.
 static lv_obj_t *s_chat_bg;
 static ui_backdrop_t s_chat_bd;
-// Never plain black in the dark theme (owner, 13 Dec 1:26 PM, beta build: "the chat background
-// is black"): when PSRAM is too short for the bands the sheet is filled with the gradient's middle colour instead.
+// Never plain black in the dark theme (13 Dec, beta build: the chat background was black):
+// when PSRAM is too short for the bands the sheet is filled with the gradient's middle colour instead.
 static bool s_chat_flat;      // the sheet is filled with a flat colour of ours
 ui_backdrop_t *nav_chat_bands(void) { return &s_chat_bd; }
 // every object that draws the bands (Messages', the drawer's, Alerts', Voice notes'): one showing keeps them
@@ -3724,7 +3722,7 @@ static void bands_early(void)
 static void chat_backdrop(bool opening)
 {
     if (!s_chat_bg) return;
-    // (UI v2 had Messages on plain black, as its first mock-up; owner 19 Dec 3:34-3:36 PM: not black, the
+    // (UI v2 had Messages on plain black, as its first mock-up; 19 Dec: not black, the
     // pal's 4-colour gradient, as in Classic)
     bool ok = false, flat = false;
     if (opening && !s_light) {
@@ -3746,7 +3744,7 @@ static void chat_backdrop(bool opening)
     }
 }
 
-// (No soft fades at the top and bottom edge any more: owner, 13 Dec, "get rid of soft fades".
+// (No soft fades at the top and bottom edge any more: 13 Dec, no soft fades.
 // They were see-through strips mixed over the scrolling bubbles in every frame, about 3 ms.)
 static lv_obj_t *s_chat_homebar;
 static void chat_fades_theme(void)
@@ -3755,7 +3753,7 @@ static void chat_fades_theme(void)
 }
 
 // The weather card's tail, frosted as the card (chat_card_create). (The weather rooms, the sky pictures and fog behind
-// Messages, went on 22 Dec 12:00 PM, owner: "drop the weather stuff from messages altogether". The card stays.)
+// Messages, went on 22 Dec. The card stays.)
 static lv_image_dsc_t s_tail_frost;
 static void make_see_through_tail(lv_image_dsc_t *d, uint32_t rgb, int opa)
 {
@@ -3807,10 +3805,10 @@ static void build_chat(void)
     // dragging anywhere but the grabber scrolls the history (with momentum)
     // iOS feel: momentum that coasts a long way, and a rubber band at the ends
     lv_obj_add_flag(s_chat_list, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_SCROLL_MOMENTUM | LV_OBJ_FLAG_SCROLL_ELASTIC);
-    ui_scroll_rubber(s_chat_list);   // the shared rubber band past the ends (owner, 16 Dec 9:08 PM)
+    ui_scroll_rubber(s_chat_list);   // the shared rubber band past the ends (16 Dec)
     lv_obj_remove_flag(s_chat_list, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_set_scroll_dir(s_chat_list, LV_DIR_VER);
-    ui_arcbar_attach(s_chat_list);   // the curved bar along the glass, not LVGL's straight one (owner, 22 Dec 3:42 PM)
+    ui_arcbar_attach(s_chat_list);   // the curved bar along the glass, not LVGL's straight one (22 Dec)
     lv_obj_add_event_cb(s_chat_list, chat_scroll_cb, LV_EVENT_SCROLL, NULL);
     lv_obj_add_event_cb(s_chat_list, chat_scroll_cb, LV_EVENT_SCROLL_BEGIN, NULL);
     lv_obj_add_event_cb(s_chat_list, chat_scroll_cb, LV_EVENT_SCROLL_END, NULL);
@@ -3818,8 +3816,8 @@ static void build_chat(void)
     lv_obj_add_event_cb(s_chat_list, chat_press_cb, LV_EVENT_PRESSED, NULL);
     ui_glide_watch(s_chat_list, glide_rest);
 
-    // no home bar or swipe-up zone at the bottom: a pull down takes Messages home, as every app (pull_down_tick,
-    // owner 20 Dec 12:35 PM). s_chat_homebar stays NULL (chat_fades_theme checks it).
+    // no home bar or swipe-up zone at the bottom: a pull down takes Messages home, as every app (pull_down_tick, 20 Dec).
+    // s_chat_homebar stays NULL (chat_fades_theme checks it).
     chat_fades_theme();
 
     chat_hint();
@@ -3842,7 +3840,7 @@ static lv_obj_t *chat_row(int kind)
     return row;
 }
 // An answer's card in its row (KIND_CARD): Music's as it is; the weather card is a message bubble like the drawings
-// (owner, 22 Dec: "the new kind of like weather and drawing icon"): a text bubble's widest and corners, at the column
+// (22 Dec): a text bubble's widest and corners, at the column
 _Static_assert(MEDIA_BUBBLE_W == CHAT_BUBBLE_MAX, "the weather card is a text bubble at its widest");
 static lv_obj_t *chat_card_create(lv_obj_t *row, const char *json)
 {
@@ -3852,7 +3850,7 @@ static lv_obj_t *chat_card_create(lv_obj_t *row, const char *json)
         if (card) lv_obj_set_x(card, CHAT_COL_X);
         return card;
     }
-    if (place_is_json(json)) {   // a place (owner, 22 Dec 1:12 PM): a white Puffs bubble with its tail (place_card.c)
+    if (place_is_json(json)) {   // a place (22 Dec): a white Puffs bubble with its tail (place_card.c)
         lv_obj_t *card = place_card_create(row, json, s_bubble_r);
         if (!card) return NULL;
         lv_obj_set_x(card, CHAT_COL_X);
@@ -3870,7 +3868,7 @@ static lv_obj_t *chat_card_create(lv_obj_t *row, const char *json)
     lv_obj_t *card = weather_card_create(row, json, s_bubble_r);
     if (!card) return NULL;
     lv_obj_set_x(card, CHAT_COL_X);
-    // a reply's tail (8:58 AM), frosted as the card: see-through, edge to edge with its corner (no darker seam)
+    // a reply's tail, frosted as the card: see-through, edge to edge with its corner (no darker seam)
     const lv_image_dsc_t *td = s_tail_frost.data ? &s_tail_frost : NULL;
     if (td) {
         lv_obj_t *tail = lv_image_create(row);
@@ -3901,7 +3899,7 @@ static void maybe_timestamp(void)
     }
     lv_obj_t *row = chat_row(KIND_TIME);
     lv_obj_t *l = label(row, CHAT_FONT_STAMP, s_light ? 0x8E8E93 : CHAT_C_STAMP, t);
-    if (!s_light) ui_backdrop_text_shadow(l);   // text straight on the gradient (owner, 13 Dec)
+    if (!s_light) ui_backdrop_text_shadow(l);   // text straight on the gradient (13 Dec)
     lv_obj_set_width(l, LV_PCT(100));
     lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
 }
@@ -3940,8 +3938,8 @@ static lv_obj_t *bubble(const char *text, bool you)
     return l;
 }
 
-// Puffs' words in its bubble (owner, 22 Dec 12:23 PM: a recipe "should be formatted ... here are the ingredients and
-// here are the steps"). Plain talk stays one label, as ever, with any stray ** or # taken out. A list (chat_fmt_logic.h)
+// Puffs' words in its bubble (22 Dec: a recipe is laid out as ingredients and steps).
+// Plain talk stays one label, as ever, with any stray ** or # taken out. A list (chat_fmt_logic.h)
 // keeps its first plain lines in that label and lays each line after them out under it: a heading in semibold, a
 // bullet or a step's number in its own column with the words hanging after it, FMT_GAP between sections. The lines
 // are made once and only their words change as more types out (a few labels a bubble). Display lock held
@@ -4064,7 +4062,7 @@ static lv_obj_t *typing_dots_c(lv_obj_t *bub, uint32_t color, bool inset)
     lv_obj_remove_style_all(c);
     lv_obj_remove_flag(c, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_size(c, 3 * d + 2 * gap, lv_font_get_line_height(&s_chat_font));
-    if (inset) lv_obj_set_style_margin_left(c, 5, 0);   // 5 px in from the round edge (owner)
+    if (inset) lv_obj_set_style_margin_left(c, 5, 0);   // 5 px in from the round edge
     for (int i = 0; i < 3; i++) {
         lv_obj_t *dot = box(c, d, d, LV_RADIUS_CIRCLE, color);
         lv_obj_align(dot, LV_ALIGN_LEFT_MID, i * (d + gap), 0);
@@ -4089,7 +4087,7 @@ static lv_obj_t *typing_dots_c(lv_obj_t *bub, uint32_t color, bool inset)
 // pal's bubble appears and types itself out a few words at a time, in step
 // with the voice (each spoken sentence arrives with how long it plays).
 static lv_obj_t *s_you;                  // your bubble's label during an ask
-static lv_obj_t *s_you_dots;             // your blue typing bubble's dots, until your words arrive (owner, 9 Dec)
+static lv_obj_t *s_you_dots;             // your blue typing bubble's dots, until your words arrive (9 Dec)
 // Your words look like a weather ask (weather_turn_ask): Puffs' words are held back CHAT_WEATHER_HOLD_MS from when its
 // reply starts, so a weather card arriving within it shows alone and no words ever flash before it (22 Dec). No card
 // by then: the words type out as ever, catching up. Cleared when the next turn starts.
@@ -4192,8 +4190,8 @@ static enum { TURN_NONE, TURN_LISTENING, TURN_REPLYING } s_turn;
 static char s_live_text[640];
 static size_t s_live_len, s_live_shown;
 static float s_live_rate, s_live_carry;  // characters per nav_tick (100 ms)
-// This turn's answer is a weather card (owner, 22 Dec 9:03 AM: "it actually won't record its speech. It's just
-// narrating the bubble itself"): Puffs still speaks, but its words are never typed into a bubble and never tick.
+// This turn's answer is a weather card (22 Dec):
+// Puffs still speaks, but its words are never typed into a bubble and never tick.
 // Set by nav_chat_weather, in a call and in an ask; cleared when the next turn starts.
 static bool s_said_by_card;
 
@@ -4536,7 +4534,7 @@ static bool chat_fill_may(void)
 {
     if (!chat_fully_out() || (atomic_load(&s_sheet_busy) & SB_MOVING(SHEET_CHAT)) || s_sm_which >= 0) return false;
     if (calm_rows_held(calm_call_live(live_state()), (int)lv_obj_get_scroll_top(s_chat_list))) return false;   // a call: after it, or as you scroll up to them
-    if (nav_fold_settling()) return false;   // the Tell Puffs fold still landing (28 Dec 19:06:17)
+    if (nav_fold_settling()) return false;   // the Tell Puffs fold still landing (28 Dec)
     if (chat_finger_scroll() || ui_glide_off(s_chat_list)) return false;
     for (lv_indev_t *i = lv_indev_get_next(NULL); i; i = lv_indev_get_next(i))
         if (lv_indev_get_type(i) == LV_INDEV_TYPE_POINTER && lv_indev_get_state(i) == LV_INDEV_STATE_PRESSED) return false;
@@ -4663,8 +4661,8 @@ static void live_show(void)
     char buf[sizeof(s_live_text)];
     memcpy(buf, s_live_text, s_live_shown);
     buf[s_live_shown] = 0;
-    // a tick whenever more of Puffs' words show, the same library as yours (owner, 21 Dec 2:09 PM: "anytime text is
-    // shown, there's just a vibrate"; it was each new sentence only)
+    // a tick whenever more of Puffs' words show, the same library as yours (21 Dec: a buzz with any text;
+    // it was each new sentence only)
     if (first) s_live_sents = 0;
     ui_micro_text_shown(buf, &s_live_sents, true);
     pal_text(s_live, buf);
@@ -4672,7 +4670,7 @@ static void live_show(void)
     follow();
 }
 
-// Every way a turn's typing dots end goes through here (22 Dec 10:22 AM: dots left under "Draw me a picture of the
+// Every way a turn's typing dots end goes through here (22 Dec: dots left under "Draw me a picture of the
 // weather" after a call; live_row used to let go of an empty bubble without taking it out): the words so far shown at
 // once, or, with none, the empty bubble taken out. Words shown (live_show), a card landing (nav_chat_weather, card_make),
 // the turn ending, the call ending, or REPLY_DOTS_MAX_MS with no words. Display lock held
@@ -4694,7 +4692,7 @@ static void live_flush(void)
 
 // The reply has arrived: if the chat is shut (asked from home), it slides
 // down on the spring, opening at the newest message.
-// Messages pops in (owner, 9 Dec: "pops in and bounces", more native than a
+// Messages pops in (9 Dec: a pop with a bounce, more native than a
 // slide): from 85 % on a springy, underdamped scale, pivot at the centre.
 // The swipe-down sheet still slides when you open it by hand.
 static float s_pop;
@@ -4956,7 +4954,7 @@ void nav_chat_released(void)
     bsp_display_unlock();
 }
 
-// ---- Watching alerts in the chat (owner, 11 Dec 6:18: one chat for everything)
+// ---- Watching alerts in the chat (11 Dec: one chat for everything)
 typedef struct { char id[24], word[24]; lv_obj_t *row; } chat_pill_t;
 static char s_tap_id[24], s_tap_word[24];
 static volatile bool s_tap_new;
@@ -4990,7 +4988,7 @@ static void chat_pill_cb(lv_event_t *e)
     ESP_LOGI("nav", "chat pill tapped: %s on %s", p->word, p->id);
     app_post(EV_CHAT_TAP, 0);
 }
-// The shared button (iOS redesign 09, owner approved 12 Dec): one pill, 60 px tall, 150 px wide
+// The shared button (iOS redesign 09, 12 Dec): one pill, 60 px tall, 150 px wide
 // (170 alone), fully rounded, white Inter SemiBold 22; red every no, green every yes
 #define PILL_H     60
 #define PILL_W     150
@@ -5020,7 +5018,7 @@ bool nav_chat_alert(const char *id, const char *text, const char *no, const char
     return nav_chat_alert3(id, text, no, yes, NULL);
 }
 // an alert opened from the stack: its two answers and a grey "Ask" that opens the mic
-// about it (owner, 11 Dec 8:13)
+// about it (11 Dec)
 static lv_obj_t *s_alert_top;   // an alert opened from the stack: its first line goes at the top
 bool nav_chat_alert3(const char *id, const char *text, const char *no, const char *yes, const char *ask)
 {
@@ -5044,7 +5042,7 @@ bool nav_chat_alert3(const char *id, const char *text, const char *no, const cha
         lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
         lv_obj_set_style_pad_column(row, 12, 0);
         if (no && *no) chat_pill(row, id, no, 0xFF453A);    // every no is red,
-        if (yes && *yes) chat_pill(row, id, yes, 0x30D158); // every yes green (owner, 9 Dec)
+        if (yes && *yes) chat_pill(row, id, yes, 0x30D158); // every yes green (9 Dec)
         if (!(ask && *ask)) {   // one or two answers (a watch's Cancel / Watch it): centred under the chat
             lv_obj_set_width(row, CHAT_COL_W);
             lv_obj_set_flex_align(row, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
@@ -5067,7 +5065,7 @@ bool nav_chat_alert3(const char *id, const char *text, const char *no, const cha
     }
     regroup();
     scroll_newest();
-    if (s_alert_top) {   // a long alert starts at its first line, not its last (owner, 11 Dec 9:36)
+    if (s_alert_top) {   // a long alert starts at its first line, not its last (11 Dec)
         lv_area_t a, L;
         lv_obj_update_layout(s_chat_list);
         lv_obj_get_coords(s_alert_top, &a);
@@ -5079,9 +5077,9 @@ bool nav_chat_alert3(const char *id, const char *text, const char *no, const cha
     ESP_LOGI("nav", "alert %s in the chat (%d chars)", id, (int)strlen(text));
     return true;
 }
-// A camera alert in Messages (owner OK'd camera-surfaces.png, 18 Dec 8:30 AM), and a drawing (draw.c): the media bubble
-// (owner OK'd it 22 Dec, 7:02 AM: "Looks good. Go ahead and push it."; 8:22 AM: "make it a message bubble ... the surface
-// area difference between a small circle and a full-ass message bubble"). The picture is the bubble: a Puffs message
+// A camera alert in Messages (owner OK'd camera-surfaces.png, 18 Dec), and a drawing (draw.c): the media bubble
+// (22 Dec; as a message bubble).
+// The picture is the bubble: a Puffs message
 // bubble at its widest (CHAT_BUBBLE_MAX) with its corners (s_bubble_r), 4:3, left like one, no box, no header, no words.
 // A badge in its bottom-right corner says what it is (purple pencil: a drawing; blue play: a video). While it loads it's
 // the dark bubble with a small spinner in the middle. A tap opens it full screen.
@@ -5102,14 +5100,14 @@ _Static_assert(CAMCARD_W == CHAT_BUBBLE_MAX, "the media bubble is a text bubble 
 #define CAMCARD_DARK   0x111111                        // no picture yet
 #define CAMCARD_C_DRAW 0xAF52DE
 #define CAMCARD_C_PLAY 0x0A84FF
-// Every camera alert is in Messages from the moment it arrives (owner, 18 Dec 5:15 PM; 6:19 PM
-// "Preloading must happen"): opening the takeover or the alert jumps to its card, its picture
+// Every camera alert is in Messages from the moment it arrives (18 Dec;
+//  it loads ahead): opening the takeover or the alert jumps to its card, its picture
 // already decoded here (the newest card) or on the SD card (older ones, decoded again on open).
 // One video card holds pixels at a time (media_pic_t: four parts, 217 KB of PSRAM with its tail, the largest 78 KB; one
-// 304 KB block until 22 Dec 10:22 AM, when it didn't fit in a call). Drawings: the DRAW_PIC_KEEP most recently seen,
+// 304 KB block until 22 Dec, when it didn't fit in a call). Drawings: the DRAW_PIC_KEEP most recently seen,
 // while PSRAM's largest block stays over DRAW_PIC_FLOOR (draw_logic.h draw_pic_drop), so scrolling back never waits.
 #define CAMCARDS 8
-// A drawing (draw.c) is the same bubble (owner, 21 Dec 7:07 PM: "in the same style as a video card"). title and sub: the
+// A drawing (draw.c) is the same bubble (21 Dec). title and sub: the
 // player's two lines for a video, now that the bubble shows no words. revealed: a drawing's one big reveal has been had
 // (or skipped); had_px: a video's picture came once, so no spinner after it is dropped
 static EXT_RAM_BSS_ATTR struct {
@@ -5151,7 +5149,7 @@ static void camcard_drop_px(int k)   // display lock held
     }
     media_pic_free(&s_camcards[k].pic);   // a drawing's too: taken when shown, as a still's (21 Dec)
     if (s_camcards[k].clip) lv_obj_set_style_bg_opa(s_camcards[k].clip, LV_OPA_COVER, 0);   // the dark bubble again
-    // its tail: a video's dark one; a drawing's waits for its picture (the dark placeholder alone, 22 Dec 11:48 AM)
+    // its tail: a video's dark one; a drawing's waits for its picture (the dark placeholder alone, 22 Dec)
     if (s_camcards[k].ptail) {
         if (s_camcards[k].drawing && !s_camcards[k].noroom) lv_obj_add_flag(s_camcards[k].ptail, LV_OBJ_FLAG_HIDDEN);
         else lv_obj_remove_flag(s_camcards[k].ptail, LV_OBJ_FLAG_HIDDEN);
@@ -5180,13 +5178,13 @@ static void camcard_show(int k, bool land)   // display lock held: a drawing's b
     s_camcards[k].shown = true;
     if (lv_obj_has_flag(row, LV_OBJ_FLAG_HIDDEN)) lv_obj_remove_flag(row, LV_OBJ_FLAG_HIDDEN);
     regroup();
-    if (land && !was) { camcard_to_bottom(k); scroll_newest(); }   // the newest, in view (owner, 22 Dec 10:26 AM)
+    if (land && !was) { camcard_to_bottom(k); scroll_newest(); }   // the newest, in view (22 Dec)
     if (s_camcards[k].reveal_wait && camcard_px(k)) camcard_reveal(k);
 }
 static void camcard_take(int k, media_pic_t *m)   // display lock held: the bubble's pixels (m emptied)
 {
     // a video's: the only card's pixels. A drawing's: the videos' go, and the drawings' past DRAW_PIC_KEEP with this one,
-    // the least recently seen first (22 Dec 1:29 PM: two drawings in view took each other's pixels, round and round)
+    // the least recently seen first (22 Dec: two drawings in view took each other's pixels, round and round)
     if (!s_camcards[k].drawing) { for (int j = 0; j < CAMCARDS; j++) if (j != k) camcard_drop_px(j); }
     else {
         draw_pic_t c[CAMCARDS];
@@ -5225,7 +5223,7 @@ static void camcard_take(int k, media_pic_t *m)   // display lock held: the bubb
         // waited or sat dark under full screen.
         // After that it keeps its place (a re-decode on scroll-back never moves it)
         if (first_px && s_camcards[k].shown) { camcard_to_bottom(k); if (!chat_finger_scroll()) scroll_newest(); }   // (not under a finger)
-        camcard_show(k, true);   // a drawing lands once its picture is whole (10:26 AM)
+        camcard_show(k, true);   // a drawing lands once its picture is whole
     }
 }
 // The newest card's still is decoded only while Messages is out (memory audit 19 Dec: a 242 KB copy was
@@ -5243,7 +5241,7 @@ static void camcards_prefetch(void)   // display lock held
 static void camcards_release(bool all)   // display lock held: Messages hid (all: room wanted, every picture goes)
 {
     gallery_talk_mine_room();   // your own drawings' too: read again when back in view
-    // drawings keep theirs while PSRAM has room (22 Dec 5:34 PM: every drawing came back black after Messages or a full
+    // drawings keep theirs while PSRAM has room (22 Dec: every drawing came back black after Messages or a full
     // screen, each decoded again one at a time); videos' and the rest go as before
     draw_pic_t c[CAMCARDS] = { 0 };
     int kept = 0;
@@ -5288,7 +5286,7 @@ static int camcard_find(const char *id)
     for (int k = 0; k < CAMCARDS; k++) if (s_camcards[k].clip && id && !strcmp(s_camcards[k].id, id)) return k;
     return -1;
 }
-// One camera player, stills everywhere else (owner, 19 Dec 8:37 AM): Messages' bubble is a still
+// One camera player, stills everywhere else (19 Dec): Messages' bubble is a still
 // with a play badge; a tap opens the full-screen player (cam_alert.c), where the clip plays
 static void camcard_tap_cb(lv_event_t *e)
 {
@@ -5338,7 +5336,7 @@ void nav_chat_camera_set(const char *id, uint16_t *px, const char *sub)
 }
 
 // Opening the alert: its card, already in Messages, comes into view resting above the grabber
-// (owner, 19 Dec 8:32 AM: it was pinned to the top with the bottom half empty)
+// (19 Dec: it was pinned to the top with the bottom half empty)
 bool nav_chat_camera_focus(const char *id)
 {
     bsp_display_lock(-1);
@@ -5352,13 +5350,13 @@ bool nav_chat_camera_focus(const char *id)
     return true;
 }
 // Tell Puffs on a video: while you talk its message rests just above the waveform, as far from it as two bubbles are
-// from each other (owner 20 Dec 7:34 PM; its bottom was at mid-screen since 6:57 PM), and below that is only the
+// from each other (20 Dec; its bottom was at mid-screen since 6:57 PM), and below that is only the
 // waveform. So it's the last thing in the chat, and the end of the chat is held up there by the bottom pad
 // (chat_pads_bottom puts that back). (The bubble has no words to hide meanwhile, 22 Dec.)
 #define VIDEO_REST_Y (VC_CAP_TOP - CHAT_GAP_GROUP)
 static char s_mid_id[24];
-// You're talking about this video: its Tell Puffs button has done its job and goes for good (owner, 20 Dec 7:16 PM:
-// "if I come from a tell puffs button click, I should not see the tell puffs message in messages"). The still still
+// You're talking about this video: its Tell Puffs button has done its job and goes for good (20 Dec).
+// The still still
 // opens the player, which has its own.
 void nav_chat_camera_told(const char *id)
 {
@@ -5401,7 +5399,7 @@ static bool chat_card_mid(const char *id)   // display lock held
     lv_obj_scroll_by(s_chat_list, 0, -((a.y2 + 1 - L.y1) - VIDEO_REST_Y), LV_ANIM_OFF);
     return true;
 }
-// A drawing landing in a call (21 Dec 8:14 and 8:16 PM: no card until the call ended): Puffs' turn on screen ends here,
+// A drawing landing in a call (21 Dec: no card until the call ended): Puffs' turn on screen ends here,
 // its words so far a message of their own above the bubble, and the next words start a new bubble under it (as
 // nav_chat_live_card does for a weather card). Not while you're still speaking: your words stay in your bubble (ending
 // that turn made a second one under the card). Out of a call nothing is ended: an answer still typing goes on above
@@ -5453,17 +5451,17 @@ static void camcard_wait_make(lv_obj_t *clip, const char *line, lv_obj_t **wait_
     *rline_out = rline;
     *rstep_out = rstep;
 }
-// One bubble for camera videos and drawings (owner, 21 Dec 7:07 PM: a drawing "in the same style as a video card"; 7:20 PM:
-// "Just use the simple loading icon"; 22 Dec 7:02 AM: the media bubble; 8:22 AM: a full message bubble). The row: a box
+// One bubble for camera videos and drawings (21 Dec: a drawing in the style of the video card;
+//  the simple loading icon; 22 Dec: the media bubble; a full message bubble). The row: a box
 // the bubble's size at CHAT_COL_X, where a Puffs bubble's edge is; in it the bubble (clip: the dark bubble, then the
 // picture), the small loading spinner in its middle, and the badge in its bottom-right corner. No Tell Puffs under it
-// (owner, 21 Dec 8:20 PM)
+// (21 Dec)
 static bool card_make(const char *id, const char *title, const char *sub, const char *when, bool focus, bool drawing)
 {
     (void)when;   // (no time on the bubble: the conversation's timestamp has it)
     if (!id || !*id || !title) return false;
     bsp_display_lock(-1);
-    // A drawing never waits for a turn (owner, 22 Dec 1:29 PM: "the picture should be rendered once it's ready", at the
+    // A drawing never waits for a turn (22 Dec: shown once it's ready, at the
     // bottom): it's made only once it's ready (draw.c), the newest row at the end of the chat. In a call Puffs' words so
     // far stay a message above it and the next words start a new bubble under it (drawing_turn_end)
     if (drawing) drawing_turn_end();
@@ -5479,7 +5477,7 @@ static bool card_make(const char *id, const char *title, const char *sub, const 
     lv_obj_set_x(c, CHAT_COL_X);   // the bubble's left edge on a Puffs bubble's
     lv_obj_add_flag(c, LV_OBJ_FLAG_EVENT_BUBBLE | LV_OBJ_FLAG_GESTURE_BUBBLE | LV_OBJ_FLAG_OVERFLOW_VISIBLE);   // (the tail sticks out)
 
-    // a Puffs reply's tail (owner, 22 Dec 8:58 AM), bottom-left as a text bubble's: on the dark bubble (and a failure's
+    // a Puffs reply's tail (22 Dec), bottom-left as a text bubble's: on the dark bubble (and a failure's
     // white one) this picture, behind it; once the picture is in, the tail is baked into the picture itself
     const lv_image_dsc_t *pt = nav_tail(CAMCARD_DARK, s_bubble_r, true);
     lv_obj_t *ptail = lv_image_create(c);
@@ -5583,7 +5581,7 @@ static bool card_make(const char *id, const char *title, const char *sub, const 
     }
     regroup();
     // arriving while you read Messages: the view stays where you are (it's below, the newest). A drawing is brought into
-    // view as it shows (camcard_show), even scrolled back (owner, 22 Dec 8:58 AM: "show that as the most recent image");
+    // view as it shows (camcard_show), even scrolled back (22 Dec);
     // with Messages closed it's at the bottom when it opens
     if (focus || drawing || !sheet_open(SHEET_CHAT)) scroll_newest();   // a drawing's waiting bubble: in view (it's the news)
     bsp_display_unlock();
@@ -5606,8 +5604,8 @@ bool nav_chat_drawing(const char *id, const char *subject, const char *when)
 }
 // Every landing goes through here (camcard_show): the bubble the newest row, at the end of the chat, whatever came after
 // its row was made: a drawing tried again (its old row, hidden while it drew), "Tap to show the drawing", a failure.
-// Words still coming in don't hold it back (until 22 Dec 1:29 PM they did, and it stayed where it was asked for: "right
-// now it's in line with the request"). The caller scrolls to it. Display lock held
+// Words still coming in don't hold it back (until 22 Dec they did, and it stayed where it was asked for: in line with the request).
+// The caller scrolls to it. Display lock held
 static void camcard_to_bottom(int k)
 {
     if (!s_camcards[k].clip) return;
@@ -5617,16 +5615,16 @@ static void camcard_to_bottom(int k)
     lv_obj_move_to_index(row, -1);
     regroup();
 }
-// The big reveal (22 Dec 7:02 AM, the media bubble): a new drawing opens full screen by itself, as a tap would, once it
-// has landed and scrolled into view, and stays up till a tap or a swipe closes it (owner, 22 Dec 11:26 AM: "it should
-// scroll to it but once it's rendered we should display it on the full screen version"). In a call too, over any
+// The big reveal (22 Dec, the media bubble): a new drawing opens full screen by itself, as a tap would, once it
+// has landed and scrolled into view, and stays up till a tap or a swipe closes it (22 Dec).
+// In a call too, over any
 // screen; the call goes on under it. Once per drawing (revealed), only as it first turns into a picture: never on
 // scroll-back, a decode from the SD card, or for a video. Later only if a player is already up, or there's no room
 // for its picture (draw.c open_one: then once the call or ask is over, when memory comes back)
 static bool reveal_ok(void) { return !cam_alert_showing(); }
 #define REVEAL_LATER_US (10LL * 60 * 1000000)   // not after 10 minutes: by then it's old news
-// A failed drawing says so in a normal Puffs text bubble, white with black ink like any reply (owner, 22 Dec: "can we
-// have this display inside a normal message bubble?"): the media bubble itself becomes that bubble (still the tap to try
+// A failed drawing says so in a normal Puffs text bubble, white with black ink like any reply (22 Dec):
+// the media bubble itself becomes that bubble (still the tap to try
 // again), the spinner and badge hidden; back to the dark media bubble when it draws again. Display lock held
 static void camcard_fail_look(int k, bool fail, const char *words)
 {
@@ -5781,7 +5779,7 @@ void nav_chat_drawing_placeholder(const char *id)
 }
 // Its reveal closed (cam_alert.c, by a tap, a swipe, sleep or a talk press): Messages at the drawing, over whatever was
 // showing (an app closes the standard way: nav_chat_open_over, pl_leave). The card stays where it landed, in time order
-// (22 Dec 11:47: moving it last after the call's rows lost it); it's brought into view there, and its picture is
+// (22 Dec: moving it last after the call's rows lost it); it's brought into view there, and its picture is
 // decoded again by draw_tick's look once it's on the glass. Display lock held
 void nav_chat_drawing_closed(const char *id)
 {
@@ -5795,7 +5793,7 @@ void nav_chat_drawing_closed(const char *id)
     }
     bsp_display_unlock();
 }
-void nav_chat_drawing_drop_all(void)   // full screen is opening: one decoded drawing at a time (21 Dec 8:16 PM: no room to
+void nav_chat_drawing_drop_all(void)   // full screen is opening: one decoded drawing at a time (21 Dec: no room to
 {                                      // open after a call); the card's comes back from the SD card when it's seen again
     bsp_display_lock(-1);
     for (int k = 0; k < CAMCARDS; k++) if (s_camcards[k].drawing) camcard_drop_px(k);
@@ -5856,7 +5854,7 @@ void nav_chat_drawing_noroom(const char *id)
 bool nav_chat_drawing_look(char *want, size_t n)
 {
     if (want && n) want[0] = 0;
-    static int missed;   // looks the scrolling LVGL task kept the lock through (22 Dec 5:34 PM: drawings black for seconds)
+    static int missed;   // looks the scrolling LVGL task kept the lock through (22 Dec: drawings black for seconds)
     if (bsp_display_lock(20) != ESP_OK) { missed++; return false; }   // up to a frame: while a finger scrolls it's always held
     bool open = !lv_obj_has_flag(s_chat_sheet, LV_OBJ_FLAG_HIDDEN) && nav_chat_open();
     if (s_reveal_later[0] && esp_timer_get_time() - s_reveal_later_us > REVEAL_LATER_US) s_reveal_later[0] = 0;
@@ -5961,7 +5959,7 @@ void nav_chat_show(void)
 
 bool nav_chat_open(void) { return s_v[SHEET_CHAT] > 0; }
 // Messages is on its way down: what sits over it on the top layer (the call's strip) goes now, not after it has gone
-// (owner, 21 Dec 2:09 PM: "the waveform is actually visible on the home screen for a split second")
+// (21 Dec)
 bool nav_chat_leaving(void) { return s_chat_falling && s_v[SHEET_CHAT] > 0; }
 // Voice chat (beta, voicechat.c): Messages in place at once, under its record screen as you send
 void nav_chat_open_now(void)
@@ -5977,7 +5975,7 @@ void nav_chat_open_now(void)
     bsp_display_unlock();
 }
 static bool s_pushing;   // Messages coming in from the right (nav_chat_push)
-// Tell Puffs on a full-screen video (cam_alert.c, owner 20 Dec 6:19 PM): Messages rises on the sheets' spring while the
+// Tell Puffs on a full-screen video (cam_alert.c, 20 Dec): Messages rises on the sheets' spring while the
 // caller moves the video's frame into its card, step(v) with the same v. Everything is laid out before the first step:
 // the card made if it isn't there, its picture (still: taken) in, resting where it will be. An app open under the
 // player goes first (from Cameras, Messages never opened at all). done() at the end; the pictures match, so no swap shows.
@@ -5988,8 +5986,8 @@ static void (*s_fold_done)(void);
 static uint16_t *s_fold_px;
 static bool s_fold_rise;             // Messages comes up too (it wasn't open already)
 static int s_fold_prep, s_fold_laid; // ms to the first step: all of it, and before Messages' picture
-// Messages moves as one picture of itself on black, made just before the first step (owner 20 Dec 6:42 PM: "a little
-// janky": every step drew its live rows, up to 47 ms, and home beside them, under the video's repainted frame). The
+// Messages moves as one picture of itself on black, made just before the first step (20 Dec: a bit jerky:
+// every step drew its live rows, up to 47 ms, and home beside them, under the video's repainted frame). The
 // real sheet waits below the screen until it lands. No room for the picture: the live sheet moves, as before.
 // 6:55 PM: 22 fps. Each frame the video was scaled into PSRAM, read back out of it, and drawn over the sheet's picture.
 // Now both are written once, together, straight into LVGL's draw buffer (cam_fold_row), and nothing else is drawn.
@@ -6161,11 +6159,11 @@ bool nav_chat_fold_in(const char *id, const char *title, const char *sub, uint16
     gp_spring(&s_v[SHEET_CHAT], fold_apply, fold_end, 1, SHEET_D, 0, DRAG_SHEET_RESPONSE, DRAG_SHEET_DAMPING);
     return true;
 }
-// as the voice message folds in: in place at once. Gliding under it redrew Messages every frame (the fold: 26 -> 15 fps, 20 Dec 7:33 PM)
+// as the voice message folds in: in place at once. Gliding under it redrew Messages every frame (the fold: 26 -> 15 fps, 20 Dec)
 void nav_chat_newest(void) { bsp_display_lock(-1); scroll_newest_ms(0); bsp_display_unlock(); }
 
 // Messages is all the way in, the drop-and-bounce done and no finger on it: only then do alerts
-// and pills get built into it (owner, 17 Dec 4:07 PM: an alert opened, stalled halfway down for a
+// and pills get built into it (17 Dec: an alert opened, stalled halfway down for a
 // second, then carried on: its bubble and three pills were built mid-bounce)
 bool nav_chat_settled(void)
 {
@@ -6173,7 +6171,7 @@ bool nav_chat_settled(void)
            !gp_spring_running(&s_pop) && !s_pushing;
 }
 
-// An alert opened from the alerts list or stack (owner, 17 Dec 4:09 PM): an iOS push, the 250 ms
+// An alert opened from the alerts list or stack (17 Dec): an iOS push, the 250 ms
 // ease-out slide the Haptics pages and its back to the drawer use. Messages comes in from the right
 // and the alerts move off to the left with it, edge to edge (they're on the top layer, over Messages,
 // so they can't stay behind it at -30 %); under(x) moves them, done() closes them once it's in.
@@ -6229,7 +6227,7 @@ bool nav_chat_push(void (*under)(int32_t x), void (*done)(void))
 // with no sound and no listening. Returns false for an unknown name.
 // Scroll test (POST /api/show "chatscroll"): scrolls the open chat up and down
 // for 4 s, as a finger would, and logs frames drawn and render time. It is how
-// the choppy chat scrolling was measured (owner, 10 Dec).
+// the choppy chat scrolling was measured (10 Dec).
 static int64_t s_st_t0, s_st_render, s_st_start;
 static int s_st_frames, s_st_steps, s_st_max;
 static lv_timer_t *s_st_timer;
@@ -6849,7 +6847,7 @@ static bool show_do(const char *what)
         return true;
     }
     if (!strcmp(what, "chatdown")) { bsp_display_lock(-1); if (s_chat_list) lv_obj_scroll_by(s_chat_list, 0, -420, LV_ANIM_OFF); bsp_display_unlock(); return true; }
-    // overnight work with the household asleep (owner, 11 Dec 10:31): Incognito on or off
+    // overnight work with the household asleep (11 Dec): Incognito on or off
     // from the Mac (saved; no chime, voice or beep while on)
     if (!strcmp(what, "quiet") || !strcmp(what, "loud")) {
         ESP_LOGI("nav", "incognito was %s", audio_incognito() ? "on" : "off");
@@ -6886,7 +6884,7 @@ static bool show_do(const char *what)
         use_log("pass: picker %d sizes", s_pal_sizes_ask);
         return true;
     }
-    // the picker over Wi-Fi, for the swipe test (owner, 11 Dec 7:15: swiping, not only
+    // the picker over Wi-Fi, for the swipe test (11 Dec: swiping, not only
     // open/close); before the panel_close_now below, which would close the picker
     if (!strncmp(what, "pal", 3) && strcmp(what, "pals")) {
         ok = s_pals && s_panel == s_pals;   // (Faces made at its first open: no panel is not Faces, 28 Dec)
@@ -7001,7 +6999,7 @@ bool nav_show(const char *what)
 #else
 #define NAV_SPEAKER 0
 #endif
-#define TYPE_CHARS_PER_TICK 3.2f   // no voice to keep pace with: ~32 characters a second (30% slower, owner 9 Dec)
+#define TYPE_CHARS_PER_TICK 3.2f   // no voice to keep pace with: ~32 characters a second (30% slower, 9 Dec)
 
 void nav_chat_say(const char *sentence, int ms)
 {
@@ -7009,7 +7007,7 @@ void nav_chat_say(const char *sentence, int ms)
     if (s_said_by_card) { bsp_display_unlock(); return; }   // narrating the weather card: spoken, not typed
     if (s_turn == TURN_LISTENING) start_reply();
     // no reply_arrived() here: the chat pops once, from main (EV_TALK_SPEAKING),
-    // so a chat you swiped away doesn't spring back for every sentence (owner)
+    // so a chat you swiped away doesn't spring back for every sentence
     if (s_turn == TURN_REPLYING) {
         // with the voice, the previous sentence has finished playing by now;
         // without it, sentences arrive at network speed and queue up to type
@@ -7176,7 +7174,7 @@ void nav_chat_live_say(const char *more)
     s_live_rate = (float)(s_live_len - s_live_shown) / 3;   // in over the next ~0.3 s, about as it is said
     bsp_display_unlock();
 }
-// An email draft made in a call (owner, 21 Dec 7:04 PM: "it actually gives a draft of the email in chat"): the
+// An email draft made in a call (21 Dec): the
 // whole text, To / Subject / body, as one Puffs bubble the way the talk path shows it, never a spoken paraphrase.
 // One tick as it appears (the text library's own, so none at night), then Puffs' words go on under it.
 void nav_chat_live_draft(const char *text)
@@ -7193,7 +7191,7 @@ void nav_chat_live_draft(const char *text)
     follow();
     bsp_display_unlock();
 }
-// A list for their screen in a call (show_text: owner, 22 Dec 12:23 PM, a recipe's ingredients and steps). The audio
+// A list for their screen in a call (show_text: 22 Dec, a recipe's ingredients and steps). The audio
 // transcript can't carry one, so GPT shows it with the tool and says a short version: the list stands in for that
 // turn's transcript bubble (what was said before it goes with the dots, and the words about it are spoken only, as
 // with the weather card). One tick as it appears
@@ -7224,7 +7222,7 @@ void nav_chat_live_card(const char *json)
     if (s_turn == TURN_NONE) live_row();
     s_turn = TURN_REPLYING;
     live_solid();
-    // the weather card is the whole answer (9:03 AM): what was said before it ("Let me look") goes with the dots
+    // the weather card is the whole answer: what was said before it ("Let me look") goes with the dots
     // (nav_chat_weather deletes s_live); another card (music) keeps it as a message of its own
     if (s_live && s_live_len && music_card_json(json)) reply_dots_end();
     nav_chat_weather(json);
@@ -7320,7 +7318,7 @@ void nav_chat_end(const char *you, const char *claude)
     bsp_display_unlock();
 }
 
-// A failed ask (owner, 10 Dec): the typing dots give way, in place, to a short
+// A failed ask (10 Dec): the typing dots give way, in place, to a short
 // grey line saying what went wrong and what to do; your bubble keeps your
 // words, or goes if nothing was heard (never the blue dots left behind). Not
 // saved in the history: it's about that moment only.
@@ -7346,7 +7344,7 @@ void nav_chat_fail(const char *you, const char *msg)
     lv_obj_remove_flag(s_live, LV_OBJ_FLAG_HIDDEN);
     lv_label_set_text(s_live, s_live_text);
     lv_obj_set_style_text_color(s_live, lv_color_hex(0x8E8E93), 0);
-    ui_micro_text_tick(true);   // an error's words click too (owner, 18 Dec 10:43 AM: the Mac error didn't)
+    ui_micro_text_tick(true);   // an error's words click too (18 Dec: the Mac error didn't)
     ui_micro_shake(lv_obj_get_parent(lv_obj_get_parent(s_live)), false);   // the row shakes: nope (17 Dec, #3; main buzzes)
     s_live = NULL;   // done: the next answer starts a new bubble
     s_turn = TURN_NONE;
@@ -7428,7 +7426,7 @@ static void notes_flush(void)   // display lock held
         lv_obj_t *row = chat_row(s_note_call ? KIND_CALL : KIND_LINE);
         uint32_t c = s_light ? 0x000000 : 0xFFFFFF;   // every note line white on the gradient, as "Call ended"
         lv_obj_t *l = label(row, CHAT_FONT_TIME, c, s_note_text);
-        if (!s_light) ui_backdrop_text_shadow(l);   // text straight on the gradient (owner, 13 Dec)
+        if (!s_light) ui_backdrop_text_shadow(l);   // text straight on the gradient (13 Dec)
         lv_obj_set_width(l, LV_PCT(100));
         lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
         free(s_note_text);
@@ -7438,7 +7436,7 @@ static void notes_flush(void)   // display lock held
     }
 }
 
-// A call Puffs started by itself, the Mac off (owner, 21 Dec 6:59 PM): one small grey line says what it can't do
+// A call Puffs started by itself, the Mac off (21 Dec): one small grey line says what it can't do
 static void nav_chat_live_line_locked(const char *text);
 void nav_chat_live_line(const char *text)
 {
@@ -7490,7 +7488,7 @@ static void live_tick(void)
 
 // ----------------------------------------------------- voice over the chat
 //
-// In Messages the purple arc shows while it listens, as on home (owner, 9 Dec).
+// In Messages the purple arc shows while it listens, as on home (9 Dec).
 static bool s_handsfree;
 void nav_chat_handsfree(bool armed) { s_handsfree = armed; voicechat_handsfree(armed); }   // (Voice chat beta: its mic pulses)
 
@@ -7510,7 +7508,7 @@ bool nav_chat_ready_for_voice(void)
 }
 
 // A minute with no listening, no talking and no touch: the chat slides up and away,
-// back to the pal, silently (owner, 11 Dec 6:38; it stayed open forever since 10 Dec)
+// back to the pal, silently (11 Dec; it stayed open forever since 10 Dec)
 #define CHAT_IDLE_MS 60000
 static bool s_chat_timed_out;
 bool nav_chat_take_swiped_away(void) { bool t = s_chat_swiped; s_chat_swiped = false; return t; }
@@ -7534,8 +7532,8 @@ static void chat_idle_tick(void)
 
 // --------------------------------------------------------------- settings
 
-// Settings, layout A (owner, 9 Dec): one scrolling iOS-style grouped list. Built dark; theme_apply swaps
-// the colours. Home (owner, 21 Dec 12:53 PM): the character card with the battery bar, then Display, AI,
+// Settings, layout A (9 Dec): one scrolling iOS-style grouped list. Built dark; theme_apply swaps
+// the colours. Home (21 Dec): the character card with the battery bar, then Display, AI,
 // Sound & voice, Haptics | General (Wi-Fi, Mac, Battery; ABOUT: Version, Card).
 static lv_obj_t *s_set_card, *s_set_ver, *s_set_dark, *s_set_rec, *s_set_boost, *s_set_find, *s_find_sub, *s_set_push;
 // Settings > Voices: a "Voice" row that opens the list of the Mac's voices
@@ -7549,7 +7547,7 @@ static int s_voice_busy_kind[VOICE_ROWS];      // what each row shows now: 0 not
 // makes the hello; a small green wave moves while it says it
 static void bob_cb(void *o, int32_t v) { lv_obj_set_style_translate_y(o, v, 0); }
 static void bar_cb(void *o, int32_t v) { lv_obj_set_height(o, v); }
-// a list row's busy sign (Voice and Chime share it, owner 11 Dec): 1 dots, 2 green wave
+// a list row's busy sign (Voice and Chime share it, 11 Dec): 1 dots, 2 green wave
 static void row_busy_set(lv_obj_t *b, lv_obj_t *name, int *cur, int kind)
 {
     if (*cur == kind) return;
@@ -7596,10 +7594,10 @@ static void row_busy_set(lv_obj_t *b, lv_obj_t *name, int *cur, int kind)
         lv_anim_start(&a);
     }
 }
-static lv_obj_t *s_set_wifiname, *s_set_macval;   // the Recording dot is gone (owner, 17 Dec 4:10 PM: nothing listens on its own)
+static lv_obj_t *s_set_wifiname, *s_set_macval;   // the Recording dot is gone (17 Dec: nothing listens on its own)
 static int s_voice_shown = -2;   // which check is showing
 static int s_voice_phase_shown = -1;   // dots, wave or failure line last drawn
-#define SET_W     466   // edge to edge (owner, 9 Dec: clipping at the round edge is fine)
+#define SET_W     466   // edge to edge (9 Dec: clipping at the round edge is fine)
 #define SET_ROW_H 54
 #define SET_CARD_BG 0x1C1C1E   // light: 0xFFFFFE (theme table)
 #define SET_GRAY  0x8E8E93
@@ -7625,7 +7623,7 @@ static void voice_busy_set(int i, int kind) { row_busy_set(s_voice_busy[i], s_vo
 
 static void set_if_changed(lv_obj_t *l, const char *text);
 // Settings' once-a-second refresh rewrote every value label even when nothing changed, and each
-// rewrite redrew it: a frame mid-scroll every second (owner, 17 Dec 4:36 PM: janky). Only changes now.
+// rewrite redrew it: a frame mid-scroll every second (17 Dec: janky). Only changes now.
 static void set_fmt_if_changed(lv_obj_t *l, const char *fmt, ...)
 {
     char t[96];
@@ -7693,7 +7691,7 @@ static const char *wake_word_name(void)
     int c = wake_choice();
     return c == 0 ? "Off" : c == 1 ? "Hey Muse" : "Hey Puff";
 }
-// Settings > Sound & voice > Chime: a list like Voice (owner, 11 Dec): tap the
+// Settings > Sound & voice > Chime: a list like Voice (11 Dec): tap the
 // row to open it, tap a chime to hear its start sound and pick it (green check)
 #define CHIME_ROWS 7
 static const int s_chime_order[CHIME_ROWS] = { 4, 5, 0, 3, 1, 6, 2 };   // Marimba, Glass bell, Kalimba, Bubble, Bubble (louder), Breath, Beep
@@ -7701,7 +7699,7 @@ static lv_obj_t *s_set_chime, *s_chime_row[CHIME_ROWS], *s_chime_check[CHIME_ROW
                 *s_chime_busy[CHIME_ROWS];
 static int s_chime_busy_kind[CHIME_ROWS];
 static int64_t s_chime_playing_until;   // the picked row shows the green wave while its chime plays
-static int64_t s_chime_wait_from;       // tapped, not playing yet: only the dots (owner, 11 Dec 6:24)
+static int64_t s_chime_wait_from;       // tapped, not playing yet: only the dots (11 Dec)
 static int s_chime_wait_row = -1;
 static void chimes_show(void)
 {
@@ -7720,7 +7718,7 @@ static void chime_row_cb(lv_event_t *e)
         s_chime_wait_row = i;
         s_chime_playing_until = 0;
         // until it plays: the chat's three bouncing dots alone, no check yet. Drawn
-        // and on the glass BEFORE the slow save (owner, 11 Dec 7:38: a gap between
+        // and on the glass BEFORE the slow save (11 Dec: a gap between
         // the tap and the dots, while the flash write ran first)
         for (int k = 0; k < CHIME_ROWS; k++) {
             row_busy_set(s_chime_busy[k], s_chime_name[k], &s_chime_busy_kind[k], k == i ? 1 : 0);
@@ -7735,7 +7733,7 @@ static void chime_row_cb(lv_event_t *e)
 }
 
 // Settings > Display > Home screen (Pals or Watch) and UI (Classic or UI v2): a choice of two each
-// (owner, 21 Dec 12:53 PM); a tap applies and saves it at once
+// (21 Dec); a tap applies and saves it at once
 static void m_choice_set(lv_obj_t *c, int on);
 static lv_obj_t *s_home_pick;
 static void home_pick_cb(lv_event_t *e)
@@ -7768,7 +7766,7 @@ static void voice_side_cb(lv_event_t *e)
 static void voice_cb(lv_event_t *e)
 {
     int i = (int)(intptr_t)lv_event_get_user_data(e);
-    if (i < 0) {   // the "Voice" row opens its own page, like Chime (owner, 19 Dec 7:50 AM: no dropdown)
+    if (i < 0) {   // the "Voice" row opens its own page, like Chime (19 Dec: no dropdown)
 #if CONFIG_PUFFS_MILESTONE >= 5
         if (!voices_count() && sync_connected()) voices_refresh();
 #endif
@@ -7783,29 +7781,29 @@ static void voice_cb(lv_event_t *e)
     voices_show();
 }
 
-// ------------------------------------------------- Settings, Muse style (owner, 9 Dec)
+// ------------------------------------------------- Settings, Muse style (9 Dec)
 // Plain black pages, no cards: a spaced monospace title, rows of a warm line
 // icon, a label (and a grey subline), and a grey value, chevron or greyscale
 // toggle on the right. Settings is a short list of sections; a row opens its
 // page, and a swipe right goes back. Clipping at the round edge is fine.
-#define M_PAD    20   // edge to edge (owner): the round screen clips the top and bottom rows
+#define M_PAD    20   // edge to edge: the round screen clips the top and bottom rows
 #define M_ROW_H  72
 #define M_ICON   0xE9B48C
 #define M_LABEL  0xECECEC
 #define M_SUB    0x8A8A8A
 #define M_VALUE  0x9A9A9A
 #define M_CHEV   0x6A6A6A
-// Settings > Battery (owner, 17 Dec 11:12 AM, from the mock-up)
+// Settings > Battery (17 Dec, from the mock-up)
 static lv_obj_t *s_bat_root, *s_bat_pct, *s_bat_fill, *s_bat_state, *s_bat_mv, *s_bat_stop, *s_bat_usb, *s_bat_ma, *s_bat_temp;
 #define BAT_BAR_W 230
 static int s_mp_cur;
 static lv_obj_t *s_mpage[MP_COUNT];
-// iOS-style grouped lists (owner, 17 Dec 10:54 AM, from the mock-up): rows go into the open
+// iOS-style grouped lists (17 Dec, from the mock-up): rows go into the open
 // group, a rounded card; m_page and m_title close it. Plain fills only (no shadow, opacity or
 // corner clipping), so scrolling draws no more than the old flat rows.
 #define M_CARD_W 426
 #define M_TILE   36
-#define M_TILE_ROUND 40   // the home rows: round, drawer style (owner, 21 Dec 12:53 PM)
+#define M_TILE_ROUND 40   // the home rows: round, drawer style (21 Dec)
 // Settings home's cards are narrower (owner photo, 21 Dec: the Display row's round icon was cut off by the
 // glass's left edge): 13 px in on each side, every icon, chevron and the battery's "100%" clear the round edge
 // wherever their row is wholly between the grab bar and the close strip (tests/host/test_settings_home_layout.py)
@@ -7877,7 +7875,7 @@ static void m_title(lv_obj_t *pg, const char *text, bool back)
     lv_obj_add_flag(h, LV_OBJ_FLAG_GESTURE_BUBBLE | LV_OBJ_FLAG_EVENT_BUBBLE);
     lv_obj_set_size(h, 466, 64);
     lv_obj_set_style_margin_bottom(h, 14, 0);
-    lv_obj_set_style_margin_top(h, 12, 0);   // clear of the status strip (17 Dec 2:04 PM)
+    lv_obj_set_style_margin_top(h, 12, 0);   // clear of the status strip (17 Dec)
     if (back) {   // back one level: chevron and title, one big target (ui_press, shared)
         ui_back_button(h, &inter_bold_28, 0xF2F2F2, text, m_back_cb, NULL, NULL);
         return;
@@ -7914,7 +7912,7 @@ static lv_obj_t *m_row(lv_obj_t *pg, const char *sym, const char *name, const ch
         lv_obj_center(ic);
     }
     int x = M_PAD + (sym ? 46 : 0);
-    lv_obj_t *l = label(r, &inter_regular_28, M_LABEL, name);   // Settings rows: Regular 28 (owner, 11 Dec 8:00)
+    lv_obj_t *l = label(r, &inter_regular_28, M_LABEL, name);   // Settings rows: Regular 28 (11 Dec)
     lv_obj_align(l, sub ? LV_ALIGN_TOP_LEFT : LV_ALIGN_LEFT_MID, x, sub ? 8 : 0);
     if (sub) {
         lv_obj_t *sl = label(r, &inter_semibold_16, M_SUB, sub);
@@ -7998,7 +7996,7 @@ static void m_slider(lv_obj_t *pg, pill_t *pl)
     lv_obj_align(pl->track, LV_ALIGN_TOP_LEFT, M_PAD + 46, 4);
     lv_obj_set_style_bg_color(pl->track, lv_color_hex(0x3A3A3C), 0);   // iOS: dark track, white fill (blue in light)
     lv_obj_set_style_bg_color(pl->fill, lv_color_hex(0xFEFEFE), 0);
-    lv_obj_set_ext_click_area(pl->track, 20);   // a finger 20 px off the bar still drives it (owner, 11 Dec 6:30)
+    lv_obj_set_ext_click_area(pl->track, 20);   // a finger 20 px off the bar still drives it (11 Dec)
 }
 
 static void m_show(int page)
@@ -8035,10 +8033,10 @@ static int m_parent(void)
     return MP_HOME;
 }
 static void m_back_cb(lv_event_t *e) { (void)e; m_show(m_parent()); }
-// Swipe back follows the finger (owner, 17 Dec 4:36-4:37 PM; ui_page_follow_back, shared): the page
+// Swipe back follows the finger (17 Dec; ui_page_follow_back, shared): the page
 // it goes back to is drawn underneath, in the park (shown for the drag, laid out like the list).
 static bool m_can_back(void) { return s_mp_cur != MP_HOME; }
-// hw_volume.c: the buttons are volume on the Voice page too, so you set loudness while a sample plays (21 Dec 7:01 PM)
+// hw_volume.c: the buttons are volume on the Voice page too, so you set loudness while a sample plays (21 Dec)
 bool nav_voice_page_on_top(void)
 {
     return s_settings && s_panel == s_settings && s_mp_cur == MP_VOICE && s_v[SHEET_CHAT] <= 0 && s_v[SHEET_TRAY] <= 0;
@@ -8068,12 +8066,12 @@ static lv_obj_t *m_link(lv_obj_t *pg, const char *sym, const char *name, int pag
     lv_obj_t *r = m_row(pg, sym, name, NULL);
     lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(r, m_open_cb, LV_EVENT_CLICKED, (void *)(intptr_t)page);
-    ui_press_click(r);   // Settings rows Click too (owner, 16 Dec 10:21 PM); they're too wide for the touch-wide hook
+    ui_press_click(r);   // Settings rows Click too (16 Dec); they're too wide for the touch-wide hook
     m_value(r, NULL, true);
     return r;
 }
 
-// Settings' character card (owner, 21 Dec 12:53 PM): two tap zones in one card. Top: the pal's round picture
+// Settings' character card (21 Dec): two tap zones in one card. Top: the pal's round picture
 // (pal_row_bake), its name, "Change character" and a chevron; it opens the picker. Bottom: a battery bar that
 // opens the Battery page. The bar shows what battery_page_show already has: no reads of its own.
 #define PAL_CARD_TOP 100   // 84 px picture, 8 px above and below: the Display row rests above the close strip
@@ -8138,7 +8136,7 @@ static void pal_card_build(lv_obj_t *pg)
     lv_obj_add_flag(s_bb_bolt, LV_OBJ_FLAG_HIDDEN);
     s_m_grp = NULL;   // the next rows start a card of their own
 }
-// Only a change of the percent or of charging touches the bar's objects (owner, 21 Dec 12:53 PM)
+// Only a change of the percent or of charging touches the bar's objects (21 Dec)
 static void bat_bar_show(const power_detail_t *d)
 {
     if (!s_bb_val) return;
@@ -8210,7 +8208,7 @@ static void build_settings(void)
     lv_obj_set_style_bg_color(s_settings, lv_color_black(), 0);
     s_set_scroll = lv_obj_create(s_settings);
     lv_obj_remove_style_all(s_set_scroll);
-    lv_obj_set_size(s_set_scroll, 466, 466);   // to the bottom edge (17 Dec 11:29 AM); the close strip sits over its bottom
+    lv_obj_set_size(s_set_scroll, 466, 466);   // to the bottom edge (17 Dec); the close strip sits over its bottom
     lv_obj_set_pos(s_set_scroll, 0, 0);
     lv_obj_set_flex_flow(s_set_scroll, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(s_set_scroll, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
@@ -8237,7 +8235,7 @@ static void build_settings(void)
     lv_obj_move_background(s_set_park);   // behind the list
     lv_obj_t *r;
 
-    // SETTINGS (owner, 21 Dec 12:53 PM): the character card, then Display, AI, Sound & voice, Haptics | General
+    // SETTINGS (21 Dec): the character card, then Display, AI, Sound & voice, Haptics | General
     lv_obj_t *pg = s_mpage[MP_HOME] = m_page();
     m_title(pg, "Settings", false);
     s_m_w = M_HOME_W;   // home's cards: in from the round edge
@@ -8269,7 +8267,7 @@ static void build_settings(void)
     r = m_link(pg, LV_SYMBOL_BATTERY_FULL, "Battery", MP_BATT);
     s_bat_root = m_value(r, "", false);
     lv_obj_align(s_bat_root, LV_ALIGN_RIGHT_MID, -M_PAD - 30, 0);   // left of the chevron
-#ifdef CONFIG_PUFFS_ALWAYS_ON   // gone with always-on listening (owner, 17 Dec)
+#ifdef CONFIG_PUFFS_ALWAYS_ON   // gone with always-on listening (17 Dec)
     m_group(pg, "RECORDING");
     r = m_row(pg, LV_SYMBOL_AUDIO, "Always on", "Record everything to the vault");
     s_set_rec = m_switch(r, CONFIG_PUFFS_MILESTONE >= 3 && audio_ambient_enabled());
@@ -8295,14 +8293,14 @@ static void build_settings(void)
     }
     r = m_row(pg, LV_SYMBOL_EYE_CLOSE, "Dark mode", NULL);   // in Brightness' card
     s_set_dark = m_switch(r, !s_light);
-    // Home screen: Pals (today's home) or Watch (home_watch.c; owner approved 18 Dec 8:37 PM); a tap applies it at once
+    // Home screen: Pals (today's home) or Watch (home_watch.c, 18 Dec); a tap applies it at once
     m_group(pg, "HOME SCREEN");
     s_home_pick = m_choice(pg, "Faces", "Watch", home_watch_on(), home_pick_cb, 0);
     r = m_row(pg, LV_SYMBOL_IMAGE, "Push to switch", "Off: hold half a second");   // press_force.c
     s_set_push = m_switch(r, press_force_on());
-    // (the Classic | UI v2 choice is gone: UI v2 always, owner 21 Dec 7:13 PM)
+    // (the Classic | UI v2 choice is gone: UI v2 always, 21 Dec)
 
-    // AI: the one main switch, moved here from Voice (owner, 21 Dec 12:53 PM). The Mac holds it (voices_ask_gpt)
+    // AI: the one main switch, moved here from Voice (21 Dec). The Mac holds it (voices_ask_gpt)
     pg = s_mpage[MP_AI] = m_page();
     m_title(pg, "AI", true);
     for (int i = 0; i < 2; i++) {
@@ -8342,7 +8340,7 @@ static void build_settings(void)
     s_vol_pill.apply = vol_apply;
     m_slider(pg, &s_vol_pill);
     // no read-aloud switch: answers are always spoken, and Silent is the one mute
-    // (owner, 15 Dec 5:59 PM: it was off, so no voice was heard while testing)
+    // (15 Dec: it was off, so no voice was heard while testing)
     r = m_row(pg, LV_SYMBOL_PLUS, "Boost", "Louder than max");
     s_set_boost = m_switch(r, audio_boost());
 #endif
@@ -8352,11 +8350,11 @@ static void build_settings(void)
     lv_obj_add_event_cb(r, voice_cb, LV_EVENT_CLICKED, (void *)(intptr_t)-1);
     ui_press_click(r);
     s_voice_val = m_value(r, "", true);
-    // no Replies-in-chat switch: replies always open in chat (owner, 19 Dec 7:51 AM)
+    // no Replies-in-chat switch: replies always open in chat (19 Dec)
 #if NAV_SPEAKER
     r = m_row(pg, LV_SYMBOL_BELL, "Chime", NULL);
     lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_event_cb(r, m_open_cb, LV_EVENT_CLICKED, (void *)(intptr_t)MP_CHIME);   // its own page (owner, 11 Dec)
+    lv_obj_add_event_cb(r, m_open_cb, LV_EVENT_CLICKED, (void *)(intptr_t)MP_CHIME);   // its own page (11 Dec)
     ui_press_click(r);
     s_set_chime = m_value(r, audio_chime_name(audio_chime_style()), true);
 #endif
@@ -8391,7 +8389,7 @@ static void build_settings(void)
 #endif
     // (the list is fetched once Settings is open and Wi-Fi is up: at build time
     // the network isn't started yet, and asking then crashed at boot, 9 Dec)
-    // Settings > Sound & voice > Voice: its own page, the same rows as Chime (owner, 19 Dec 7:50 AM); only the
+    // Settings > Sound & voice > Voice: its own page, the same rows as Chime (19 Dec); only the
     // chosen AI's voices (the switch is on the AI page)
     lv_obj_t *vp = s_mpage[MP_VOICE] = m_page();
     m_title(vp, "Voice", true);
@@ -8409,7 +8407,7 @@ static void build_settings(void)
         lv_obj_align(s_voice_name[i], LV_ALIGN_LEFT_MID, M_PAD + 46, 0);
         lv_obj_set_style_text_color(s_voice_name[i], lv_color_hex(M_VALUE), 0);
         // the check sits left, where the icons are: on the right it fell
-        // outside the round screen on the lower rows (owner, 9 Dec)
+        // outside the round screen on the lower rows (9 Dec)
         s_voice_check[i] = label(r, &lv_font_montserrat_22, 0x34C759, LV_SYMBOL_OK);
         lv_obj_align(s_voice_check[i], LV_ALIGN_LEFT_MID, M_PAD + 6, 0);
         s_voice_busy[i] = lv_obj_create(r);
@@ -8451,7 +8449,7 @@ static void build_settings(void)
     s_bat_temp = m_value(m_row(pg, LV_SYMBOL_WARNING, "Charger chip", "The battery has no thermometer"), "", false);
 
     m_show(MP_HOME);
-    // no bar at the bottom: a pull down closes it (owner 20 Dec 4:27 PM: "Ditto for settings")
+    // no bar at the bottom: a pull down closes it (20 Dec)
 }
 
 static void battery_page_show(const power_detail_t *d)
@@ -8488,7 +8486,7 @@ static void settings_tick(void)
 #if NAV_SPEAKER
     if (s_chime_wait_from && (audio_chime_played_at() >= s_chime_wait_from || now - s_chime_wait_from > 10000)) {
         // it's playing (or can't, muted): the dots go and the check comes. No green
-        // wave beside the name (owner, 11 Dec 7:38)
+        // wave beside the name (11 Dec)
         bool played = audio_chime_played_at() >= s_chime_wait_from;
         int i = s_chime_wait_row;
         s_chime_wait_from = 0;
@@ -8527,7 +8525,7 @@ static void settings_tick(void)
     power_detail_watch();   // readings once a second while Settings is open, made off this task
     power_detail_t pd = power_detail();
     battery_page_show(&pd);
-    // General: Wi-Fi's network name and the Mac (Device's status rows are gone; owner, 21 Dec 12:53 PM)
+    // General: Wi-Fi's network name and the Mac (Device's status rows are gone, 21 Dec)
 #if CONFIG_PUFFS_MILESTONE < 4
     const char *wifi = "Off", *mac = "Off";
 #else
@@ -8545,7 +8543,7 @@ static void settings_tick(void)
         else set_if_changed(s_set_wifiname, wifi);
     }
     // The card's recordings: counting them reads the card's folder and took up to half a second. Under the
-    // display lock it stalled the Settings scroll and slide (17 Dec 4:36 PM), and still froze Settings' first
+    // display lock it stalled the Settings scroll and slide (17 Dec), and still froze Settings' first
     // frame for ~0.5 s (screen pass, 19 Dec: 507 and 569 ms). Now counted in main's loop, off the display
     // lock (nav_card_count_poll); this only shows the number.
     (void)now;
@@ -8557,7 +8555,7 @@ static void settings_tick(void)
 
 // main's loop (no display lock): the card's recordings counted once at start, then every 30 s while
 // Settings is up
-// counted in a task of its own, never on the main loop (23 Dec 12:05 PM: the main loop waited 20 s on the card
+// counted in a task of its own, never on the main loop (23 Dec: the main loop waited 20 s on the card
 // here, behind a face read that wouldn't finish, and the freeze check restarted Puffs every 30 s)
 static volatile bool s_card_counting;
 static volatile int s_card_scan_ms = -1;
@@ -8598,8 +8596,8 @@ static void notes_drag_cb(lv_event_t *e)
     case LV_EVENT_PRESSED:
         // Apps closes by pulling down from anywhere; other panels by swiping up from the bottom
         // (with the app grid scrolled down, the drag is the grid's own scroll)
-        // (owner, 19 Dec 3:39 PM: a scroll near the bottom closed Settings): only from the bottom edge band
-        // every other app: a pull down anywhere (pull_down_tick); the bottom edge's swipe up is gone (owner 20 Dec 12:35 PM)
+        // (19 Dec: a scroll near the bottom closed Settings): only from the bottom edge band
+        // every other app: a pull down anywhere (pull_down_tick); the bottom edge's swipe up is gone (20 Dec)
         // a pull that starts in the top strip (status pill, grabber: above the page) closes it wherever the page is
         // scrolled, as on iOS
         active = s_panel == s_apps && drag_pull_is_app(p.y, PD_TOP_BAND, s_apps_grid != NULL, s_apps_grid ? lv_obj_get_scroll_y(s_apps_grid) : 0);
@@ -8609,7 +8607,7 @@ static void notes_drag_cb(lv_event_t *e)
         else active = false;
         break;
     case LV_EVENT_PRESSING:
-        // the panel can close under a held finger (17 Dec 7:34 PM crash: translate_y on NULL)
+        // the panel can close under a held finger (17 Dec crash: translate_y on NULL)
         if (active && !s_panel) active = false;
         if (active) {
             int32_t dy = ui_drag_move(&g, p.y);
@@ -8640,8 +8638,8 @@ static void notes_drag_cb(lv_event_t *e)
     }
 }
 
-// ---- Pull down closes every app (owner 20 Dec 12:29-12:35 PM: "all surfaces come up and then they can all be swiped
-// down ... alerts is the only difference"). One place for every panel on home's screen (Settings and its pages,
+// ---- Pull down closes every app (20 Dec).
+// One place for every panel on home's screen (Settings and its pages,
 // Haptics, Cameras, Guide, Pals, Notes): the drawer keeps its own (notes_drag_cb), Music has its own pull
 // (music_pull_home), and the camera player over an app its own swipes. Read from the pointer each tick, so a list
 // or a button under the finger needn't pass the drag on. A press that starts with no scrolled list under it and
@@ -8650,11 +8648,11 @@ static void notes_drag_cb(lv_event_t *e)
 //
 // Messages is the one surface that isn't a panel (the chat sheet, s_v[SHEET_CHAT]), and its list is bottom-anchored:
 // it opens on the newest message, so a pull down on the bubbles means "show me older ones" and the list is almost
-// never at its top. Top edge only (owner's pick, 20 Dec 1:07 PM, option a): a pull that starts in the top band
+// never at its top. Top edge only (owner's pick, 20 Dec, option a): a pull that starts in the top band
 // (y < PD_CHAT_BAND: the pill and the faded strip above the first bubble) closes Messages; a pull on the bubbles
 // always scrolls the history, even at the oldest message or in a short chat. The close is the
 // chat's own spring (settle_v) and marks s_chat_swiped, so the ask is cancelled as the swipe up did (main.c).
-// Easier (owner 20 Dec 3:24 PM: "still a bit hard to drag down messages"; the log showed runs of spring-backs, pulls
+// Easier (20 Dec: Messages was hard to drag down; the log showed runs of spring-backs, pulls
 // that let go short of half): the band takes the pill and the title area, and Messages closes past a third (a flick
 // projected past a third counts too). Messages only: every other app keeps past half.
 #define PD_CHAT_BAND 110
@@ -8735,7 +8733,7 @@ static void pull_down_tick(lv_timer_t *t)
         }
         s_pd.mode = 1;
         // where the finger landed, not where this tick first saw it: a quick pull from the very top is caught by the
-        // top band, and every app measures it from the same place (owner 20 Dec 1:49 PM: Messages "inconsistent")
+        // top band, and every app measures it from the same place (20 Dec: Messages "inconsistent")
         if (!ui_fps_down_point(&s_pd.p0)) s_pd.p0 = p;
         s_pd.panel = s_pd.chat ? s_chat_sheet : s_panel;
         pd_find_scroller(s_pd.p0);
@@ -8774,7 +8772,7 @@ static void pull_down_tick(lv_timer_t *t)
         }
     }
     // only a pull this tick took (mode 2). A press it turned down (-1) is left alone till it lifts: it used to fall
-    // through here and move whatever s_pd last held, or NULL before the first pull since boot (20 Dec 13:09 panics,
+    // through here and move whatever s_pd last held, or NULL before the first pull since boot (20 Dec panics,
     // cause 28 at 0x30 in lv_obj_set_style_translate_y from here)
     if (s_pd.mode != 2) return;
     int32_t dy = ui_drag_move(&s_pd.g, p.y);
@@ -8840,7 +8838,7 @@ static const tpair_t T_TEXT[] = {
     { 0x7E766D, 0x8E8E92 },
     { 0x7A746C, 0xAEAEB2 },   // weak Wi-Fi
     { 0x4A4642, 0xC7C7CC },   // Wi-Fi off
-    // Muse-style Settings and Watching: black text on light (owner, 9 Dec)
+    // Muse-style Settings and Watching: black text on light (9 Dec)
     { 0xECECEC, 0x010101 },   // labels
     { 0xF2F2F2, 0x020202 },   // titles
     { 0xA0A0A0, 0x030303 },   // back arrow
@@ -8960,7 +8958,7 @@ static void theme_toggle(void)
 // ---------------------------------------------------------------- Music
 // A panel like Settings (music.c draws it). Its own finger code pages left and
 // right; up and down come here: the drawer rises over Music and the chat comes
-// down over it, following the finger like on home (owner, 11 Dec 7:35).
+// down over it, following the finger like on home (11 Dec).
 static void music_open_panel(void)   // display lock held
 {
     if (!s_music) {
@@ -9140,7 +9138,7 @@ static void cams_open_panel(void)   // display lock held
     camapp_shown();
     go(s_cams, LV_SCR_LOAD_ANIM_NONE);
 }
-// Haptics opens from Settings and goes back to it (owner, 21 Dec 12:53 PM; was the drawer's, 16 Dec 6:27 PM):
+// Haptics opens from Settings and goes back to it (21 Dec; was the drawer's, 16 Dec):
 // iOS-style, the app slides in from the right over Settings, which moves to -30 %, and back the other way,
 // 250 ms ease-out. Only these two move, only while they do.
 #define HLAB_SLIDE_MS 250
@@ -9202,9 +9200,8 @@ void nav_hlab_to_settings(void)
 // phase 0: the finger started up or down (dy's sign), 1: it moved, 2: let go (v px/ms, + = down).
 // Called from music.c's timer, in the LVGL task.
 static int s_music_sheet = -1;
-// A pull down on Music closes it to home, as every app; it never opens Messages or Alerts (owner 20 Dec 12:28 PM:
-// "if I swipe down, it should get rid of music and go to the home screen ... Alerts should only be available from
-// the home screen"). Music follows the finger down and leaves past half the screen or on a flick, else springs back.
+// A pull down on Music closes it to home, as every app; it never opens Messages or Alerts (20 Dec).
+// Music follows the finger down and leaves past half the screen or on a flick, else springs back.
 #define MUSIC_PULL_HOME 2
 static void music_pull_home(int phase, int dy, float v)
 {
@@ -9255,7 +9252,7 @@ void nav_music_sheet(int phase, int dy, float v)
 // once the chat or the drawer has fully come over Music, Music steps aside
 static void music_panel_tick(void)
 {
-    // no status bar over Music: it covered the speaker pill on Now playing (owner, 17 Dec 5:49 PM)
+    // no status bar over Music: it covered the speaker pill on Now playing (17 Dec)
     ui_status_hold(UI_STATUS_HOLD_MUSIC, s_music && s_panel == s_music && !lv_obj_has_flag(s_music, LV_OBJ_FLAG_HIDDEN));
     if (nav_music_sliding() && !gp_spring_running(s_music)) music_slide_end();   // whatever stopped it: never left as a picture
     if (s_pp_of && !gp_spring_running(s_pp_of) && s_pd.mode != 2 && s_drag == DRAG_NONE) panel_pic_end();   // (any app's)
@@ -9315,15 +9312,15 @@ void nav_init(lv_obj_t *home)
     // a flick coasts like iOS (0.998 per ms ~ 2% per 10 ms step; LVGL's default is 10%)
     for (lv_indev_t *in = lv_indev_get_next(NULL); in; in = lv_indev_get_next(in))
         if (lv_indev_get_type(in) == LV_INDEV_TYPE_POINTER) lv_indev_set_scroll_throw(in, 3);
-    ui_micro_tap_everywhere();   // every tap that acts clicks (owner, 16 Dec 10:21 PM)
+    ui_micro_tap_everywhere();   // every tap that acts clicks (16 Dec)
     mem_mark("nav: sheets, theme, gestures");
     bsp_display_unlock();
-    ui_status_init();   // the status strip at 12 o'clock, on every screen (owner, 17 Dec 2:04 PM)
+    ui_status_init();   // the status strip at 12 o'clock, on every screen (17 Dec)
     ui_status_silent(audio_incognito());
     ui_status_wifi(sync_connected());
 }
 
-// The chat's minute, for every other screen too (owner, 11 Dec 9:39): Settings and its
+// The chat's minute, for every other screen too (11 Dec): Settings and its
 // pages, the drawer, Pals, Watching and Alerts slide away to the pal after a minute
 // with no touch, silently. Never while listening, talking or a sound plays.
 static int64_t s_screens_busy_at;
@@ -9338,9 +9335,9 @@ static bool screens_busy(void)
 }
 // what's open besides home and the chat (the chat keeps its own clock, chat_idle_tick)
 // Music up as home (Sonos playing, mockup v5) is home: the idle return leaves it alone, unless it's
-// on another page or the Volume panel: then it goes back to Now playing, never closing (11 Dec 1:29)
+// on another page or the Volume panel: then it goes back to Now playing, never closing (11 Dec)
 static bool music_up_home(void) { return s_music && s_panel == s_music && music_wants_home(); }
-// Alerts isn't closed by the idle minute (owner 20 Dec 12:21 PM: it closed while being read): only by a gesture,
+// Alerts isn't closed by the idle minute (20 Dec: it closed while being read): only by a gesture,
 // a talk press, or the screen resting (main.c screen_doze). The Watching app still is.
 static bool screens_open(void) { return (s_panel && !(music_up_home() && !music_off_now())) || s_v[SHEET_TRAY] > 0 || (watch_active() && !watch_alerts_open()); }
 static bool screens_should_close(int64_t idle_ms, bool open, bool busy, bool dragging)
@@ -9365,7 +9362,7 @@ static void screens_idle_tick(void)
 
 // The books' sweep, every tick: an app panel showing that the books don't allow (pl_may_show: not the open one, not the
 // one under it while that one slides in, not one sliding away) is hidden as its close would. Nothing should get here;
-// if something does, it's said in the use log, and it never stays (owner 22 Dec 10:23 AM, the stuck Cameras). The
+// if something does, it's said in the use log, and it never stays (22 Dec, the stuck Cameras). The
 // drawer is a sheet till it lands, so only once its sheet is shut and still.
 static bool panel_moving(lv_obj_t *o)
 {
@@ -9391,7 +9388,7 @@ static void panels_tidy(void)
     if (drawer_icons_held() && !panel_showing(s_apps)) drawer_icons_off();
     else if (drawer_icons_held() && s_panel == s_apps) drawer_icons_pump(1.0f);   // (the pal's frames, if they were waited for)
 }
-// Home's buttons (owner 22 Dec 10:24 AM: "The music and microphone icons should only exist on the home page"): home is
+// Home's buttons (22 Dec): home is
 // the active screen and settled: no app open, under one or still showing, no sheet open or moving, no player over it
 bool nav_home_settled(void)
 {
@@ -9424,8 +9421,8 @@ void nav_tick(void)
     // a sheet never stays half open: no finger on it and no spring running
     // means a lost release (owner's drawer stuck half way, 9 Dec)
     // Never Messages while the shared pull holds it (pull_down_tick, mode 2): its finger is on it, s_drag stays NONE.
-    // It used to be taken back up mid-pull, every pull that lasted past this tick (owner 20 Dec 3:24-3:30 PM: "still
-    // really struggling to get messages down"; battery.log 15:30: four springs back open, no let-go logged)
+    // It used to be taken back up mid-pull, every pull that lasted past this tick (20 Dec: Messages was still hard to pull down;
+    // battery.log 15:30: four springs back open, no let-go logged)
     if (s_drag == DRAG_NONE)
         for (int w = 0; w < 2; w++) {
             int which = w ? SHEET_CHAT : SHEET_TRAY;

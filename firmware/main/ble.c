@@ -1,4 +1,4 @@
-// Bluetooth LE nudges from the Mac (owner, 19 Dec 11:30 AM; docs/BLE.md). The keychain is a
+// Bluetooth LE nudges from the Mac (19 Dec; docs/BLE.md). The keychain is a
 // NimBLE peripheral with one write-only characteristic; PuffsBar on the Mac is the central and
 // writes signed 20-byte nudges (ble_logic.h). Nothing else crosses Bluetooth: what a nudge is
 // about is fetched over Wi-Fi with the usual signed, sealed requests.
@@ -60,7 +60,7 @@ static int64_t now_ms(void) { return esp_timer_get_time() / 1000; }
 
 // One line to battery.log (via use_log, copied to the Mac) and events.log, with internal RAM now,
 // its lowest since boot and largest block, and PSRAM free (KB): if the Bluetooth build ever runs
-// out, the lines before the reset say where it stood (owner, 19 Dec 12:05 PM: "good logging").
+// out, the lines before the reset say where it stood (19 Dec).
 // events.log only from the main loop: the NimBLE host task's 4 KB stack never writes the card
 // (two stack-overflow panics on 17 Dec came from card writes in a small task).
 static void note_in(const char *what, int code, bool card)

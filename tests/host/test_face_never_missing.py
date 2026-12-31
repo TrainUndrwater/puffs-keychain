@@ -1,5 +1,5 @@
-"""23 Dec 7:01 PM (owner): "Background missing" and "Clicking alerts doesn't play video" and "Animated gifs not
-animated after clicking to full page": PSRAM in pieces (largest 296 KB). The face's 434 KB frames never came back
+"""23 Dec: the background was missing and alerts didn't play their video and animated drawings stood still:
+PSRAM in pieces (largest 296 KB). The face's 434 KB frames never came back
 after the camera player, a hidden face's replacement was never loaded, and 464 px frames were refused by 352 px
 buffers. Source checks that each fix is in the build."""
 import unittest

@@ -1,4 +1,4 @@
-"""29 Dec 1:42 PM: long words in the bar at the top of home ran off the round glass. Every text it can show fits,
+"""29 Dec: long words in the bar at the top of home ran off the round glass. Every text it can show fits,
 with the widest battery state, and a name of any length is cut (ui_status_logic.c)."""
 import ctypes
 import math
@@ -100,7 +100,7 @@ class StatusFit(unittest.TestCase):
         self.assertIn("ui_status_max_w(466, PILL_Y), text_w, &f);", u)
         self.assertEqual(u.count("lv_label_set_text(l, "), 1)      # one place sets the words, the ones that fit
         self.assertIn("lv_label_set_text(l, f.text);", u)
-        self.assertIn("if (f.div >= 0 && (f.bell || b.known)) {", u)      # no line with nothing after it (home, 29 Dec 8:16 PM)
+        self.assertIn("if (f.div >= 0 && (f.bell || b.known)) {", u)      # no line with nothing after it (home, 29 Dec)
         self.assertNotIn("Starting music in", m)
         self.assertIn('strncmp(what, "barsay ", 7)', read("nav.c"))
 

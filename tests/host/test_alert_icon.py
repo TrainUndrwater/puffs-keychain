@@ -1,4 +1,4 @@
-"""Owner, 13 Dec 11:11: a mail alert showed a circle with a question mark. Two causes: the bridge
+"""13 Dec: a mail alert showed a circle with a question mark. Two causes: the bridge
 gives a yes/no question from mail the type "question" (companion/puffs_watch.py alert_type), which
 the icon drew as "?", and the perf run's made-up alerts used the type "mail", which is no type."""
 import ctypes

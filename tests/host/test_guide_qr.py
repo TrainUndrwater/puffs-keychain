@@ -1,5 +1,5 @@
-"""Guide app (owner, 19 Dec 1:19 PM: "New app in drawer, a QR code people can scan to navigate to
-guide.html"; mockup firmware/mockups/guide-qr OK'd 1:52 PM, orange icon). Presence checks, plus the
+"""Guide app (19 Dec: an app with a QR code for the guide;
+mockup firmware/mockups/guide-qr OK'd 1:52 PM, orange icon). Presence checks, plus the
 baked QR picture really holds the guide URL."""
 import re
 import unittest
@@ -31,7 +31,7 @@ def qr_pixels():
 class GuideQr(unittest.TestCase):
     def test_drawer_tile(self):
         nav = (FW / "nav.c").read_text()
-        self.assertIn('icon_tile(TILE_GUIDE, APPS_COL(2), APPS_ROW(1) + APPS_GRID_Y, &icon_guide, "Guide");', nav)   # second row, right (21 Dec 12:53 PM)
+        self.assertIn('icon_tile(TILE_GUIDE, APPS_COL(2), APPS_ROW(1) + APPS_GRID_Y, &icon_guide, "Guide");', nav)   # second row, right (21 Dec)
         self.assertIn("case TILE_GUIDE: guide_open_panel(); break;", nav)
         cm = (FW / "CMakeLists.txt").read_text()
         self.assertIn('"icons_z.c"', cm)   # its icon deflated there (27 Dec)
@@ -96,7 +96,7 @@ class GuideQr(unittest.TestCase):
         s = (FW / "icon_guide.c").read_text()
         body = re.search(r"static const uint8_t icon_guide_px\[\] = \{(.*?)\n\};", s, re.S).group(1)
         b = bytes(int(x) for x in re.findall(r"\d+", body))
-        S = 100   # the drawer's size: last night's again (owner, 21 Dec 2:14 PM)
+        S = 100   # the drawer's size: last night's again (21 Dec)
         self.assertEqual(len(b), S * S * 3)
         a = b[S * S * 2:]
         self.assertEqual(a[12 * S + 12], 0)    # round, like the others

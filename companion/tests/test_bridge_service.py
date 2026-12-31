@@ -1,4 +1,4 @@
-"""The bridge as a background service (owner, 11 Dec 7:22: "Mac took too long",
+"""The bridge as a background service (11 Dec: the Mac took too long,
 "Address already in use" tracebacks): one instance only, a /health check, and a
 LaunchAgent that keeps it running at normal priority with the Mac awake."""
 import json, subprocess, sys, threading, unittest
@@ -44,20 +44,20 @@ class LaunchAgent(unittest.TestCase):
         import plistlib
         p = plistlib.loads(out.encode())
         # through osascript: macOS's Local Network check blocked the LaunchAgent's own
-        # Python from the speakers and the keychain (owner chose this, 11 Dec 8:59)
+        # Python from the speakers and the keychain (11 Dec)
         self.assertEqual(p["ProgramArguments"][:2], ["/usr/bin/osascript", "-e"])
         script = p["ProgramArguments"][2]
         self.assertIn("exec /usr/bin/caffeinate -i -s '/p' puffs_bridge.py >> '/e' 2>&1", script)
         self.assertTrue(script.startswith('do shell script "cd \'/c\' && '))
         self.assertEqual(p["ProcessType"], "Interactive")   # no App Nap, normal priority
         self.assertTrue(p["RunAtLoad"])
-        # launchd's PATH has no Homebrew: whisper-cli wasn't found and the bridge exited (11 Dec 7:28)
+        # launchd's PATH has no Homebrew: whisper-cli wasn't found and the bridge exited (11 Dec)
         self.assertTrue(p["EnvironmentVariables"]["PATH"].startswith("/opt/homebrew/bin:"))
         self.assertEqual(p["KeepAlive"], {"SuccessfulExit": False})   # "already running" exits 0: no restart loop
 
 
 class ICloudVault(unittest.TestCase):
-    """Under launchd, an evicted vault file failed with Errno 11 (11 Dec 7:28)."""
+    """Under launchd, an evicted vault file failed with Errno 11 (11 Dec)."""
     def test_policy_is_set_before_serving(self):
         if sys.platform == "darwin":
             self.assertTrue(puffs_bridge.allow_icloud_downloads())
@@ -66,7 +66,7 @@ class ICloudVault(unittest.TestCase):
 
 
 class ICloudOnlyNotes(unittest.TestCase):
-    """An ask never waits on a note that's only in iCloud (11 Dec 7:18: 9 minutes)."""
+    """An ask never waits on a note that's only in iCloud (11 Dec: 9 minutes)."""
     def test_dataless_files_are_skipped_and_fetched_later(self):
         import os, tempfile
         from unittest import mock
@@ -91,7 +91,7 @@ if __name__ == "__main__":
 
 
 class WarmNotesAtStart(unittest.TestCase):
-    """The first ask after a restart spent 3.6 s reading the notes (11 Dec 9:02)."""
+    """The first ask after a restart spent 3.6 s reading the notes (11 Dec)."""
     def test_warm_reads_notes_and_an_ask_after_is_fast(self):
         import tempfile, puffs_tools
         with tempfile.TemporaryDirectory() as d:

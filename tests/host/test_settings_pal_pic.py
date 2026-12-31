@@ -1,5 +1,5 @@
-"""Settings' character picture (owner photo, 21 Dec: "the avatar is not really centered ... Dog is just barely seeing
-its face"): pals_logic.c's pal_head_find / pal_head_bake, compiled on the Mac. One rule finds every pal's head, so the
+"""Settings' character picture (21 Dec):
+pals_logic.c's pal_head_find / pal_head_bake, compiled on the Mac. One rule finds every pal's head, so the
 picture is the head and face in a filled round tile. Checked against a Python copy of the rule on the real idle stills
 (the SD card copy on this Mac, or PUFFS_SPRITES=<dir with <pal>/idle.bin>), and on drawn pals that always run.
 PAL_PIC_OUT=dir also writes each pal's baked picture there (<pal>.bin, RGB565A8)."""

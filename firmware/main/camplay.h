@@ -1,7 +1,7 @@
-// Camera clips that play (owner OK'd camera-surfaces.png, 18 Dec 8:30 AM): the wake-up
+// Camera clips that play (owner OK'd camera-surfaces.png, 18 Dec): the wake-up
 // full screen, the newest camera card in the alert stack and the camera card in Messages
 // all play the event's 10 frames (0.4 s apart, as the Mac grabbed them) instead of one still.
-// Since 18 Dec 9:02 PM (owner: "The event's clip, smooth"): 25 frames, 0.1 s apart, at the still's
+// Since 18 Dec: 25 frames, 0.1 s apart, at the still's
 // size, saved to the SD card when the alert arrives; opening it plays them once over the still.
 //
 // One clip plays at a time, the last one started. Its frames come from the Mac one at a
@@ -68,8 +68,8 @@ void camplay_fetch(void);
 
 void camplay_tick(void);   // main loop: a fetched frame goes on screen (takes the display lock)
 
-// The SD card keeps each camera alert's JPEG frames (owner, 18 Dec 12:31 PM: "store them on the
-// SD card ... expire after 48 hours"; a tap then plays at once, no wait on the Mac). watch.c's
+// The SD card keeps each camera alert's JPEG frames (18 Dec: kept on the SD card for 48 hours;
+// a tap then plays at once, no wait on the Mac). watch.c's
 // worker calls camplay_cache(id) for each camera alert it knows (cheap once done: it remembers),
 // and camplay_cache_prune() now and then. Playback reads the card first, then the Mac.
 #define CAMPLAY_KEEP_S (48 * 3600)

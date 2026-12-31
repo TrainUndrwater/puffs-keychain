@@ -1,4 +1,4 @@
-"""Asking for a picture is only a drawing (owner, 22 Dec 10:22 AM: "draw me a picture of the weather" gave the
+"""Asking for a picture is only a drawing (22 Dec: asking for a picture of the weather gave the
 weather and the drawing). On Puffs: no 300 ms weather hold for a draw ask, no weather card in a call it started by
 itself, and the two tools' words tell GPT which is which. The C runs here compiled."""
 import ctypes

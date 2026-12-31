@@ -37,7 +37,7 @@ size_t bigpool_take_mismatch(bigpool_pool_t *p);   // bytes the mismatched asks 
 size_t bigpool_cap(const bigpool_pool_t *p, const void *ptr);   // what one of ours holds (0: not one of ours)
 // PSRAM as a taker of big blocks sees it: the heap's free and largest, with the pooled blocks counted in
 void bigpool_room(const bigpool_pool_t *p, size_t heap_free, size_t heap_largest, size_t *free_now, size_t *largest);
-// An ask that would be served without a failed allocation (27 Dec 14:42: the face's fade asked for 288800 B with no
+// An ask that would be served without a failed allocation (27 Dec: the face's fade asked for 288800 B with no
 // such piece, each failure woke mem_rescue and gave its last-resort block away): a pooled block that serves it, else
 // the heap's largest piece with spare left over
 int bigpool_fits(const bigpool_pool_t *p, size_t n, size_t heap_largest, size_t spare);

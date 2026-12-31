@@ -104,14 +104,14 @@ class Maps(unittest.TestCase):
             self.assertFalse(self.l.maps_kit_read(C.byref(k), bad), bad)
 
     def test_only_an_address_is_asked_for(self):
-        for a, yes in (("85 Pike Street, Rivertown", 1), ("12B Oak Lane", 1), ("Lakeview Community Center", 2), ("Cafe Example, Rivertown", 2), ("", 0), ("400", 0), ("Zoom, Rivertown", 0),
+        for a, yes in (("85 Main Street, Rivertown", 1), ("12B Oak Lane", 1), ("Lakeview Community Center", 2), ("Cafe Example, Rivertown", 2), ("", 0), ("400", 0), ("Zoom, Rivertown", 0),
                        ("Microsoft Teams, Rivertown", 0), ("Oak Room 4", 0), ("Community Center, Rivertown", 0), ("TBD later on", 0), ("Alex's House, Rivertown", 0), ("https://x.example/a b c", 0), ("a" + "@b one two", 0),
                        ("St. Example's Church, Rivertown", 2)):
             self.assertEqual(self.l.maps_ask(a.encode()), yes, a)
-        u = self.url("maps_url_find", b"85 Pike St #2 & Co, Rivertown\xc3\xa9", None)
-        self.assertEqual(u, "https://api.mapbox.com/search/geocode/v6/forward?q=85%20Pike%20St%20%232%20%26%20Co%2C%20Rivertown%C3%A9&limit=1&types=address&autocomplete=false&access_token=" + TOKEN)
-        self.assertIn("&proximity=-89.60000,39.80000&", self.url("maps_url_find", b"85 Pike St", C.byref(At(39.8, -89.6, True))))
-        self.assertIsNone(self.url("maps_url_find", b"85 Pike St", None, n=120))       # too long is no request, never half of one
+        u = self.url("maps_url_find", b"85 Main St #2 & Co, Rivertown\xc3\xa9", None)
+        self.assertEqual(u, "https://api.mapbox.com/search/geocode/v6/forward?q=85%20Main%20St%20%232%20%26%20Co%2C%20Rivertown%C3%A9&limit=1&types=address&autocomplete=false&access_token=" + TOKEN)
+        self.assertIn("&proximity=-89.60000,39.80000&", self.url("maps_url_find", b"85 Main St", C.byref(At(39.8, -89.6, True))))
+        self.assertIsNone(self.url("maps_url_find", b"85 Main St", None, n=120))       # too long is no request, never half of one
 
     def test_only_a_sure_place(self):
         at = At()
@@ -134,7 +134,7 @@ class Maps(unittest.TestCase):
         home, near, far = At(39.8, -89.6, True), [-89.64, 39.85], [-120.0, 39.85]
         def f(name="Lakeview Community Center", at=near, kind="poi", city="Rivertown", flip=False):
             o = {"type": "Feature", "geometry": {"coordinates": at, "type": "Point"}, "properties": {"name": name, "mapbox_id": "x", "feature_type": kind,
-                 "context": {"place": {"name": "Not the name"}}, "full_address": f"1 Any St, {city}, Washington 98000, United States", "metadata": {"name": "] } trap \\"}}}
+                 "context": {"place": {"name": "Not the name"}}, "full_address": f"1 Any St, {city}, Illinois 62000, United States", "metadata": {"name": "] } trap \\"}}}
             return dict(reversed(o.items())) if flip else o
         def r(*fs, ask=b"Lakeview Community Center", h=home, cut=None):
             a = At()
@@ -194,7 +194,7 @@ class Maps(unittest.TestCase):
 
     def test_the_pictures_name(self):
         o = [C.create_string_buffer(12) for _ in range(3)]
-        for b, (t, a) in zip(o, ((1, b"85 Pike St"), (2, b"85 Pike St"), (1, b"86 Pike St"))):
+        for b, (t, a) in zip(o, ((1, b"85 Main St"), (2, b"85 Main St"), (1, b"86 Main St"))):
             self.l.maps_id(b, t, a)
             self.assertRegex(b.value.decode(), r"^m[0-9a-f]{10}$")
             self.assertTrue(C.CDLL(self.l._name).place_id_ok(b.value) & 1)

@@ -1,5 +1,5 @@
-"""Every button tap plays the tap buzz, Experimental's named Warning (owner, 20 Dec 3:29 PM; 7:01 PM: "the
-default vibration for all button taps including things like Tell Puffs", and the Click buzz switch gone).
+"""Every button tap plays the tap buzz, Experimental's named Warning (20 Dec; the default buzz for all button taps,
+and the Click buzz switch gone).
 Haptics home: Strength, Click volume, "0% = no click sound", Experimental, Taps, Settings."""
 import ctypes
 import re
@@ -79,7 +79,7 @@ int quick(void) { return s_quick; }
 
 
 class BuzzesThatGoWrongAreSaid(unittest.TestCase):
-    """Owner, 20 Dec 1:49 PM: inconsistent vibration, and the Mac's log had nothing about buzzes. battery.log now has a
+    """20 Dec: inconsistent vibration, and the Mac's log had nothing about buzzes. battery.log now has a
     minute's count (cut, slow, fault, skipped, dropped, how long taps took) and a line for one that went wrong."""
 
     def test_which_are_odd(self):
@@ -93,7 +93,7 @@ class BuzzesThatGoWrongAreSaid(unittest.TestCase):
             self.assertEqual(f(2, 3, 40, 90, 8), ord("f"))   # the chip's fault says most
 
     def test_bus_drops_are_counted_as_dropped(self):
-        # 27 Dec 20:04: 8 "buzz dropped ... stop failed" lines, and the minute's summary said 10 cut, 0 dropped
+        # 27 Dec: 8 "buzz dropped ... stop failed" lines, and the minute's summary said 10 cut, 0 dropped
         with tempfile.TemporaryDirectory() as d:
             so = Path(d) / "h.so"
             subprocess.run(["cc", "-shared", "-fPIC", "-o", str(so), str(FW / "haptic_logic.c")], check=True)
@@ -113,7 +113,7 @@ class BuzzesThatGoWrongAreSaid(unittest.TestCase):
         self.assertIn('%u dropped (%u stuck)', (FW / "main.c").read_text())
         self.assertIn("|| out->stuck;", h)
 
-    def test_the_rated_ceiling_is_no_fault(self):   # 0x20 on 5 of 6 good taps at strength 100, 20 Dec 9:07 PM
+    def test_the_rated_ceiling_is_no_fault(self):   # 0x20 on 5 of 6 good taps at strength 100, 20 Dec
         with tempfile.TemporaryDirectory() as d:
             src, so = Path(d) / "m.c", Path(d) / "m.so"
             src.write_text('#include "haptic_logic.h"\nint broken(int ev) { return (ev & DA_BROKEN_MASK) != 0; }\n')
@@ -140,7 +140,7 @@ class BuzzesThatGoWrongAreSaid(unittest.TestCase):
 
 
 class OneTapOneBuzz(unittest.TestCase):
-    """Owner, 20 Dec 1:49 PM: tapping in Messages gave a hard long buzz, then a short one. A tap's Silent on is
+    """20 Dec: tapping in Messages gave a hard long buzz, then a short one. A tap's Silent on is
     the only buzz for 300 ms: the equalizer's Thinking (the mic tap) and text ticks wait it out. A model of
     the paths, on the real gate functions: a tap at t=0, then everything that can ask for a buzz after it."""
     @classmethod
@@ -200,7 +200,7 @@ class ClickBuzzPresence(unittest.TestCase):
         src = (FW / "haptic_lab.c").read_text()
         home = src[src.index("static void build_home(lv_obj_t *pg)"):]
         home = home[:home.index("\n}\n")]
-        # Strength and Click volume first, then one Advanced row (owner, 21 Dec 12:53 PM)
+        # Strength and Click volume first, then one Advanced row (21 Dec)
         order = ['"Strength"', "click_vol_slider(pg);", '"0% = no click sound"', 'nav_card(pg, "Advanced"']
         at = [home.index(k) for k in order]
         self.assertEqual(at, sorted(at))
@@ -220,7 +220,7 @@ class ClickBuzzPresence(unittest.TestCase):
         h = (FW / "haptic.c").read_text()
         click = h[h.index("bool haptic_click(const char *as, bool sound)"):]
         click = click[:click.index("\n}\n")]
-        # the tap is Experimental's named Warning (owner, 20 Dec 3:29 PM; Silent on before), with its saved edits
+        # the tap is Experimental's named Warning (20 Dec; Silent on before), with its saved edits
         self.assertIn('int i = haptic_click_is_buzz(as) ? hx_named_index("warning") : sel;', click)
         self.assertNotIn('hx_named_index("silent.on")', click)
         self.assertIn("haptic_hx_edits(i, ed);", click)
@@ -241,7 +241,7 @@ class ClickBuzzPresence(unittest.TestCase):
         u = (FW / "ui_micro.c").read_text()
         self.assertIn("    s_tapped_on_press = tap_now();", u)   # a text tick in the way: no lost buzz
 
-    def test_pills_buzz(self):   # (Add context over the video, owner 22 Dec 9:11 AM; the pills in Messages buzz the same way)
+    def test_pills_buzz(self):   # (Add context over the video, 22 Dec; the pills in Messages buzz the same way)
         c = (FW / "cam_alert.c").read_text()
         hint = c[c.index("lv_obj_set_ext_click_area(s_hint, 16);"):][:400]
         self.assertIn("ui_press_add(s_hint);", hint)              # on the player: the shared press, so the shared tap
@@ -253,7 +253,7 @@ class ClickBuzzPresence(unittest.TestCase):
         self.assertLess(play.index("ui_micro_tap();"), play.index("return;"))   # ...whatever the pill is
 
     def test_the_buzz_comes_before_the_buttons_action(self):
-        """The drawer's Messages tile buzzed late and stretched (20 Dec 7:16 PM): its opening ran first, and the
+        """The drawer's Messages tile buzzed late and stretched (20 Dec): its opening ran first, and the
         screen's drawing held the motor's task up. Every tile now gets the one tap buzz, at once, and no other."""
         p, n, h = ((FW / f).read_text() for f in ("ui_press.c", "nav.c", "haptic.c"))
         self.assertIn("lv_obj_add_event_cb(o, press_cb, LV_EVENT_CLICKED | LV_EVENT_PREPROCESS, NULL);", p)

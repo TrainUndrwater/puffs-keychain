@@ -49,7 +49,7 @@ def round_png(path):
     Path(str(path)[:-4] + ".jpg.b64").write_text(base64.b64encode(b.getvalue()).decode())
 
 
-if a.via_bridge:   # owner, 23 Dec 10:57 AM: Claude can look at the screen without asking
+if a.via_bridge:   # 23 Dec: Claude can look at the screen without asking
     import time
     base = f"http://127.0.0.1:{cfg.get('bridge_port', 8765)}/api/shot"
     ask = base + (f"?screen={a.screen}" if a.screen else "")

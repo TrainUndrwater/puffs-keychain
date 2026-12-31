@@ -1,4 +1,4 @@
-"""Battery (owner, 17 Dec 10:36 PM): the mics are open only while something listens, and the
+"""Battery (17 Dec): the mics are open only while something listens, and the
 speaker's amplifier is cut after 5 s of quiet."""
 import unittest
 from pathlib import Path

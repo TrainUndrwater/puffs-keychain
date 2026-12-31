@@ -1,6 +1,5 @@
-// ui_carousel.h: side-by-side full-screen pages, Sonos' way, for every screen that has them (owner, 23 Dec 8:10 AM:
-// "this should just follow the same carousel paradigm as the music switcher. So the dragging paradigm should just be a
-// standard library used by both things"). The strip follows the finger 1:1 (ui_drag), stretches past the ends
+// ui_carousel.h: side-by-side full-screen pages, Sonos' way, for every screen that has them (23 Dec).
+// The strip follows the finger 1:1 (ui_drag), stretches past the ends
 // (gp_rubber), and on letting go the flick is projected, one page a swipe, and Sonos' spring takes it there; the screen
 // learns of the new page only when the spring has settled (done), never before. Music and the Gallery use it.
 #pragma once

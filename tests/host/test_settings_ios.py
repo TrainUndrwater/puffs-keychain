@@ -1,4 +1,4 @@
-"""Settings in iOS style (owner, 17 Dec 10:54 AM, from the mock-up): grouped cards with section
+"""Settings in iOS style (17 Dec, from the mock-up): grouped cards with section
 headers, coloured icon tiles, green switches, the sliders inside their card; same rows as before."""
 import os, re, unittest
 
@@ -12,7 +12,7 @@ class SettingsIosStyle(unittest.TestCase):
     def test_groups_and_headers(self):
         s = self.s
         self.assertIn('static lv_obj_t *m_group(lv_obj_t *pg, const char *header)', s)
-        for h in ('HOME SCREEN', 'RECORDING', 'ABOUT'):   # 21 Dec 12:53 PM: DISPLAY, SPEAKER, VOICE, STATUS went; UI at 7:13 PM (Classic gone)
+        for h in ('HOME SCREEN', 'RECORDING', 'ABOUT'):   # 21 Dec: DISPLAY, SPEAKER, VOICE, STATUS went; UI at 7:13 PM (Classic gone)
             self.assertIn(f'm_group(pg, "{h}");', s)
         self.assertIn('if (!s_m_grp) m_group(pg, NULL);', s)
 
@@ -47,7 +47,7 @@ class SettingsIosStyle(unittest.TestCase):
 
 
 class BatteryPage(unittest.TestCase):
-    """Settings > Battery (owner, 17 Dec 11:12 AM): readings made off the screen's task, only while Settings is open."""
+    """Settings > Battery (17 Dec): readings made off the screen's task, only while Settings is open."""
     def test_page_and_reader(self):
         s = open(NAV).read()
         p = open(os.path.join(os.path.dirname(NAV), 'power.cpp')).read()
@@ -66,7 +66,7 @@ class BatteryPage(unittest.TestCase):
 
 
 class VoicePage(unittest.TestCase):
-    """Settings > Sound & voice > Voice is its own page (owner, 19 Dec 7:50 AM), and back goes to Sound."""
+    """Settings > Sound & voice > Voice is its own page (19 Dec), and back goes to Sound."""
 
     def test_row_opens_the_page_and_back_is_sound(self):
         s = open(NAV).read()
@@ -88,7 +88,7 @@ def part(s, head):
 
 
 class Redesign21Dec(unittest.TestCase):
-    """Owner, 21 Dec 12:53 PM (approved design, then the battery bar): the character card with a battery bar,
+    """21 Dec (approved design, then the battery bar): the character card with a battery bar,
     Display, AI, Sound & voice, Haptics | General; AI above Sound & voice; General holds Wi-Fi, Mac, Battery
     and ABOUT (Version, Card); Battery opens from General and the bar and goes back to its opener."""
 

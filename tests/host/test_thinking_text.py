@@ -1,4 +1,4 @@
-"""Chat haptics. Owner, 17 Dec 5:51 PM: a tap each time a block of text appears. 18 Dec 9:53 AM: no
+"""Chat haptics. 17 Dec: a tap each time a block of text appears. 18 Dec: no
 Thinking vibration at all (too many vibrations while text renders), and the text tap is exactly the
 Selection click, once per sentence: rate-limited, never under a finger, not on restored bubbles, and
 never both chat and home for the same words."""
@@ -30,12 +30,12 @@ class TextTick(unittest.TestCase):
 
     def test_where_text_appears_once(self):
         self.assertIn("if (chat_text != nav_chat_open()) return false;", U)   # only the screen that's showing
-        self.assertIn("ui_micro_text_shown(buf, &s_live_sents, true);", N)   # every new word, not each sentence (21 Dec 2:09 PM)
+        self.assertIn("ui_micro_text_shown(buf, &s_live_sents, true);", N)   # every new word, not each sentence (21 Dec)
         b = N[N.index("static lv_obj_t *bubble(const char *text, bool you)"):]
         b = b[:b.index("\n}\n")]
         self.assertNotIn("ui_micro_text_tick", b)   # restored bubbles stay quiet
 
-    def test_errors_click(self):   # owner, 18 Dec 10:43 AM: a Mac error's words didn't vibrate
+    def test_errors_click(self):   # 18 Dec: a Mac error's words didn't vibrate
         f = N[N.index("void nav_chat_fail("):]
         f = f[:f.index("\n}\n")]
         self.assertIn("ui_micro_text_tick(true);", f)
@@ -43,7 +43,7 @@ class TextTick(unittest.TestCase):
         st = st[:st.index("\n}\n")]
         self.assertIn("ui_micro_text_tick(false);", st)
 
-    def test_your_words_click(self):   # 10:43 AM: "my words when they are rendering it also doesn't vibrate"
+    def test_your_words_click(self):
         y = N[N.index("static void you_set(const char *text)"):]
         y = y[:y.index("\n}\n")]
         self.assertIn("ui_micro_text_shown(text, &was, true)", y)

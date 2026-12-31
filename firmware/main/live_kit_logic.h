@@ -1,5 +1,5 @@
-// GPT calls while the Mac is off (owner, 21 Dec 6:59-7:00 PM: "this is just a personal device that never leaves
-// home ... I'm not concerned about that"). Puffs keeps a copy of the Mac's OpenAI key and the call's settings (the
+// GPT calls while the Mac is off (21 Dec).
+// Puffs keeps a copy of the Mac's OpenAI key and the call's settings (the
 // "kit", from the Mac's GET /live/kit) and starts the call with OpenAI by itself when the Mac doesn't answer.
 // The parts that need no hardware, tested on the Mac (tests/host/test_mac_off_calls.py).
 #pragma once
@@ -44,7 +44,7 @@ live_ev_t live_solo_event(const char *type);
 // The session id OpenAI sent: letters, digits, _ and -, 1 to 200 of them (as puffs_live.py checks)
 bool live_sid_ok(const char *sid);
 
-// ---- the Mac lost mid-call (owner, 22 Dec 11:54 AM: "Lost your Mac, so I ended the call" at -71 dBm). The sound
+// ---- the Mac lost mid-call (22 Dec: "Lost your Mac, so I ended the call" at -71 dBm). The sound
 // goes straight to OpenAI, so the call goes on by itself: only if OpenAI's answer came (the session is there) and
 // nothing else is ending it
 bool live_carry_on(bool answered, bool stopping, bool down);

@@ -1,4 +1,4 @@
-"""22 Dec 11:21 AM: free internal RAM hit 6 KB in the minute a Mac-off call ended, a drawing landed and the camera
+"""22 Dec: free internal RAM hit 6 KB in the minute a Mac-off call ended, a drawing landed and the camera
 player opened three times (aborts came near 7 KB before). What held it now leaves internal RAM or waits for room,
 and the next low point explains itself in the battery log."""
 import ctypes, pathlib, re, subprocess, tempfile, textwrap, unittest
@@ -119,7 +119,7 @@ class UseLogQueue(unittest.TestCase):
         self.assertLess(s.index("owner_guard_refuse(what)"), s.index('if (strncmp(what, "camera ", 7)) use_log_test();'))
 
     def test_a_calls_lines_have_their_own_places(self):
-        """28 Dec 8:44: a call ended as a clip opened over it, 7 lines lost: the call's own never are"""
+        """28 Dec: a call ended as a clip opened over it, 7 lines lost: the call's own never are"""
         for i in range(46):
             self.lib.use_log(b"line %d" % i)
         for i in range(17):

@@ -3,7 +3,7 @@ import os
 import time
 import urllib.error
 
-# 27 Dec 9:15: an upload froze the home face for a minute while the owner used Puffs. Puffs now answers 409 "in use:
+# 27 Dec: an upload froze the home face for a minute while the owner used Puffs. Puffs now answers 409 "in use:
 # touched N s ago" within 3 min of a touch (and stops a file mid-way when one comes, closing the connection). Then
 # this waits, asking every 30 s for up to 60 min with one line said, and sends that file again; the files already
 # sent in this run stay in <pal>.new on the card and aren't sent again.

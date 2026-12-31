@@ -1,4 +1,4 @@
-// haptic_event.h: haptics phase 2 (owner, 17 Dec 1:06 PM: "be ambitious", Apple-style). A pattern is
+// haptic_event.h: haptics phase 2 (17 Dec: Apple-style, Apple-style). A pattern is
 // a short list of events, like Core Haptics / AHAP: a transient (a tap) or a continuous buzz, each with
 // an intensity and a sharpness (0-100 here for 0.0-1.0), a start time, and for a buzz a length, an
 // attack and decay, and optional intensity / sharpness curves. hx_render turns one into segments the

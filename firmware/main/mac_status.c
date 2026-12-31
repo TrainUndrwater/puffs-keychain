@@ -47,7 +47,7 @@ static double s_draw_seq;   // -1: not seen yet, so old news isn't announced at 
 #define POLL_IDLE_MS 20000  // nobody around: a quarter of the Wi-Fi wake-ups (efficiency, 10 Dec)
 #define ACTIVE_MS   120000
 #define BODY_MAX    2048
-// The Mac speaks up (owner, 19 Dec: option 4): at home, once the bridge has shown it can hold an
+// The Mac speaks up (19 Dec: option 4): at home, once the bridge has shown it can hold an
 // answer ("v" in it), each check-in asks it to hold up to HOLD_S until something changes. A resting
 // keychain then makes about one request a minute instead of 3 to 12, and a camera event arrives
 // within a second. An older bridge answers at once with no "v": the 5 s / 20 s cadence stays.
@@ -147,7 +147,7 @@ static volatile int s_checks;
 int mac_status_checks(void) { return s_checks; }
 
 static volatile bool s_gone;      // /status unanswered 3 times in a row over 15 s, outside a call (mac_gone)
-static volatile bool s_call_unreached;   // a call found the Mac not answering (22 Dec 6:46 AM: 11 s to connect, twice):
+static volatile bool s_call_unreached;   // a call found the Mac not answering (22 Dec: 11 s to connect, twice):
 void mac_call_unreached(void) { s_call_unreached = true; }   // the next calls go straight to OpenAI until it answers again
 bool mac_known_offline(void) { return s_gone || s_call_unreached; }
 

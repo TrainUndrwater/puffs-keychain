@@ -1,4 +1,4 @@
-"""The record screen's strip shows what you say (owner photo, 19 Dec 12:53 PM: the speech bars were
+"""The record screen's strip shows what you say (owner photo, 19 Dec: the speech bars were
 almost all at full height). Each 85 ms pill is the window's RMS in dBFS, placed between a tracked noise
 floor and speech level: silence is a dot, speech spreads over the range, under ~10% at full height,
 whether the voice is close and loud or further away."""

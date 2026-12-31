@@ -47,8 +47,8 @@ void de_order_move(int8_t *order, int n, int from, int to)
     order[to] = id;
 }
 
-// A part-filled last row sits centred (owner, 23 Dec 7:36 AM: "if there's a single icon on a single row, it'll be
-// centered"): its c icons start (DE_COLS - c) half-columns in. Full rows don't move.
+// A part-filled last row sits centred (23 Dec):
+// its c icons start (DE_COLS - c) half-columns in. Full rows don't move.
 static int row_count(int r, int n)
 {
     int last = n > 0 ? (n - 1) / DE_COLS : 0;

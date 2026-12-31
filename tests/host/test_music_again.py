@@ -1,4 +1,4 @@
-"""29 Dec, 12:18 PM: Sonos said it played, the leader was silent for 17 s and then stood there with its old queue; the next
+"""29 Dec: Sonos said it played, the leader was silent for 17 s and then stood there with its old queue; the next
 order to the same group worked. One guarded second order: the real rule (sonos_find_logic.c) and the real voice_watch from
 music.c, on a made-up clock, with a made-up speaker and search. Nothing is sent anywhere."""
 import ctypes

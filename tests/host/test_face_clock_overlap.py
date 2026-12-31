@@ -1,4 +1,4 @@
-"""Owner, 23 Dec 3:02 PM: "in general, faces should always overlap with clocks" (time still readable). The converter
+"""23 Dec: faces always overlap the clock (time still readable). The converter
 prints how much of the clock's digits a full-screen face covers and warns at none or most."""
 import sys
 import unittest

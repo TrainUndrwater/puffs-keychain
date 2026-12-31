@@ -1,5 +1,5 @@
-// What GPT can ask Puffs for in a call it started by itself, the Mac off (owner, 22 Dec 8:54 AM: "Let's build 1, 2,
-// and 3 today"): the forecast and the speakers, and a list for the screen. In a call through the Mac, the Mac's own tools do both.
+// What GPT can ask Puffs for in a call it started by itself, the Mac off (22 Dec):
+// the forecast and the speakers, and a list for the screen. In a call through the Mac, the Mac's own tools do both.
 // The parts that need no hardware (tests/host/test_solo_tools.py). The events are draw(subject)'s (draw_logic.h).
 #pragma once
 #include <stdbool.h>
@@ -17,7 +17,7 @@ lt_kind_t lt_kind(const char *name);   // a function tool's name: LT_WEATHER, LT
 // {"type":"response.item.create", ...function_call_output}. text: any words, escaped here. false: a call_id we won't echo
 bool lt_output(char *out, size_t n, const char *call_id, const char *text);
 
-// ---- the Mac lost mid-call (owner, 22 Dec 11:54 AM: "Lost your Mac, so I ended the call"). A call through the Mac
+// ---- the Mac lost mid-call (22 Dec). A call through the Mac
 // asks it for lookups ("client delegation": an id and the talk so far, no tool name). With the Mac gone Puffs answers
 // them itself: your last words pick one of its own tools, and anything else gets a short "the Mac isn't reachable".
 // draw: draw_intent(words), from the caller (draw_logic.h)
@@ -70,7 +70,7 @@ bool lt_commentary(char *out, size_t n, const char *delegation_id, const char *t
     "The Mac isn't reachable now, so reminders, notes, lists, mail, the calendar and the cameras have to wait until it's back; " \
     "say so in a few words if they ask. Puffs itself has the weather, the Sonos speakers and drawing, moving pictures too: call weather, " \
     "music and draw, and say only what their results say."
-// a list for their screen (owner, 22 Dec 12:23 PM: a recipe's ingredients and steps): the voice can't carry it, so the
+// a list for their screen (22 Dec: a recipe's ingredients and steps): the voice can't carry it, so the
 // list goes to Messages as Puffs' message for that turn (nav_chat_live_text) and GPT says a short version
 #define LT_SHOW_TEXT_JSON \
     "{\"type\":\"function\",\"name\":\"show_text\",\"description\":\"Show a list on their screen in Messages, as " \
@@ -80,7 +80,7 @@ bool lt_commentary(char *out, size_t n, const char *delegation_id, const char *t
     "\"required\":[\"markdown\"],\"additionalProperties\":false},\"strict\":true}"
 #define LT_SHOWN "It's on their screen. Say in a sentence or two that it's there; never read the list out."
 
-// a place card (owner, 22 Dec 1:12 PM "Build a maps card"; 1:17 PM "the Mac version with a card fallback"): with the Mac
+// a place card (22 Dec; the Mac's version, with a plain card as fallback): with the Mac
 // off it is the card without its map strip, made here (place_logic.h place_card_json): name, address, hours, chips
 #define LT_SHOW_PLACE_JSON \
     "{\"type\":\"function\",\"name\":\"show_place\",\"description\":\"Show a place card in Messages: the name, " \

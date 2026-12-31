@@ -1,5 +1,5 @@
-"""Music: one cheap check per feature or fix the owner asked for (owner, 16 Dec 7:03 PM: "every new
-light feature gets a small test to ensure that it made it into some larger branch"). Each check
+"""Music: one cheap check per feature or fix the owner asked for (16 Dec).
+Each check
 fails if a merge or another thread's work drops that change. Deeper tests live in test_music.py;
 where one already covers a feature fully, the line here names it. Add a line with every new
 Music feature, in the same commit. Run by tools/preflash.sh."""
@@ -26,7 +26,7 @@ def has(test, src, *needles):
 
 
 class MusicFeatures(unittest.TestCase):
-    def test_home_only_when_playing_and_snooze(self):   # 12 Dec 9:47 PM (test_music: HomeOpen)
+    def test_home_only_when_playing_and_snooze(self):   # 12 Dec (test_music: HomeOpen)
         has(self, LOGIC, 'if (snoozed) w = "you left Music";', '!strcmp(state, "playing")')
         has(self, MUSIC, "music_home_open(n->state, n->transport, others, s_snz.on, &why)",
             "music_snooze_start(&s_snz, playing_now(), w);")
@@ -144,12 +144,12 @@ class MusicFeatures(unittest.TestCase):
     def test_now_playing_220_fallback(self):   # 13 Dec: a bridge without 176 still gives art
         has(self, MUSIC, 'if (!fetch_pic(want, ART_SIZE, ART_N, false))')
 
-    def test_long_art_links_fit(self):   # 16 Dec 6:37 PM: Sonos Radio art, "&s=176" was cut off
+    def test_long_art_links_fit(self):   # 16 Dec: Sonos Radio art, "&s=176" was cut off
         n = int(re.search(r"static char url\[(\d+)\];", MUSIC).group(1))
         self.assertGreaterEqual(n, 1300)
         has(self, MUSIC, "if (w >= (int)sizeof(url))")
 
-    def test_white_semibold_small_text(self):   # 16 Dec 5:47 PM: grey hard to read
+    def test_white_semibold_small_text(self):   # 16 Dec: grey hard to read
         self.assertNotIn("inter_regular_17", MUSIC)
         has(self, MUSIC, "glow_label(l, &inter_semibold_17, 0xFFFFFF, subtitle)",
             "lv_obj_set_style_text_opa(front, LV_OPA_COVER, 0);",   # 19 Dec: the shadow's 35% no longer greys the white
@@ -160,15 +160,15 @@ class MusicFeatures(unittest.TestCase):
         has(self, NAV, "music_left_by_hand();", "panel_leave(466);")
         has(self, LOGIC, "#define PAGES  3")
 
-    def test_follow_finger_library(self):   # 17 Dec 4:37 PM (test_music: FollowFingerKeepsSwipes)
+    def test_follow_finger_library(self):   # 17 Dec (test_music: FollowFingerKeepsSwipes)
         has(self, MUSIC, "ui_page_follow(s_vp_list);", "ui_scroll_rubber(l);", "list_settle();")
 
-    def test_recent_tap_instant(self):   # 19 Dec 7:55 AM (test_music: RecentTapFeelsInstant)
+    def test_recent_tap_instant(self):   # 19 Dec (test_music: RecentTapFeelsInstant)
         has(self, MUSIC, "s_pend.on = i < s_d->nrec;", "xQueueSendToFront(s_q, &j, 0)", "#define MAC_DOWN_MS 30000",
             "#define FAST_POLL_EVERY 400")
         has(self, DIRECT, "#define QUEUE_ADD_MS 10000")
 
-    def test_covers_small_and_kept(self):   # 20 Dec 4:35 PM (test_music: CoversSmallAndKept)
+    def test_covers_small_and_kept(self):   # 20 Dec (test_music: CoversSmallAndKept)
         has(self, MUSIC, '"&f=jpg"', "music_ring_get(&s_jpg", "static bool jpg_decode(", "want[SP_ART_URL]")
         has(self, PARSE_H, "#define SP_ART_URL 512")
 

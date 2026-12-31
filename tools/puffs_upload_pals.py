@@ -67,7 +67,7 @@ if args.list:   # 23 Dec: which faces the card holds (Faces showed the first 16 
         sys.exit(f"Puffs didn't answer ({type(e).__name__}): is it awake and on Wi-Fi?")
     sys.exit(0)
 
-if args.retire:   # owner, 23 Dec 9:09 AM: hide reindeer v1/v2 from the switcher, keep them for later
+if args.retire:   # 23 Dec: hide reindeer v1/v2 from the switcher, keep them for later
     if not args.pals:
         sys.exit("--retire needs the pal names, e.g. --retire reindeer reindeer2")
     for pal in args.pals:

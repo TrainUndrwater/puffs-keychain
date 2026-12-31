@@ -1,4 +1,4 @@
-"""27 Dec 19:00: a 4.2 s connect lost 84 ms of the first words (the 4 s buffer). Now 8 s while connecting when PSRAM
+"""27 Dec: a 4.2 s connect lost 84 ms of the first words (the 4 s buffer). Now 8 s while connecting when PSRAM
 can spare it, freed once all of it went out; the kept 4 s one otherwise."""
 import ctypes
 import subprocess
@@ -88,7 +88,7 @@ class EarlyBig(unittest.TestCase):
         s = (FW / "live.c").read_text()
         task = s[s.index("static void live_task"):s.index("bool live_start(")]
         self.assertLess(task.index("live_early_big_ok(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)"), task.index("audio_live(on_mic);"))
-        # the big one is asked for before the small one is taken, which then isn't (30 Dec 8:41 AM: 803 KB free, the 128 KB one first, 3 s lost)
+        # the big one is asked for before the small one is taken, which then isn't (30 Dec: 803 KB free, the 128 KB one first, 3 s lost)
         self.assertLess(task.index("live_early_big_ok("), task.index("if (!big && !early_keep) early_keep = psram_top_alloc("))
         self.assertEqual(task.count("early_keep = psram_top_alloc("), 1)
         self.assertTrue(self.L.live_early_big_ok(803 * 1024, 589 * 1024))

@@ -1,4 +1,4 @@
-"""Two frame blocks taken once at boot, for good (26 Dec 8:35 AM: after a clip the face came back leaving a 280 KB
+"""Two frame blocks taken once at boot, for good (26 Dec: after a clip the face came back leaving a 280 KB
 hole, and the next alert played at 352 px; a single kept block made it worse, 9:36). The face's two frames on home,
 the player's pair when a clip or Gallery's moving drawing shows. bigbuf.c built on the Mac with stand-ins for the heap."""
 import ctypes
@@ -61,7 +61,7 @@ class FrameBlocks(unittest.TestCase):
         face = [self.bb.bigbuf_get(FACE, True) for _ in range(2)]
         self.assertEqual(self.bb.bigbuf_fixed_free(), 0)
         n0 = self.allocs()
-        for _ in range(5):   # alert, face back, alert (coordinator, 26 Dec 9:53 AM)
+        for _ in range(5):   # alert, face back, alert (coordinator, 26 Dec)
             for p in face:
                 self.bb.bigbuf_put(p)   # player mode: the face lets go
             self.bb.bigbuf_trim_all()   # (the pool's trim never frees them)
@@ -107,7 +107,7 @@ class Wired(unittest.TestCase):
         stop = g[g.index("static void anim_stop(void)"):][:900]
         self.assertIn("uint16_t *f = camplay_take_frame(s_vimg, &side);", stop)
         self.assertIn("s_full = f;", stop)
-        self.assertIn("s_gbuf = bigbuf_get_if_room(466 * 466 * 2, PSRAM_ROOM_SPARE);", g)   # only with room (27 Dec 16:56)
+        self.assertIn("s_gbuf = bigbuf_get_if_room(466 * 466 * 2, PSRAM_ROOM_SPARE);", g)   # only with room (27 Dec)
         self.assertIn("uint16_t *px = bigbuf_get((size_t)side * side * 2, false);", g)
         for gone in ("heap_caps_free(s_full)", "heap_caps_free(s_gbuf)", "heap_caps_free(old)", "heap_caps_free(s_nb[k])"):
             self.assertNotIn(gone, g)   # a heap_caps_free of a frame block would lose it for good
@@ -133,7 +133,7 @@ class Wired(unittest.TestCase):
         self.assertNotIn('"plays its frames"', g)   # said before anything moved (9:36: 0 frames shown)
 
     def test_gallery_frees_alerts_made_ahead_picture_before_a_drawing(self):
-        # 26 Dec 10:15: the first open after boot ran PSRAM dry (largest 49 KB): Alerts' warm picture held ~434 KB
+        # 26 Dec: the first open after boot ran PSRAM dry (largest 49 KB): Alerts' warm picture held ~434 KB
         g = (FW / "gallery.c").read_text()
         i = g.index("watch_warm_free();")
         self.assertLess(i, g.index("int gw = 0;"))

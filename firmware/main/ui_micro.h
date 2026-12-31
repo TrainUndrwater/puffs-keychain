@@ -40,7 +40,7 @@ bool ui_micro_hold_buzz(void);   // a held control opened its mode: a firm buzz,
 void ui_micro_tap(void);      // a control tap: Click's buzz, its sound half as loud
 void ui_micro_tap_everywhere(void);   // every tap on anything that acts clicks (call once, display locked)
 void ui_micro_ticks(int n);   // n Clicks (buzz and sound), slowing like a prize wheel: the pals switcher
-// Every slider clicks like a dial (owner, 17 Dec 1:04 PM, Volume feel B made the standard): one short
+// Every slider clicks like a dial (17 Dec, Volume feel B made the standard): one short
 // vibrate-only click per 1 % of the slider's range crossed, played UI_DETENT_GAP_MS apart, at most
 // UI_DETENT_MAX waiting, and nothing more once the finger lifts. Call begin on press, move on every
 // value change, end on release (LVGL task only).
@@ -68,8 +68,8 @@ bool ui_micro_todo_done(lv_obj_t *label);
 // Selection, at most one per 150 ms, never under a finger, and only from the screen that's showing
 // (chat_text: the chat's words; false: home's)
 bool ui_micro_text_tick(bool chat_text);   // true: it ticked
-// The one text tick for every bubble, yours and Puffs', live or Mac (owner, 21 Dec 2:09 PM: "anytime text is shown,
-// there's just a vibrate"): call it with a bubble's whole text each time it changes; it ticks when it holds more words
+// The one text tick for every bubble, yours and Puffs', live or Mac (21 Dec):
+// call it with a bubble's whole text each time it changes; it ticks when it holds more words
 // than *seen did (ui_text_words, host-tested), at most one every TEXT_GAP_MS, the rest let go, never queued
 bool ui_micro_text_shown(const char *text, int *seen, bool chat_text);   // true: it ticked
 int ui_text_words(const char *text);

@@ -1,7 +1,6 @@
 # Bluetooth LE nudges
 
-Owner, 19 Dec 11:30 AM: "cut a new branch for option Bluetooth low energy ... battery savings,
-especially on battery, would be huge." Branch `feature/ble-nudges` (off dev fe93410).
+19 Dec: an option to save battery. Branch `feature/ble-nudges` (off dev fe93410).
 
 ## What changes
 
@@ -18,7 +17,7 @@ especially on battery, would be huge." Branch `feature/ble-nudges` (off dev fe93
 ## Keychain (firmware/main/ble.c, rules in ble_logic.c)
 
 - NimBLE peripheral, one connection, no pairing or bonds. Bluetooth runs only on battery while the
-  screen rests (owner, 19 Dec 12:05 PM): nobody is using it then, so the controller's buffers never
+  screen rests (19 Dec): nobody is using it then, so the controller's buffers never
   meet Music, an ask or a camera clip. Awake or on the charger, Wi-Fi is on anyway; Bluetooth stops
   (its memory freed) after 10 s, so a quick glance doesn't drop the link.
 - Logging: every start, stop, connect and drop writes `bluetooth <what> <code> iram <free> low

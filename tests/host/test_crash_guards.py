@@ -1,5 +1,5 @@
 """21 Dec crashes on 93f4b0b, decoded with its ELF: 4:46 PM, newlib made the stdout lock as the light dot let go and
-internal RAM was out (abort); 5:15 PM, the main task's stack ran out. Guards and the numbers to watch them by."""
+internal RAM was out (abort); the main task's stack ran out. Guards and the numbers to watch them by."""
 import pathlib
 import unittest
 
@@ -34,7 +34,7 @@ class CrashGuards(unittest.TestCase):
         self.assertIn("iram at exit %u KB (blk %u)", m)
         self.assertIn("char line[240];", m)
 
-    def test_main_stack_has_room(self):   # 9d3339a overflowed main 22 s after boot (7:22 PM) and was rolled back
+    def test_main_stack_has_room(self):   # 9d3339a overflowed main 22 s after boot and was rolled back
         d = (FW.parent / "sdkconfig.defaults").read_text()
         self.assertIn("\nCONFIG_ESP_MAIN_TASK_STACK_SIZE=7168\n", d)   # 6.5 KB since 27 Dec (iram-1): 4.7 KB used at worst
         self.assertIn("static EXT_RAM_BSS_ATTR char line[240];", rd("main.c"))

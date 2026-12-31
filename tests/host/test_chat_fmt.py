@@ -1,5 +1,4 @@
-"""Lists in Puffs' bubbles (owner, 22 Dec 12:23 PM: a recipe "should be formatted. It's like here are the ingredients
-and here are the steps ... If it's just back-and-forth narrative, we don't need any proper formatting").
+"""Lists in Puffs' bubbles (22 Dec: a recipe is laid out as ingredients and steps; plain talk gets no formatting).
 chat_fmt_logic.c is compiled and run here; the presence tests check nav.c lays its lines out, live calls get show_text,
 and every prompt that makes Messages text carries the rule."""
 import ctypes

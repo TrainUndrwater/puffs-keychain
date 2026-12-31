@@ -234,7 +234,7 @@ See [Settings](#settings) below.
 * **Nothing is ever sent:** The puck only makes drafts. You send them yourself,
   from your mail app.
 * **Your own watches:** Ask the puck to keep an eye on something, like "watch
-  for concert tickets in Seattle".
+  for concert tickets in Chicago".
   * It says its plan and asks first. Say yes, no or a change ("check it
     hourly").
   * To-do watches are checked every 15 minutes, web watches daily

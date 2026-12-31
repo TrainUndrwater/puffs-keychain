@@ -1,4 +1,4 @@
-"""Messages: the space between bubbles is half as much again (owner, 22 Dec 5:34 PM); tails unchanged."""
+"""Messages: the space between bubbles is half as much again (22 Dec); tails unchanged."""
 import re
 import unittest
 from pathlib import Path

@@ -1,5 +1,5 @@
-"""Messages anchored at the bottom like iOS (owner, 19 Dec 8:32 AM: an opened camera alert was
-pinned to the top with the bottom half empty; 8:33 AM picked "All of Messages", chat-bottom.png)."""
+"""Messages anchored at the bottom like iOS (19 Dec: an opened camera alert was
+pinned to the top with the bottom half empty; picked, chat-bottom.png)."""
 import re
 import unittest
 from pathlib import Path
@@ -52,7 +52,7 @@ class ChatBottom(unittest.TestCase):
 
     def test_no_top_anchoring_left(self):
         self.assertNotIn("CHAT_MID_Y", NAV)
-        self.assertNotIn("Top-aligned (owner, 10 Dec)", NAV)
+        self.assertNotIn("Top-aligned", NAV)
         self.assertNotIn("the weather card as the newest row: its top at the top", NAV)
 
     def test_opened_camera_alert_at_the_bottom(self):

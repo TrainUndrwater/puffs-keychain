@@ -7,7 +7,7 @@ Turn a sprite sheet from the avatar page into files the keychain plays.
     python3 tools/sprites_to_sd.py ~/Downloads/flurry-sprites.png /Volumes/PUFFS
 
 Export the sheet (the avatar page's "Render sheet", or a Blender render). It
-has one row per state. The six-row contract (owner, 9 Dec) is, in order:
+has one row per state. The six-row contract (9 Dec) is, in order:
 idle, listening, thinking (the laptop "One sec" pose), talking (while a reply
 is spoken), sleep, wake (a one-shot wake-up). Older 12-row sheets (idle,
 listening, thinking, saved, working, weather, notes, confirm, sleep, dizzy,
@@ -62,7 +62,7 @@ import sys
 from pathlib import Path
 
 STATES = ["idle", "listening", "thinking", "talking", "sleep", "wake"]
-# The reduced set (owner, 9 Dec): four rows, no thinking and no sleep. The
+# The reduced set (9 Dec): four rows, no thinking and no sleep. The
 # converter fills those in so the keychain needs nothing new: thinking plays
 # the listening row, sleep plays a dimmed idle.
 REDUCED_STATES = ["idle", "listening", "talking", "wake"]
@@ -453,7 +453,7 @@ def write_preview(cell, out_dir: Path, shift_up: int = 0, rotate: int = 0, glass
 
 def fade_trim(means: list[float], dim: float = 0.75, most: float = 0.15) -> tuple[int, int]:
     """The frames to keep of a one-loop face: a fade in from black at the start and out to black at the end
-    are cut (owner, 23 Dec 11:57 AM: "There's also a fade to black in between playing that I don't like").
+    are cut (23 Dec).
     A frame counts as faded when its mean brightness is under dim x the median; at most most x n each end."""
     n = len(means)
     if n < 8:
@@ -485,7 +485,7 @@ def lit_top(cells, margin: int = 2) -> int:
 
 def clock_overlap(cells) -> tuple[float, float]:
     """(lowest, average) share of the clock's digit band that the art covers, over full-screen (466 px) cells.
-    Owner, 23 Dec 3:02 PM: "faces should always overlap with clocks", with the time still readable."""
+    23 Dec: faces always overlap the clock, with the time still readable."""
     from PIL import ImageStat
     cov = [ImageStat.Stat(c.convert("L").crop(CLOCK_BAND).point(lambda v: 255 if v > 20 else 0)).mean[0] / 255 for c in cells]
     return (min(cov), sum(cov) / len(cov)) if cov else (0.0, 0.0)

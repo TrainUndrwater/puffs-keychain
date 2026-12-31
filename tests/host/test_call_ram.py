@@ -1,4 +1,4 @@
-"""Calls keep their big buffers (21 Dec 7:05 PM: after a call PSRAM's largest block was 288 KB and a camera clip had
+"""Calls keep their big buffers (21 Dec: after a call PSRAM's largest block was 288 KB and a camera clip had
 no room to play): taken once, reused, never freed per call; the call's memory line says what it left."""
 import pathlib
 import unittest

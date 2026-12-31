@@ -1,4 +1,4 @@
-"""Owner, 17 Dec 4:07 PM: opening an alert, Messages dropped in, stalled about halfway for a
+"""17 Dec: opening an alert, Messages dropped in, stalled about halfway for a
 second, then carried on. The alert's bubble and pills were built while the drop-and-bounce ran
 (nav_chat_open() is true from its first frame). Now they wait until Messages has settled."""
 import unittest

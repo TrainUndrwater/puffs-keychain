@@ -10,7 +10,7 @@ typedef struct {
     void (*up)(void);                               // sound can flow both ways
     void (*down)(void);                             // the connection is gone for good
     // OpenAI's events on "oai-events", JSON ending in 0 (may be NULL). Only a call Puffs starts by itself reads
-    // them (owner, 21 Dec 6:59 PM: the Mac off); through the Mac its sideband has them
+    // them (21 Dec: the Mac off); through the Mac its sideband has them
     void (*event)(const char *json, size_t n);
 } live_rtc_events_t;
 

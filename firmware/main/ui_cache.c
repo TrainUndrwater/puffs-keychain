@@ -314,7 +314,7 @@ static void draw_cb(lv_event_t *e)
         // task over its area is finished, and holds every later one until it is: the draw thread never
         // draws under or over it at the same time. Before 19 Dec the runs were written straight into the
         // strip from the LVGL task while the draw thread could still be drawing it (doubled bubble text,
-        // 16 Dec 11:33 under LV_OS_FREERTOS).
+        // 16 Dec under LV_OS_FREERTOS).
         lv_draw_task_t *t = lv_draw_add_task(layer, &pa, LV_DRAW_TASK_TYPE_IMAGE);
         lv_draw_image_dsc_t *d = t->draw_dsc;
         lv_draw_image_dsc_init(d);

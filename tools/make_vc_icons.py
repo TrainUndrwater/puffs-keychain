@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Crisp glyphs for Voice chat (beta) and home (owner, 19 Dec 11:32 AM: "The microphone icon on the screen
-is pretty pixelated ... Do we use an icon library"). Material Symbols Rounded, filled (Apache-2.0,
+"""Crisp glyphs for Voice chat (beta) and home (19 Dec).
+Material Symbols Rounded, filled (Apache-2.0,
 pinned: tools/material-symbols/SOURCE.md), rasterized once here on the Mac to A8 alpha masks at the
 exact pixel size each is drawn, written to firmware/main/vc_icons.c. The keychain draws them 1:1
 with LVGL's A8 fast path, recoloured white: no scaling, no per-frame work.

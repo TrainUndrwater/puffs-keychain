@@ -1,4 +1,4 @@
-"""No Watching app (owner, 18 Dec 8:14 PM: "Get rid of the watching app"). It's gone from the Apps
+"""No Watching app (18 Dec). It's gone from the Apps
 drawer, its Settings link and its badge rider; the alert stack stays, opened from the home badge,
 and so do camera alerts."""
 import unittest
@@ -22,7 +22,7 @@ class NoWatchingApp(unittest.TestCase):
     def test_alert_stack_still_opens(self):
         w = (M / "watch.c").read_text()
         self.assertIn("static void open_alert_stack(void) { close_all(); open_from_below(P_ALERTS); }", w)
-        self.assertNotIn("badge_cb", w)   # the badge has no tap (owner, 19 Dec 2:29 PM)
+        self.assertNotIn("badge_cb", w)   # the badge has no tap (19 Dec)
         self.assertIn("void watch_open_alert_id(const char *id) { open_alert_messages(id); }", w)
 
 

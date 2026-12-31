@@ -1,6 +1,5 @@
-// ui_pager.h: side-by-side full-screen pages, as Sonos has them (owner 20 Dec 4:28 PM: Cameras: "Need a slide
-// animation and use the small / long icons at the bottom. Use whatever style we have for music ... Make this a
-// reusable component"). The strip follows the finger 1:1, a flick or half a page turns it on the shared spring, the
+// ui_pager.h: side-by-side full-screen pages, as Sonos has them (20 Dec: Cameras: a slide, small and long page icons, one component shared with Music).
+// The strip follows the finger 1:1, a flick or half a page turns it on the shared spring, the
 // ends stretch; the page you're on is a long white dot. Display lock held for every call.
 #pragma once
 #include <stdbool.h>

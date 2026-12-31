@@ -273,7 +273,7 @@ static bool is_zip(const char *s)
     for (int i = 6; i < 10; i++) if (!isdigit((unsigned char)s[i])) return false;
     return !s[10];
 }
-static bool is_state(const char *s)   // "WA", "WA 98101", "98101"
+static bool is_state(const char *s)   // "IL", "IL 62101", "98101"
 {
     if (is_zip(s)) return true;
     if (!isupper((unsigned char)s[0]) || !isupper((unsigned char)s[1])) return false;
@@ -366,7 +366,7 @@ bool mcl_where(const char *raw, char *place, size_t pn, char *street, size_t sn,
     if (at) snprintf(place, pn, "%s", part[0]);
     snprintf(street, sn, "%s", part[at]);
     for (int i = at + 1; i < n && !city[0]; i++) if (!is_state(part[i]) && !is_unit(part[i])) snprintf(city, cn, "%s", part[i]);
-    for (char *p = city + strlen(city); p > city; p--)        // "Seattle WA 98101": the state off
+    for (char *p = city + strlen(city); p > city; p--)        // "Sampton IL 62101": the state off
         if (isspace((unsigned char)p[-1]) && is_state(p) && !is_zip(p)) { p[-1] = 0; trim(city, " "); break; }
     return true;
 }

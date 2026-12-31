@@ -1,9 +1,9 @@
-// The place card in Messages (owner, 22 Dec 1:12 PM: "Build a maps card ... about a location"; 1:17 PM: "just build the
-// Mac version with a card fallback"): the parts that need no screen (tests/host/test_place_card.py).
+// The place card in Messages (22 Dec: a card about a location; the Mac makes it, with a plain card as fallback):
+// the parts that need no screen (tests/host/test_place_card.py).
 //
 // The card's JSON, from the Mac (frame 'F', as the weather card; companion/puffs_place.py card()) or made here by Puffs'
 // own show_place in a call with the Mac off (place_card_json):
-//   {"place":1,"name":"Space Needle","addr":"400 Broad St, Seattle","drive":"12 min drive","hours":"Open till 9 PM",
+//   {"place":1,"name":"Sample Tower","addr":"400 Cedar St, Sampton","drive":"12 min drive","hours":"Open till 9 PM",
 //    "chips":["Landmark"],"map":"p0123456789"}
 // "map" only when the Mac drew one (Apple Maps): Puffs fetches its two JPEGs from the bridge (GET /place/map?id=&s=card
 // or full). Mac off: no "map", no "drive": the card is the name, the address and the chips (no strip).
@@ -46,9 +46,9 @@ bool place_id_ok(const char *id);                     // "p" (the Mac's) or "m" 
 // One JSON string field at the top level (unescaped; \u00XX kept if printable ASCII, else '?'); false if absent
 bool place_json_str(const char *json, const char *key, char *out, size_t n);
 int place_json_strs(const char *json, const char *key, char *out, size_t each, int most);   // an array of strings; the empty ones left out
-// The address line: "400 Broad St, Seattle · 12 min drive" (the middle dot is in Inter 21), or either alone
+// The address line: "400 Cedar St, Sampton · 12 min drive" (the middle dot is in Inter 21), or either alone
 void place_sub_line(char *out, size_t n, const place_t *p);
-// The full screen's pill: "Space Needle · 400 Broad St, Seattle"
+// The full screen's pill: "Sample Tower · 400 Cedar St, Sampton"
 void place_title(char *out, size_t n, const place_t *p);
 // Puffs' own show_place (a call with the Mac off): the card's JSON from the model's arguments, no map, no drive time.
 // chips: up to PLACE_CHIPS strings (NULL ends early). false: it didn't fit or there's no name and no address
@@ -71,7 +71,7 @@ void place_put_row(uint8_t *top, uint8_t *body, int r, int y, const uint16_t *li
 void place_foot_alpha(uint8_t *top, int r, int foot);
 void place_put_foot_row(uint8_t *top, uint8_t *body, int r, int y, const uint16_t *line);
 
-// Directions on your phone (owner, 22 Dec 3:42 PM): the full-screen map's button shows a QR code of Apple Maps'
+// Directions on your phone (22 Dec): the full-screen map's button shows a QR code of Apple Maps'
 // directions TO the place, its address only, percent-encoded. Never a start point, never home: there is no parameter
 // for one. 0 when there's no address (then there's no button), or it didn't fit.
 #define PLACE_DIR_URL_MAX (sizeof("https://maps.apple.com/?daddr=") + 3 * PLACE_ADDR_MAX)

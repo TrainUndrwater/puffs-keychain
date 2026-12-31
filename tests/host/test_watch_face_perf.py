@@ -1,4 +1,4 @@
-"""Watch face speed (coordinator's perf note from the owner's real use, 18 Dec 2026 9:19-9:23 PM:
+"""Watch face speed (coordinator's perf note from the owner's real use, 18 Dec 2026:
 the face sat idle at ~41 redraws a second; Messages pulled down over it ran at 10 fps against 25
 over the pal). What these keep in the build:
 - nothing under the face draws while it is up (every home object beneath it hidden, marked, and

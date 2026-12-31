@@ -18,11 +18,11 @@ dependencies:
   # records its checksum.
   espressif/esp-tflite-micro:
     version: "1.4.3"
-  # Espressif's official H.264 decoder, for the pal video test (owner's yes, 9 Dec).
+  # Espressif's official H.264 decoder, for the pal video test (9 Dec).
   # Exact version; dependencies.lock records its checksum.
   espressif/esp_h264:
     version: "1.5.1"
-  # Live voice (owner's yes to these three, 21 Dec 2026, 10:24 AM): Espressif's WebRTC connection,
+  # Live voice (owner's yes to these three, 21 Dec 2026): Espressif's WebRTC connection,
   # its sound encryption, and Opus. Exact versions; dependencies.lock records their checksums.
   espressif/esp_peer:
     version: "1.6.1"

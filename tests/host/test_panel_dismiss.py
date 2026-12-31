@@ -1,6 +1,5 @@
-"""Every app leaves on the one pull down, and home's buttons only ever show on home (owner, 22 Dec 10:23-10:24 AM: Cameras'
-Settings page stayed on screen with home's music and mic buttons over it, and no pull took it out; "The music and
-microphone icons should only exist on the home page").
+"""Every app leaves on the one pull down, and home's buttons only ever show on home (22 Dec: Cameras'
+Settings page stayed on screen with home's music and mic buttons over it, and no pull took it out).
 
 The cause: nav.c kept the open app and the one under it by hand. An app that slid in over another and was pulled away
 (or taken over by the drawer) before it landed left the one under it showing, owned by nothing: home's books said

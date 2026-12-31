@@ -263,7 +263,7 @@ class SettingsHome(unittest.TestCase):
                 self.assertGreaterEqual(rest, 2)
                 self.assertGreaterEqual(worst, 2)
 
-    def test_the_rows_at_rest_are_above_the_close_strip(self):   # the Display row was half under it (owner photo, 21 Dec)
+    def test_the_rows_at_rest_are_above_the_close_strip(self):   # the Display row was half under it (21 Dec)
         self.assertNotEqual(self.rows["Display icon"][0], 999)
 
     def test_the_card_fill_shows(self):

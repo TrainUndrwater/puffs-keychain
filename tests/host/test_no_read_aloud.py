@@ -1,4 +1,4 @@
-"""No "Read aloud" switch (owner, 15 Dec 5:59 PM): it was off while testing, so the Mac made every
+"""No "Read aloud" switch (15 Dec): it was off while testing, so the Mac made every
 answer's voice and the keychain dropped it. Answers are always spoken; Silent is the one mute."""
 import unittest
 from pathlib import Path

@@ -75,7 +75,7 @@ void audio_beep(int freq_hz, int ms);
 // Before deep sleep: ends any recording cleanly, then turns the codecs off.
 void audio_power_down(void);   // short chirp on the speaker, if fitted
 
-// The mics are open only while something listens (owner's battery work, 17 Dec 10:36 PM): an
+// The mics are open only while something listens (owner's battery work, 17 Dec): an
 // ask, a note, a follow-up window, the voice playing (talk-over), or a hold below. Otherwise the
 // ES7210 is off and nothing reads it. The speaker's amplifier is off after 5 s of quiet.
 #define AUDIO_MIC_MAIN     1   // main: a follow-up window is open or coming, or a turn is on

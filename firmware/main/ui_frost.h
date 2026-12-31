@@ -56,5 +56,5 @@ bool ui_frost_face_hole(lv_area_t *out);
 // coords). What's under area needn't be drawn (voicechat's band cover answers LV_EVENT_COVER_CHECK with it).
 bool ui_frost_covers(const lv_area_t *area);
 uint32_t ui_frost_quiet_refreshes(void);   // such refreshes so far (the "talk: wave" line)
-// Pressed: a white disc with a dark glyph while the finger is on it (owner 20 Dec 6:57 PM), for both mics.
+// Pressed: a white disc with a dark glyph while the finger is on it (20 Dec), for both mics.
 void ui_frost_press_white(lv_obj_t *button);

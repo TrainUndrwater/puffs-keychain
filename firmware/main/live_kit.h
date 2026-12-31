@@ -1,7 +1,7 @@
-// GPT calls while the Mac is off (owner, 21 Dec 6:59-7:00 PM). Puffs keeps the Mac's "kit" (its OpenAI key and the
+// GPT calls while the Mac is off (21 Dec). Puffs keeps the Mac's "kit" (its OpenAI key and the
 // call's settings, from the Mac's GET /live/kit, sealed and at home only) in NVS, fetched at boot once the Mac
 // answers, every hour, and after each call through the Mac. 410 erases it; no answer keeps it. Nothing about the calls
-// made with it goes back to the Mac (owner, 7:11 PM: "eliminate Mac dependencies"). The key is never logged.
+// made with it goes back to the Mac. The key is never logged.
 #pragma once
 #include <stdbool.h>
 #include <stddef.h>

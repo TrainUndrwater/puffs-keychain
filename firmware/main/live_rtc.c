@@ -53,7 +53,7 @@ void *media_lib_calloc(size_t n, size_t each) { return heap_caps_calloc(n, each,
 void *media_lib_realloc(void *p, size_t n) { return heap_caps_realloc(p, n, MALLOC_CAP_SPIRAM); }
 void media_lib_free(void *p) { heap_caps_free(p); }
 
-// Which step the link got to, and when (28 Dec 8:51: 20 s with no link and nothing to say where it stuck)
+// Which step the link got to, and when (28 Dec: 20 s with no link and nothing to say where it stuck)
 static atomic_int s_step;
 static int s_step_ms[ESP_PEER_STATE_CONNECTED + 1];   // ms after the opening
 static int s_end_state;                              // 1 or 8: it gave up by itself; -1: no
@@ -204,7 +204,7 @@ bool live_rtc_open(const live_rtc_events_t *ev)
     atomic_store(&s_offer_ready, false);
     atomic_store(&s_connected, false);
     atomic_store(&s_events_id, -1);
-    // taken once and kept (21 Dec 7:20 PM: calls left PSRAM in pieces, largest 288 KB, and the camera clip after one
+    // taken once and kept (21 Dec: calls left PSRAM in pieces, largest 288 KB, and the camera clip after one
     // had no room): the same blocks every call, never freed and taken again
     static int16_t *mic_buf;
     if (!mic_buf) mic_buf = heap_caps_malloc(MIC_RING * sizeof(int16_t), MALLOC_CAP_SPIRAM);

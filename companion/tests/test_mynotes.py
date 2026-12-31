@@ -1,4 +1,4 @@
-"""The notes' copy for the keychain (puffs_mynotes, 29 Dec 7:08 AM). A temp folder; made-up notes only."""
+"""The notes' copy for the keychain (puffs_mynotes, 29 Dec). A temp folder; made-up notes only."""
 import os
 import sys
 import tempfile

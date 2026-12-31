@@ -1,4 +1,4 @@
-// mapbox.h: the map and the drive time on the calendar card, asked for from Mapbox by Puffs itself (maps_logic.h; 30 Dec 8:58 AM).
+// mapbox.h: the map and the drive time on the calendar card, asked for from Mapbox by Puffs itself (maps_logic.h; 30 Dec).
 // Made ahead for the one event Now shows, on a quiet Puffs, one connection at a time; the map lies on the card till the event is over.
 // No token, no answer or its limit: the card is as it was, words only, at once.
 #pragma once

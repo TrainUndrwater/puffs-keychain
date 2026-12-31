@@ -50,7 +50,7 @@ typedef enum {
 sf_vet_t sf_vet(const char *answer, size_t n, const char *group, char *approval, size_t an, js_t *output);
 typedef enum { SF_RAN, SF_FAILED, SF_UNSURE } sf_ran_t;
 sf_ran_t sf_ran(const char *answer, size_t n, const char *approval);
-// For the log only (27 Dec 5:00 PM: Sonos said done, the speaker had nothing loaded): which tool ran, how long its own
+// For the log only (27 Dec: Sonos said done, the speaker had nothing loaded): which tool ran, how long its own
 // words were (-1: none) and whether they sound like trouble. Never the words themselves: they name the music
 int sf_said(const char *answer, size_t n, const char *approval, char *tool, size_t tn, bool *trouble);
 // What was sent and what came back, without the music: the arguments' names (a switch with its value), the music service

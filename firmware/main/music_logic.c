@@ -31,7 +31,7 @@ bool music_untick_allowed(bool ticked, int ticked_count)
     return !ticked || ticked_count > 1;
 }
 
-// "Album · Bedroom · 2 h ago": the room it last played in (owner, 11 Dec 10:18), each part if known
+// "Album · Bedroom · 2 h ago": the room it last played in (11 Dec), each part if known
 void music_rec_line(char *out, size_t n, const char *kind, const char *room, const char *ago)
 {
     const char *k = !strcmp(kind, "album") ? "Album" : !strcmp(kind, "station") ? "Station" : "Playlist";
@@ -64,13 +64,13 @@ uint32_t music_pic_key(const char *s)
 }
 
 // Home is Music's Now playing while Sonos plays in the chosen group, and for 5 minutes after it's
-// paused; stopped (or paused longer) home is the pal again (owner, 11 Dec 11:26, mockup v5).
+// paused; stopped (or paused longer) home is the pal again (11 Dec, mockup v5).
 #define MUSIC_HOME_PAUSED_MS (5 * 60 * 1000)
 int64_t music_paused_since(int64_t since, const char *prev, const char *state, int64_t now)
 {
     if (state && !strcmp(state, "playing")) return -1;
     // the 5 minutes start only when it goes from playing to paused here: a group found paused
-    // (at boot, after a flash) was paused who knows when (owner, 13 Dec 10:14 PM)
+    // (at boot, after a flash) was paused who knows when (13 Dec)
     if (state && !strcmp(state, "paused") && since < 0 && prev && !strcmp(prev, "playing")) return now;
     return since;
 }
@@ -113,14 +113,14 @@ bool music_home_is_music(const char *state, int64_t paused_ms)
 }
 
 // Music closing: keep the playing track's art and backdrop (pair bytes) only if the largest
-// free PSRAM block stays well above what Pals needs for its stills (~825 KB, 11 Dec 11:26 run).
+// free PSRAM block stays well above what Pals needs for its stills (~825 KB, 11 Dec run).
 #define MUSIC_KEEP_ABOVE (900 * 1024)
 bool music_keep_on_close(size_t largest_free, size_t pair)
 {
     return largest_free > pair && largest_free - pair > MUSIC_KEEP_ABOVE;
 }
 
-// Sonos playing anywhere counts (owner, 11 Dec 11:43): the chosen group is idle but another plays,
+// Sonos playing anywhere counts (11 Dec): the chosen group is idle but another plays,
 // so the keychain follows it. The first playing room that leads its group; -1 = no need.
 int music_pick_playing(const bool *playing, const bool *leads, const bool *selected, int n)
 {
@@ -129,14 +129,14 @@ int music_pick_playing(const bool *playing, const bool *leads, const bool *selec
     return -1;
 }
 
-// Recent: the one playing now goes first (owner, 11 Dec 12:37). Returns where it was, or -1.
+// Recent: the one playing now goes first (11 Dec). Returns where it was, or -1.
 int music_playing_index(const bool *playing, int n)
 {
     for (int i = 0; i < n; i++) if (playing[i]) return i;
     return -1;
 }
 
-// ---- the backdrop: the cover's colours as gradients, dithered (owner, 11 Dec 12:59, 1:07)
+// ---- the backdrop: the cover's colours as gradients, dithered (11 Dec)
 static const uint8_t BAYER4[4][4] = { { 0, 8, 2, 10 }, { 12, 4, 14, 6 }, { 3, 11, 1, 9 }, { 15, 7, 13, 5 } };
 
 // a part of an RGB565 picture (n x n): its average colour in 8 bits, at pct % brightness; 0xRRGGBB
@@ -159,7 +159,7 @@ static int ch(uint32_t c, int s) { return (int)((c >> s) & 255); }
 static int clamp8(int v) { return v < 0 ? 0 : v > 255 ? 255 : v; }
 
 // LVGL draws gradients in 8 bits and the screen is RGB565: dark gradients came out in bands
-// ("too blocky"). These are drawn here with a 4x4 ordered dither and tiled by LVGL, unscaled.
+// (visible blocks). These are drawn here with a 4x4 ordered dither and tiled by LVGL, unscaled.
 // The base: left colour to right colour, w x h (h a multiple of 4), RGB565.
 void music_grad_tile(uint32_t left, uint32_t right, uint16_t *dst, int w, int h)
 {
@@ -177,7 +177,7 @@ void music_grad_tile(uint32_t left, uint32_t right, uint16_t *dst, int w, int h)
 }
 
 // The backdrop as opaque bands (owner's swipes ran 15 fps with a full-screen see-through glow
-// blended every frame, 11 Dec 1:17): the left-to-right base, already mixed toward the bottom
+// blended every frame, 11 Dec): the left-to-right base, already mixed toward the bottom
 // colour by smoothstep(y) from start_y down. One tile of `rows` rows for the band at band_y (band_h
 // tall, repeated by LVGL): tile row r stands for the band's middle rows, so where it repeats the
 // mix is off by at most band_h/2 rows (a fraction of one RGB565 step; dithered). Dithered with the
@@ -252,14 +252,14 @@ bool music_zero_due(music_zero_t *z, bool playing, int vol, int64_t now, bool ca
     return true;
 }
 
-// ---- the Volume panel's finger (owner, 11 Dec 1:07): what a gesture is, decided once it has
+// ---- the Volume panel's finger (11 Dec): what a gesture is, decided once it has
 // moved 10 px. Vertical = a scroll or a swipe for its whole length, never a volume. A volume
 // change only from a sideways drag that started on that slider's row. Closing: a swipe right from
 // outside a row, or from within 40 px of the left edge.
 int music_vol_gesture(int dx, int dy, bool vp_open, bool on_row, int x0)
 {
     if (dx * dx + dy * dy < 100) return MG_WAIT;
-    // a slider: ±MG_ROW_DEG, tan 50° = 1.192 (27 Dec; ±35° from 17 Dec 4:09 PM, drag_slide_decide's rule)
+    // a slider: ±MG_ROW_DEG, tan 50° = 1.192 (27 Dec; ±35° from 17 Dec, drag_slide_decide's rule)
     if (on_row ? (dy < 0 ? -dy : dy) * 1000 > (dx < 0 ? -dx : dx) * 1192 : (dy < 0 ? -dy : dy) >= (dx < 0 ? -dx : dx)) return MG_VERTICAL;
     if (vp_open) {
         if (on_row) return MG_VOLUME;   // begun on a slider: never the close (27 Dec), even at the edge
@@ -280,7 +280,7 @@ bool music_vg_swipe_dismiss(bool vg_up, bool ring_held, int g, int dy)
 
 // a slider dragged from where its knob was (no jump to the finger): a tap never changes it
 
-// Volume on a curve (owner, 13 Dec 7:18 PM: most listening is under 20%, rarely past 25-30): the
+// Volume on a curve (13 Dec: most listening is under 20%, rarely past 25-30): the
 // first half of a slider's travel is 0-20%, the second half 20-100%. pos and vol both 0..100.
 int music_pos_to_vol_cap(int pos, int cap)
 {

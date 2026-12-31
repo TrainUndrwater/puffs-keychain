@@ -64,7 +64,7 @@ MODE_FLAGS = {v: k for k, v in PLAY_MODES.items()}
 
 def is_music(*uris: str) -> bool:
     """Music for the keychain's "Now playing is home": not a TV (HDMI/optical), not line-in, not
-    nothing (owner, 12 Dec 9:47 PM: in bed, nothing playing, and Now playing kept coming up)."""
+    nothing (12 Dec: in bed, nothing playing, and Now playing kept coming up)."""
     us = [u for u in uris if u]
     return bool(us) and not any(u.startswith(("x-sonos-htastream:", "x-rincon-stream:")) for u in us)
 
@@ -162,7 +162,7 @@ def tracks_from_queue(result: str) -> list[list[str]]:
         uri = html.unescape(res.group(1))
         if not re.search(r"[?&]sid=\d+", uri):   # only streamed songs (no local files, no line-in)
             continue
-        # as Sonos itself queues a song (11 Dec 10:42 capture): item id and parent "-1", the rest verbatim
+        # as Sonos itself queues a song (11 Dec capture): item id and parent "-1", the rest verbatim
         item = re.sub(r'^<item\b[^>]*>', '<item id="-1" parentID="-1" restricted="true">', item)
         out.append([uri, DIDL_OPEN + item + "</DIDL-Lite>"])
         if len(out) >= TRACKS_MAX:
@@ -172,8 +172,8 @@ def tracks_from_queue(result: str) -> list[list[str]]:
 
 def queue_alts(uri: str, meta: str, sn_now: str | None = None) -> list[tuple[str, str]]:
     """The link Sonos reports while an Apple Music album or playlist plays (x-rincon-cpcontainer:
-    00040000album%3a123?sid=204&flags=0&sn=1) is one it refuses to queue again (11 Dec 9:36 and
-    10:07: AddURIToQueue said 500). The forms Sonos stores in its own favorites, to try in turn:
+    00040000album%3a123?sid=204&flags=0&sn=1) is one it refuses to queue again (11 Dec:
+    AddURIToQueue said 500). The forms Sonos stores in its own favorites, to try in turn:
     1004206calbum%3a123?sid=204&flags=8300&sn=1, then without the ?.... The metadata's item id is
     changed to match. Empty when there's no other form. (Same as sp_queue_alt.)"""
     p = "x-rincon-cpcontainer:"
@@ -198,7 +198,7 @@ def queue_alt(uri: str, meta: str) -> tuple[str, str] | None:
 
 
 def friendly(e: Exception, path: str, action: str = "", room: str = "") -> str:
-    """A short line for the glass in place of "AddURIToQueue: speaker said 500" (11 Dec 10:07).
+    """A short line for the glass in place of "AddURIToQueue: speaker said 500" (11 Dec).
     The details go to the log."""
     on = f" on {room}" if room else ""
     msg = str(e)
@@ -206,7 +206,7 @@ def friendly(e: Exception, path: str, action: str = "", room: str = "") -> str:
         return "The speakers didn't answer"
     if path == "/music/play":
         svc = getattr(e, "service", "")
-        if svc:   # a music service's link refused: its sign-in in Sonos, most likely (owner, 11 Dec 10:41)
+        if svc:   # a music service's link refused: its sign-in in Sonos, most likely (11 Dec)
             return f"{svc} didn't respond. Sign in again in the Sonos app"
         return f"Couldn't play that{on}"
     if path == "/music/room":
@@ -334,7 +334,7 @@ def rgb565(px, dim: float = 1.0) -> bytes:
 
 def box_blur(px: list, n: int, radius: int, passes: int = 3) -> list:
     """Three box blurs in a row ~ a gaussian: the backdrop blurrier and smooth, not blocky
-    (owner, 11 Dec 12:33). px: n*n (r, g, b), edges clamped."""
+    (11 Dec). px: n*n (r, g, b), edges clamped."""
     ch = [[p[c] for p in px] for c in range(3)]
     for _ in range(passes):
         for c in range(3):
@@ -481,8 +481,8 @@ def vol_from(v: int, cur: int, cap: int) -> int:
 
 
 def art_with_margin(size: int) -> int:
-    """Covers with a thin white frame baked in looked odd under the rounded corners (owner, 11 Dec
-    1:11): every picture is made this much larger and its outer ~2% (at least 4 px) cropped off."""
+    """Covers with a thin white frame baked in looked odd under the rounded corners (11 Dec):
+    every picture is made this much larger and its outer ~2% (at least 4 px) cropped off."""
     return size + 2 * max(4, -(-size * 2 // 100))
 
 
@@ -497,7 +497,7 @@ ART_ASK_S, ART_ASK_EVERY = 3.0, 5.0   # the keychain waits 6 s for a picture
 ART_JPEG_Q = 80      # 176 px: ~14 KB instead of 62; 92 px: ~6 instead of 17 (24 covers, 20 Dec)
 ART_RETRY = 60.0     # a picture that failed isn't asked for again for a minute
 ART_SIZES = {"220": (220, 0, 1.0), "176": (176, 0, 1.0), "140": (140, 0, 1.0), "128": (128, 0, 1.0), "92": (92, 0, 1.0), "80": (80, 0, 1.0), "64": (64, 0, 1.0), "bg": (156, 8, 0.42)}   # bg: blurred (shrunk to 8, then BG_BLUR), dimmed, made screen-sized on the keychain
-# Sonos volume is capped from the keychain and the bridge (owner, 15 Dec: "cap the volume at 25%",
+# Sonos volume is capped from the keychain and the bridge (15 Dec: a volume limit,
 # after a guest turned it all the way up). Every volume sent goes through room_cap right before the
 # speaker call. Each room has its own limit: the config's sonos_volume_max for every room (else SONOS_VOL_MAX), and
 # sonos_volume_max_rooms {"<room>": n} for a room of its own; none past SONOS_VOL_CEIL. A speaker
@@ -506,7 +506,7 @@ SONOS_VOL_MAX = 45    # every room's
 SONOS_VOL_CEIL = 60   # no room past this, whatever the config says
 QUEUE_ADD_TIMEOUT = 10.0   # s: AddURIToQueue, a streaming list (see _avt)
 ART_IDS_KEPT = 300   # picture ids remembered across bridge restarts (the chat's saved cards)
-BG_BLUR = 7   # box radius, 3 passes, at 156 px (owner, 11 Dec 12:33: "more blurry")
+BG_BLUR = 7   # box radius, 3 passes, at 156 px (11 Dec)
 
 
 # ------------------------------------------------------------------ the speakers
@@ -790,7 +790,7 @@ class Sonos:
         with self.lock:
             new = k not in self.art_urls
             self.art_urls[k] = urls
-            if new:   # kept across restarts: a chat card saved this morning still gets its cover (16 Dec 5:35 PM)
+            if new:   # kept across restarts: a chat card saved this morning still gets its cover (16 Dec)
                 kept = self.state.setdefault("art", {})
                 kept[k] = list(urls)
                 while len(kept) > ART_IDS_KEPT:
@@ -1237,7 +1237,7 @@ class Sonos:
                 self._save()
         # Sonos reports the new grouping a moment later: read it again until it shows (250 ms,
         # up to 8 times; this request's own thread waits, the bridge's others don't), so the
-        # ticks follow the real groups (owner, 11 Dec 10:58)
+        # ticks follow the real groups (11 Dec)
         others = [m["uuid"] for m in group if m["uuid"] != z["uuid"]]
         for _ in range(8):
             self.zones_at = 0
@@ -1306,7 +1306,7 @@ class Sonos:
         self.add_recent({"title": title, "kind": live["kind"], "service": live["service"],
                          "art": self.full_art(d.get("art", ""), c["ip"]) or live.get("art", ""),
                          "uri": uri, "meta": meta, "t": self.clock(),
-                         "room": c["name"], "room_uuid": c["uuid"],    # where it played (owner, 11 Dec 10:18)
+                         "room": c["name"], "room_uuid": c["uuid"],    # where it played (11 Dec)
                          "group": self.group_of(c)})                   # and every room with it (11:16)
         self.later(2.0, lambda: self.keep_tracks(c, uri))   # once Sonos has filled the queue
 
@@ -1415,7 +1415,7 @@ class Sonos:
     # ---- doing things
     def _avt(self, z: dict, action: str, args=None):
         # AddURIToQueue on a streaming playlist takes the speaker a few seconds (it asks the service):
-        # the 2 s default gave up three times running (19 Dec 7:54 AM), so it gets QUEUE_ADD_TIMEOUT
+        # the 2 s default gave up three times running (19 Dec), so it gets QUEUE_ADD_TIMEOUT
         t = QUEUE_ADD_TIMEOUT if action == "AddURIToQueue" else SOAP_TIMEOUT
         return self.soap(self.coordinator(z)["ip"], "AVTransport", action, [("InstanceID", 0)] + (args or []), timeout=t)
 
@@ -1444,7 +1444,7 @@ class Sonos:
             self._avt(z, "SetAVTransportURI", [("CurrentURI", uri), ("CurrentURIMetaData", meta)])
         else:
             # added FIRST, and only then the old songs go: if the speaker refuses it the queue is
-            # left as it was (11 Dec 9:36: clearing first left it empty, and Play had nothing to play)
+            # left as it was (11 Dec: clearing first left it empty, and Play had nothing to play)
             def add(u, m):
                 r = self._avt(z, "AddURIToQueue", [("EnqueuedURI", u), ("EnqueuedURIMetaData", m),
                                                    ("DesiredFirstTrackNumberEnqueued", 0), ("EnqueueAsNext", 0)])
@@ -1453,7 +1453,7 @@ class Sonos:
                 first = add(uri, meta)
             except SonosError as e:
                 # no answer is no refusal: that list may still go in, and another form on top would be a second order, late
-                # (30 Dec 7:09 AM: a silent speaker was asked four times, 40 s, long after Puffs had given up)
+                # (30 Dec: a silent speaker was asked four times, 40 s, long after Puffs had given up)
                 if "didn't answer" in str(e):
                     raise
                 first, last = 0, e
@@ -1554,7 +1554,7 @@ class Sonos:
             self.sleep(0.4)
 
     def play_group(self, z: dict):
-        """Play (on the group's coordinator, as it is now). If the speaker has nothing loaded (UPnP 701; 11 Dec 9:37 every Play said 500 after
+        """Play (on the group's coordinator, as it is now). If the speaker has nothing loaded (UPnP 701; 11 Dec every Play said 500 after
         a replay emptied the queue): back to its queue if that has songs, else the newest Recent."""
         z = self.current(z)
         try:
@@ -1587,7 +1587,7 @@ class Sonos:
         return True
 
     def resume(self, room: str = "", formed: bool = False, heard: str | None = None) -> dict:
-        """A bare "play some music" or "resume" (owner, 16 Dec: it started Spotify in the Bedroom when
+        """A bare "play some music" or "resume" (16 Dec: it started Spotify in the Bedroom when
         they only wanted Play on what the Spotify app had going). Play goes to the coordinator of the
         group that has something loaded, as that group is: the named room's group, else the one
         playing or that played last, else the selected room's. Nothing is queued, replaced or
@@ -1813,7 +1813,7 @@ class Sonos:
             return entry, now
         if room:
             z = self.zone(room)
-        else:   # where it last played (owner, 11 Dec 10:18); that room gone: the selected one
+        else:   # where it last played (11 Dec); that room gone: the selected one
             z = next((x for x in self.topology() if entry.get("room_uuid") and x["uuid"] == entry["room_uuid"]), None) \
                 or (self.zone(entry["room"]) if entry.get("room") else None) or self.room()
             if z and self.is_ask_first(z["name"]):   # nobody named it: where Music is now
@@ -1826,7 +1826,7 @@ class Sonos:
         if not room:
             z, asks = self.spare_here(z)
         self.select(z["name"])   # the keychain follows it: the chip, the controls and any error name this room
-        if not room and len(entry.get("group") or []) > 1:   # every room it played on (owner, 11 Dec 11:16)
+        if not room and len(entry.get("group") or []) > 1:   # every room it played on (11 Dec)
             self.regroup(z, entry["group"])
         self.play_entry(entry, z)
         now = self.now_playing(z)
@@ -1961,7 +1961,7 @@ class Sonos:
                 else:
                     raise SonosError(f"no group called {group_name} yet: ask which rooms it has (or which it leaves out)")
         elif room and not rooms and not except_rooms and self.group_named(room) \
-                and not any(m["name"].lower() == room.strip().lower() for m in zones):   # "play it upstairs"
+                and not any(m["name"].lower() == room.strip().lower() for m in zones):   # a request for the upstairs rooms
             g = self.group_named(room)
         offline, missing, said = [], [], []   # said: rooms by their own name, not only as part of a group or of all
         if g and g.get("rooms"):
@@ -2471,7 +2471,7 @@ class Sonos:
         if m and m.group(1) in self.hosts_known():
             return self.art_id(url)
         # Sonos Radio and some services give an outside link (https://sonosradio.imgix.net/...): fetched
-        # only if the speakers themselves gave this bridge that exact link (16 Dec 6:37 PM: Now playing
+        # only if the speakers themselves gave this bridge that exact link (16 Dec: Now playing
         # was blank on a Sonos Radio station; the bridge refused the keychain's link)
         return self.art_known_link(url) or self.art_ask_speakers(url)
 
@@ -2540,7 +2540,7 @@ class Sonos:
         if len(json.dumps(items)) > 30_000:   # the keychain takes 32 KB: the list before the pictures
             for item in items:
                 item.pop("link", None)
-        items.sort(key=lambda i: not i["playing"])   # the one playing now first, the rest as they were (owner, 11 Dec 12:37)
+        items.sort(key=lambda i: not i["playing"])   # the one playing now first, the rest as they were (11 Dec)
         return {"room": z["name"] if z else "", "items": items}
 
 
@@ -2951,7 +2951,7 @@ def fast_command(text: str) -> str | None:
     if c.startswith("pause"):
         return "pause"
     if c.startswith("resume") or "hit play" in c or re.search(r"\b(?:play|start) (?:some |the )?music", c):
-        return "resume"   # Play on what's loaded, never something new (owner, 16 Dec)
+        return "resume"   # Play on what's loaded, never something new (16 Dec)
     if c.startswith(("next", "skip")):
         return "next"
     if c in ("louder", "turn it up", "volume up"):
@@ -3009,6 +3009,6 @@ def card(now: dict) -> dict:
 
 
 def wants_card(action: str) -> bool:
-    """Every music answer gets the card but a volume one (owner, 16 Dec: those stay a line)."""
+    """Every music answer gets the card but a volume one (16 Dec: those stay a line)."""
     a = (action or "").lower()
     return not (a.startswith(("vol", "volume", "set_volume")) or a in ("louder", "quieter"))

@@ -1,5 +1,5 @@
 import os
-"""UI v2 face and status pill (owner, 19 Dec 12:43-12:49 PM): the grey clock behind the pal, glass mic and
+"""UI v2 face and status pill (19 Dec): the grey clock behind the pal, glass mic and
 Sonos buttons, the status pill on every screen (alerts, divider, battery; no time, Wi-Fi or percent),
 and the rename to "UI v2". The glass look is computed here (ui_glass_logic.c)."""
 import ctypes
@@ -93,7 +93,7 @@ class Presence(unittest.TestCase):
         self.assertIn("lv_obj_set_pos(s_send, VC_ARROW_X - VC_STOP_D / 2, VC_Y - VC_STOP_D / 2);", vc)
         # the fold: only the bubble moves; the pal is gone as Messages shows
         re_ = vc[vc.index("static void rec_end("):]
-        self.assertNotIn("s_ov_pal", vc)   # (no fold since 22 Dec 9:23 PM; no big pal object at all since 28 Dec)
+        self.assertNotIn("s_ov_pal", vc)   # (no fold since 22 Dec; no big pal object at all since 28 Dec)
 
     def test_frosted_mics(self):
         # one clear glass for both mics, Sonos and the talking bar (27 Dec); only drawn when what's under it moved
@@ -111,7 +111,7 @@ class Presence(unittest.TestCase):
 
     def test_clock_shorter_and_up(self):
         h = read("voicechat_face.h")
-        self.assertIn("#define VCF_CLOCK_BASE 187", h)   # 1:13 PM 205 -> 195, 3:35 PM 8 more
+        self.assertIn("#define VCF_CLOCK_BASE 187", h)   # 1:13 PM 205 -> 195, 8 more
         self.assertIn("#define VCF_CLOCK_PCT  90", h)    # 3:35 PM: B, 10% shorter
         face = read("voicechat_face.c")
         self.assertIn("VCF_CLOCK_PCT, s_ca, s_pmax);", face)
@@ -130,7 +130,7 @@ class Presence(unittest.TestCase):
         self.assertIn("lv_snapshot_take(row, LV_COLOR_FORMAT_ARGB8888)", b)
 
     def test_rename(self):
-        nav = read("nav.c")   # Classic is gone: UI v2 always, no choice (owner, 21 Dec 7:13 PM)
+        nav = read("nav.c")   # Classic is gone: UI v2 always, no choice (21 Dec)
         self.assertNotIn('"Classic"', nav)
         self.assertNotIn("vchat_pick_cb", nav)
 
@@ -141,8 +141,8 @@ if __name__ == "__main__":
 
 
 class LeavingChatCancels(unittest.TestCase):
-    """Owner, 19 Dec 3:22 PM: "I don't ever want you to show dictations on the home screen. If I get out
-    of chat, just cancel the chat engagement entirely." Leaving Messages while it listens, sends or answers
+    """19 Dec: no dictation on home; leaving chat cancels the ask.
+     Leaving Messages while it listens, sends or answers
     ends the ask: nothing sent (listening), the voice stopped and the answer kept off screen (sending,
     answering), the end chime; and no words of yours on home afterwards."""
 
@@ -198,7 +198,7 @@ class FacePalTap(unittest.TestCase):
 
 class FrostMemory(unittest.TestCase):
     def test_one_shared_work_area(self):
-        # GF's memory audit (3:38 PM): one shared area for every glass shape (~64 KB since the 84 px glass, 27 Dec)
+        # GF's memory audit: one shared area for every glass shape (~64 KB since the 84 px glass, 27 Dec)
         f = read("ui_frost.c")
         self.assertEqual(f.count("heap_caps_malloc"), 2)   # the area, and the bar's own glass block (27 Dec)
         self.assertIn("s->bar_mem = heap_caps_malloc(UI_FROST_BAR_BYTES, MALLOC_CAP_SPIRAM)", f)
@@ -266,8 +266,8 @@ class ClockWeightAndTint(unittest.TestCase):
 
 
 class BackdropIsFourColourGradient(unittest.TestCase):
-    """Owner, 19 Dec 3:36 PM: "I actually like the 4 color gradient better than the blurred background ...
-    roll back the blurry background". Alerts and Messages (Classic and UI v2) draw the pal's gradient bands."""
+    """19 Dec: the 4-color gradient, not the blurred background..
+    Alerts and Messages (Classic and UI v2) draw the pal's gradient bands."""
 
     def test_both_screens_on_the_gradient(self):
         nav, w = read("nav.c"), read("watch.c")
@@ -286,8 +286,8 @@ class BackdropIsFourColourGradient(unittest.TestCase):
 
 
 class MusicIconHidesOnTalk(unittest.TestCase):
-    """Owner, 19 Dec 3:37 PM: "Whenever I press talk or the microphone, the music icon should disappear
-    immediately, and then the sound experience begins.\""""
+    """19 Dec: the music icon leaves at once when a talk starts, then the sound
+    """
 
     def test_hidden_in_the_press(self):
         hm = read("home_mic.c")
@@ -326,7 +326,7 @@ class HomeButtonsShowPressed(unittest.TestCase):
         self.assertIn("lv_color_hex(0xFFFFFF)", pl)
         b = hm[hm.index("static void build(void)"):]
         self.assertIn("ui_frost_press_white(s_btn);", b[:b.index("\n}\n")])
-        self.assertIn("ui_frost_press_white(s_mic);", read("voicechat.c"))   # Messages' mic too (owner 20 Dec 6:57 PM)
+        self.assertIn("ui_frost_press_white(s_mic);", read("voicechat.c"))   # Messages' mic too (20 Dec)
         fr = read("ui_frost.c")
         self.assertIn("lv_obj_set_style_bg_opa(button, LV_OPA_COVER, LV_STATE_PRESSED);", fr)
         self.assertIn("press_white_cb, LV_EVENT_PRESS_LOST", fr)
@@ -335,7 +335,7 @@ class HomeButtonsShowPressed(unittest.TestCase):
 
 
 class PullDownNeverOpensMessages(unittest.TestCase):
-    """Owner, 19 Dec 3:54 PM: pulling down again and again opened Messages. A quick flick that landed on a
+    """19 Dec: pulling down again and again opened Messages. A quick flick that landed on a
     card as the list came in had no PRESSING to mark it a scroll, so its CLICKED opened the alert."""
 
     def test_card_taps_need_a_real_tap(self):
@@ -364,7 +364,7 @@ class PullDownNeverOpensMessages(unittest.TestCase):
 
 
 class AlertsPullMovesOnePicture(unittest.TestCase):
-    """Real use 19 Dec 15:53: the pull at 11.6 and 16.4 fps (frames up to 69 ms) redrawing the gradient and
+    """Real use 19 Dec: the pull at 11.6 and 16.4 fps (frames up to 69 ms) redrawing the gradient and
     every card each frame. The pull and its settle now move one opaque picture made as it begins."""
 
     def test_one_picture(self):
@@ -389,12 +389,12 @@ class AlertsPullMovesOnePicture(unittest.TestCase):
 
 
 class HomeStatusHasNoBackground(unittest.TestCase):
-    """Owner, 19 Dec 3:57 PM: on home the alerts and battery have no grey background and sit 5 px higher;
+    """19 Dec: on home the alerts and battery have no grey background and sit 5 px higher;
     every other screen keeps the grey. One picture for both: the grey is its own box under it."""
 
     def test_bare_on_home(self):
         s = read("ui_status.c")
-        self.assertNotIn("PILL_HOME_UP", s)   # one place on every screen (owner 20 Dec 1:49 PM: it jumped)
+        self.assertNotIn("PILL_HOME_UP", s)   # one place on every screen (20 Dec: it jumped)
         bake = s[s.index("static bool pill_bake("):]
         bake = bake[:bake.index("\n}\n")]
         self.assertNotIn("gl_render(", bake)           # no grey baked into the picture
@@ -420,7 +420,7 @@ class MicSendSizesMatchHome(unittest.TestCase):
 
 
 class AlertsCloseLiftsOnePicture(unittest.TestCase):
-    """GF 19 Dec 4:19 PM: the swipe-up close at 12.8 fps, the pal let go under it. It lifts the pull's picture, the pal held."""
+    """GF 19 Dec: the swipe-up close at 12.8 fps, the pal let go under it. It lifts the pull's picture, the pal held."""
 
     def test_close_uses_the_picture(self):
         w = read("watch.c")
@@ -460,7 +460,7 @@ class AlertsReopenBuildsNothing(unittest.TestCase):
         return b[:b.index("\n}\n")]
 
     def test_bands_are_messages_own(self):
-        # 22 Dec 12:25 PM (owner): one purple for every pal, so Alerts draws Messages' bands, made at boot and
+        # 22 Dec: one purple for every pal, so Alerts draws Messages' bands, made at boot and
         # kept: none of its own, nothing read off the pal, nothing given back
         w = read("watch.c")
         for gone in ("s_stack_bd", "s_bands_pal", "bands_reusable", "avatar_pal_colours", "STACK_BACK_PCT", "ui_backdrop_free("):
@@ -615,7 +615,7 @@ class AlertsScrollRefrPhases(unittest.TestCase):
 
 
 class StatusPillSteadyThroughAlertsPull(unittest.TestCase):
-    """Owner 20 Dec 10:58 AM: pull Alerts down, push it back up: the status pill jumped ~5 px. It took the grey,
+    """20 Dec: pull Alerts down, push it back up: the status pill jumped ~5 px. It took the grey,
     lower place whenever Alerts was open (home_free counts Alerts as off home). Alerts is over home: home's look."""
 
     def test_steady(self):
@@ -626,7 +626,7 @@ class StatusPillSteadyThroughAlertsPull(unittest.TestCase):
 
 
 class AlertWordsBakedInSteps(unittest.TestCase):
-    """Live log 20 Dec 10:57: baking every card at once took 112-131 ms in the LVGL task on each fill (a hitch at
+    """Live log 20 Dec: baking every card at once took 112-131 ms in the LVGL task on each fill (a hitch at
     a pull's start). One card a step, only while nothing moves: no finger down, no scroll, no pull/lift/spring."""
 
     def test_steps(self):
@@ -647,7 +647,7 @@ class AlertWordsBakedInSteps(unittest.TestCase):
 
 
 class AlertsNoRefillWhenUnchanged(unittest.TestCase):
-    """Live log 20 Dec 10:57-10:58: every pull filled (and baked) the Alerts list again, 50-233 ms, though nothing
+    """Live log 20 Dec: every pull filled (and baked) the Alerts list again, 50-233 ms, though nothing
     on it changed: every poll answer marked it stale, and a minute's age refilled it. Same fingerprint: kept."""
 
     def test_kept(self):
@@ -694,7 +694,7 @@ class AlertWordsReusedAcrossFills(unittest.TestCase):
 
 
 class AlertCardSwipesFullyOffscreen(unittest.TestCase):
-    """Owner 20 Dec 12:21 PM, a photo: a card dragged sideways was cut in a straight line. LVGL clips an
+    """20 Dec, a photo: a card dragged sideways was cut in a straight line. LVGL clips an
     overflow-visible slot's children to the slot plus its extra draw size (the tile's 20 px). While a card is off
     centre, its slot's extra draw size is the screen's width, so the card leaves whole; at 0, narrow again."""
 
@@ -711,7 +711,7 @@ class AlertCardSwipesFullyOffscreen(unittest.TestCase):
 
 
 class AlertsStaysOpenWithoutGesture(unittest.TestCase):
-    """Owner 20 Dec 12:21 PM: Alerts closed by itself while being read: the 60 s screens idle tick (nav.c) closed
+    """20 Dec: Alerts closed by itself while being read: the 60 s screens idle tick (nav.c) closed
     it. Alerts is out of it; it closes on a gesture, a talk press, or the screen resting; each close logs why."""
 
     def test_open(self):
@@ -734,7 +734,7 @@ class AlertsStaysOpenWithoutGesture(unittest.TestCase):
 
 
 class PullDownOpensAlertsOnlyOnHome(unittest.TestCase):
-    """Owner 20 Dec 12:28 PM: a pull down on Music opened Messages; it should close Music to home. Alerts comes down
+    """20 Dec: a pull down on Music opened Messages; it should close Music to home. Alerts comes down
     only on home: home's drag (drag_cb) does nothing while any app panel is up, and Music's pull down closes it."""
 
     def test_only_home(self):
@@ -756,7 +756,7 @@ class PullDownOpensAlertsOnlyOnHome(unittest.TestCase):
 
 
 class AppTitlesClearStatusPill(unittest.TestCase):
-    """Owner 20 Dec 12:33 PM, a photo: Cameras' "Today" was under the pill (16..46). Every app's first line starts at
+    """20 Dec, a photo: Cameras' "Today" was under the pill (16..46). Every app's first line starts at
     UI_CONTENT_TOP (52), below the pill, not at the old strip's 40 (or 36)."""
 
     def test_every_app(self):
@@ -778,7 +778,7 @@ class AppTitlesClearStatusPill(unittest.TestCase):
 
 
 class PalVisibleAfterCameraPlayer(unittest.TestCase):
-    """Owner 20 Dec 12:34 PM: after the camera player, home had no pal for a while. The player frees the pal's frames
+    """20 Dec: after the camera player, home had no pal for a while. The player frees the pal's frames
     (it needs their PSRAM); rebuilt, they were black until the pal next ran, after a cover lifted and after ~870 KB of
     quick-ask stills were read from the card. Now one frame is drawn at once after the rebuild, held or not, stills
     after; each step logs a "pal:" line."""
@@ -796,7 +796,7 @@ class PalVisibleAfterCameraPlayer(unittest.TestCase):
 
 
 class PullDownClosesEveryApp(unittest.TestCase):
-    """Owner 20 Dec 12:29-12:35 PM: every app slides up and a pull down always goes home; Alerts (from home) and the
+    """20 Dec: every app slides up and a pull down always goes home; Alerts (from home) and the
     camera player are the top sheets. One tick in nav.c reads the pointer for every panel; the drawer and Music keep
     their own pulls. Every app now leaves downward."""
 
@@ -831,7 +831,7 @@ class PullDownClosesEveryApp(unittest.TestCase):
 
 
 class NoBottomEdgeClose(unittest.TestCase):
-    """Owner 20 Dec 12:35 PM: the pull down is the only way home: the bottom edge's swipe up (19 Dec) is gone."""
+    """20 Dec: the pull down is the only way home: the bottom edge's swipe up (19 Dec) is gone."""
 
     def test_gone(self):
         n = read("nav.c")
@@ -843,7 +843,7 @@ class NoBottomEdgeClose(unittest.TestCase):
 
 
 class CameraPlayerSwipeUpCloses(unittest.TestCase):
-    """Owner 20 Dec 12:35 PM: a swipe up on the camera player closes it back where you were, from anywhere on it,
+    """20 Dec: a swipe up on the camera player closes it back where you were, from anywhere on it,
     the grabber at the bottom too (it opened Messages, 19 Dec)."""
 
     def test_back_where_you_were(self):
@@ -854,7 +854,7 @@ class CameraPlayerSwipeUpCloses(unittest.TestCase):
 
 
 class WatchingIsABottomSheet(unittest.TestCase):
-    """Owner 20 Dec 12:35 PM: Watching joins the apps: it slides up from the bottom (one picture, the pal held) and a
+    """20 Dec: Watching joins the apps: it slides up from the bottom (one picture, the pal held) and a
     pull down from its list's top takes it home. Alerts (page 3) keeps coming down from home and swiping up."""
 
     def test_up_and_down(self):
@@ -871,8 +871,8 @@ class WatchingIsABottomSheet(unittest.TestCase):
 
 
 class MessagesPullDown(unittest.TestCase):
-    """Owner 20 Dec 12:29 PM: Messages slides up like every app and a pull down takes it home, through the same tick
-    (GF: no Messages-only copy). Top edge only (owner 20 Dec 1:07 PM): a pull from the top band closes; on the bubbles a
+    """20 Dec: Messages slides up like every app and a pull down takes it home, through the same tick
+    (GF: no Messages-only copy). Top edge only (20 Dec): a pull from the top band closes; on the bubbles a
     pull always scrolls, even at the oldest. The ask is cancelled on the way out as before (s_chat_swiped)."""
 
     def test_rises_and_pulls_down(self):
@@ -888,7 +888,7 @@ class MessagesPullDown(unittest.TestCase):
         r = r[:r.index("\n}\n")]
         self.assertIn("s_chat_swiped = true;", r)            # main.c cancels the ask, as the swipe up did
         self.assertIn("settle_v(SHEET_CHAT, !gone, -v);", r)  # the chat's own spring and fps lines
-        self.assertIn("#define PD_CHAT_BAND 110", n)   # the pill and title area (owner 20 Dec 3:24 PM: easier)
+        self.assertIn("#define PD_CHAT_BAND 110", n)   # the pill and title area (20 Dec: easier)
         self.assertNotIn("lv_obj_set_pos(zone, 0, CHAT_GRAB_Y);", n)   # no bottom-edge swipe up
         self.assertIn("gp_spring(&s_pop, pop_apply, pop_done, 90, 0, 0, 0.38f, 0.55f);", n)   # a reply's pop rises
 
@@ -898,7 +898,7 @@ class MessagesPullDown(unittest.TestCase):
         return t[:t.index("\n}\n")]
 
     def test_held_after_decline(self):
-        # 20 Dec 13:09 panics: a press the tick turned down (a bubble, below the top band) and held must never move
+        # 20 Dec panics: a press the tick turned down (a bubble, below the top band) and held must never move
         # Messages or a panel; only mode 2 reaches apply_sheet / translate_y (GF 4fd45f1)
         t = self.tick()
         g = t.index("if (s_pd.mode != 2) return;")
@@ -920,7 +920,7 @@ class MessagesPullDown(unittest.TestCase):
 
 
 class CameraPlayerReservesOneFirst(unittest.TestCase):
-    """20 Dec 13:36 real use: the player slid the 352 px still at 12 fps: the pair of 464 px buffers didn't fit while the
+    """20 Dec real use: the player slid the 352 px still at 12 fps: the pair of 464 px buffers didn't fit while the
     pal's frames were still held (PSRAM free 995 KB, largest 720 KB). One buffer is enough for the slide; the second is
     taken at camplay_start, once player mode let the pal's frames go (2.4 MB back)."""
 
@@ -942,7 +942,7 @@ class CameraPlayerReservesOneFirst(unittest.TestCase):
 
 
 class AlertsPullCoversHome(unittest.TestCase):
-    """20 Dec 13:46 real use: the Alerts pull at 27-31 fps, ~24 ms of drawing a frame. LVGL draws the active screen
+    """20 Dec real use: the Alerts pull at 27-31 fps, ~24 ms of drawing a frame. LVGL draws the active screen
     under the top layer in full (no cover check across them), so home was drawn under the opaque picture each frame.
     An opaque twin on home's screen, top of it, moves with the picture: home draws nothing under it."""
 
@@ -976,7 +976,7 @@ class AlertsPullCoversHome(unittest.TestCase):
 
 
 class AlertsCloseAlwaysAnimates(unittest.TestCase):
-    """Owner 20 Dec 1:49 PM: dragging Alerts up "sometimes closes without animation, sometimes follows my finger".
+    """20 Dec: dragging Alerts up sometimes closed without animation..
     13:45-13:46 log: four "alerts close: flick up": LVGL's gesture, when the list could still scroll, called
     close_all() at once. Every close now slides one picture off from where it is, with the flick's speed."""
 
@@ -1022,7 +1022,7 @@ class MessagesSheetSplit(unittest.TestCase):
 
 
 class MessagesPullEasier(unittest.TestCase):
-    """Owner 20 Dec 3:24 PM: "still a bit hard for me to drag down messages". Top edge only stays (their pick); the
+    """20 Dec: Messages was hard to drag down.. Top edge only stays (their pick); the
     band is the pill and title area (y < 110), and Messages closes past a third (flick projected included); every
     other app keeps past half. Each Messages pull logs where it started, how far, how fast and what happened."""
 
@@ -1040,7 +1040,7 @@ class MessagesPullEasier(unittest.TestCase):
 
 
 class SheetGrabBar(unittest.TestCase):
-    """Owner 20 Dec 4:25-4:27 PM: two bars on a sheet, "I like the larger whiter version"; the bars at the bottom of
+    """20 Dec: two bars on a sheet, the larger, whiter one was picked; the bars at the bottom of
     Pals (the Monster) and Settings go. One shared bar at the top of every bottom sheet, none of a screen's own."""
 
     def test_library(self):
@@ -1068,7 +1068,7 @@ class SheetGrabBar(unittest.TestCase):
         self.assertIn("ui_sheet_grabber(s_list, UI_SHEET_GRAB_Y);", w)
 
     def test_top_sheets_mirrored(self):
-        """Owner 20 Dec 6:16 PM: Alerts' and the video's bar mirrors the bottom sheets', one each, one library."""
+        """20 Dec: Alerts' and the video's bar mirrors the bottom sheets', one each, one library."""
         h, w, c = read("ui_drag.h"), read("watch.c"), read("cam_alert.c")
         self.assertIn("#define UI_SHEET_GRAB_BOTTOM (466 - UI_SHEET_GRAB_Y - UI_SHEET_GRAB_H)", h)
         self.assertEqual(w.count("ui_sheet_grabber(s_list_strip, NOW_GRAB_Y - DRAG_HOME_STRIP_Y);"), 1)
@@ -1093,7 +1093,7 @@ class SheetGrabBar(unittest.TestCase):
 
 
 class PullFollowsFinger1to1(unittest.TestCase):
-    """Owner 20 Dec 3:27 PM: the sheet follows the finger. The pull's travel is the finger's from where it landed,
+    """20 Dec: the sheet follows the finger. The pull's travel is the finger's from where it landed,
     unscaled, on Messages and on every app."""
 
     def test_one_to_one(self):
@@ -1110,7 +1110,7 @@ class PullFollowsFinger1to1(unittest.TestCase):
 
 
 class PullNotSettledMidPull(unittest.TestCase):
-    """Owner 20 Dec 3:24-3:30 PM: "still really struggling to get messages down". The nav tick's half-open watchdog
+    """20 Dec: Messages was still hard to pull down. The nav tick's half-open watchdog
     (s_drag NONE, the sheet between 0 and 1, no spring) sprang Messages back open under the finger mid-pull; the
     pull then saw a spring and let go. It skips Messages while the shared pull holds it."""
 
@@ -1125,7 +1125,7 @@ class PullNotSettledMidPull(unittest.TestCase):
 
 
 class TalkFromCameraPlayer(unittest.TestCase):
-    """Owner 20 Dec 3:25 PM: a talk press while the camera video is open only collapsed it. It goes to Messages at
+    """20 Dec: a talk press while the camera video is open only collapsed it. It goes to Messages at
     that alert and listens there (Tell Puffs' path), with Messages in place before the player goes (no home)."""
 
     def test_route(self):
@@ -1145,7 +1145,7 @@ class TalkFromCameraPlayer(unittest.TestCase):
 
 
 class VideoFoldsIntoMessages(unittest.TestCase):
-    """Owner 20 Dec 6:19 PM: Tell Puffs on a full-screen video goes to Messages with a move of its own: the frame
+    """20 Dec: Tell Puffs on a full-screen video goes to Messages with a move of its own: the frame
     shrinks into its card, Messages rises, the voice strip comes up, then listens. From the Cameras app Messages
     never opened (nav_chat_show gives up with an app open), and an older video never listened."""
 
@@ -1167,7 +1167,7 @@ class VideoFoldsIntoMessages(unittest.TestCase):
         self.assertIn("if (s_fold_at && (!nav_chat_fold_moving() || now_ms() - s_fold_at > 4000))", c)   # never stuck halfway, never cut short
 
     def test_messages_moves_as_one_picture(self):
-        """20 Dec 6:42 PM, "a little janky": the live rows were drawn at every step."""
+        """20 Dec, a bit jerky: the live rows were drawn at every step."""
         n = read("nav.c")
         t = self.fn(n, "static void fold_shot_take(void)")
         self.assertIn("ui_shot_take(&s_fold_pic, s_chat_sheet, bands)", t)   # in bands like an open (28 Dec)
@@ -1184,7 +1184,7 @@ class VideoFoldsIntoMessages(unittest.TestCase):
             self.assertIn("fold_shot_drop();", self.fn(n, w))
 
     def test_video_rests_just_above_the_waveform(self):
-        """Owner 20 Dec 7:34 PM: "just above the waveform, such that the distance between two message bubbles is the same"."""
+        """20 Dec: just above the waveform, at the distance between two bubbles.."""
         n = read("nav.c")
         self.assertIn("#define VIDEO_REST_Y (VC_CAP_TOP - CHAT_GAP_GROUP)", n)
         self.assertIn("#define VC_CAP_TOP (HOME_MIC_CY - VC_CAP_H / 2)", read("voicechat.h"))
@@ -1199,14 +1199,14 @@ class VideoFoldsIntoMessages(unittest.TestCase):
         self.assertIn("if (!stay) maybe_timestamp();", li)
         self.assertLess(li.index("you_typing();"), li.index("chat_card_mid(s_fold_stay)"))
         v = read("voicechat.c")
-        self.assertLess(v.index("nav_chat_mid_end();"), v.index("leave_begin(now);\n}\n\n"))   # (no fold since 22 Dec 9:23 PM)
+        self.assertLess(v.index("nav_chat_mid_end();"), v.index("leave_begin(now);\n}\n\n"))   # (no fold since 22 Dec)
 
     def test_messages_opens_as_one_picture(self):
         """20 Dec: opening drew live rows, 31-36 ms a frame; closing 8-12."""
         n = read("nav.c")
         take = self.fn(n, "static void open_shot_take(void)     //")
         self.assertIn("if (!bands) return;", take)      # no room, not even in bands (22 Dec): live, as before
-        self.assertIn("< UI_SLIDE_ONE_KB * 1024) watch_warm_free();", read("ui_slide.c"))   # Alerts' made-ahead picture lets go first (20 Dec 9:52 PM)
+        self.assertIn("< UI_SLIDE_ONE_KB * 1024) watch_warm_free();", read("ui_slide.c"))   # Alerts' made-ahead picture lets go first (20 Dec)
         self.assertLess(take.index("ui_slide_bands("), take.index("if (!bands) return;"))
         self.assertIn("if (s_drag == DRAG_CHAT && !s_base) open_shot_take();", n)
         stop = self.fn(n, "static void stop_settle(int which)\n")
@@ -1284,12 +1284,12 @@ class VideoFoldsIntoMessages(unittest.TestCase):
 
 
 class AppNamedCharacters(unittest.TestCase):
-    """Owner 20 Dec 5:13 PM: "App needs to be renamed". Pals reads Characters wherever it shows; code names stay."""
+    """20 Dec: the app gets a new name.. Pals reads Characters wherever it shows; code names stay."""
 
     def test_no_visible_pal(self):
         import re
         n = read("nav.c")
-        self.assertIn('&icon_pals, "Faces");', n)   # Faces since 23 Dec (owner's card)
+        self.assertIn('&icon_pals, "Faces");', n)   # Faces since 23 Dec
         self.assertIn('current ? "Current character" :', n)
         self.assertIn('m_choice(pg, "Faces", "Watch", home_watch_on(), home_pick_cb, 0)', n)   # Display's choice (21 Dec redesign)
         for f in ("nav.c", "watch.c", "music.c", "haptic_lab.c", "cameras_app.c", "cam_alert.c", "voicechat.c", "avatar.c"):

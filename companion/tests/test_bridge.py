@@ -175,7 +175,7 @@ class BridgeTest(unittest.TestCase):
         self.assertEqual(puffs_bridge.status_payload(jobs)["done"], {"seq": 1, "show": "Done: Sorting notes"})
 
     def test_status_hold(self):
-        # the Mac speaks up (owner, 19 Dec): ?wait is capped, and the key ignores a job's ticking seconds
+        # the Mac speaks up (19 Dec): ?wait is capped, and the key ignores a job's ticking seconds
         self.assertEqual(puffs_bridge.hold_seconds({}), 0)
         self.assertEqual(puffs_bridge.hold_seconds({"wait": ["50"]}), 50)
         self.assertEqual(puffs_bridge.hold_seconds({"wait": ["9999"]}), puffs_bridge.STATUS_HOLD_MAX_S)

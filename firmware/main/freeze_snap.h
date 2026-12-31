@@ -1,6 +1,6 @@
 #pragma once
-// The freeze guard's snapshot
-// : for the tasks that matter, their state and where each was (the PC and three callers), kept
+// The freeze guard's snapshot:
+// for the tasks that matter, their state and where each was (the PC and three callers), kept
 // in RTC memory over the restart and written to events.log on the next boot. RTC only: no internal RAM.
 #include <stdint.h>
 #include <stdbool.h>

@@ -1,5 +1,5 @@
-"""The keychain talks to the Sonos speakers itself (owner, 11 Dec 8:47: "ideally this
-bypasses my mac"). sonos_parse.c is compiled here and checked against sample answers;
+"""The keychain talks to the Sonos speakers itself (11 Dec).
+sonos_parse.c is compiled here and checked against sample answers;
 sonos_direct.c and music.c are checked for the rules they must keep (memory, hosts,
 the Mac being off)."""
 import ctypes
@@ -48,7 +48,7 @@ class Parse(unittest.TestCase):
                          [True, True, False, False, False])
 
     def test_tv_and_line_in_are_not_music(self):
-        # owner, 12 Dec 9:47 PM: Now playing came up in bed with no music on
+        # 12 Dec: Now playing came up in bed with no music on
         f = self.lib.sp_is_music
         f.restype = ctypes.c_bool
         self.assertFalse(f(b"x-sonos-htastream:RINCON_X01400:spdif"))
@@ -177,7 +177,7 @@ class Parse(unittest.TestCase):
         self.assertEqual(out.value, b"")
 
     def test_queue_alt(self):
-        # the link the recents logger stored for the album that failed on Theater 11 Dec 10:07
+        # the link the recents logger stored for the album that failed on Theater 11 Dec
         # (Apple Music; the account number replaced by 1 for the public repo)
         L = self.lib
         L.sp_queue_alt.restype = ctypes.c_bool
@@ -244,7 +244,7 @@ class Parse(unittest.TestCase):
         self.assertLess(body.index("x-rincon:%s"), body.index("enqueue("))   # together first, then played
 
     def test_service_line_for_a_refused_replay(self):
-        # owner, 11 Dec 10:41: Apple Music's sign-in in Sonos had expired; the glass says so
+        # 11 Dec: Apple Music's sign-in in Sonos had expired; the glass says so
         L = self.lib
         L.sp_service_line.restype = ctypes.c_bool
         out = self.buf(n=64)
@@ -262,7 +262,7 @@ class Parse(unittest.TestCase):
         self.assertIn("sp_service_line(s_play_uri, svc, sizeof(svc))", M)
 
     def test_recents_json_as_python_writes_it(self):
-        # 11 Dec 10:18: the bridge's json.dumps writes "id": "x" (spaces), the reader wanted "id":"x",
+        # 11 Dec: the bridge's json.dumps writes "id": "x" (spaces), the reader wanted "id":"x",
         # so every Recent tap went the Mac's way
         import json
         js = json.dumps(json.loads((FIX / "sonos_recents.json").read_text()))
@@ -362,7 +362,7 @@ class Rules(unittest.TestCase):
         self.assertIn("return -1;", self.SD[i:i + 1500])   # the worker then asks the Mac
 
     def test_closed_connection_gets_a_fresh_one(self):
-        # 11 Dec 9:51: every second request "no answer": the speaker had closed the kept-open socket
+        # 11 Dec: every second request "no answer": the speaker had closed the kept-open socket
         i = self.SD.index("static bool soap(")
         body = self.SD[i:self.SD.index("\n}\n", i)]
         self.assertIn("attempt < 2", body)
@@ -403,7 +403,7 @@ class Rules(unittest.TestCase):
         self.assertIn("through the Mac", w)
 
     def test_queue_and_play_use_the_groups_as_they_are_now(self):
-        # 11 Dec 10:33: rooms grouped in the Sonos app; only a group's leader takes queue calls
+        # 11 Dec: rooms grouped in the Sonos app; only a group's leader takes queue calls
         i = self.SD.index("sd_play_t sd_play(const char *uri")
         self.assertIn("sd_refresh(true)", self.SD[i:i + 400])
         self.assertIn('sd_refresh(!strcmp(a, "play") || !strcmp(a, "pause"))', self.SD)
@@ -417,7 +417,7 @@ class Rules(unittest.TestCase):
         self.assertIn('music_log("%s: a speaker said no (UPnP %.8s)"', self.SD)
 
     def test_psram_budget(self):
-        # 11 Dec 9:37: 2 KB of PSRAM left with Music open; keep these small
+        # 11 Dec: 2 KB of PSRAM left with Music open; keep these small
         caps = {k: eval(v) for k, v in re.findall(r"#define (RX_CAP|TX_CAP|META_CAP)\s+\(([^)]*)\)", self.SD)}
         self.assertLessEqual(caps["RX_CAP"] + 2 * caps["TX_CAP"] + caps["META_CAP"], 48 * 1024)
         self.assertIn("#define MBUF (32 * 1024)", self.MU)
@@ -445,7 +445,7 @@ if __name__ == "__main__":
 
 
 class TicksFollowRealGroups(unittest.TestCase):
-    """Owner, 11 Dec 10:58: ticking a room grouped it in Sonos, but the keychain's tick didn't
+    """11 Dec: ticking a room grouped it in Sonos, but the keychain's tick didn't
     move. Sonos reports the new grouping a moment late; the toggle now reads it again until
     the room shows where it went."""
     @classmethod
@@ -494,7 +494,7 @@ class TicksFollowRealGroups(unittest.TestCase):
 
 
 class VolumeCap(unittest.TestCase):
-    """Owner, 15 Dec: "cap the volume at 25% for Sonos". Every volume the keychain sends is
+    """15 Dec: Sonos volume has a limit.. Every volume the keychain sends is
     clamped right before the speaker call; the sliders' full travel is 0-25%."""
     @classmethod
     def setUpClass(cls):

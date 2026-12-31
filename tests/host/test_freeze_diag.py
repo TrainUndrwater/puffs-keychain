@@ -1,4 +1,4 @@
-"""Freeze restarts on battery (13 Dec 1:20, 1:28, 1:33 PM): the main loop waited 20 s for the
+"""Freeze restarts on battery (13 Dec): the main loop waited 20 s for the
 display lock. Now the holder is named, the battery number never waits forever, every freeze on
 record goes to serial at boot, and LVGL is back on FreeRTOS (its draw thread) as before 13 Dec."""
 import re

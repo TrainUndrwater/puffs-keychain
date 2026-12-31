@@ -27,7 +27,7 @@ class HomePullOpensNow(unittest.TestCase):
     def test_same_list_as_the_badge_and_pill(self):
         self.assertIn("static void open_alert_stack(void) { close_all(); open_from_below(P_ALERTS); }", WATCH)
         self.assertIn("case TILE_ALERTS: go(s_home, LV_SCR_LOAD_ANIM_NONE); watch_open_alerts(); break;", NAV)
-        self.assertNotIn("badge_cb", WATCH)   # no badge tap any more: the pull down is the way in (owner 2:29 PM)
+        self.assertNotIn("badge_cb", WATCH)   # no badge tap any more: the pull down is the way in
         self.assertIn("nav_home_drag_attach(s_badge);", WATCH)   # a pull starting on the badge still opens Now
 
     def test_open_sheets_still_close_and_the_drawer_opens(self):
@@ -44,7 +44,7 @@ class HomePullOpensNow(unittest.TestCase):
 
 
 class PullFollowsTheFinger(unittest.TestCase):
-    """Owner, 19 Dec 2:32 PM: the pull down to Alerts was "not a drag at all" (it opened on the let-go).
+    """19 Dec: the pull down to Alerts was didn't follow the finger (it opened on the let-go).
     Now the list comes down from above the screen under the finger and springs open or back."""
     def drag(self):
         return NAV[NAV.index("static void drag_cb(lv_event_t *e)"):NAV.index("void nav_home_drag_attach(lv_obj_t *o)")]
@@ -62,7 +62,7 @@ class PullFollowsTheFinger(unittest.TestCase):
         self.assertIn("sw_apply(NULL, watch_pull_y(dy));", b)
         e = WATCH[WATCH.index("void watch_pull_end(bool open, float v)"):]
         self.assertIn("gp_spring(&s_sw_y, sw_apply, open ? pull_done_open : pull_done_close", e[:400])
-        self.assertIn("DRAG_SHEET_RESPONSE, DRAG_SHEET_DAMPING);", e[:700])   # the drawer's settle (owner 2:28 PM)
+        self.assertIn("DRAG_SHEET_RESPONSE, DRAG_SHEET_DAMPING);", e[:700])   # the drawer's settle
         self.assertIn("if (v > DRAG_SHEET_VMAX) v = DRAG_SHEET_VMAX;", e[:700])
         self.assertIn('ui_meas_begin("now pull");', b)          # a real-use fps line per pull
         self.assertIn("if (!s_pulling) avatar_cover(true);", WATCH)  # home shows below while it comes down
@@ -74,7 +74,7 @@ class PullFollowsTheFinger(unittest.TestCase):
 
 
 class AlertPushMeasured(unittest.TestCase):
-    """Owner, 19 Dec 2:25 PM: opening an alert "does not seem to animate anything. Take a look at frame rate."
+    """19 Dec: opening an alert didn't animate.
     The slide into Messages logs its own fps line."""
     def test_push_measured(self):
         self.assertIn('ui_meas_begin("alert push");', WATCH)
@@ -88,7 +88,7 @@ if __name__ == "__main__":
 
 
 class AlertsPullHoldsThePal(unittest.TestCase):
-    """Owner, 19 Dec 2:32 PM: "Alerts is super janky". The pal below the pull kept decoding its frames
+    """19 Dec: jerky.. The pal below the pull kept decoding its frames
     (45-55 ms a frame under a moving sheet, ~12 held); it now holds still from the pull's start until it settles."""
     def test_held_and_let_go(self):
         w = (FW / "watch.c").read_text()

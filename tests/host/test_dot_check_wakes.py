@@ -1,4 +1,4 @@
-"""The green dot's camera check wakes the screen for a fresh alert (owner, 21 Dec 12:21 PM: a driveway alert never showed).
+"""The green dot's camera check wakes the screen for a fresh alert (21 Dec: a driveway alert never showed).
 The screen wakes only with the alert's picture, and Wi-Fi goes off as the check returns: so the check stays until the
 picture is in. pending_ask itself is compiled and run here, with a pretend Mac."""
 import pathlib, re, subprocess, tempfile, unittest

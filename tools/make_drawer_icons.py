@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
-"""The Apps drawer icons (six, plus Guide since 19 Dec 1:52 PM), watchOS style (owner, 19 Dec 7:41 AM: "Let's try the watchOS variant";
+"""The Apps drawer icons (six, plus Guide since 19 Dec), watchOS style (19 Dec: the watchOS variant;
 mockup (not in the repository), project files
 firmware/mockups/drawer-icons-ios/). Round tiles, soft top-to-bottom gradient, white glyph with a light
 shadow, glass rim and top sheen. The Faces tile is Pip, the same art as the Mac app icon (mac/AppIcon.png).
 Haptics went teal so two purples don't sit side by side.
 
 Sources: tools/drawer-icons/<name>.png, 400 x 400 RGBA, drawn once from SVG (generator in the project
-files, src/icons.py). This script, run once on the Mac, area-filters them to 92 x 92 (owner, 21 Dec 12:53 PM:
+files, src/icons.py). This script, run once on the Mac, area-filters them to 92 x 92 (21 Dec:
 two rows of six, 92 px icons; was 4:1 to 100) and writes
 RGB565 + 8-bit alpha with a 4 x 4 ordered dither (565 bands the gradients without it) into the
 existing pixel arrays: icon_chat / icon_settings / icon_pals in app_icons.c, icon_haptics.c,
 icon_music.c, icon_cameras.c, icon_guide.c, and sets those icons' lv_image_dsc_t sizes. Everything else in
 those files (icon_watch, icon_thumb_36) is left as it is. Nothing is scaled on the keychain: drawn 1:1.
-Haptics and Live left the drawer (21 Dec 12:53 PM): their files stay as they were, unreferenced.
+Haptics and Live left the drawer (21 Dec): their files stay as they were, unreferenced.
 
 NOTE: tools/make_icons.py, make_haptics_icon.py, make_music_icon.py and make_cameras_icon.py still
 write the old drawer icons. Run this script after any of them.
@@ -28,8 +28,8 @@ FW = ROOT / "firmware" / "main"
 TARGETS = {   # icon name -> the C file that holds its pixel array
     "chat": "app_icons.c", "settings": "app_icons.c", "pals": "app_icons.c",
     "music": "icon_music.c", "cameras": "icon_cameras.c",
-    "guide": "icon_guide.c",   # Guide QR app (owner, 19 Dec 1:52 PM)
-    "gallery": "icon_gallery.c",   # Gallery (owner, 22 Dec 5:40 PM; tools/make_gallery_icon.py)
+    "guide": "icon_guide.c",   # Guide QR app (19 Dec)
+    "gallery": "icon_gallery.c",   # Gallery (22 Dec; tools/make_gallery_icon.py)
     "notes": "icon_notes.c",   # voice notes
     "alerts": "icon_alerts.c",   # Alerts (29 Dec; tools/make_alerts_icon.py)
     "force": "icon_force.c",   # Force (29 Dec; tools/make_force_icon.py)

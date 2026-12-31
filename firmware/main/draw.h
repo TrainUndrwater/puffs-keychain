@@ -1,4 +1,4 @@
-// "Draw a ___" (owner, 21 Dec 7:07 PM and 7:20 PM; draw_logic.h): a card in Messages with the plain loading ring,
+// "Draw a ___" (21 Dec; draw_logic.h): a card in Messages with the plain loading ring,
 // then the picture in the camera card's layout; a tap opens it full screen through the camera player. Puffs asks
 // OpenAI itself with the kept key (live_kit.h), Mac or no Mac. One drawing at a time, in its own task (PSRAM stack).
 //

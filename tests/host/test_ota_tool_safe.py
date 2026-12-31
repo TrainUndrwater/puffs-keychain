@@ -1,4 +1,4 @@
-"""27 Dec 17:20: 'puffs_ota.py --screens pals' with no --build installed the stale 16 Dec build/mem. The tool now
+"""27 Dec: 'puffs_ota.py --screens pals' with no --build installed the stale 16 Dec build/mem. The tool now
 needs a named build, refuses stale images, and --shots only takes pictures."""
 import os, pathlib, sys, tempfile, time, unittest
 

@@ -1,4 +1,4 @@
-// Live voice (owner, 21 Dec 2026): talk with GPT-Live and interrupt it any time. The sound goes
+// Live voice (21 Dec 2026): talk with GPT-Live and interrupt it any time. The sound goes
 // straight to OpenAI (live_rtc.h). The Mac holds the key, starts the call, looks things up and
 // watches the month's limit; none of the sound goes through it.
 #pragma once

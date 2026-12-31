@@ -382,7 +382,7 @@ class Wired(unittest.TestCase):
 
 
 class MainStack(unittest.TestCase):
-    """The main task starts the drawing that waited its turn: 1,032 bytes of its 7 KB were left (29 Dec 8:02 PM)."""
+    """The main task starts the drawing that waited its turn: 1,032 bytes of its 7 KB were left (29 Dec)."""
     def test_no_long_words_on_it(self):
         import re
         fw = Path(__file__).resolve().parents[2] / "firmware" / "main"

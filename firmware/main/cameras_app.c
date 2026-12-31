@@ -36,7 +36,7 @@ static const char *TAG = "cameras";
 #define TILE_H   96
 #define THUMB    72
 #if CONFIG_PUFFS_LIVE_VOICE
-enum { PG_TODAY, PG_SET, PG_NOTES, PG_N };   // the camera grid went (owner's card, 18 Dec 9:40 PM: "pointless")
+enum { PG_TODAY, PG_SET, PG_NOTES, PG_N };   // the camera grid went (18 Dec)
 #else
 enum { PG_TODAY, PG_SET, PG_N };   // the notes come from live calls
 #endif
@@ -62,7 +62,7 @@ static lv_image_dsc_t s_tile_dsc[CAMS_N], s_thumb_dsc[TODAY_N];
 static QueueHandle_t s_q;
 typedef struct { char path[96]; int kind; char id[24], where[32], line[128]; } job_t;   // 0 load, 1 act, 2 replay
 static volatile bool s_open;
-// The Mac asleep (owner, 20 Dec 4:28 PM: "Nothing showing up on camera today view": it had been asleep since 4:13,
+// The Mac asleep (20 Dec: Today was empty: it had been asleep since 4:13,
 // and one failed ask left the bare title): Today says so, shows today's last list if there is one, and asks again
 // by itself while the app is open
 static volatile bool s_away;
@@ -209,7 +209,7 @@ static void set_cb(lv_event_t *e)
     post(1, path, NULL, NULL, NULL);
 }
 
-// A camera's name, short (owner's photos, 18 Dec 9:35 and 9:37 PM, "Overlapping text"): the Home
+// A camera's name, short (18 Dec): the Home
 // app's "2. " goes, and "Camera" at the end (this is the Cameras app): "Front Yard"
 static const char *short_name(const char *nm, char *buf, size_t n)
 {
@@ -289,7 +289,7 @@ static void fill_set(lv_obj_t *pg)
         lv_obj_add_flag(c, LV_OBJ_FLAG_GESTURE_BUBBLE);
         lv_obj_add_event_cb(c, set_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
     }
-    // what the camera grid held (gone, owner's card 18 Dec 9:40 PM): mute one camera for an hour,
+    // what the camera grid held (gone, 18 Dec): mute one camera for an hour,
     // or all of them
     if (!s_d || !s_d->ncam) return;
     char b[48], nb[48];
@@ -320,8 +320,8 @@ static void fill_set(lv_obj_t *pg)
 }
 
 #if CONFIG_PUFFS_LIVE_VOICE
-// Notes: what Puffs knows about who and what the cameras see, the newest first; tap one to delete it (owner's
-// "Build it", 22 Dec 9:21 AM, mockup notes-screen.png). Kept on Puffs, so the page needs no Mac.
+// Notes: what Puffs knows about who and what the cameras see, the newest first; tap one to delete it,
+// 22 Dec, mockup notes-screen.png). Kept on Puffs, so the page needs no Mac.
 static char s_ask[HOUSE_LINE_MAX + 1];   // the note whose card asks "Delete?"; "": none
 static void fill(int k);
 static void notes_again(void *arg)   // after the tap: its card is gone by the time this has run
@@ -449,8 +449,8 @@ static void worker(void *arg)
             watch_request(j.path, true, buf, CBUF, 6000);
             j.kind = 0;
         }
-        if (j.kind == 2) {   // a Today row tapped: the camera player itself (owner, 19 Dec 12:51 PM: "This
-            // should play the video"; and Tell Puffs there, to teach it). It loops, has Tell Puffs and
+        if (j.kind == 2) {   // a Today row tapped: the camera player itself (19 Dec: it plays the video;
+            // and Tell Puffs there, to teach it). It loops, has Tell Puffs and
             // the grabber into Messages; a tap closes it back to the app.
             int side;
             uint16_t *px = watch_camera_still_full(j.id, &side);   // the sharp still (none for clips from before 18 Dec evening)

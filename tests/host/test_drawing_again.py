@@ -1,5 +1,5 @@
-"""A second draw ask while one draws
-: the same picture is left alone, a change to it is drawn again merged ("Adding ..."), a
+"""A second draw ask while one draws:
+the same picture is left alone, a change to it is drawn again merged ("Adding ..."), a
 different picture waits its turn (one at most); in doubt the one drawing is kept. The voice is told which."""
 import ctypes, json, subprocess, tempfile, unittest
 from pathlib import Path

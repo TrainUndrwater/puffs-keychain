@@ -1,4 +1,4 @@
-"""Chimes in line with the speaking voice (owner, 13 Dec 6:48 PM): every chime style and the error
+"""Chimes in line with the speaking voice (13 Dec): every chime style and the error
 cue 4 dB down; the volume setting and its 10% floor stay as they were."""
 import unittest
 from pathlib import Path
@@ -25,7 +25,7 @@ class SilentAnswerOnRecord(unittest.TestCase):
 
 
 class AskEndOnRecord(unittest.TestCase):
-    """Owner, 16 Dec 9:03 AM: a follow-up sent only "What's..." off USB; every ask's end now says why in events.log."""
+    """16 Dec: a follow-up sent only "What's..." off USB; every ask's end now says why in events.log."""
     def test_reasons(self):
         m = (Path(__file__).resolve().parents[2] / "firmware" / "main" / "main.c").read_text()
         self.assertIn('storage_event("ask ended (%s, %s): %lld ms, %u samples, voice heard %d, quiet %u ms, %u chars of live words"', m)
@@ -36,7 +36,7 @@ class AskEndOnRecord(unittest.TestCase):
 
 
 class FollowUpShowsAtTheChime(unittest.TestCase):
-    """Owner, 16 Dec 9:07 AM: a delay between the chime and the equalizer; every turn offers to listen."""
+    """16 Dec: a delay between the chime and the equalizer; every turn offers to listen."""
     def test_arc_with_the_chime(self):
         m = (Path(__file__).resolve().parents[2] / "firmware" / "main" / "main.c").read_text()
         self.assertIn("bool listen_ui = ready && hf_chimed && !(chat_hf_over && !home_hf);", m)
@@ -45,6 +45,6 @@ class FollowUpShowsAtTheChime(unittest.TestCase):
         self.assertIn("((home_listening || listen_ui_home) && now_ms() < home_conv_until)", m)
 
     def test_home_follow_up_stays_quiet(self):
-        # owner, 9 Dec: chimes only start and end a conversation; the arc still shows at once
+        # 9 Dec: chimes only start and end a conversation; the arc still shows at once
         m = (Path(__file__).resolve().parents[2] / "firmware" / "main" / "main.c").read_text()
         self.assertIn("bool quiet = home_hf;", m)

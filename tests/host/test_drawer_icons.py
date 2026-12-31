@@ -1,4 +1,4 @@
-"""Apps drawer, 19 Dec (owner, 7:41 AM "Let's try the watchOS variant"; mockup comments 7:39-7:43 AM):
+"""Apps drawer, 19 Dec (the watchOS variant):
 round watchOS-style icons from tools/make_drawer_icons.py, Faces = Pip, Haptics teal,
 no LAB tag, grabber 4 px lower, Silent pill 12 px higher and orange while on. Presence checks only."""
 import re
@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[2]
 FW = ROOT / "firmware" / "main"
 ICONS = {"chat": "app_icons.c", "settings": "app_icons.c", "pals": "app_icons.c",
          "haptics": "icon_haptics.c", "music": "icon_music.c", "cameras": "icon_cameras.c"}
-S = 100   # the drawer's icons: last night's again (owner, 21 Dec 2:14 PM; 92 and 76 for a few hours that day). Haptics left the drawer: its 100 px array stays as it was
+S = 100   # the drawer's icons: last night's again (21 Dec; 92 and 76 for a few hours that day). Haptics left the drawer: its 100 px array stays as it was
 SIZE = {n: (100 if n == "haptics" else S) for n in ICONS}
 
 
@@ -61,7 +61,7 @@ class DrawerIcons(unittest.TestCase):
         self.assertNotIn("lv_timer_create", body)
 
 
-    def test_settings_order(self):   # 21 Dec 12:53 PM: Display, AI, Sound & voice, Haptics | General
+    def test_settings_order(self):   # 21 Dec: Display, AI, Sound & voice, Haptics | General
         nav = (FW / "nav.c").read_text()
         home = nav[nav.index("lv_obj_t *pg = s_mpage[MP_HOME] = m_page();"):nav.index("pg = s_mpage[MP_GENERAL] = m_page();")]
         i = [home.index(n) for n in ('"Display", MP_LOOK', '"AI", MP_AI', '"Sound & voice", MP_SOUND', '"Haptics"', '"General", MP_GENERAL')]
@@ -78,7 +78,7 @@ class DrawerIcons(unittest.TestCase):
 
 
 class DrawerClearsStatusBar(unittest.TestCase):
-    """19 Dec 8:31 AM owner photo: the status strip sat on top of the drawer's grabber and the
+    """19 Dec owner photo: the status strip sat on top of the drawer's grabber and the
     Silent pill. Nothing in the drawer may start above the strip's bottom edge, and the grabber,
     pill and first icon row stay equal gaps apart."""
     def test_below_status_strip(self):
@@ -98,7 +98,7 @@ class DrawerClearsStatusBar(unittest.TestCase):
         self.assertGreaterEqual(icon, bottom)
         g1 = pill - (grab + val("APPS_GRAB_H"))
         g2 = icon - (pill + val("APPS_PILL_H"))
-        self.assertEqual(icon, 146)   # first row at y 146, 18 px under the pill: last night's (owner, 21 Dec 2:14 PM)
+        self.assertEqual(icon, 146)   # first row at y 146, 18 px under the pill: last night's (21 Dec)
         self.assertGreater(g1, 0)     # (where they really land: test_drawer_layout.py)
         self.assertGreater(g2, 0)
         # scrolled anywhere, the page stops 8 px under the bar: it can never slide behind it
@@ -116,7 +116,7 @@ class DrawerClearsStatusBar(unittest.TestCase):
 
 
 class SonosTile(unittest.TestCase):
-    """19 Dec 11:42 AM: the drawer's Music tile is named Sonos and shows the Sonos logo on a black tile
+    """19 Dec: the drawer's Music tile is named Sonos and shows the Sonos logo on a black tile
     (mockup firmware/mockups/sonos-icon/, option D)."""
     def test_label_is_sonos(self):
         nav = (FW / "nav.c").read_text()

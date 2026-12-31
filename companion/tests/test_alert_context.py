@@ -1,4 +1,4 @@
-"""Ask under an alert (owner, 11 Dec 9:36): "who is Sam and what is the spring meetup?"
+"""Ask under an alert (11 Dec): a question about names in it
 got "I'm not sure". A spoken question asked with Ask carries the alert's id, and the
 bridge hands the brain that alert's own words and details."""
 import sys

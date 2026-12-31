@@ -1,4 +1,4 @@
-"""The Gallery's header in real LVGL (owner, 22 Dec 6:48 PM photo: "Need to add space above gallery": the grab bar ran
+"""The Gallery's header in real LVGL (22 Dec photo: more space above the title: the grab bar ran
 through the title). The firmware's own gallery_build and ui_sheet_grabber: the title clears the bar by the sheets' gap
 (UI_SHEET_TOP, as Settings and Cameras), the first row clears the title. GALLERY_PPM=<file> writes the screen."""
 import os

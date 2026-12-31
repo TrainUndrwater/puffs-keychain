@@ -1,4 +1,4 @@
-"""iOS redesign 09 (owner approved 12 Dec, 10:12 PM): a watch's Cancel / Watch it in the chat use
+"""iOS redesign 09 (12 Dec): a watch's Cancel / Watch it in the chat use
 the shared button: 150 x 60 px pills (170 alone), fully rounded, white SemiBold 22, red no and
 green yes, centred under the bubbles. The alert-to-chat flow's three answers (No / Yes / Ask)
 keep their look (owner: leave that flow alone)."""

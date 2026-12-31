@@ -1,4 +1,4 @@
-"""A call short of PSRAM maps who holds it, once (26 Dec 7:04 PM: free fell to 38 KB in a call, cause unknown)."""
+"""A call short of PSRAM maps who holds it, once (26 Dec: free fell to 38 KB in a call, cause unknown)."""
 import unittest
 from pathlib import Path
 

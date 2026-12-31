@@ -1,4 +1,4 @@
-"""Owner, 23 Dec 3:09 PM: "I select 115 but it keeps falling back to 5". A 466 px face picked from the Faces picker
+"""23 Dec: another face showed than the one picked.. A 466 px face picked from the Faces picker
 was sized while the picker still held its ~825 KB of pictures (PSRAM 355 KB free, largest block 168 KB in the
 picker), so the new frames didn't fit and Puffs went back to the old face without a word. Now the picker frees its
 pictures before a pick that changes size, the player retries for ~3 s, and a failure is said on screen and in the
@@ -39,7 +39,7 @@ class FaceSwitch(unittest.TestCase):
 
 class ScreenshotHoldsTheFace(unittest.TestCase):
     def test_one_frame_for_all_strips(self):
-        # 23 Dec 3:24 PM: Santa came out sliced at the 60-row strip lines: the face moved on between strips
+        # 23 Dec: Santa came out sliced at the 60-row strip lines: the face moved on between strips
         sy = (FW / "sync.c").read_text()
         b = body(sy, "static void shot_task(void *arg)")
         on, off = b.index("sprites_hold(SPRITES_HOLD_SHOT, true);"), b.index("sprites_hold(SPRITES_HOLD_SHOT, false);")

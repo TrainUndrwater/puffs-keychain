@@ -1,4 +1,4 @@
-"""Switching who answers, Claude or GPT (owner, 21 Dec 2026). No live calls."""
+"""Switching who answers, Claude or GPT (21 Dec 2026). No live calls."""
 import json, stat, sys, tempfile, unittest
 from pathlib import Path
 from unittest.mock import patch

@@ -1,4 +1,4 @@
-"""Regression, 27 Dec 20:03-20:06 on dc832064: Music's ring turned, the first buzz timed out on the haptic bus and every
+"""Regression, 27 Dec on dc832064: Music's ring turned, the first buzz timed out on the haptic bus and every
 buzz after did too (stop included) until a reboot. Played through on the firmware's own logic: the ring's detents
 (hl_detent_tick) and the recovery after a stuck stop (hb_recover); each transfer is one try (no retry on stage-15).
 (The face part of buzz-ladder's version rode on 5ae9e621's stuck-hold face watchdog, not taken onto stage-15.)"""

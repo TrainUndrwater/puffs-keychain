@@ -1,5 +1,5 @@
-"""Watch home screen fixes (owner, 18 Dec 2026 9:01 PM, photo: "Make darker. 4 gradient of the
-avatar. There's some overlapping text."): every clock glyph inside the round glass and clear of the
+"""Watch home screen fixes (18 Dec 2026, photo: darker, with the face's own gradient, and no overlapping text):
+every clock glyph inside the round glass and clear of the
 date; card text one line each, inside the 118 px card; nothing but plain shapes behind the front
 card; opaque cards; the backdrop from the pal's own colours, about 45% bright."""
 import math
@@ -75,7 +75,7 @@ class CardText(unittest.TestCase):
         self.assertEqual(re.findall(r"0x[0-9A-F]{6}, (\d\.\d+)f", slots), ["1.00"] * 5)
 
     def test_no_text_behind_the_front(self):
-        # Apple's way (9:03 PM): the arriving card shows no words while it moves; the one stepping back
+        # Apple's way: the arriving card shows no words while it moves; the one stepping back
         # loses them at once; the slivers are plain shapes with nothing made inside them
         fwd = HW[HW.index("if (dir >= 0) {"):HW.index("} else {", HW.index("if (dir >= 0) {"))]
         self.assertIn("lv_obj_add_flag(s_pic[0], LV_OBJ_FLAG_HIDDEN);", fwd)

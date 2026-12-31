@@ -235,7 +235,7 @@ void *__wrap_lv_draw_layer_alloc_buf(lv_layer_t *layer)
         ESP_LOGE(TAG, "no memory for a %dx%d layer (%u times; PSRAM free %u KB)", w, h, (unsigned)s_layer_fail,
                  (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
     }
-    // never an endless retry under the display lock (27 Dec 16:56 freeze): free, wait a little, then drop it
+    // never an endless retry under the display lock (27 Dec freeze): free, wait a little, then drop it
     int act = layer_fail_step(&s_lf, now / 1000);
     if (act == LAYER_FAIL_FREE_RETRY) {
         mem_rescue_give();   // the last-resort block, if it's in

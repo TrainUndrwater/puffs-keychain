@@ -1,11 +1,11 @@
 #pragma once
-// A call's memory waits for a sheet's opening picture (26 Dec 7:37 PM: a call from Messages' record screen started
+// A call's memory waits for a sheet's opening picture (26 Dec: a call from Messages' record screen started
 // as Messages opened as one 432 KB picture; PSRAM fell to 8 KB and the call ended at once, "Couldn't get the call
 // ready"). live_task asks this before the call's big pieces: wait for the sheet, then room (with or without a sheet:
 // Music open and playing left 128 KB free, largest 62), else Alerts' picture goes, then the face's read-ahead (the
 // face holds its frame) right after, one silent wait, and only then the call fails. Pure: tests/host/test_call_gate.py
 //
-// The piece it needs (27 Dec 2:10 PM, three calls from home with a face playing left PSRAM in pieces, largest 54 KB;
+// The piece it needs (27 Dec, three calls from home with a face playing left PSRAM in pieces, largest 54 KB;
 // the next two failed on 128 KB): the call's three big buffers are taken once and kept (live_task), so after the
 // first call no 128 KB piece is taken again. It asks for the biggest piece still to be taken, and at least
 // LIVE_GATE_CONN_KB for the connection (calls ran with largest 31-34 KB at their low that day)
@@ -43,7 +43,7 @@ size_t live_gate_block(bool early_kept, bool ring_kept, bool sdp_kept, size_t ri
 bool live_keep_due(int64_t ended_ms, int64_t now_ms);
 
 // callsim's internal RAM (iram-2): a real call's take, as pieces of the sizes it dips by. From the newest real call in
-// battery.log (27 Dec 19:41, by itself): internal from 26 KB, low/blk at open 24/7, oai 9/7, connect 5/7, talk 0/7, so
+// battery.log (27 Dec, by itself): internal from 26 KB, low/blk at open 24/7, oai 9/7, connect 5/7, talk 0/7, so
 // 26 KB in pieces no bigger than the 7 KB largest block: open 2; the TLS handshake 15 (6+5+4); connect 4; talk 5 (I2S
 // and WebRTC, 3+2). A piece is skipped when it would leave internal free under LIVE_SIM_INT_FLOOR_KB (never the last
 // few KB: the sim must not starve the system); what was skipped is logged ("callsim: short by N KB").

@@ -500,7 +500,7 @@ int vc_face_top(int pal_w, int pal_h, int scale, int pal_top, int scene_bottom)
 
 int vc_face_scale_for(int pal_w, int pal_want, int scene_want)
 {
-    if (pal_w > VC_FULL_SCENE_W) return 256;   // a full-screen scene (466 px frame) keeps its own size: edge to edge (owner, 23 Dec 2:38 PM)
+    if (pal_w > VC_FULL_SCENE_W) return 256;   // a full-screen scene (466 px frame) keeps its own size: edge to edge (23 Dec)
     if (pal_w > VC_SCENE_MIN_W && scene_want > 0) return scene_want * 256 / pal_w;   // a scene: always its set width
     return vc_face_scale(pal_w, pal_want);
 }

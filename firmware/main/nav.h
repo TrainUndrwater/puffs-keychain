@@ -137,7 +137,7 @@ void nav_home_drag_attach(lv_obj_t *o);   // a top-layer control over home also 
 bool nav_over_drawing(void);              // a Gallery drawing is full screen, nothing over it (29 Dec: a talk starts over it, as on home)
 bool nav_talk_base(void);                 // home, or an open drawing: where a talk waits for its first words
 bool nav_last_was_drag(void);             // the press just released was a drag, not a tap
-// Watching in the one chat (owner, 11 Dec 6:18): an alert as Puffs' message with two
+// Watching in the one chat (11 Dec): an alert as Puffs' message with two
 // pills under it. Returns false while a turn is on (try again later). A tap greys
 // both pills and posts EV_CHAT_TAP; nav_chat_take_tap gives the alert id and word.
 bool nav_chat_alert(const char *id, const char *text, const char *no, const char *yes);

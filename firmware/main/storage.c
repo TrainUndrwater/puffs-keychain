@@ -106,7 +106,7 @@ esp_err_t storage_init(void)
             use_log("card: the empty inbox took %d ms to look through: %s", ms, gone ? "made new" : "kept");
         }
     }
-    // One time (owner, 9 Dec: "nuke those old files"): the recordings that were
+    // One time (9 Dec): the recordings that were
     // waiting for the Mac are deleted, once. Nothing else on the card is touched.
     {
         uint8_t done = 0;
@@ -190,7 +190,7 @@ int storage_count_inbox(void)
     return count;
 }
 
-// The log lines go to the card from a writer task of its own, never from the caller (23 Dec 12:05 PM: the main loop
+// The log lines go to the card from a writer task of its own, never from the caller (23 Dec: the main loop
 // waited on the card behind the face player and the freeze check restarted Puffs). Each message: the file's name,
 // a 0, the text. Full queue: the line is dropped and counted, the caller never waits.
 static volatile uint32_t s_wq_dropped;

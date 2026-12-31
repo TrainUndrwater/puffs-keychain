@@ -15,7 +15,7 @@ bool bridge_url_host(const char *url, char *out, size_t n);
 // Look the name up now? Only at home, after a good check-in, with none kept or the kept one older than the refresh
 bool bridge_addr_due(bool home, bool checkin_ok, bool have, int64_t now_ms, int64_t got_ms);
 
-// A talk's way to the Mac (29 Dec 7:16 AM: the Mac asleep, its address dropped by a check-in that had just failed, so the
+// A talk's way to the Mac (29 Dec: the Mac asleep, its address dropped by a check-in that had just failed, so the
 // press looked the name up: lwip asks 4 times over 7 s, outside the 3 s the call allows). In order: the kept address;
 // the last one that worked on this network, given BRIDGE_LAST_OPEN_MS to open (a Mac that's awake opens well inside it);
 // with neither, the name looked up for BRIDGE_LOOKUP_MS at most.

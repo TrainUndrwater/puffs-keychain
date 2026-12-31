@@ -1,5 +1,5 @@
-"""The weather and the speakers in a call with the Mac off, and covers without it (owner, 22 Dec 8:54 AM: "Let's build
-1, 2, and 3 today"). The C that Puffs runs is compiled here; the forecast is checked against the Mac's own
+"""The weather and the speakers in a call with the Mac off, and covers without it (22 Dec).
+The C that Puffs runs is compiled here; the forecast is checked against the Mac's own
 puffs_forecast.build() on the same answer, so the card can't look different by which of the two fetched it."""
 import ctypes
 import datetime as dt
@@ -118,7 +118,7 @@ class Compiled(unittest.TestCase):
         wet = dict(sunny, weather_code=[3, 61, 3, 0, 0])
         self.assertEqual(self.now_line(at, daily=wet)[:2], ("rain", "Rainy tomorrow"))
 
-    def test_now_high_and_low(self):   # 30 Dec 7:14 AM
+    def test_now_high_and_low(self):   # 30 Dec
         day = dict(weather_code=[3, 61, 3, 0, 0], temperature_2m_max=[54.2, 48, 1, 1, 1], temperature_2m_min=[41, 37, 1, 1, 1], wind_speed_10m_max=[1] * 5)
         go = lambda at, temps, **k: self.now_line(at, temps=[temps] * 27, daily=dict(day, **k), mid=True)[1:]  # noqa: E731
         self.assertEqual(go("2026-12-29T14:05", 47.0), ("Dry today", "Tonight 47°", "High 54°, low 41°"))
@@ -277,7 +277,7 @@ class Hooks(unittest.TestCase):
         m = read("music.c")
         self.assertIn("case J_VOICE:\n                voice_job(buf);", m)
         self.assertIn('xSemaphoreTake(s_voice_done, pdMS_TO_TICKS(!strcmp(action, "heard") || !strcmp(action, "order") || !strcmp(action, "find") ? HEARD_WAIT_MS : VOICE_WAIT_MS))', m)   # never for good
-        self.assertIn("sp_vol_clamp(want, s_vol_cap)", body(m, "static void voice_job(char *buf)"))   # the 25% cap (owner, 15 Dec)
+        self.assertIn("sp_vol_clamp(want, s_vol_cap)", body(m, "static void voice_job(char *buf)"))   # the 25% cap (15 Dec)
         self.assertIn("live_busy() ? HEAP_FLOOR_CALL : HEAP_FLOOR", read("sonos_direct.c"))
 
     def test_covers_without_the_mac(self):

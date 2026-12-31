@@ -1,4 +1,4 @@
-"""Chat-only Watching (owner, 11 Dec 6:18): every conversation about Watching is in
+"""Chat-only Watching (11 Dec): every conversation about Watching is in
 Messages. Source guards for each path, and a model of how alerts are posted into the
 chat (each once, in queue order, never into a turn). Made-up alerts only."""
 import unittest
@@ -31,8 +31,8 @@ class OldScreensGone(unittest.TestCase):
 
 class AlertsInChat(unittest.TestCase):
     def test_badge_opens_messages(self):
-        # since 11 Dec 8:13 the badge opens the alert stack; a card opens Messages (test_alert_stack)
-        self.assertNotIn("badge_cb", WATCH)   # the badge has no tap (owner, 19 Dec 2:29 PM)
+        # since 11 Dec the badge opens the alert stack; a card opens Messages (test_alert_stack)
+        self.assertNotIn("badge_cb", WATCH)   # the badge has no tap (19 Dec)
         self.assertIn("nav_chat_show();", body(WATCH, "static void open_alert_messages(const char *id)"))
 
     def test_alert_is_a_puffs_message_with_no_and_yes(self):
@@ -76,7 +76,7 @@ class AlertsInChat(unittest.TestCase):
 
 class WatchingApp(unittest.TestCase):
     def test_rows(self):
-        # iOS redesign 10 (owner approved 12 Dec): the app lists your watches only; a tap on
+        # iOS redesign 10 (12 Dec): the app lists your watches only; a tap on
         # one still opens its page (alerts live in the Alerts list, opened from the badge)
         self.assertIn("s_list_page = 2;", body(WATCH, "static void wcard_cb(lv_event_t *e)"))
 

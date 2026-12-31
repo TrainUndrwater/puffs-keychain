@@ -1,4 +1,4 @@
-// Flashing over Wi-Fi (owner, 19 Dec): the bridge on the Mac holds a new build and offers it in
+// Flashing over Wi-Fi (19 Dec): the bridge on the Mac holds a new build and offers it in
 // the /status check-in; the keychain fetches it, writes it to the spare app slot and restarts into it. A build that doesn't stay up and
 // reach the Wi-Fi is rolled back by the bootloader on the next restart. USB flashing still works.
 #pragma once

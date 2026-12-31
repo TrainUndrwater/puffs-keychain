@@ -1,7 +1,7 @@
-"""A call waits for room before its big pieces (26 Dec 7:37 PM: a call from Messages' record screen started as
+"""A call waits for room before its big pieces (26 Dec: a call from Messages' record screen started as
 Messages opened as one 432 KB picture; PSRAM fell to 8 KB and it ended at once, "Couldn't get the call ready").
 Also Music open and playing (128 KB free, largest 62): short from the start, no sheet.
-27 Dec 2:10 PM: three calls from home with a face playing left PSRAM in pieces (free 308, largest 54); the next two
+27 Dec: three calls from home with a face playing left PSRAM in pieces (free 308, largest 54); the next two
 failed asking for a 128 KB piece the call already kept. Now: the piece still to take, then Alerts' picture, then the
 face's read-ahead (the face holds), one silent wait, then "Call didn't start"."""
 import re, subprocess, tempfile, unittest

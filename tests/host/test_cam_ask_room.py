@@ -1,4 +1,4 @@
-"""A camera clip's frame blocks are asked for only when they fit (27 Dec 19:07:57: "psram rescue: 4 failed allocs
+"""A camera clip's frame blocks are asked for only when they fit (27 Dec: "psram rescue: 4 failed allocs
 (last 434328 B)" right after "camera clip saved": each failed ask woke mem_rescue and gave its reserve away). On no
 room the clip takes its existing 352 px / one-buffer / still path."""
 import ctypes, pathlib, re, subprocess, tempfile, unittest

@@ -1,4 +1,4 @@
-"""Owner, 17 Dec 4:09 PM: an alert chosen in the alerts list or stack opens like an iOS push: Messages
+"""17 Dec: an alert chosen in the alerts list or stack opens like an iOS push: Messages
 in from the right, 250 ms ease-out (the Haptics slide), the alerts moving off left with it; the alert's
 bubble and buttons wait until it's in (nav_chat_settled)."""
 import unittest

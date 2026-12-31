@@ -1,4 +1,4 @@
-"""Family pictures stay off git (owner, 21 Dec 2:38 PM): ignored, and check_secrets blocks them if ever staged."""
+"""Family pictures stay off git (21 Dec): ignored, and check_secrets blocks them if ever staged."""
 import pathlib
 import subprocess
 import sys

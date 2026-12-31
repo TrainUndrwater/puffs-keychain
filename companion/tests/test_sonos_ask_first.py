@@ -1,4 +1,4 @@
-"""Rooms to ask about first (29 Dec, 2:46 PM: a group asks before it includes one): a group starts without them, Puffs
+"""Rooms to ask about first (29 Dec: a group asks before it includes one): a group starts without them, Puffs
 asks, and only a yes brings one in, no louder than the rest. The bridge's side; the keychain's is in
 tests/host/test_rooms_no_mac.py. Made-up rooms and speakers: nothing plays, no network. Here it is the Den."""
 import json

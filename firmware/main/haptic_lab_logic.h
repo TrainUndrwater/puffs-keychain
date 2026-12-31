@@ -1,4 +1,4 @@
-// The Haptics lab (experimental app, the person 16 Dec 5:58 PM): the pure parts, no ESP-IDF, so
+// The Haptics lab (experimental app, the person 16 Dec): the pure parts, no ESP-IDF, so
 // tests/host/test_haptic.py checks them. The preset library, the step lists the lab plays (longer
 // than the firmware's own patterns, and with an optional brake), the per-preset tune
 // (strength / tempo / crisp stop) behind Edit's Update and Reset, the make-your-own builder,
@@ -12,8 +12,8 @@
 #define HL_PRESET_STEPS  32
 #define HL_MAX_MS        2000   // same cap as the firmware's patterns
 #define HL_MIN_STEP_MS   10     // every step but a brake (and a Click-length pulse)
-#define HL_CLICK_LV      104    // Click: a light tap (7:46 PM: 80), 30 % stronger (owner, 16 Dec 10:03 PM)
-#define HL_CLICK_MS      4      // Click: 6 ms (one cycle, 7:25 PM), then 30 % shorter (owner, 16 Dec 7:37 PM)
+#define HL_CLICK_LV      104    // Click: a light tap (80), 30 % stronger (16 Dec)
+#define HL_CLICK_MS      4      // Click: 6 ms (one cycle), then 30 % shorter (16 Dec)
 
 // Crisp stop: TOP_CFG1 has acceleration off, so OVERRIDE_VAL is signed and a short reverse drive
 // after a pulse stops the mass ringing. About one half-period at 170 Hz. Untested on the bench
@@ -34,7 +34,7 @@ typedef struct {
     hl_step_t s[HL_PRESET_STEPS];
 } hl_preset_t;
 
-// owner, 16 Dec 9:03 PM: renamed, no sections; code uses these
+// 16 Dec: renamed, no sections; code uses these
 #define HL_CLICK "UI (every tap)"
 #define HL_SILENT 0                   // preset 0 is the real Silent switch buzz (HAPTIC_SILENT_ON)
 int hl_preset_count(void);
@@ -79,7 +79,7 @@ void hl_make_caption(const hl_make_t *m, int repeats, char *buf, size_t n);
 int hl_log_line(char *buf, size_t n, const char *when, const char *name, const hl_seq_t *q,
                 int strength_pct, const char *what);
 
-// Morse-style glyph (owner, 16 Dec 6:26 PM): each run of non-zero steps is one pulse (its strength
+// Morse-style glyph (16 Dec): each run of non-zero steps is one pulse (its strength
 // the run's top level, its length the run's ms): 30 ms or less a dot, longer a pill of the same
 // height, wider the longer it is. Pauses are a fixed gap, 3x for 300 ms or more. A brighter shape is
 // a stronger pulse. Small: the library cards; big: Feel, Edit and Make.
@@ -91,23 +91,23 @@ typedef struct { int16_t d, gap, cap; float px_ms; } hl_dot_style_t;
 extern const hl_dot_style_t HL_DOTS_CARD, HL_DOTS_BIG;
 int hl_dots(const hl_seq_t *q, const hl_dot_style_t *st, hl_dot_t *out, int max, int *width);
 
-// ---- Sharpness (owner, 16 Dec 6:39 PM): the drive frequency for one pattern. 50 is resonance;
+// ---- Sharpness (16 Dec): the drive frequency for one pattern. 50 is resonance;
 // 0 goes down to 120 Hz (softer, rounder), 100 up to 260 Hz (crisper). Off resonance the chip
 // can't track or rapid-stop (datasheet 5.7.5), so such a pattern brakes with a short reverse pulse.
 #define HL_SHARP_MID    50
 #define HL_SHARP_LO_HZ  120
 #define HL_SHARP_HI_HZ  260
-// Volume feel test (owner, 17 Dec 9:52 AM), ramp: the n-th 1 % step of a drag buzzes at n x 10 %
+// Volume feel test (17 Dec), ramp: the n-th 1 % step of a drag buzzes at n x 10 %
 // strength, full from the 10th on; the drag's first step is 1. Returns a level 0..127.
 #define HL_RAMP_STEPS 10
 int hl_ramp_level(int step);
 // Volume feel: clicks waiting after a drag crossed `steps` more 1 % steps, at most `cap`
 int hl_detent_pending(int pending, int steps, int cap);
-// A detent tick (27 Dec 20:03, Music's ring): one per step crossed, played at once, or dropped if a buzz is still
+// A detent tick (27 Dec, Music's ring): one per step crossed, played at once, or dropped if a buzz is still
 // playing: never queued behind it. Clears what's pending either way.
 enum { HL_DET_IDLE = 0, HL_DET_PLAY = 1, HL_DET_DROP = 2 };
 int hl_detent_tick(int *pending, int busy);
-// the Haptics app's Taps groups (owner, 17 Dec 9:30 AM mock-up): a preset's group, by name
+// the Haptics app's Taps groups (17 Dec mock-up): a preset's group, by name
 enum { HL_GRP_UI, HL_GRP_SILENT, HL_GRP_MUSIC, HL_GRP_CHAT, HL_GRP_PURR, HL_GRP_N };
 int hl_group(const char *name);
 extern const char *const HL_GROUP_NAME[HL_GRP_N];

@@ -1,4 +1,4 @@
-"""Camera alerts with the Mac off (owner, 22 Dec 1:09 PM): Puffs makes its own still from the Nest live view, whose
+"""Camera alerts with the Mac off (22 Dec): Puffs makes its own still from the Nest live view, whose
 video is Main or High profile 1080p. h264_still.c is compiled and run here on small keyframes made with x264; the sums are of
 ffmpeg's own picture (-skip_loop_filter all), so a match is every pixel right."""
 import ctypes, hashlib, pathlib, subprocess, tempfile, unittest

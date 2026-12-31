@@ -1,4 +1,4 @@
-"""Weather for a town named in the question (owner, 11 Dec 7:38: "weather in
+"""Weather for a town named in the question (11 Dec: "weather in
 <town>, <state>" showed the home card, then Claude timed out looking it up)."""
 import io
 import json

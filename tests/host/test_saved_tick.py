@@ -1,4 +1,4 @@
-"""The saved tick (owner, 22 Dec 3:42 PM): ~1 s full screen, black, a 150 px #34C759 circle with a white check, one
+"""The saved tick (22 Dec): ~1 s full screen, black, a 150 px #34C759 circle with a white check, one
 line under it. Only after a confirmed save (the Mac's K frame, sent only once a write went through), never on the ask,
 never for drawings; waits for the voice, never over a call; never wakes a resting screen; quiet hours; the success
 buzz; a tap closes it; it's an overlay, so the same screen is there after."""

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The Haptics lab app's drawer icon (16 Dec 5:58 PM mockup): the same squircle as tools/make_icons.py,
+"""The Haptics lab app's drawer icon (16 Dec mockup): the same squircle as tools/make_icons.py,
 purple (#B07CFF to #6B3FE0) with a white zig-zag waveform, plus the 36 px thumb for its rating buttons.
 Written to firmware/main/icon_haptics.c. Run: companion/.venv-voice/bin/python tools/make_haptics_icon.py"""
 from pathlib import Path

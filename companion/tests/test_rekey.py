@@ -1,4 +1,4 @@
-"""The link password swap (owner, 22 Dec 6:02 PM "Yes, swap it once"): the bridge hands the keychain a new key over the
+"""The link password swap (22 Dec): the bridge hands the keychain a new key over the
 home link, switches config.json with a backup, and keeps the old key only until the keychain has used the new one.
 A fake keychain here follows the firmware (sync.c: home_key, h_homekey, home_key_confirm)."""
 import hashlib
@@ -93,7 +93,7 @@ class Rekey(unittest.TestCase):
         self.assertNotIn(OLD, text)
         self.assertNotIn(data["token"], text)                               # neither token said anywhere
 
-    def test_backup_made_by_the_tool_and_written_in_place(self):   # 22 Dec 8:46 PM: the bridge may not make files there
+    def test_backup_made_by_the_tool_and_written_in_place(self):   # 22 Dec: the bridge may not make files there
         b = self.path.with_name("config.json.bak-rekey-x")
         b.write_text(self.path.read_text())
         ino = self.path.stat().st_ino

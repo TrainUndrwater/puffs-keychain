@@ -35,7 +35,7 @@ static const char *TAG = "sonos";
 // out): under this much free, no new socket opens and the app waits for the Mac's answers
 #define HEAP_FLOOR (24 * 1024)
 #define HEAP_FLOOR_CALL (10 * 1024)   // in a call the low is ~15 KB (21 Dec), and these are plain sockets with their buffers in PSRAM: a guess, watch "live mem"
-// PSRAM is short too (11 Dec 9:37: 2 KB free with Music open, so speaker requests couldn't
+// PSRAM is short too (11 Dec: 2 KB free with Music open, so speaker requests couldn't
 // start and every tap went the Mac's way): ~44 KB here in all, sized to what Sonos sends
 #define RX_CAP     (32 * 1024)    // GetZoneGroupState for 9 speakers is ~15 KB
 #define TX_CAP     (6 * 1024)     // a Recent entry's metadata (~0.7 KB), escaped twice, fits
@@ -280,7 +280,7 @@ static bool soap(const char *ip, const svc_t *svc, const char *action, const cha
     bool ok = false, answered = false, sent = false;
     s_err[0] = 0;
     // Twice at most: the speakers close a kept-open connection after an answer, and the next
-    // request on it then fails at once (11 Dec 9:51: every second request "no answer", GetTransportInfo
+    // request on it then fails at once (11 Dec: every second request "no answer", GetTransportInfo
     // fine, GetPositionInfo right after it not). A failed send gets a fresh connection, once.
     for (int attempt = 0; attempt < 2 && !answered; attempt++) {
         if (attempt) esp_http_client_close(s_http);   // drop the dead socket; the next open reconnects
@@ -577,7 +577,7 @@ int sd_summary(char *out, size_t n, bool members)
         if (soap(c->ip, &GRC, "GetGroupVolume", "<InstanceID>0</InstanceID>", 2000)) sp_text(s_rx, "CurrentVolume", v, sizeof(v));
         vol = *v ? atoi(v) : -1;
     } else vol = volume_of(z->ip);
-    // a TV (HDMI/optical) or line-in "plays" too: for the keychain that's not music (12 Dec 9:47 PM)
+    // a TV (HDMI/optical) or line-in "plays" too: for the keychain that's not music (12 Dec)
     const char *state = !sp_is_music(uri) ? "stopped"
                       : !strcmp(st, "PLAYING") || !strcmp(st, "TRANSITIONING") ? "playing"
                       : !strcmp(st, "PAUSED_PLAYBACK") ? "paused" : "stopped";
@@ -758,7 +758,7 @@ bool sd_start(const char *lead)                        // Play, once, to that le
     return false;
 }
 
-// Play on the group. If the speaker has nothing loaded (11 Dec 9:37: a failed replay had emptied
+// Play on the group. If the speaker has nothing loaded (11 Dec: a failed replay had emptied
 // the queue, and every Play came back 500 / UPnP 701), point it back at its queue if that has
 // songs; with an empty queue too, s_empty tells the app to replay the latest Recent entry.
 static bool play_group(const sp_zone_t *c)
@@ -1021,7 +1021,7 @@ bool sd_room_in(const char *name, bool in)
     }
     // Sonos takes a moment to report the new grouping: read it again until the room shows
     // where it went (up to ~2 s), so the ticks follow the real groups, not the old ones
-    // (owner, 11 Dec 10:58: Sonos grouped it, the keychain's tick didn't move)
+    // (11 Dec: Sonos grouped it, the keychain's tick didn't move)
     char zn[48], cn[48], zu[48];
     snprintf(zn, sizeof(zn), "%s", z->name);
     snprintf(cn, sizeof(cn), "%s", c->name);
@@ -1095,7 +1095,7 @@ static void leads_failed(bool *bad)
         for (int k = 0; k < 4; k++) bad[i] |= s_bad[k].until > now_ms() && !strcmp(s_bad[k].uuid, s_z[i].uuid);
     }
 }
-// Who is in a group is asked of its leader alone: the sound goes where its own list says. (30 Dec 8:42 AM: every room was asked
+// Who is in a group is asked of its leader alone: the sound goes where its own list says. (30 Dec: every room was asked
 // till all said the same; one missed answer on weak Wi-Fi, and after 10 s the music was never even ordered)
 static const sp_zone_t *by_id(const char *uuid)
 {
@@ -1755,7 +1755,7 @@ static int enqueue(const sp_zone_t *c, const char *uri, const char *meta, char *
                          euri, s_meta) >= an) return 0;
     char first[12] = "";
     // a streaming playlist takes the speaker a few seconds to add (it asks the service): 2.5 s gave
-    // up on it, then the other forms and the Mac each waited too (19 Dec 7:54 AM, the bridge's log:
+    // up on it, then the other forms and the Mac each waited too (19 Dec, the bridge's log:
     // "AddURIToQueue: speaker didn't answer (timed out)" three times)
     snprintf(s_args, TX_CAP, "<InstanceID>0</InstanceID>%s", a);
     if (!soap(c->ip, &AVT, "AddURIToQueue", s_args, QUEUE_ADD_MS)) return 0;
@@ -1791,7 +1791,7 @@ sd_play_t sd_play(const char *uri, const char *meta, const char *where, const ch
     if (!z) z = room();
     const sp_zone_t *c = coord_of(z);
     if (c != z) ESP_LOGI(TAG, "replay in %s: its group's leader is %s", z->name, c->name);
-    if (group && strchr(group, '|')) {   // every room it played on, back together (owner, 11 Dec 11:16)
+    if (group && strchr(group, '|')) {   // every room it played on, back together (11 Dec)
         char g[256], lead[48], ja[128];
         snprintf(g, sizeof(g), "%s", group);
         snprintf(lead, sizeof(lead), "%s", c->uuid);
@@ -1819,7 +1819,7 @@ sd_play_t sd_play(const char *uri, const char *meta, const char *where, const ch
         else r = !s_sent ? SD_PLAY_NOT_SENT : *s_err ? SD_PLAY_REFUSED : SD_PLAY_UNSURE;
     } else {
         // a playlist or album. Added FIRST, and only then the old songs go: if the speaker
-        // refuses it, the queue is left as it was (11 Dec 9:36: clearing first left it empty)
+        // refuses it, the queue is left as it was (11 Dec: clearing first left it empty)
         int first = enqueue(c, uri, meta, a, sizeof(a));
         if (!first && *s_err) {   // refused (no answer isn't: a second form then would be a second order). The form Sonos reports isn't always one it takes back: the queueable one
             static char uri2[300], meta2[META_CAP / 2];

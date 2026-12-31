@@ -99,13 +99,13 @@ LIVE_TRAIT = "sdm.devices.traits.CameraLiveStream"
 # 18 Dec: all four of the person's cameras offer only a WebRTC live view (no event image or
 # clip), so the Mac opens it for a few seconds per event and keeps frames (puffs_camhelper.py)
 # 2.5 s at 10 frames a second: the first is the still, all of them the clip that plays when the
-# alert is opened (owner, 18 Dec 9:02 PM: "The event's clip, smooth"); Claude and the face check see three
+# alert is opened (18 Dec); Claude and the face check see three
 CLIP_FPS = 10
 LIVE_AT = [i / CLIP_FPS for i in range(25)]
 LIVE_AFTER_S = 30                                   # and one "after" frame (a package left behind)
 LIVE_GAP_S = 60                                     # at most one live view per camera a minute (SDM limits)
 LIVE_RETRY_S = 20                                   # both tries failed: one more, this much later, in the background
-                                                    # (Front Yard, 19 Dec 10:03 AM and 3:42 PM: TimeoutError, then MediaStreamError)
+                                                    # (Front Yard, 19 Dec: TimeoutError, then MediaStreamError)
 SNAP_WIDTH = 640    # the event snapshot Google renders for us (stills for Claude, then 288 px for the keychain)
 
 DESCRIBE = """You look at three frames from a home security camera clip for a tiny voice keychain.
@@ -133,7 +133,7 @@ people: true when any person is visible in any of the frames, even partly, far a
 vehicle, and when you can't tell. false only when nobody is visible."""
 
 
-# With the camera notes (owner, 21 Dec: the list goes along so the line can say "probably Robin")
+# With the camera notes (21 Dec: the list goes along so the line can say "probably Robin")
 HOUSE = """
 You also get the household's own notes. When one clearly fits what happens in the clip (what is done, when, with which
 vehicle, pet or things), you may use the name in it, always as a likelihood: "Probably Robin with the recycling". That
@@ -336,7 +336,7 @@ class Google:
         return out
 
     def own_subscription(self) -> str:
-        """Puffs' own subscription to the same events, for while the Mac is off (owner, 22 Dec 1:09 PM): two readers
+        """Puffs' own subscription to the same events, for while the Mac is off (22 Dec): two readers
         of one would each miss what the other took. Made once, beside ours; it holds events for ten minutes, so a
         day with the Mac on costs nothing and leaves no pile."""
         name = f"{self.subscription}-puffs"
@@ -463,7 +463,7 @@ class Sessions:
 
     def add(self, ev: dict) -> dict | None:
         """None: a later message of a session already handed on (newer cameras send the same
-        person event again as the session updates; 18 Dec 7:03 AM test: two alerts 3 s apart)."""
+        person event again as the session updates; 18 Dec test: two alerts 3 s apart)."""
         if ev["session"] in self.done:
             return None
         s = self.open.setdefault(ev["session"], {"device": ev["device"], "kinds": [], "clip": "",
@@ -529,7 +529,7 @@ def _round(data: bytearray, base: int, w: int, h: int, r: int, rgb) -> None:
 
 
 STILL_PX = 352   # firmware CAM_STILL_PX (a multiple of 16: the JPEG decoder's blocks)
-ALERT_PX = 464   # firmware CAM_ALERT_PX: the clip fills the round screen (owner, 19 Dec 9:27 AM)
+ALERT_PX = 464   # firmware CAM_ALERT_PX: the clip fills the round screen (19 Dec)
 
 
 def make_still(folder: Path) -> bool:
@@ -556,7 +556,7 @@ MOTION_MIN = 0.5       # the busiest column's grey change per pixel per frame, o
 
 
 def motion_centre(mp4: Path, fmt: list[str]) -> tuple[float | None, int, int]:
-    """Where across the frame things moved (owner picked option 3, 19 Dec 11:25 AM: the crop
+    """Where across the frame things moved (owner picked option 3, 19 Dec: the crop
     follows the movement; the 11:08 AM walker was at the left edge, outside a centre square).
     One answer for the whole event, so the crop never jitters. Returns (centre as a fraction of
     the width, or None if nothing moved; the frame's width and height)."""
@@ -626,15 +626,15 @@ def convert(mp4: Path, out: Path, size: int = 288, rest_in_background: bool = Fa
     run = lambda *a: subprocess.run([ff, "-loglevel", "error", "-y", "-protocol_whitelist", "file", *fmt,
                                      "-i", str(mp4), *a],
                                     check=True, capture_output=True, timeout=60)
-    # the same frames as JPEGs, ~20 KB instead of 166 KB: the keychain plays these (owner, 18 Dec
-    # 10:56 AM: the raw frames came at about half a frame a second over Wi-Fi)
-    # at the still's size (owner, 18 Dec 9:02 PM: the clip plays smooth and sharp on open, from the SD card)
+    # the same frames as JPEGs, ~20 KB instead of 166 KB: the keychain plays these (18 Dec:
+    # the raw frames came at about half a frame a second over Wi-Fi)
+    # at the still's size (18 Dec: the clip plays smooth and sharp on open, from the SD card)
     run("-vf", sq.replace(f"scale={size}:{size}", f"scale={ALERT_PX}:{ALERT_PX}") + ",unsharp=5:5:0.4",
         "-q:v", "4", "-start_number", "0", str(out / "j%02d.jpg"))
     n = len(list(out.glob("j[0-9][0-9].jpg")))
     if n == 0:
         raise CameraError("the clip had no frames")
-    # the alert's one sharp picture (owner picked "Sharp still + Live on tap", 18 Dec 5:21 PM):
+    # the alert's one sharp picture (owner picked the sharp still first, live on a tap, 18 Dec):
     # the first frame, the nearest to the moment, at exactly the keychain's STILL_PX (never stretched)
     run("-vf", sq.replace(f"scale={size}:{size}", f"scale={STILL_PX}:{STILL_PX}") + ",unsharp=5:5:0.6",
         "-frames:v", "1", "-q:v", "3", str(out / "still.jpg"))
@@ -642,7 +642,7 @@ def convert(mp4: Path, out: Path, size: int = 288, rest_in_background: bool = Fa
         "-pix_fmt", "rgb565le", "-f", "rawvideo", str(out / "thumb.rgb565"))
     round_corners(out / "thumb.rgb565", THUMB)
     # every frame at the card's size too: the newest camera card plays them (owner OK'd
-    # camera-surfaces.png, 18 Dec 8:30 AM); 10 KB a frame, fetched one at a time
+    # camera-surfaces.png, 18 Dec); 10 KB a frame, fetched one at a time
     run("-vf", sq.replace(f"scale={size}:{size}", f"scale={THUMB}:{THUMB}"),
         "-pix_fmt", "rgb565le", "-f", "rawvideo", str(out / "thumbs.rgb565"))
     round_corners(out / "thumbs.rgb565", THUMB)
@@ -693,7 +693,7 @@ class Helper:
     """puffs_camhelper.py in its own Python (companion/.venv-faces: InsightFace and aiortc
     need wheels the bridge's Python doesn't have). Started on first use, JSON lines."""
 
-    # Enforced, not optional (owner, 18 Dec): the helper's venv must match its hash lock exactly,
+    # Enforced, not optional (18 Dec): the helper's venv must match its hash lock exactly,
     # and on the Mac it only ever runs inside camhelper.sb. If either fails, no helper: alerts
     # still arrive, without a picture, and the log says why.
     LOCK = Path(__file__).with_name("requirements-faces.txt")
@@ -765,7 +765,7 @@ class Helper:
 
 class Faces:
     """Optional, local only: ~/.config/puffs/faces/<Name>/*.jpg. Matched with InsightFace in
-    the helper (owner picked it, 18 Dec 7:05 AM), else the face_recognition package if it's
+    the helper (owner picked it, 18 Dec), else the face_recognition package if it's
     installed here. Nothing leaves the Mac."""
 
     def __init__(self, folder: Path, tolerance: float = 0.5, helper: Helper | None = None):
@@ -843,7 +843,7 @@ class Faces:
 
 # ------------------------------------------------------------------ what you told Puffs
 
-# Tell Puffs (owner, 18 Dec 6:51 AM, mockup camera-teach.png): one optional button on a camera
+# Tell Puffs (18 Dec, mockup camera-teach.png): one optional button on a camera
 # alert. You say what it is; the Mac keeps your words and one small picture, and Claude reads
 # them on every later look. People are never named by Claude from a face: their faces go to
 # the Mac's own matcher (faces/<Name>/), which tells Claude the name.
@@ -877,12 +877,12 @@ def _ask_json(**kw) -> dict:
     client = puffs_llm.client(pictures=any(b.get("type") == "image" for m in msgs if isinstance(m["content"], list)
                                            for b in m["content"]))
     # Haiku 5.5 thinks by default (adaptive), and the thinking used up max_tokens before any JSON
-    # (18 Dec 1:19 PM: "stop max_tokens, 8 chars"). A label from a few frames needs none: off,
+    # (18 Dec: "stop max_tokens, 8 chars"). A label from a few frames needs none: off,
     # which Haiku 5.5 allows at its default effort. One call per alert again, and cheaper.
     kw.setdefault("thinking", {"type": "disabled"})
     for attempt in (1, 2):
         resp = client.messages.create(messages=msgs, **kw)
-        _note_cost(resp)   # both tries count toward the month's $5 (owner, 18 Dec 10:11 AM)
+        _note_cost(resp)   # both tries count toward the month's $5 (18 Dec)
         out = "".join(b.text for b in resp.content if b.type == "text").strip()
         a, b = out.find("{"), out.rfind("}")
         if a >= 0 and b > a:
@@ -972,7 +972,7 @@ KINDS = ("delivery", "visitor", "household", "animal", "vehicle", "nothing")
 
 
 def short_where(name: str) -> str:
-    """Google's "1. Driveway camera" -> "Driveway" (owner, 18 Dec 7:08 AM: no duplication)."""
+    """Google's "1. Driveway camera" -> "Driveway" (18 Dec: no duplication)."""
     import re
     n = re.sub(r"^\s*\d+[.)]\s*", "", name or "")
     n = re.sub(r"\s+(camera|cam)$", "", n, flags=re.I).strip()
@@ -1028,7 +1028,7 @@ def describe(images: list[Path], cfg: dict, where: str, kinds: list[str],
 def decide(desc: dict, family: list[str], kinds: list[str], skip_kinds, looked: bool = False) -> str:
     """'' = show it, otherwise the reason it's skipped. Claude's label alone never hides a
     person Google saw (a sign in view could talk it into "nothing"): it only quiets motion.
-    Except "nothing" after Claude saw the clip's own frames (looked): owner, 18 Dec 8:34 AM,
+    Except "nothing" after Claude saw the clip's own frames (looked): 18 Dec,
     "Just the yard inflatable, nobody around" still alerted as a person."""
     if family and "chime" not in kinds:   # a family member ringing the bell still rings
         return "family: " + ", ".join(family)
@@ -1042,7 +1042,7 @@ def decide(desc: dict, family: list[str], kinds: list[str], skip_kinds, looked: 
 
 # ------------------------------------------------------------------ the bridge's side
 
-# The Cameras app's switches (mockup cameras-app.png, OK'd 17 Dec 10:58 PM)
+# The Cameras app's switches (mockup cameras-app.png, OK'd 17 Dec)
 DELIVERIES_ONLY = "not a delivery"   # why an event was held back by the "deliveries only" switch
 NOBODY = "nobody in view"            # why a people-only camera's event was held back
 LOOKING_AGAIN = "looking again"      # a people-only camera had no picture yet: the late try decides
@@ -1054,7 +1054,7 @@ SETTINGS = {"fullscreen": True,       # the picture fills the keychain for 30 s 
             "hide_family": True,      # family faces matched on the Mac are skipped
             "deliveries_only": False, # only couriers and packages make an alert
             "quiet": True}            # 9:30 PM to 7 AM: alerts wait in the stack, nothing full screen
-QUIET_FROM, QUIET_TO = 21 * 60 + 30, 7 * 60   # minutes past midnight (owner, 18 Dec 8:59 AM)
+QUIET_FROM, QUIET_TO = 21 * 60 + 30, 7 * 60   # minutes past midnight (18 Dec)
 
 
 def in_quiet(t: float) -> bool:
@@ -1163,7 +1163,7 @@ class Cameras:
         return True
 
     def kit(self, have: str = "") -> tuple[int, bytes]:
-        """For alerts while the Mac is off (owner, 22 Dec 1:09 PM, "Picture and AI summary"): Google's sign-in, Puffs'
+        """For alerts while the Mac is off (22 Dec): Google's sign-in, Puffs'
         own subscription and the cameras' names, for Puffs to keep (nest.c). The bridge sends it only sealed, at home.
         410: Puffs forgets its copy (no sign-in, or cameras.mac_off is false). 204: its copy is current. 503: being
         looked up, ask again. Never in a log."""
@@ -1248,17 +1248,17 @@ class Cameras:
         """One finished session: clip -> frames (once), label, family check, alert."""
         eid = "c" + hashlib.sha1(s["session"].encode()).hexdigest()[:10]
         where = s.get("where") or self.google.device_name(s["device"])
-        t0 = time.monotonic()   # each step timed (owner, 18 Dec 1:19 PM: "timing for how long it actually shows up")
+        t0 = time.monotonic()   # each step timed (18 Dec)
         late = age_s(s.get("ts", ""), self.now())   # Google's event time -> this bridge (0 if unknown)
         event_at = self.now() - late if late > 0 else None   # fixed now: the clip and Haiku take seconds
         folder = CACHE_DIR / eid
         meta, stills = {}, []
-        lt: dict = {}   # where the picture's seconds go (owner, 19 Dec: speed)
+        lt: dict = {}   # where the picture's seconds go (19 Dec: speed)
         at = event_at   # Nest's time on the card
         place = short_where(where)
         plain = plain_line(where, s["kinds"])   # Google's own words: "Person at the driveway"
         show = self.settings["fullscreen"] and not (self.settings["quiet"] and in_quiet(self.now()))
-        # Words first (owner picked "Sharp still + Live on tap", 18 Dec 5:21 PM; camera-still-live.png):
+        # Words first (owner picked the sharp still first, live on a tap, 18 Dec; camera-still-live.png):
         # the alert goes out the moment Google's message lands, from Google's label and time. The
         # picture and Claude's line fill in after; a skip found later takes it back.
         retry = bool(s.get("retry"))   # the late live view (LIVE_RETRY_S): its words went out the first time
@@ -1298,7 +1298,7 @@ class Cameras:
             log(f"clip for {eid}: {e}")
         again = not retry and not mp4 and bool(live_failed or (held and s.get("live") and "person" in s["kinds"]))
         if again:
-            # both tries failed (a dark player, 19 Dec 3:42 PM): one more in LIVE_RETRY_S, in the background.
+            # both tries failed (a dark player, 19 Dec): one more in LIVE_RETRY_S, in the background.
             # It runs this same path again (faces before anything goes out), so a picture it gets fills in
             # the alert already sent and pokes the keychain once more.
             timer = threading.Timer(LIVE_RETRY_S, self._retry_live, ({**s, "retry": True},))
@@ -1343,8 +1343,8 @@ class Cameras:
             why = NOBODY
         if not why and "person" in s["kinds"] and desc["kind"] in ("vehicle", "animal") and not desc["package"]:
             # Google saw a person; the live view only starts after the event (no clip of the moment
-            # from these cameras), so it can miss them: Google's label wins (owner's card, 18 Dec 1:25 PM;
-            # 1:19 PM walk-by came out as "Car pulled up on the driveway")
+            # from these cameras), so it can miss them: Google's label wins (owner's card, 18 Dec;
+            #  walk-by came out as "Car pulled up on the driveway")
             log(f"{where}: Google saw a person, the frames show {desc['kind']}: Google's label")
             desc = {**desc, "line": plain, "detail": "gone before the camera looked", "kind": "visitor"}
         why = why or decide(desc, family, s["kinds"], self.skip_kinds, looked=bool(stills) and self.last_desc.get(dev) is desc)
@@ -1375,7 +1375,7 @@ class Cameras:
             log(f"{where}: live view (late try): still no picture")
         elif not why and self.watcher is not None:
             # headline: what happened, in Claude's words once it has looked ("UPS driver dropped off
-            # a package"), else Google's; second line: just where (owner, 19 Dec 12:48 PM: "Person at
+            # a package"), else Google's; second line: just where (19 Dec: "Person at
             # the front yard" over "Front Yard - UPS driver…" said it twice). Google saw a person but
             # the frames show a car: desc["line"] is Google's words already (above).
             title = desc["line"] or plain
@@ -1390,7 +1390,7 @@ class Cameras:
             else:
                 self.watcher.add_camera_alert(eid, where, title, clip=bool(meta), sub=sub, place=place, at=at)
             # the full screen: its words already went (early); this fills in Claude's line. Never a
-            # first full screen with no picture unless it went early (18 Dec 7:47: a dark screen)
+            # first full screen with no picture unless it went early (18 Dec: a dark screen)
             if show and buzz and (early or meta or held):   # held: these are its first words
                 self.poke(eid)
         return rec
@@ -1443,7 +1443,7 @@ class Cameras:
         folder.mkdir(parents=True, exist_ok=True, mode=0o700)
         CACHE_DIR.chmod(0o700)
         files = []
-        for attempt in ((3,) if again else (1, 2)):   # owner, 18 Dec 8:42 AM: one try timed out connecting; a fresh stream usually works (the late try: one)
+        for attempt in ((3,) if again else (1, 2)):   # 18 Dec: one try timed out connecting; a fresh stream usually works (the late try: one)
             session = answer = ""
             t = {} if t is None else t
             try:
@@ -1505,7 +1505,7 @@ class Cameras:
         log("deps audit: " + ("; ".join(found[:6]) if found else f"{len(locks)} locks, nothing known"))
         if found and self.watcher is not None:
             self.watcher.add_notice("deps", "Mac security", f"{len(found)} package warning{'s' if len(found) > 1 else ''}",
-                                    found[0][:120])   # not a camera alert (photo, 18 Dec 7:50)
+                                    found[0][:120])   # not a camera alert (photo, 18 Dec)
         return found
 
     def _audit_loop(self) -> None:
@@ -1533,7 +1533,7 @@ class Cameras:
 
     def asking(self, eid: str) -> str:
         """For Claude, when it answers a turn about a camera video itself: what the alert said and that they have the
-        clip in front of them (20 Dec 7:16 PM: it answered "I can't see the camera feed from here")."""
+        clip in front of them (20 Dec: it answered "I can't see the camera feed from here")."""
         a = self.about(eid)
         return a and (a[:-1] + ". They just watched that video on the keychain and are talking to you about it. That line "
                       "is what happened in it: answer from it, and don't bring up cameras or feeds you can't see. If they "
@@ -1542,7 +1542,7 @@ class Cameras:
     def teach(self, eid: str, text: str, fix: str = "") -> str | None:
         """Tell Puffs: what you said about a camera alert. Returns the spoken reply, or None
         when it was a question (then it's a normal ask about the alert). fix: what was said about it just
-        before, when this puts that right ("no, that was ..."): the new note replaces that one."""
+        before, when this puts that right (a correction): the new note replaces that one."""
         with self.lock:
             rec = next((dict(r) for r in self.recent if r["id"] == eid), None)
         self.last_teach = "nothing"      # "question", "failed" (couldn't be read: keep_words), "kept"
@@ -1633,8 +1633,8 @@ class Cameras:
     def poke(self, eid: str) -> None:
         """Tell the keychain at once (it polls Watching only once a minute): it may show the
         picture full screen for 30 s. Best effort; the minute poll still brings the card.
-        Sent on one worker thread, in order, so it never holds up the picture (owner, 19 Dec
-        10:07 AM: a slow /api/show kept the live view waiting 5 s behind a black screen)."""
+        Sent on one worker thread, in order, so it never holds up the picture (19 Dec:
+        a slow /api/show kept the live view waiting 5 s behind a black screen)."""
         if eid.isalnum():
             with self.lock:
                 if self.poked[0] not in ("", eid):
@@ -1652,7 +1652,7 @@ class Cameras:
 
     def unpoke(self, eid: str) -> None:
         """An alert taken back (family, "don't tell me", nothing there): the one before it is waiting again.
-        21 Dec 7:44 AM: a dropped alert hid the real one from 45 s earlier, and the green dot's check saw neither."""
+        21 Dec: a dropped alert hid the real one from 45 s earlier, and the green dot's check saw neither."""
         with self.lock:
             self._poked_before = [p for p in self._poked_before if p[0] != eid]
             if self.poked[0] == eid:
@@ -1692,7 +1692,7 @@ class Cameras:
     PENDING_S = 10 * 60
 
     def pending(self) -> dict:
-        """Owner, 18 Dec 8:47 AM: on battery with its Wi-Fi off while resting, the keychain wakes
+        """18 Dec: on battery with its Wi-Fi off while resting, the keychain wakes
         its Wi-Fi every 5 minutes and asks this; an alert from the last 10 minutes that would have
         gone full screen wakes its screen and plays. The keychain remembers the last id it played."""
         eid, at = self.poked
@@ -1701,7 +1701,7 @@ class Cameras:
             return {}
         return {"id": eid, "age_s": int(age)}
 
-    # The list of recent events survives a bridge restart (owner, 18 Dec 10:38 AM: a Front Yard
+    # The list of recent events survives a bridge restart (18 Dec: a Front Yard
     # alert from before a restart had no video): kept beside the clips, only events whose folder
     # is still there come back.
     def _load_recent(self) -> list[dict]:
@@ -1754,8 +1754,8 @@ class Cameras:
                          "pic": last["id"] if last and last.get("frames") else "",
                          "ago_min": int((now - last["ts"]) / 60) if last else -1,
                          "muted_min": max(0, int((self.dev_muted.get(d, 0) - now) / 60))})
-        # held back only by "deliveries only" still happened: listed, as Today always lists, so the day never looks empty
-        #. Listing sends no
+        # held back only by "deliveries only" still happened: listed, as Today always lists, so the day never looks empty.
+        #Listing sends no
         # alert, buzz or wake: those were decided when the event came
         shown = [r for r in recent if r["skipped"] in ("", DELIVERIES_ONLY)
                  and time.strftime("%Y-%m-%d", time.localtime(r["ts"])) == today]
@@ -1825,7 +1825,7 @@ class Cameras:
             return None
         p = CACHE_DIR / eid / "still.jpg"
         if not p.is_file():
-            make_still(CACHE_DIR / eid)   # an alert from before the still existed (owner, 18 Dec 6:42 PM: black square)
+            make_still(CACHE_DIR / eid)   # an alert from before the still existed (18 Dec: black square)
         return p.read_bytes() if p.is_file() else None
 
     def frame_jpg(self, eid: str, i: int) -> bytes | None:

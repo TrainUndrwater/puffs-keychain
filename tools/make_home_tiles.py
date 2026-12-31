@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""UI v2's mic and Sonos buttons in the Apps drawer's own icon style (owner, 19 Dec 1:11 PM: "the bevel
-is a bit too much. Can we mimic the button style of the apps? ... Just repurpose that design for both
-the microphone and music icons").
+"""UI v2's mic and Sonos buttons in the Apps drawer's own icon style (19 Dec).
+
+
 
 The tiles are the drawer icons' own (tools/drawer-icons/, the watchOS round style: a top-to-bottom
 gradient, the glass rim with its brighter top edge, the slight inner bevel), with the drawer glyph
@@ -36,7 +36,7 @@ OUT = ROOT / "firmware" / "main" / "home_tiles.c"
 TILES = [   # C name, drawer tile, glyph svg, what it is
     ("home_tile_sonos_on", "music.png", "music_note.svg", "Sonos playing: the conic gradient tile, the same note"),
 ]
-# While Sonos plays (owner, 22 Dec 3:42 PM): a conic gradient from 225 degrees (0 at the top, clockwise, as CSS),
+# While Sonos plays (22 Dec): a conic gradient from 225 degrees (0 at the top, clockwise, as CSS),
 # through these and back to the first; the drawer tile's own outline and the same white note
 PLAYING = ["#5B7CFA", "#8A4FE0", "#E06BC8", "#FF9A9E", "#5B7CFA"]
 PLAYING_FROM = 225.0

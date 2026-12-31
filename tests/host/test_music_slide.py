@@ -1,4 +1,4 @@
-"""29 Dec 1:44 PM: asking for music and tapping its card was very jerky. Music slid in drawn live (23-30 fps on a calm Puffs), Messages
+"""29 Dec: asking for music and tapping its card was very jerky. Music slid in drawn live (23-30 fps on a calm Puffs), Messages
 went at once so home showed behind it, and the talk's hang-up (its link closing, a chime, the search) ran in the same half
 second. Now Music slides in as one picture over a Messages that stays put, and the hang-up waits for it. The voice message's
 fold (6-14 fps in every talk) no longer takes a square root for pixels inside its bubble."""

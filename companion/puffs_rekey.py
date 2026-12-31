@@ -1,4 +1,4 @@
-"""The link password swap (owner, 22 Dec 6:02 PM: "Yes, swap it once"): a new sync token for the Mac and the keychain,
+"""The link password swap (22 Dec): a new sync token for the Mac and the keychain,
 handed over the home link, never over USB, never written to a log.
 
 1. A backup of config.json (config.json.bak-rekey-<time>, 600).
@@ -21,7 +21,7 @@ import puffs_away
 
 
 def _write(path: Path, cfg_file: dict) -> None:
-    # In place, no new file: the bridge the Mac app starts may not make files in ~/.config/puffs (22 Dec 8:46 PM:
+    # In place, no new file: the bridge the Mac app starts may not make files in ~/.config/puffs (22 Dec:
     # "Operation not permitted" on the backup). The backup is made first, by tools/puffs_rekey.py.
     text = json.dumps(cfg_file, indent=2) + "\n"
     fd = os.open(path, os.O_WRONLY | os.O_TRUNC)
@@ -69,7 +69,7 @@ def rekey(cfg: dict, ip: str, path: Path, opener=None, log=print, now=time.time,
         if "/" in backup or not backup.startswith(path.name + ".bak-rekey-"):
             return {"ok": False, "step": "no backup of config.json to fall back on"}
         b = path.with_name(backup)
-        try:   # (the bridge may not be able to open a file the tool made: it checked the backup itself, 8:54 PM)
+        try:   # (the bridge may not be able to open a file the tool made: it checked the backup itself)
             ok = b.is_file() and json.loads(b.read_text()).get("token") == old
         except OSError:
             ok = b.exists()
@@ -110,6 +110,6 @@ def rekey(cfg: dict, ip: str, path: Path, opener=None, log=print, now=time.time,
     _set(cfg, path if write else None, new, None)
     log("rekey: done; the keychain and the Mac use the new key, the old one no longer works")
     out = {"ok": True, "step": "swapped", "backup": backup.name}
-    if not write:   # the Mac tool writes config.json (the bridge the app starts may not: 22 Dec 8:55 PM); never logged
+    if not write:   # the Mac tool writes config.json (the bridge the app starts may not: 22 Dec); never logged
         out["new"] = new
     return out

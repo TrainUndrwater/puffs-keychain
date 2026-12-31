@@ -1,5 +1,5 @@
-"""Owner, 17 Dec 4:36-4:37 PM: "pages should also stretch to follow your finger"; "follow finger should
-be a standard library for all relevant pages". ui_page_follow (ui_drag.c): the rubber band past the ends,
+"""17 Dec: pages stretch with the finger; one library for following the finger..
+ui_page_follow (ui_drag.c): the rubber band past the ends,
 and a page that fits on the screen (LVGL gives it no elastic) stretches with the finger and springs back."""
 import ctypes
 import os

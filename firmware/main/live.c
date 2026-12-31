@@ -105,7 +105,7 @@ static const char *s_mac_way;        // how its address was had (bridge_way_name
 // connection's opening, the offer itself; with the CPU's speed and the radio's power save at the press
 static int s_ms_task, s_ms_open, s_cpu_mhz, s_ps_was;
 static atomic_int s_ms_sound, s_cut_ins;
-// a call Puffs starts by itself while the Mac is off (owner, 21 Dec 6:59-7:00 PM; live_kit.h)
+// a call Puffs starts by itself while the Mac is off (21 Dec; live_kit.h)
 static atomic_bool s_solo, s_closed;     // this call is its own; OpenAI said session.closed
 static atomic_int s_heard_at;           // ms after the press: the last words either way
 // GPT called draw(subject) (draw.h): its result waits here for the call's loop to send (never from inside the data
@@ -119,7 +119,7 @@ static atomic_int s_again_n, s_again_pos;
 static char s_note_out[512];   // a drawing landed: told to GPT (draw_landed_note), no reply asked
 static atomic_bool s_note_due;
 static atomic_bool s_draw_ask;           // your latest words ask for a drawing: no weather card then (draw_intent)
-// the Mac lost mid-call (owner, 22 Dec 11:54 AM): Puffs carries the call on by itself, with its own tools
+// the Mac lost mid-call (22 Dec): Puffs carries the call on by itself, with its own tools
 static atomic_bool s_carry;
 static EXT_RAM_BSS_ATTR char s_sid[201];         // the session's id, from the Mac ('L' "sid"), for the hang-up
 static EXT_RAM_BSS_ATTR char s_said[LIVE_TEXT_MAX + 1];   // your words this turn (s_mux): what a lookup is about
@@ -237,8 +237,8 @@ static void mem_end(size_t before)
     call_mem_end("live mem");
     heap_caps_monitor_local_minimum_free_size_stop();    // "low" is since boot again
     heap_caps_malloc_extmem_enable(CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL);
-    // PSRAM first: the use log keeps a line's first 112 characters, and its end was lost (22 Dec 6:46 AM). The stages
-    // on a line of their own: with all five the "close" stage was cut off (22 Dec 7:51 AM)
+    // PSRAM first: the use log keeps a line's first 112 characters, and its end was lost (22 Dec). The stages
+    // on a line of their own: with all five the "close" stage was cut off (22 Dec)
     use_log_keep("live mem: psram low %u largest after %u; internal from %u, after %u KB", (unsigned)(s_ps_low / 1024),
             (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024),   // the pieces a call leaves
             (unsigned)(before / 1024), (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024));
@@ -371,7 +371,7 @@ static void on_frame(void *arg, char type, const char *p, size_t n)
     } else if (type == 'F' && n) {
         char *c = heap_caps_malloc(n + 1, MALLOC_CAP_SPIRAM);
         if (c) { memcpy(c, p, n); c[n] = 0; free(atomic_exchange(&s_card, c)); }
-    } else if (type == 'D' && n) {   // the whole draft, as the talk path's bubble shows it (owner, 21 Dec 7:04 PM)
+    } else if (type == 'D' && n) {   // the whole draft, as the talk path's bubble shows it (21 Dec)
         if (n > 4000) n = 4000;
         char *c = heap_caps_malloc(n + 1, MALLOC_CAP_SPIRAM);
         if (c) { memcpy(c, p, n); c[n] = 0; free(atomic_exchange(&s_draft, c)); }
@@ -544,7 +544,7 @@ static void unlinked_hang_up(void)
 }
 
 // Puffs' own tools in a session's Responses delegation, where function tools go: draw, the weather and the speakers
-// (owner, 22 Dec 8:54 AM), and what to say about them. false: no Responses delegation to add them to
+// (22 Dec), and what to say about them. false: no Responses delegation to add them to
 static bool puffs_tools(cJSON *rs, const char *hint)
 {
     if (!cJSON_IsObject(rs)) return false;
@@ -760,7 +760,7 @@ static bool run_solo(const char *offer, int64_t began)   // true: as carry_on
     if (!output) output = cJSON_AddObjectToObject(audio, "output");
     cJSON_DeleteItemFromObject(output, "voice");
     cJSON_AddStringToObject(output, "voice", s_voice);   // the voice chosen on Puffs
-    // draw(subject) for the backend that does what they ask (owner, 21 Dec 7:07 PM: "I want you to draw XYZ"): Puffs
+    // draw(subject) for the backend that does what they ask (21 Dec): Puffs
     // handles the call itself (on_tool). Only with Responses delegation, where function tools go
     char *about = about_drawing(), *hint = about ? heap_caps_malloc(sizeof(DRAW_TOOL_HINT LT_HINT) + strlen(about) + 3, MALLOC_CAP_SPIRAM) : NULL;
     if (hint) sprintf(hint, DRAW_TOOL_HINT " " LT_HINT " %s", about);   // (the one that calls draw hears which drawing too)
@@ -847,7 +847,7 @@ out:
     return again;
 }
 
-// The Mac's line dropped mid-call (owner, 22 Dec 11:54 AM: "Lost your Mac, so I ended the call" at -71 dBm). The
+// The Mac's line dropped mid-call (22 Dec: "Lost your Mac, so I ended the call" at -71 dBm). The
 // sound never went through the Mac, so the call goes on: the Mac made the session, so it stays valid. Puffs reads
 // OpenAI's events itself from now on, answers the lookups with its own tools, and asks OpenAI to hand it the tools
 // for the rest of the call (session.update, with the kept kit's settings). If OpenAI won't, the lookups still come
@@ -902,7 +902,7 @@ static bool run_link(char *sdp, int64_t began)
     s_ms_offer = now_ms() - s_t0;
     if (!offer) { why("Couldn't get the call ready. Try again."); goto done; }
 
-    // The Mac off (owner, 21 Dec 6:59 PM): with a kept kit, at home, Puffs starts the call with OpenAI itself when the
+    // The Mac off (21 Dec): with a kept kit, at home, Puffs starts the call with OpenAI itself when the
     // Mac doesn't take it within LIVE_MAC_WAIT_MS (no reply headers), or straight away when it's known to be off.
     // A Mac that answered at all is never gone around: it may have opened a paid session already
     bool kit = live_kit_have();
@@ -938,7 +938,7 @@ static bool run_link(char *sdp, int64_t began)
     const char *to_mac = with ? with : offer;
     int n = strlen(to_mac);
     int len = -1, status = 0;
-    // one wait in all, not one per step (22 Dec 6:46 AM: connect, send and headers each took their own 3 s: 10.6 s)
+    // one wait in all, not one per step (22 Dec: connect, send and headers each took their own 3 s: 10.6 s)
     bool opened_mac = seal && esp_http_client_open(c, sync_http_len(seal, n)) == ESP_OK;
     if (seal && !opened_mac && bridge_open_again(way, now_ms() - m0, LIVE_MAC_RETRY_BEFORE_MS)) {   // refused or reset at once: one more, same wait in all
         sync_bridge_forget();
@@ -1078,17 +1078,17 @@ static void run_call(char *sdp)
     if (!draw_busy()) esp_wifi_set_ps(WIFI_PS_MIN_MODEM);   // a drawing still coming in keeps full speed (it puts it back)
 }
 
-// Room for the call, before its big pieces and the connection (26 Dec 7:37 PM: started from Messages' record screen
+// Room for the call, before its big pieces and the connection (26 Dec: started from Messages' record screen
 // as Messages opened as one 432 KB picture, PSRAM fell to 8 KB and the call ended at once, "Couldn't get the call
 // ready"). A sheet moving or holding its picture: wait for it (up to LIVE_GATE_SHEET_MS); still short (a sheet or not:
 // Music open and playing left 128 KB): Alerts' picture and the pool's spares go, then the face's read-ahead (the face
 // holds its frame till the call is up), one silent wait, then it fails. need: the biggest piece still to take
-// (live_gate_block; 27 Dec 2:10 PM: after three calls from home with a face playing, largest 54 KB, and the next two
+// (live_gate_block; 27 Dec: after three calls from home with a face playing, largest 54 KB, and the next two
 // failed asking for 128 KB the call already kept). This task, no display lock: nav_sheet_busy is an atomic. The mic
 // is already kept meanwhile (s_early)
 // the call's three big buffers (~176 KB), kept from call to call (live_task; also live_sim's), and freed
 // LIVE_KEEP_GRACE_MS after the last one ends (live_keep_tick), or at once when Faces opens (live_keep_free). Taken from
-// PSRAM's top (psram_top_alloc, 27 Dec 3:34 PM: taken from the big block's bottom, small pieces of the call landed
+// PSRAM's top (psram_top_alloc, 27 Dec: taken from the big block's bottom, small pieces of the call landed
 // above them, and once they went their room no longer joined the big block)
 static char *sdp_keep;
 static int16_t *ring_keep, *early_keep;
@@ -1164,7 +1164,7 @@ static void live_task(void *arg)
     mem_begin();
     mem_map("call start");   // PSRAM's pieces before and after each call (sizes only; 27 Dec fragmentation)
     // the call's three big buffers (~176 KB) are kept from call to call: freeing and taking them each call left PSRAM in
-    // pieces (21 Dec 7:05 PM: largest 288 KB after a call, the camera clip had no room to play). Since 27 Dec they go
+    // pieces (21 Dec: largest 288 KB after a call, the camera clip had no room to play). Since 27 Dec they go
     // back LIVE_KEEP_GRACE_MS after a call (kept for good, they cost Pals and Alerts their room) and are taken again
     // here largest first
     // the first words first: the mic is kept from here, through the wait for room below (26 Dec)
@@ -1258,8 +1258,8 @@ bool live_start(const char *voice, const char *from, const char *about)
     if (audio_incognito() || talk_busy() || atomic_exchange(&s_busy, true)) return false;   // a question has the mics
     atomic_store(&s_keep_end, 0);   // a redial in the grace: the kept buffers are this call's
     mem_rescue_give();   // PSRAM's last-resort block too, for the call's length (taken again after it)
-    watch_warm_free();   // Alerts' made-ahead picture (434 KB) and the pool's spare blocks: no pull in a call (26 Dec
-                         // 7:04 PM: PSRAM down to 38 KB free in a call). Not made again till the call ends (warm_busy)
+    watch_warm_free();   // Alerts' made-ahead picture (434 KB) and the pool's spare blocks: no pull in a call (26 Dec:
+                         // PSRAM down to 38 KB free in a call). Not made again till the call ends (warm_busy)
     gallery_call_room();   // and the Gallery's rows read ahead (up to 580 KB)
     strlcpy(s_voice, voice && *voice ? voice : "marin", sizeof(s_voice));   // always one of live_app.c's list
     strlcpy(s_from, from, sizeof(s_from));
@@ -1306,8 +1306,8 @@ bool live_start(const char *voice, const char *from, const char *about)
     return false;
 }
 
-// A hang-up acts at once (owner, 21 Dec 2:11 PM: "I press stop, and then it actually keeps going for a little bit, 1 to
-// 2 seconds"): nothing more goes out, what waited to play is dropped, new sound from OpenAI is dropped, and the speaker
+// A hang-up acts at once (21 Dec):
+// nothing more goes out, what waited to play is dropped, new sound from OpenAI is dropped, and the speaker
 // task lets the speaker go within a frame, so Messages ends the call (chime, "Call ended") before the slow part:
 // the Mac's line and WebRTC close behind it on this task
 void live_stop_by(const char *who)
@@ -1549,7 +1549,7 @@ char *live_card(void) { return atomic_exchange(&s_card, NULL); }
 char *live_saved(void) { return atomic_exchange(&s_saved, NULL); }
 void live_show_card(const char *json)
 {
-    if (atomic_load(&s_draw_ask)) return;   // "draw me a picture of the weather": the drawing alone, no card
+    if (atomic_load(&s_draw_ask)) return;   // asking for a picture of the weather: the drawing alone, no card
     size_t n = strlen(json) + 1;
     char *c = heap_caps_malloc(n, MALLOC_CAP_SPIRAM);
     if (c) { memcpy(c, json, n); free(atomic_exchange(&s_card, c)); }

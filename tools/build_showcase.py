@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Build guide.html: the Puffs Keychain showcase page, laid out like an Apple
-product page (owner, 10 Dec): a short title, then Software, Music (13 Dec),
+product page (10 Dec): a short title, then Software, Music (13 Dec),
 Device and How it works as dense grids of tiles (one big picture and a few words each), then
 Getting started (install steps and the specs table). docs/GUIDE.md stays the
 full text manual.
@@ -55,7 +55,7 @@ PHOTO = {
     "haptic": IMG / "haptic.webp",       # SparkFun's own product photo (sparkfun.com/products/17590)
     "speaker": IMG / "speaker.webp",     # PUI Audio's own product render (puiaudio.com)
 }
-# Product pictures of Puffs (owner 20 Dec): renders the owner made with ChatGPT, labelled as renders in the footer.
+# Product pictures of Puffs (20 Dec): renders the owner made with ChatGPT, labelled as renders in the footer.
 RENDER = {k: IMG / "renders" / f"{k}.webp" for k in ("pocket", "size-top", "back", "sonos")}
 
 
@@ -174,7 +174,7 @@ ICON_CODE = ('<svg viewBox="0 0 100 70" class="icon" aria-hidden="true"><path d=
 
 
 # The Mac menu bar app (PuffsBar, mac/), drawn in HTML for the "Puffs for Mac" band under the hero.
-# Same rows as the real menu (mac/README.md); owner OK'd this mockup 18 Dec 9:25 AM.
+# Same rows as the real menu (mac/README.md); owner OK'd this mockup 18 Dec.
 MAC_ICONS = {
  'cam': ('#ff2d92', '<rect x="2.5" y="6" width="14" height="12" rx="2.5"/><path d="M16.5 10.5l5-3v9l-5-3z"/>'),
  'mail': ('#0a84ff', '<rect x="2.5" y="5" width="19" height="14" rx="2"/><path d="M3 6.5l9 6.5 9-6.5"/>'),

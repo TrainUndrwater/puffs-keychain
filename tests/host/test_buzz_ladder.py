@@ -1,4 +1,4 @@
-"""27 Dec 20:03-20:04 (Music's ring turned): every buzz timed out on the haptic bus. The ladder: one detent tick per
+"""27 Dec (Music's ring turned): every buzz timed out on the haptic bus. The ladder: one detent tick per
 step crossed, played at once or dropped while a buzz still plays (never queued); haptic_stop writes no I2C from the
 caller's task (the ring hold's stop wrote the bus from the LVGL task, mid-buzz or after the buzz had ended): the
 playing buzz ends at its next step and the haptic task stops the motor itself."""

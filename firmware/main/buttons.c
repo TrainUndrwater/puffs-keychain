@@ -41,7 +41,7 @@ bool buttons_pwr_down(void)
     return (levels & EXIO_PWR_BUTTON) != 0;
 }
 
-// The talk button and the rest button (owner, 17 Dec 5:56 PM: the top button, PWR, talks).
+// The talk button and the rest button (17 Dec: the top button, PWR, talks).
 // "boot" below means the talk button and "pwr" the rest button, whichever they are.
 #ifdef CONFIG_PUFFS_SWAP_BUTTONS
 #define TALK_DOWN() buttons_pwr_down()    // on the I/O expander: read every 20 ms, like BOOT was
@@ -141,7 +141,7 @@ static void buttons_task(void *arg)
             boot_ms += POLL_MS;
 #if CONFIG_PUFFS_MILESTONE >= 5
             // Milestone 5: the press itself starts listening; a pause ends it.
-            // Releasing, holding or pressing again does nothing (owner, 9 Dec).
+            // Releasing, holding or pressing again does nothing (9 Dec).
             if (!long_sent && boot_ms >= 40) {
                 long_sent = true;
                 app_post(EV_PTT_START, 3);

@@ -1,4 +1,4 @@
-"""28 Dec 8:44: a clip closed and home had no face for 0.35 s. PSRAM wasn't short: the clip's decoder was mid-frame with
+"""28 Dec: a clip closed and home had no face for 0.35 s. PSRAM wasn't short: the clip's decoder was mid-frame with
 one of the face's own two blocks, the face's first try found only one, and it slept 250 ms. And every clip's still was a
 third 424 KB from the heap beside that pair. bigbuf.c, frames_rebuild and camera_still's own code run here, with a
 stand-in heap in pieces."""

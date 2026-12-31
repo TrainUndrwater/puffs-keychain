@@ -817,7 +817,7 @@ void knows(const char *ip) { sd_learn(&ip, 1); }
                (("A", 'WirelessMode="0" EthLink="1"'), ("B", 'WirelessMode="1" EthLink="0"'), ("C", 'WirelessMode="1" EthLink="1"'), ("D", ""))) + "</ZoneGroup></Z>")
         self.assertEqual([z["wired"] for z in s.parse_topology(xml)], [True, False, False, False])
 
-    # ---- rooms asked about first (29 Dec, 2:46 PM: a group asks before it includes one). Here it is the Den
+    # ---- rooms asked about first (29 Dec: a group asks before it includes one). Here it is the Den
     UP = sorted(r for r in ROOMS if r not in ("Cinema", "Den"))
     ALL_UP = {r: "Attic" for r in ROOMS if r != "Cinema"}
     NONE, OPEN, YES, NO = range(4)

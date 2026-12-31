@@ -24,8 +24,8 @@ class LoopMs(unittest.TestCase):
 
 
 class OneLoop(unittest.TestCase):
-    # owner, 23 Dec 9:03 AM: "we're no longer using the thinking talking etc. If there's only a single
-    # version of the animation": a one-row sheet is written once, as idle (no mood copies)
+    # 23 Dec: a face has a single animation:
+    # a one-row sheet is written once, as idle (no mood copies)
     def test_one_row_is_idle_only(self):
         self.assertIn('states = ["idle"] if rows == 1 else', SRC)
         self.assertIn("if rows is None and h in FRAME_SIZES and w % h == 0:", SRC)
@@ -45,7 +45,7 @@ class OneLoop(unittest.TestCase):
 
 
 class Retire(unittest.TestCase):
-    # owner, 23 Dec 9:09 AM: hide reindeer v1/v2 from Faces but keep them; the keychain's existing
+    # 23 Dec: hide reindeer v1/v2 from Faces but keep them; the keychain's existing
     # /api/sprites-retire moves a folder aside (no flash needed), the upload tool calls it
     def test_upload_tool_retires(self):
         up = (Path(__file__).resolve().parents[2] / "tools" / "puffs_upload_pals.py").read_text()
@@ -55,7 +55,7 @@ class Retire(unittest.TestCase):
         self.assertIn('"/api/sprites-retire", .method = HTTP_POST', fw)
 
     def test_retire_retries_once_without_a_traceback(self):
-        # 23 Dec 9:14: the owner's --retire timed out while an update was arriving: a traceback
+        # 23 Dec: the owner's --retire timed out while an update was arriving: a traceback
         up = (Path(__file__).resolve().parents[2] / "tools" / "puffs_upload_pals.py").read_text()
         # 27 Dec: a missed answer (or 409 "in use") now waits and asks again (tools/upload_wait.py), not just once
         self.assertIn('send(lambda: call("POST", "/api/sprites-retire?name=" + pal, b"", timeout=30), pal)', up)
@@ -65,7 +65,7 @@ class Retire(unittest.TestCase):
 
 
 class FacesList(unittest.TestCase):
-    # 23 Dec 10:10 AM: "Reindeer 4 is still missing?" / "Reindeer five is missing too": the Faces scan
+    # 23 Dec: a face was missing / another too: the Faces scan
     # stopped at PALS_MAX 16 folders, so new faces past the 16th never showed
     def test_room_for_24_faces_in_psram(self):
         nav = (Path(__file__).resolve().parents[2] / "firmware" / "main" / "nav.c").read_text()
@@ -75,7 +75,7 @@ class FacesList(unittest.TestCase):
         self.assertIn("x += w + gap;", nav)
 
     def test_a_loops_fade_to_black_is_cut(self):
-        # owner, 23 Dec 11:57 AM: "There's also a fade to black in between playing that I don't like": reindeer5's
+        # 23 Dec: a fade to black between loops: reindeer5's
         # frames ran 0, 3, 12, 23, 32 ... 50 ... 30, 21, 12, 5, 1, 0 bright; the dark ends go, the middle stays
         sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
         import sprites_to_sd
@@ -87,7 +87,7 @@ class FacesList(unittest.TestCase):
         self.assertEqual(sprites_to_sd.fade_trim([0.0] * 50 + [40.0] * 50)[0], 15)   # never more than 15% an end
 
     def test_only_visible_faces_take_a_place(self):
-        # owner, 23 Dec 10:28 AM: "These limits should apply to visible faces only": hidden folders, the
+        # 23 Dec: the limits count visible faces only: hidden folders, the
         # uploader's x.new / x.old-N, retired names and folders with no idle.bin are skipped before counting;
         # retired faces live in puffs/sprites-retired/, outside the scanned folder
         nav = (Path(__file__).resolve().parents[2] / "firmware" / "main" / "nav.c").read_text()

@@ -10,7 +10,7 @@
 #include "face_pace_logic.h"
 
 typedef enum {
-    // the six rows a pal has (owner, 9 Dec). Older 12-row sets still play:
+    // the six rows a pal has (9 Dec). Older 12-row sets still play:
     // thinking comes from their working.bin (the laptop), talking from idle.bin
     SPR_IDLE = 0, SPR_LISTENING, SPR_THINKING, SPR_TALKING, SPR_SLEEP,
     SPR_WAKE,   // plays once; idle if the card doesn't have it
@@ -139,7 +139,7 @@ bool sprites_frames_released(void);
 bool sprites_lend_one(bool on, size_t need);
 int sprites_one_state(void);   // 1: lent; -1: the player task said no; 0: not yet (or not asked)
 unsigned sprites_bounce_internal(void);   // bytes of internal RAM its card-read buffer holds now (0 or 8 KB)
-// Pals switcher (owner, 17 Dec 9:57 AM: "Animate the middle pal"): the player plays another pal's idle
+// Pals switcher (17 Dec): the player plays another pal's idle
 // row into `img` with its own two frame buffers (no new PSRAM) while home is covered. `first` runs
 // once, with the display lock held, before the first frame shows (to fit the picture). Call from the
 // LVGL thread; NULL stops it, and the player then puts home's own frame back. A pal of another frame

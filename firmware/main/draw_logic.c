@@ -441,7 +441,7 @@ const char *draw_scan_why(const draw_scan_t *s, bool cut)
 draw_outcome_t draw_outcome(int status, bool unsent, bool got_picture, int attempt, const char *err_body)
 {
     // once more only when OpenAI surely made nothing: the request never went out whole, or a 5xx answered it. A drop
-    // or a time-out after it was sent may still be a picture paid for, so never again by itself (21 Dec 7:51 PM)
+    // or a time-out after it was sent may still be a picture paid for, so never again by itself (21 Dec)
     if (unsent || status >= 500) return attempt == 0 ? DRAW_RETRY : DRAW_FAIL;
     if (status == 0) return DRAW_FAIL;
     if (status == 200) return got_picture ? DRAW_OK : DRAW_FAIL;

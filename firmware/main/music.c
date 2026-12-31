@@ -1,6 +1,6 @@
 // music.c: the Music app (Sonos, through the Mac bridge). See music.h.
-// Approved mockups: firmware/mockups/sonos-music-v2.png (owner, 11 Dec 7:36), the four-page
-// layout in sonos-music-v4.png (owner, 11 Dec 8:08).
+// Approved mockups: firmware/mockups/sonos-music-v2.png (11 Dec), the four-page
+// layout in sonos-music-v4.png (11 Dec).
 #include "music.h"
 #include "montserrat_cut.h"
 #include "ui_drain.h"   // what's under it, drawn first: at most 1 s (27 Dec freezes)
@@ -107,7 +107,7 @@ LV_FONT_DECLARE(inter_semibold_62_clock);   // the ring's big number (digits onl
 #define COL_ROW     0x1C1C1E
 #define COL_CHIP    0x2C2C2E
 #define COL_TRACK   0x48484A
-#define COL_SUBTEXT 0xECECEC   // artist · album on Now playing (owner, 11 Dec 12:28)
+#define COL_SUBTEXT 0xECECEC   // artist · album on Now playing (11 Dec)
 #define SHADOW_OPA  90         // ~35%: the text's faint shadow
 #define TRACK_OPA   95         // ~37% white: a slider's empty part
 #define COL_GREEN   0x30D158   // the selected room's check (every yes is green)
@@ -117,13 +117,13 @@ LV_FONT_DECLARE(inter_semibold_62_clock);   // the ring's big number (digits onl
 #define PAGE_W      466
 #define PAGES       3   // Now playing, Controls, Recent (20 Dec: no Home page, a pull down goes home; 27 Dec: Speakers
                          // became the room chip's sheet)
-// swipe left: on to the next. Home is to the left of Now playing (owner, 16 Dec: a quicker way
+// swipe left: on to the next. Home is to the left of Now playing (16 Dec: a quicker way
 // home than swiping up); Music still opens on Now playing.
 enum { PG_NOW = 0, PG_CTRL = 1, PG_RECENT = 2 };
 #define BACK_PCT   65    // the backdrop colours' brightness
-#define ART_N   128            // Now playing (220, 176, 140, and 29 Dec 7:21 PM 128: the bubble is over it)
+#define ART_N   128            // Now playing (220, 176, 140, and 29 Dec 128: the bubble is over it)
 #define ART_SIZE "128"
-#define THUMB_N 92             // a Recent card's cover: 8 px in from the card's edge, top and bottom (owner, 13 Dec)
+#define THUMB_N 92             // a Recent card's cover: 8 px in from the card's edge, top and bottom (13 Dec)
 #define THUMB_INSET 14         // from the card's left edge (owner: not against the edge)
 #define THUMB_GAP 16           // between the cover and the text
 #define THUMB_R 18             // its own corners, nesting inside the card's 26
@@ -163,7 +163,7 @@ static volatile bool s_open;      // the panel is up: poll now-playing, fetch pi
 static volatile bool s_want_open; // a wake found music playing: open it (music_tick)
 static volatile bool s_home_idle; // on home (the pal), screen awake: the worker checks for music now and then
 static bool s_as_home;            // Music is up as home (music_is_home)
-static music_snooze_t s_snz;        // you left Music yourself: not home till new music (12 Dec 9:47 PM)
+static music_snooze_t s_snz;        // you left Music yourself: not home till new music (12 Dec)
 static bool home_wanted(void);
 static bool home_open_wanted(void);
 static void snooze_what(char *w, size_t n);
@@ -185,9 +185,9 @@ typedef struct { char id[16]; uint32_t key; int n; uint16_t *px; bool card; uint
 static mpic_t s_inbox[INBOX];
 
 // The last few tracks' art and backdrops, kept when they're replaced or Music closes, so going
-// back to them is instant and asks the Mac for nothing (owner, 11 Dec 11:16: the art was gone and
+// back to them is instant and asks the Mac for nothing (11 Dec: the art was gone and
 // fetched again every time). Only while PSRAM has room: below PC_FLOOR they're freed as before.
-#define PC_KEEP  1                 // covers kept: 3 each held ~430 KB and cut the largest block 376 -> 232 KB (11 Dec 12:51)
+#define PC_KEEP  1                 // covers kept: 3 each held ~430 KB and cut the largest block 376 -> 232 KB (11 Dec)
 #define PC_CAP   PC_KEEP
 #define PC_FLOOR (320 * 1024)      // the largest free PSRAM block kept for Pals and the chat
 static struct { int n; uint32_t key; uint16_t *px; int64_t used; } s_pc[PC_CAP];   // under s_mu
@@ -263,7 +263,7 @@ static esp_http_client_handle_t client(const char *path, esp_http_client_method_
                                        bool body, sync_seal_t **seal)
 {
     // a picture link can be ~1000 characters encoded: 220 cut off its "&s=176", so the bridge sent
-    // 140 px and the link half (16 Dec 6:37 PM, Now playing blank). Worker task only: PSRAM, static.
+    // 140 px and the link half (16 Dec, Now playing blank). Worker task only: PSRAM, static.
     static char url[1400];
     int w = snprintf(url, sizeof(url), "%s%s", sync_bridge_url(), path);
     if (w >= (int)sizeof(url)) { music_log("a request to the Mac too long: not sent, %d", w); return NULL; }
@@ -275,7 +275,7 @@ static esp_http_client_handle_t client(const char *path, esp_http_client_method_
     return c;
 }
 
-// The Mac asleep (owner, 19 Dec 7:56 AM: a Recent tap played straight to Sonos, but slowly): each
+// The Mac asleep (19 Dec: a Recent tap played straight to Sonos, but slowly): each
 // art or list request waited out its whole timeout, and a tap's play job queued behind them. After
 // one request that gets no answer at all, the Mac is skipped for MAC_DOWN_MS (a 404 is an answer).
 #define MAC_DOWN_MS 30000
@@ -506,13 +506,13 @@ static void parse_recents(const char *buf)
         copy_str(r->service, sizeof(r->service), JS(it, "service"));
         copy_str(r->art, sizeof(r->art), JS(it, "art"));
         copy_str(r->ago, sizeof(r->ago), JS(it, "ago"));
-        // where it last played: every room ("Office + 4", owner 11 Dec 11:16), else the one room
+        // where it last played: every room ("Office + 4", 11 Dec), else the one room
         copy_str(r->room, sizeof(r->room), JS(it, cJSON_IsString(JS(it, "rooms")) && *JS(it, "rooms")->valuestring ? "rooms" : "room"));
         r->playing = cJSON_IsTrue(JS(it, "playing"));
     }
     bool pl[MAX_REC];
     for (int i = 0; i < s_d->nrec; i++) pl[i] = s_d->rec[i].playing;
-    int k = music_playing_index(pl, s_d->nrec);   // the one playing now first (owner, 11 Dec 12:37)
+    int k = music_playing_index(pl, s_d->nrec);   // the one playing now first (11 Dec)
     if (k > 0) {
         mrec_t top = s_d->rec[k];
         memmove(&s_d->rec[1], &s_d->rec[0], sizeof(mrec_t) * k);
@@ -539,7 +539,7 @@ static bool post_job(jkind_t k, const char *a, const char *v)
     job_t j = { .k = k, .asked = atomic_load(&s_asked) };
     snprintf(j.a, sizeof(j.a), "%s", a ? a : "");
     snprintf(j.v, sizeof(j.v), "%s", v ? v : "");
-    // a tap's play goes ahead of the background jobs (owner, 19 Dec 7:55 AM: too slow to tell it worked)
+    // a tap's play goes ahead of the background jobs (19 Dec: too slow to tell it worked)
     BaseType_t ok = !s_q ? pdTRUE : k == J_PLAY || k == J_AGAIN ? xQueueSendToFront(s_q, &j, 0) : xQueueSend(s_q, &j, 0);
     if (ok != pdTRUE) music_log("busy: job %d dropped", k);
     return ok == pdTRUE;
@@ -578,7 +578,7 @@ static void url_encode(char *dst, size_t n, const char *src)
 // Covers come as JPEGs (20 Dec: 176 px is ~14 KB instead of 62, 92 px ~6 instead of 17; on weak Wi-Fi
 // each took 2-14 s) and are kept as they came, so opening Music again, or an earlier song, asks for nothing.
 #define JPG_KEEP (96 * 1024)   // ~8 Recent covers and 3 songs
-// What Music's pictures leave free (27 Dec 14:42: the Recent covers, 17 KB each, the kept JPEGs and the art took PSRAM
+// What Music's pictures leave free (27 Dec: the Recent covers, 17 KB each, the kept JPEGs and the art took PSRAM
 // from 307 to 30 KB within 4 s of opening; the face couldn't come back after): a Recent or chat card's cover, and the
 // kept JPEGs, only while PSRAM's largest piece keeps this much over them (asked again after PIC_RETRY_MS)
 #define MUSIC_PIC_FLOOR (160 * 1024)
@@ -598,7 +598,7 @@ static uint8_t *jpg_kept(uint32_t key, int n, int *len)   // a copy, freed by th
 static void jpg_keep(uint32_t key, int n, const uint8_t *d, int len)
 {
     xSemaphoreTake(s_mu, portMAX_DELAY);
-    // only with room to spare (27 Dec 14:42: Music open with Sonos playing took PSRAM 307 -> 30 KB in 4 s, then the face
+    // only with room to spare (27 Dec: Music open with Sonos playing took PSRAM 307 -> 30 KB in 4 s, then the face
     // couldn't come back): the covers still load without it, just not kept
     if (!s_jpg.buf && s_open && heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) >= JPG_KEEP + MUSIC_PIC_FLOOR &&
         (s_jpg.buf = heap_caps_malloc(JPG_KEEP, MALLOC_CAP_SPIRAM))) s_jpg.cap = JPG_KEEP;
@@ -645,7 +645,7 @@ static bool jpg_decode(const uint8_t *in, int len, uint16_t *px, int n)
     return ok && y == n;
 }
 
-// Covers without the Mac (owner, 22 Dec 8:54 AM). Each one that comes is kept on the SD card too, so after a restart, or
+// Covers without the Mac (22 Dec). Each one that comes is kept on the SD card too, so after a restart, or
 // with the Mac off, it's read from there and asked of nobody. A new song's with the Mac off comes from the speaker's own
 // picture link. COVERS files, by the picture's key: a new one takes an old one's place, nothing to tidy.
 #define COVERS      128
@@ -909,7 +909,7 @@ static void cc_fetch_due(void)   // one cover a pass
 // (11 Dec: the playing track's picture failed, was asked for again every pass, and
 // so the Recent pictures were never asked for at all).
 static char s_have_art[SP_ART_URL];
-// The playing song's cover for Music's next open (27 Dec 16:56 ladder): ART_N x ART_N (~38 KB) taken once at boot
+// The playing song's cover for Music's next open (27 Dec ladder): ART_N x ART_N (~38 KB) taken once at boot
 // (music_init, from PSRAM's top) and never freed, outside any pool, so it can't split PSRAM. Music's other pictures,
 // the ring cache, the bands, the thumbnails and the kept JPEGs all go as it closes; this one is shown on Music's
 // first frame when it is still the playing song's (else that song's cover comes from the card copy or the bridge)
@@ -922,7 +922,7 @@ static volatile int s_rec_from;   // the first Recent card whose cover is wanted
 static char s_have_thumb[WANT_THUMBS][16];
 #define PIC_RETRY_MS 30000
 static int64_t s_art_retry, s_thumb_retry[WANT_THUMBS];
-// a Recent tap (owner, 19 Dec 7:55 AM): the worker's answer, 1 playing / -1 couldn't; and a few
+// a Recent tap (19 Dec): the worker's answer, 1 playing / -1 couldn't; and a few
 // seconds of quick polls after it so the new song's name and cover come in at once
 static volatile int s_play_res;             // 0 not yet, 1 it plays, -1 it didn't start (s_play_why), 2 something else was asked for since
 static volatile bool s_play_again;          // its second try is on
@@ -936,7 +936,7 @@ static volatile int64_t s_fast_until;
 // ---- the Recent list: from the Mac (it logs what plays all day), kept on the card so it
 // still shows, and still plays (straight on the speakers), with the Mac off
 #define REC_CACHE STORAGE_ROOT "/puffs/music_recents.json"
-// PSRAM is short (11 Dec 9:37: 2 KB free with Music open): 32 KB for the bridge's answers, and
+// PSRAM is short (11 Dec: 2 KB free with Music open): 32 KB for the bridge's answers, and
 // the Recent list's copy exactly as big as the list
 #define MBUF (32 * 1024)
 static char *s_rec_json;    // PSRAM: the last list, for its play info
@@ -1112,7 +1112,7 @@ static void refused_line(const char *what)
 {
     char svc[64];
     if (!strcmp(what, "Couldn't play that") && sp_service_line(s_play_uri, svc, sizeof(svc))) {
-        xSemaphoreTake(s_mu, portMAX_DELAY);   // the service's sign-in, most likely (11 Dec 10:41)
+        xSemaphoreTake(s_mu, portMAX_DELAY);   // the service's sign-in, most likely (11 Dec)
         snprintf(s_d->now.error, sizeof(s_d->now.error), "%s", svc);
         s_d->now.ok = false;
         s_d->fresh_now = true;
@@ -1144,7 +1144,7 @@ static bool direct_state(char *buf)
     return true;
 }
 
-// ---- asked by voice in a call with the Mac off (owner, 22 Dec 8:54 AM; live_tools.c)
+// ---- asked by voice in a call with the Mac off (22 Dec; live_tools.c)
 #define VOICE_WAIT_MS 25000        // the speakers' own time-outs add up to less
 #define VOICE_STEP    6            // louder, quieter: as the Mac's (puffs_sonos.py)
 static struct { char action[12], room[FIND_ROOM_MAX], query[80], text[600], group[SF_GROUP_MAX]; int value; unsigned seq; bool test; } s_voice;   // s_mu. test: the silent test's own
@@ -1655,7 +1655,7 @@ static void ready_look(char *out, size_t n)   // the search has found it: out "1
     use_log("sonos find: the leader (%s) before the order: %s, %d of %d rooms with it, Wi-Fi %d dBm", sd_lead_wired() ? "wired" : "Wi-Fi",
             r > 0 ? "ready" : r ? "no answer" : "not ready", in, all, sync_rssi());
 }
-// ---- a finger's order (a Recent card, Now's "play again"; 30 Dec 7:09 AM: the Mac was asked first, its speaker was silent, and one
+// ---- a finger's order (a Recent card, Now's playing again; 30 Dec: the Mac was asked first, its speaker was silent, and one
 // call with no answer ended it). Straight to the speakers, then watched as a request by voice is (voice_watch)
 static struct { unsigned n, asked; char id[12], room[48]; int64_t at; } s_tap;   // s_mu: the newest one. room: "" none known, where it played before
 static atomic_bool s_tap_toast;              // it failed with Music closed: said once, unless Now's card says it
@@ -1805,7 +1805,7 @@ static void voice_heard(const char *room, char *buf, char *out, size_t n)   // S
         bool got = s_mark_is.ok;
         quiet = got ? 0 : quiet + 1;
         loads = !got || !strcmp(s_mark_is.state, "TRANSITIONING");
-        if (!got && asked <= HEARD_LOGS)   // each one that got no answer, and why (27 Dec 7:40 PM: 0 of 4, and nothing said why)
+        if (!got && asked <= HEARD_LOGS)   // each one that got no answer, and why (27 Dec: 0 of 4, and nothing said why)
             use_log("sonos find: ask %d: %s", asked, *sd_miss() ? sd_miss() : there ? "no state" : "no such room");
         if (got) {
             answered++;
@@ -1892,7 +1892,7 @@ static void voice_job(char *buf)
             if (!one && rooms_act(action, value, out, sizeof(out))) { direct_state(buf); goto done; }
             if (!sd_select(pick) || !direct_state(buf)) { snprintf(out, sizeof(out), "%s didn't answer. Nothing changed.", pick); goto done; }
             if ((skip || (!strcmp(action, "play") && one)) && !here_rooms(one ? pick : "", skip, &less, out, sizeof(out))) goto done;   // its group, as it is
-            if ((less || (!strcmp(action, "play") && !one)) && !want_form(out, sizeof(out))) goto done;   // "play it upstairs": what is loaded there
+            if ((less || (!strcmp(action, "play") && !one)) && !want_form(out, sizeof(out))) goto done;   // a request for the upstairs rooms: what is loaded there
         }
     }
     else if (skip || !strcmp(action, "find") || !strcmp(action, "play")) {
@@ -2290,7 +2290,7 @@ static void tap_watch(const char *id, const char *here, unsigned asked, int64_t 
     xSemaphoreGive(s_mu);
     tap_say(n, s_tap_sent == SD_PLAY_PLAYS ? 1 : -1, s_tap_sent == SD_PLAY_PLAYS ? "" : "It didn't start");   // nobody can watch: what the speaker said
 }
-static void tap_play(const char *id, unsigned asked, char *buf)   // the worker, a Recent card or Now's "play again"
+static void tap_play(const char *id, unsigned asked, char *buf)   // the worker, a Recent card or Now's playing again
 {
     char here[48], enc[100], path[224];
     int64_t at = now_ms();
@@ -2422,7 +2422,7 @@ static const char *voice_once(const char *room, const char *query, char *text, s
     snprintf(text, n, "Not played, nothing changed: %s.", WHY[i].said);
     return WHY[i].shown;
 }
-// Any music by name, the switch on. A request is never dropped for one missed answer (30 Dec 8:42 AM): tried again for a minute, each
+// Any music by name, the switch on. A request is never dropped for one missed answer (30 Dec): tried again for a minute, each
 // time a little later, until something else is asked for. In a call it waits for the call's end instead
 static const char *voice_any(const char *room, const char *query, char *text, size_t n)
 {
@@ -2597,7 +2597,7 @@ void music_ask_demo(int state)
     if (atomic_load(&s_ask_demo) < 0 && (state < 0 || ma_going(atomic_load(&s_ask) & 0xFF))) return;   // never over a real one
     atomic_store(&s_ask_demo, state);
     if (state < 0) { atomic_store(&s_ask, (atomic_load(&s_ask) >> 8) << 8); return; }
-    static unsigned made;                    // 0: none yet (as s_ask at the start: no card was made, 29 Dec 1:23 PM)
+    static unsigned made;                    // 0: none yet (as s_ask at the start: no card was made, 29 Dec)
     bool first = !made || made != atomic_load(&s_ask) >> 8;
     if (first) made = ask_new();
     atomic_store(&s_ask, made << 8 | (unsigned)state);
@@ -2949,7 +2949,7 @@ static void worker(void *arg)
                 if (press) use_log("music press: %s through the Mac: %s, %d ms", play ? "Play" : "Pause", n > 0 ? s_d->now.state : "no answer", (int)(now_ms() - t0));
                 break;
             }
-            case J_AGAIN:   // Now's "play again": nothing is sent when something plays by now
+            case J_AGAIN:   // Now's playing again: nothing is sent when something plays by now
                 sd_ask_again();
                 if (direct_state(buf) && playing_now()) { use_log("now: play again not sent, something plays"); s_play_res = 1; n = 1; break; }
                 /* fall through */
@@ -3104,7 +3104,7 @@ static lv_image_dsc_t dsc_for(uint16_t *px, int n)
 }
 
 // ------------------------------------------------------------------ the panel
-// Four pages (owner, 11 Dec 8:08, mockup v4): Now playing, Controls, Speakers, Recent.
+// Four pages (11 Dec, mockup v4): Now playing, Controls, Speakers, Recent.
 // Every label is one line that scrolls round when it's long: nothing wraps or overlaps.
 static lv_obj_t *s_panel, *s_strip, *s_page[PAGES], *s_dots;
 static int s_cur = PG_NOW;
@@ -3156,8 +3156,8 @@ static lv_obj_t *one_line(lv_obj_t *l, int w)
     return l;
 }
 
-// Text over the gradient gets the soft shadow Now playing's title has (owner, 13 Dec: "add that
-// glow to all text and titles over a gradient"): a black copy at SHADOW_OPA, with the real label
+// Text over the gradient gets the soft shadow Now playing's title has (13 Dec):
+// a black copy at SHADOW_OPA, with the real label
 // as its child 1 px up, so the pair lays out (flex, align) as one object. glow_label returns the
 // pair (position it); glow_set / glow_line set both, in the same tick, so marquees stay in step.
 static lv_obj_t *glow_label(lv_obj_t *par, const lv_font_t *f, uint32_t col, const char *t)
@@ -3167,7 +3167,7 @@ static lv_obj_t *glow_label(lv_obj_t *par, const lv_font_t *f, uint32_t col, con
     lv_obj_add_flag(back, LV_OBJ_FLAG_OVERFLOW_VISIBLE);
     lv_obj_t *front = label(back, f, col, t);
     // text_opa is inherited: without this the front took the shadow's 35% and white read grey
-    // (owner, 19 Dec 7:53-7:54 AM: "Speakers", "Tap to add or remove", "Recent" should be white)
+    // (19 Dec: "Speakers", "Tap to add or remove", "Recent" should be white)
     lv_obj_set_style_text_opa(front, LV_OPA_COVER, 0);
     lv_obj_set_pos(front, 0, -1);
     return back;
@@ -3194,12 +3194,12 @@ static bool s_bg_have;     // the gradient has the cover's colours
 
 // The backdrop is three soft glows of the Now playing cover's own colours (220 px, not dimmed) on a
 // dark base: top-left to top-right across the panel, and the bottom colour rising over it, each at
-// 65% brightness so white text reads (owner, 11 Dec 12:59: the cheap gradient; mockup option B).
-// LVGL's own gradients banded in RGB565 ("too blocky", 1:07), and a see-through glow over the whole
+// 65% brightness so white text reads (11 Dec: the cheap gradient; mockup option B).
+// LVGL's own gradients banded in RGB565 (visible blocks, 1:07), and a see-through glow over the whole
 // screen cost every swiped frame a full blend (15 fps, 1:17). So it's opaque bands of small
 // dithered tiles (music_band_tile), unscaled: every frame a plain copy, nothing hidden while
-// moving. Since 13 Dec the bands live in the shared library ui_backdrop (the chat uses it too,
-// owner 13 Dec): the same tiles and geometry, see ui_backdrop.h. ~138 KB in 4-7 KB pieces while
+// moving. Since 13 Dec the bands live in the shared library ui_backdrop (the chat uses it too, 13 Dec):
+// the same tiles and geometry, see ui_backdrop.h. ~138 KB in 4-7 KB pieces while
 // Music is open, freed when it closes. No cover: a quiet default.
 #define BACK_DEF_TL  0x2C3448   // with no cover
 #define BACK_DEF_TR  0x3A2C44
@@ -3273,12 +3273,12 @@ static void backdrop_tint(const uint16_t *px, int n)   // the cover's colours, o
 {
     bool fresh = !ui_backdrop_ready(&s_bd);
     size_t all = ui_backdrop_bytes(PAGE_W);
-    bool art = px && n >= 4;   // no cover yet: slate and plum, never plain black (owner, 1:11)
+    bool art = px && n >= 4;   // no cover yet: slate and plum, never plain black
     uint32_t tl = art ? music_region_avg(px, n, 0, n / 2, 0, n / 2, BACK_PCT) : BACK_DEF_TL;
     uint32_t tr = art ? music_region_avg(px, n, n / 2, n, 0, n / 2, BACK_PCT) : BACK_DEF_TR;
     uint32_t bot = art ? music_region_avg(px, n, 0, n, n / 2, n, BACK_PCT) : BACK_DEF_BOT;
     s_fold_col = bot;   // the Volume panel's colour while it folds
-    // short of PSRAM: one flat colour from the cover instead of the bands (owner's card, 13 Dec)
+    // short of PSRAM: one flat colour from the cover instead of the bands (13 Dec)
     size_t free_now = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
     if (fresh && !music_bands_fit(free_now, all, BANDS_FLOOR)) {
         uint32_t c = music_mix3(tl, tr, bot);
@@ -3370,7 +3370,7 @@ static lv_obj_t *round_btn(lv_obj_t *par, int cx, int cy, int d, uint32_t bg, co
     lv_obj_t *l = label(b, f, ink, sym);
     lv_obj_center(l);
     lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
-    ui_press_add_halo(b);   // the squish and a light circle: a touch you can see (owner, 13 Dec)
+    ui_press_add_halo(b);   // the squish and a light circle: a touch you can see (13 Dec)
     if (cb) lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, NULL);
     if (lbl) *lbl = l;
     return b;
@@ -3438,7 +3438,7 @@ static void rep_cb(lv_event_t *e)   // off -> all -> one -> off
 static void chip_cb(lv_event_t *e) { (void)e; if (!s_swiped) pick_show(true); }   // the Speakers sheet
 #define MAT_OPA 41   // "material": white at 16% over the backdrop (no blur, ever)
 
-// Left by hand (a pull down, owner 20 Dec 12:35 PM: the Home page went, the pull down is the way home): the pal is
+// Left by hand (a pull down, 20 Dec: the Home page went, the pull down is the way home): the pal is
 // home till new music plays, the snooze (it was the Home page's tap, 16 Dec)
 void music_left_by_hand(void)
 {
@@ -3468,7 +3468,7 @@ static void build_now(lv_obj_t *pg)
     at(s_art, 233, NP_ART_Y);
     hide(s_art, true);
 
-    // title and artist · album with a faint soft shadow (owner, 11 Dec 12:28; kept, 13 Dec): a
+    // title and artist · album with a faint soft shadow (11 Dec; kept, 13 Dec): a
     // black copy at ~35%, 1 px down, behind each. Both copies get their text in the same tick,
     // so their marquees scroll together.
     s_title_sh = one_line(label(pg, &inter_semibold_26, 0x000000, ""), 334);
@@ -3482,7 +3482,7 @@ static void build_now(lv_obj_t *pg)
     }
     lv_obj_set_style_text_opa(s_title_sh, SHADOW_OPA, 0);
     lv_obj_set_style_text_opa(s_sub_sh, SHADOW_OPA, 0);
-    // artist line full white (owner, 19 Dec 7:54 AM: all of Music's text white; was 72%)
+    // artist line full white (19 Dec: all of Music's text white; was 72%)
 
     s_note = one_line(label(pg, &inter_semibold_17, 0xFFFFFF, ""), 320);   // "No Sonos speakers found"
     lv_obj_set_style_text_align(s_note, LV_TEXT_ALIGN_CENTER, 0);
@@ -3532,7 +3532,7 @@ static void now_fill(void)
 }
 
 // ---- 2. Controls: shuffle + repeat, previous / play / next, the volume row
-// A fill-style pill slider (iOS redesign, owner 13 Dec): a translucent white track, a solid white
+// A fill-style pill slider (iOS redesign, 13 Dec): a translucent white track, a solid white
 // fill from the left (flat right edge, the pill's corners clip it), the label drawn white over the
 // track and dark (#111) where the fill passes under it. The dark copy lives inside the fill, which
 // clips it to the fill's width: no blending per frame, nothing scaled.
@@ -3645,8 +3645,7 @@ static void vp_apply(void *o, int32_t v)
 static bool vp_open(void) { return s_vp && !lv_obj_has_flag(s_vp, LV_OBJ_FLAG_HIDDEN); }
 static void vp_fill(void);
 
-// Opening and closing fold the panel out of, and back into, Controls' volume pill (owner, 13 Dec:
-// "it should show a collapsing motion and bring me back to the playback controls screen"):
+// Opening and closing fold the panel out of, and back into, Controls' volume pill (13 Dec):
 // ~250 ms ease-out on the one opaque container's own x, y, size and corner (no transform scale,
 // no layer), its list and title fading first, then the panel. It's hidden, not deleted, and is
 // over Controls the whole time, so closing always lands on Controls.
@@ -3787,7 +3786,7 @@ static void vp_show(bool open, float v)
     vp_fold(!open);   // out of the pill, or back into it
 }
 
-// The Volume panel (iOS redesign, owner 13 Dec): "Volume" and a down chevron at the top (a tap
+// The Volume panel (iOS redesign, 13 Dec): "Volume" and a down chevron at the top (a tap
 // closes it), then a 280 px column: "All speakers" (66 px pill), "ROOMS", and a 56 px pill per
 // room, 12 px apart, scrolling up and down. The gutters beside the column never move a slider.
 #define VP_COL_W 280
@@ -3804,7 +3803,7 @@ static void build_vp(lv_obj_t *panel)
     lv_obj_set_pos(s_vp_list, 0, VP_LIST_Y);
     lv_obj_add_flag(s_vp_list, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_SCROLL_MOMENTUM);
     ui_meas_scroll(s_vp_list, "music volume scroll");   // tear meter (27 Dec)
-    // follows the finger (owner, 17 Dec 4:37 PM: one library for every page): the rubber band past
+    // follows the finger (17 Dec: one library for every page): the rubber band past
     // its ends, and a short list stretches and springs back. Up and down here are always the list's
     // (music_vol_gesture: MG_VERTICAL); sideways stays the sliders' and the swipe that closes it.
     ui_page_follow(s_vp_list);
@@ -4648,8 +4647,8 @@ static lv_obj_t *list_page(lv_obj_t *pg, const char *title, const char *subtitle
     lv_obj_remove_style_all(l);
     lv_obj_set_size(l, PAGE_W, 466);
     lv_obj_add_flag(l, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_SCROLL_MOMENTUM);
-    // the shared rubber band past the ends while it scrolls (owner, 17 Dec 4:37 PM). Not ui_page_follow's
-    // stretch: a list resting at an end hands up/down to the chat or the drawer (owner, 11 Dec 8:37),
+    // the shared rubber band past the ends while it scrolls (17 Dec). Not ui_page_follow's
+    // stretch: a list resting at an end hands up/down to the chat or the drawer (11 Dec),
     // and drag_tick takes those (list_settle undoes the few px LVGL may have moved first)
     ui_scroll_rubber(l);
     lv_obj_set_scroll_dir(l, LV_DIR_VER);
@@ -4660,7 +4659,7 @@ static lv_obj_t *list_page(lv_obj_t *pg, const char *title, const char *subtitle
     lv_obj_set_style_pad_bottom(l, 80, 0);
     lv_obj_set_style_pad_row(l, UI_CARD_GAP, 0);   // the card library's gap between cards
     glow_label(l, &inter_bold_28, 0xFFFFFF, title);
-    lv_obj_t *s = glow_line(glow_label(l, &inter_semibold_17, 0xFFFFFF, subtitle), 300, LV_TEXT_ALIGN_CENTER);   // white, semibold (owner, 13 Dec 7:18 PM; 16 Dec 5:47 PM: thin read grey)
+    lv_obj_t *s = glow_line(glow_label(l, &inter_semibold_17, 0xFFFFFF, subtitle), 300, LV_TEXT_ALIGN_CENTER);   // white, semibold (13 Dec; 16 Dec: thin read grey)
     lv_obj_set_style_pad_bottom(s, 6, 0);
     if (sub) *sub = s;
     ui_cache_list(l);   // a settled card's text and thumbnail are drawn once, then replayed (ui_cache.c)
@@ -4700,7 +4699,7 @@ static void rec_cb(lv_event_t *e)
     int64_t t0 = now_ms();
     s_play_res = 0;
     post_job(J_PLAY, NULL, s_rec_ids[i]);   // ahead of anything waiting (post_job)
-    // shown at once, in this tick (owner, 19 Dec 7:55 AM: "hard to know if it worked"): its name,
+    // shown at once, in this tick (19 Dec): its name,
     // "Starting…" and its cover, until the speakers say it's playing, or not (music_tick)
     xSemaphoreTake(s_mu, portMAX_DELAY);
     s_pend.on = i < s_d->nrec;
@@ -4768,7 +4767,7 @@ static void rec_fill(void)
         if (m->playing) snprintf(line, sizeof(line), *m->room ? "Playing \xc2\xb7 %s" : "Playing", m->room);
         else music_rec_line(line, sizeof(line), m->kind, "", m->ago);   // no old room: it plays where Music is now
         ui_card_set_sub(c, line);
-        lv_obj_set_style_text_color(ui_card_sub_label(c), lv_color_hex(0xFFFFFF), 0);   // white, not the library's grey (owner, 16 Dec 5:47 PM: hard to see)
+        lv_obj_set_style_text_color(ui_card_sub_label(c), lv_color_hex(0xFFFFFF), 0);   // white, not the library's grey (16 Dec: hard to see)
         if (m->playing) equalizer(c);
     }
 }
@@ -4866,7 +4865,7 @@ static void pick_show(bool on)
 // (ui_drag) and a spring with the finger's speed settles on the nearest page
 // (at most one page per swipe): past halfway, or a quick flick, turns the page.
 // Up and down go to nav: the drawer comes up over Music, the chat comes down.
-// A drag that starts on a volume slider is the slider's, never the page's (owner, 11 Dec 8:07).
+// A drag that starts on a volume slider is the slider's, never the page's (11 Dec).
 // Polled (like watch.c), so buttons and lists underneath keep their own touches.
 enum { D_NONE, D_WAIT, D_PAGE, D_SHEET, D_IGNORE, D_VOL, D_VPCLOSE, D_RING, D_VPDOWN };
 static lv_timer_t *s_drag_timer;
@@ -4888,7 +4887,7 @@ static bool hit(lv_obj_t *o, lv_point_t p, int pad)
     return p.x >= a.x1 - pad && p.x <= a.x2 + pad && p.y >= a.y1 - pad && p.y <= a.y2 + pad;
 }
 
-// The finger on the Volume panel and the Controls volume row (owner, 11 Dec 1:07: swipes changed
+// The finger on the Volume panel and the Controls volume row (11 Dec: swipes changed
 // volumes by accident). Nothing is decided until it has moved 10 px (music_vol_gesture): a mostly
 // vertical start is a scroll or a swipe for the whole gesture and never a volume; a volume only
 // from a sideways drag that started on that slider's row, moved from where its knob was (no jump
@@ -5062,7 +5061,7 @@ static void drag_tick(lv_timer_t *t)
                 v_now = pill_now(s);
                 v_begin = v_sent = v_now;
                 n_sent = 0;
-                ui_detent_begin(&s_vdet, v_now, 0, 100);   // a click per 1 %, like every slider (owner, 17 Dec 1:04 PM)
+                ui_detent_begin(&s_vdet, v_now, 0, 100);   // a click per 1 %, like every slider (17 Dec)
                 music_vdrag_begin(&vd, v_now, slider_cap(s), now_ms());
                 x_prev = p.x;
                 pill_held(s, true);   // the ring and its percent while the finger is on it
@@ -5100,7 +5099,7 @@ static void drag_tick(lv_timer_t *t)
                 mode = D_IGNORE;
             } else {
                 // a list scrolled away from that end scrolls first, unless the swipe started
-                // at the screen's edge toward its sheet (owner, 11 Dec 8:37: top edge down =
+                // at the screen's edge toward its sheet (11 Dec: top edge down =
                 // chat, bottom edge up = drawer, even mid-list; ui_drag_edge, shared)
                 lv_obj_t *list = s_cur == PG_RECENT ? s_rec_list : NULL;
                 int edge = ui_drag_edge(p0.y, 466, UI_DRAG_EDGE_PX);
@@ -5142,7 +5141,7 @@ static void drag_tick(lv_timer_t *t)
         else if (vp_open() && hit(s_vp_title, p, 12)) vp_show(false, 0);  // the "Volume" title: closes it
     } else if (mode == D_VOL) {
         if (n_sent || v_now != v_begin) send_volume(sl == -1 ? "" : s_sl[sl].room, v_now, v_begin, s_vol_drag);   // never just for a touch
-        ui_detent_end();   // the 1 % clicks stop with the finger; no Music up / down any more (owner, 17 Dec 1:04 PM)
+        ui_detent_end();   // the 1 % clicks stop with the finger; no Music up / down any more (17 Dec)
         pill_held(sl == -1 ? &s_vsl : &s_sl[sl], false);
         s_vol_held = false;
     } else if (mode == D_RING) {
@@ -5437,7 +5436,7 @@ void music_build(lv_obj_t *panel)
     s_panel = panel;
     lv_obj_set_style_bg_color(panel, lv_color_hex(0x000000), 0);
     // the cover's colours as a gradient behind every page: it stays put while the pages slide over
-    // it (owner 11 Dec 11:26, 12:59); the Volume panel has its own
+    // it (11 Dec); the Volume panel has its own
     glow_init(panel, 0);
     s_strip = lv_obj_create(panel);
     lv_obj_remove_style_all(s_strip);
@@ -5540,7 +5539,7 @@ void music_hidden(void)
     size_t before = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
     lv_image_set_src(s_art, NULL);
     hide(s_art, true);
-    // the playing song's cover into the boot block (never freed, never in the way); its own copy goes (27 Dec 16:56:
+    // the playing song's cover into the boot block (never freed, never in the way); its own copy goes (27 Dec:
     // Music, a clip and Gallery in a row took PSRAM's largest piece to 32 KB, then a freeze)
     if (s_artpic.px && s_artpic.key && s_cfix) { memcpy(s_cfix, s_artpic.px, ART_N * ART_N * 2); s_cfix_key = s_artpic.key; }
     pic_free(&s_artpic.px, &s_artpic.dsc);
@@ -5551,7 +5550,7 @@ void music_hidden(void)
     bands_free();   // made again when it opens
     ring_cache_free();   // the ring's cached picture too (~27 KB)
     s_rc_logged = false;
-    // closed: every other picture and the kept JPEGs go, whatever the room (27 Dec 16:56; the playing cover is in the
+    // closed: every other picture and the kept JPEGs go, whatever the room (27 Dec; the playing cover is in the
     // boot block, the others come back from the card copy)
     pc_only(0);
     jpg_drop();
@@ -5594,7 +5593,7 @@ void music_to_now(void)   // display lock held
 
 static bool home_wanted(void);
 // The screen dims while Sonos plays: whatever's up (another Music page, the Volume panel, another
-// app, the drawer, an idle chat) goes back to Now playing, and it dozes there (owner, 11 Dec 12:38).
+// app, the drawer, an idle chat) goes back to Now playing, and it dozes there (11 Dec).
 // Called by main.c's screen timeout, display lock not held.
 bool music_doze(void)
 {
@@ -5720,8 +5719,8 @@ static void snooze_check(void)   // after each fresh answer
     snooze_what(w, sizeof(w));
     if (music_snooze_update(&s_snz, playing_now(), w)) ESP_LOGI(TAG, "new music (%s): Now playing is home again", w);
 }
-// Opening Music as home takes music PLAYING right now (owner, 13 Dec 10:14 PM: "music is still
-// loading by default, though nothing is playing"): a group paused hours ago read as "paused" at
+// Opening Music as home takes music PLAYING right now (13 Dec):
+// a group paused hours ago read as "paused" at
 // boot started the 5 paused minutes then, so every boot, flash or failed poll opened Music for
 // 5 minutes. Paused only keeps it up once it's open (home_wanted).
 static bool home_open_wanted(void)
@@ -5749,8 +5748,8 @@ static bool home_wanted(void)   // staying: the chosen group playing (or paused 
     return music_home_is_music(s_d->now.state, paused) || s_d->any_playing;
 }
 
-// the chosen group is idle but another room plays: the keychain follows that one (owner, 11 Dec
-// 11:43), unless you're using it (you may have just picked the idle room to start something)
+// the chosen group is idle but another room plays: the keychain follows that one (11 Dec),
+// unless you're using it (you may have just picked the idle room to start something)
 static void follow_playing(void)
 {
     static int64_t at;
@@ -5898,13 +5897,13 @@ void music_bench_arm(void)   // the Mac asked ("ok bench"): runs when Music is u
 void music_tick(void)
 {
     if (!s_d) return;
-    // dark (on battery: black but for the green dot, even with Sonos playing; owner, 11 Dec 1:22):
+    // dark (on battery: black but for the green dot, even with Sonos playing, 11 Dec):
     // Music neither opens, moves nor redraws, so nothing lights or wakes the screen. The worker
     // keeps listening; waking catches up (music_on_wake, and the doze already left Now playing up).
     if (app_screen_dark()) return;
     // home is Now playing while Sonos plays (mockup v5): waking, the idle return and leaving
     // any app all land on home, and home opens Music; stopped or paused 5 min: the pal again
-    // dozing too: the dimmed screen is Now playing, not the sleeping pal (owner, 11 Dec 11:43)
+    // dozing too: the dimmed screen is Now playing, not the sleeping pal (11 Dec)
     bool home = nav_on_home();
     s_home_idle = home && !s_open;
     if (s_snz.on) s_want_open = false;   // waking doesn't bring it back either
@@ -5926,7 +5925,7 @@ void music_tick(void)
     if (s_d->nr) follow_playing();
     // mid-swipe or mid-drag nothing is rebuilt (the Recent cards, the bands, the pages' text): it
     // waits for the finger to lift and the spring to settle, so no frame of the swipe pays for it
-    // (owner's test sheet #74, 12 Dec: "still a bit jerky")
+    // (owner's test sheet #74, 12 Dec: a bit jerky)
     if (s_vg_on && (!s_open || !nav_music_on_top())) {   // a call or an alert over Music: the block back now
         bsp_display_lock(-1);
         if (s_vg_on) vg_drop();
@@ -5942,7 +5941,7 @@ void music_tick(void)
     if (s_panel) { bsp_display_lock(-1); bench_poll(); bsp_display_unlock(); }   // the bench build's swipe bench
 #endif
     if (s_panel && s_open && (music_moving() || nav_music_sliding() || nav_sheet_busy())) return;   // nor as it slides in, or out: a cover that came in then stood the
-                                                                                                    // close still for 228 ms (30 Dec 4:47 PM). Once it's gone, the cover is only kept
+                                                                                                    // close still for 228 ms (30 Dec). Once it's gone, the cover is only kept
     bsp_display_lock(-1);
     if (s_panel && s_open) ring_cache_warm();   // the ring's picture, made again once the volume stands still
     if (s_panel) rec_follow_scroll();
@@ -6090,7 +6089,7 @@ lv_obj_t *music_card_create(lv_obj_t *parent, const char *json)
     ui_card_set_trail(c, MC_BTN + MC_INSET);
     lv_obj_set_style_margin_bottom(c, 0, 0);   // one card in a chat row: no list gap under it
     // centred on the glass (x 40..426 in the 466 px row): at the row's left edge the round
-    // glass cut the cover off and the right side ended short (owner, 16 Dec 9:36 photo)
+    // glass cut the cover off and the right side ended short (16 Dec photo)
     lv_obj_align(c, LV_ALIGN_CENTER, 0, 0);
     ui_press_add(c);
     lv_obj_add_event_cb(c, card_cb, LV_EVENT_CLICKED, NULL);
@@ -6118,7 +6117,7 @@ lv_obj_t *music_card_create(lv_obj_t *parent, const char *json)
     lv_label_set_long_mode(ui_card_main_label(c), LV_LABEL_LONG_SCROLL_CIRCULAR);   // a long song scrolls
     lv_obj_t *sub = ui_card_sub_label(c);
     lv_obj_set_style_text_font(sub, &inter_regular_21, 0);   // the artist, a step under the song
-    lv_obj_set_style_text_color(sub, lv_color_hex(0xFFFFFF), 0);   // white, not grey (owner, 16 Dec 5:47 PM)
+    lv_obj_set_style_text_color(sub, lv_color_hex(0xFFFFFF), 0);   // white, not grey (16 Dec)
     lv_obj_set_height(sub, lv_font_get_line_height(&inter_regular_21));
     ui_card_set_sub(c, artist);
     lv_obj_t *col = lv_obj_get_parent(ui_card_main_label(c));
@@ -6132,7 +6131,7 @@ lv_obj_t *music_card_create(lv_obj_t *parent, const char *json)
     lv_obj_align(dot, LV_ALIGN_LEFT_MID, 0, 0);
     char where[96];
     snprintf(where, sizeof(where), "%s%s%s", svc, *svc ? " \xC2\xB7 " : "", rooms);
-    lv_obj_t *wl = one_line(label(line, &inter_semibold_17, 0xFFFFFF, where), 1);   // white (16 Dec 5:47 PM)
+    lv_obj_t *wl = one_line(label(line, &inter_semibold_17, 0xFFFFFF, where), 1);   // white (16 Dec)
     lv_obj_set_width(wl, LV_PCT(100));
     lv_obj_set_style_pad_left(wl, MC_DOT + 6, 0);
     lv_obj_align(wl, LV_ALIGN_LEFT_MID, 0, 0);

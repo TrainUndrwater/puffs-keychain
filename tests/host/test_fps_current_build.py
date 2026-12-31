@@ -1,7 +1,7 @@
-"""Real-use fps, current build only, and the Messages speed-up (owner, 19 Dec 11:38-11:42 AM: mine the
+"""Real-use fps, current build only, and the Messages speed-up (19 Dec: mine the
 usage logs and fix the slow screens without asking).
 
-- Retired screens never top the list: the honeycomb switcher's ~10 fps lines (reverted 18 Dec 8:37 PM)
+- Retired screens never top the list: the honeycomb switcher's ~10 fps lines (reverted 18 Dec)
   ranked first after it was gone. Only screens seen on the newest build are ranked.
 - The build is on every boot line, so a USB flash starts a new build too.
 - Messages on the Pals home (21-39 fps in real use): the pads are set only when they change, the

@@ -1,4 +1,4 @@
-"""Owner, 17 Dec 4:07 PM: off Wi-Fi, an alert's Skip showed the failure line but didn't buzz.
+"""17 Dec: off Wi-Fi, an alert's Skip showed the failure line but didn't buzz.
 Every failed ask or alert answer plays Error (two long buzzes), sound on or not, once."""
 import re
 import unittest

@@ -1,4 +1,4 @@
-"""Asking for a picture is only a drawing (owner, 22 Dec 10:22 AM: "draw me a picture of the weather" gave the
+"""Asking for a picture is only a drawing (22 Dec: asking for a picture of the weather gave the
 weather and the drawing). "What's the weather?" still gets the card; a draw ask gets no card, no today's line and
 no weather room, on the push-to-talk path and in a call."""
 import sys

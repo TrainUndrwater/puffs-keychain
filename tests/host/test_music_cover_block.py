@@ -1,4 +1,4 @@
-"""27 Dec 16:56 ladder (Music, a camera clip, then Gallery took PSRAM's largest piece to 32 KB, then a freeze): Music's
+"""27 Dec ladder (Music, a camera clip, then Gallery took PSRAM's largest piece to 32 KB, then a freeze): Music's
 pictures all go as it closes; the playing song's cover alone is kept, in its own ART_N x ART_N block taken once at boot
 from PSRAM's top and never freed, and shown on Music's first frame when it is still the playing song's. Another song
 since: its cover from the card copy or the bridge, never the old one. Logged: "music cover: N ms from open, source ..."."""

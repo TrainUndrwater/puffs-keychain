@@ -1,4 +1,4 @@
-"""The Gallery app (owner, 22 Dec 5:40 PM "Ship it"): every voice drawing kept on the SD card with a thumbnail made
+"""The Gallery app (22 Dec): every voice drawing kept on the SD card with a thumbnail made
 once; a drawer sheet with 3 square tiles across and no gaps, newest first; a tap dips, ticks once and opens full
 screen, where a swipe sideways moves to the next or previous drawing."""
 import ctypes
@@ -151,7 +151,7 @@ if __name__ == "__main__":
     unittest.main()
 
 
-class SmootherGrow(unittest.TestCase):   # owner, 22 Dec 7:33 PM: "expand animation in gallery needs to be smoother"
+class SmootherGrow(unittest.TestCase):   # 22 Dec: a smoother grow
     def test_no_decode_while_growing_and_nearest_while_moving(self):
         g = (FW / "gallery.c").read_text()
         grow = g[g.index("static void grow_from(lv_obj_t *tile)\n{"):]
@@ -166,7 +166,7 @@ class SmootherGrow(unittest.TestCase):   # owner, 22 Dec 7:33 PM: "expand animat
         self.assertIn("if (s_task && !s_growing && !s_hold_full) xTaskNotifyGive(s_task);", g)
 
 
-class SwipeDownFollowsTheFinger(unittest.TestCase):   # owner, 22 Dec 8:47 PM: "swiping down ... is super janky"
+class SwipeDownFollowsTheFinger(unittest.TestCase):   # 22 Dec: swiping down was jerky
     def test_drag_moves_only_and_settles(self):
         g = (FW / "gallery.c").read_text()
         cb = g[g.index("static void view_event_cb(lv_event_t *e)"):]
@@ -185,8 +185,8 @@ class SwipeDownFollowsTheFinger(unittest.TestCase):   # owner, 22 Dec 8:47 PM: "
 
 
 class SharedPager(unittest.TestCase):
-    """Owner 22 Dec 10:29 PM: "the same swipe technology as like music ... the drag follows my finger and the carousel
-    indicators are a series of dots if it's not selected, and an elongated oval if it is selected"."""
+    """22 Dec: the same swipe as Music..
+    """
 
     def test_follows_the_finger_on_ui_drag(self):
         self.assertIn("ui_drag_begin(&s_pg, p.x);", body(G, "static void page_begin(lv_point_t p)"))

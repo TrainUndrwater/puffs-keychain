@@ -1,5 +1,5 @@
-"""Voice chat (beta), the voice strip (owner approved 19 Dec 2026, 10:05 AM: "build this as a new
-experimental user experience within settings ... a new toggle"; spec voice-strip-kit/build-spec.md).
+"""Voice chat (beta), the voice strip (owner approved 19 Dec 2026: a toggle in Settings;
+spec voice-strip-kit/build-spec.md).
 
 Logic: voicechat_logic.c is compiled and run here: the strip takes samples and scrolls one pill per
 85 ms, newest on the right; the left end fades; the fold lands on the bubble with the bubble's own
@@ -169,7 +169,7 @@ class Logic(unittest.TestCase):
                     self.assertGreaterEqual(px - 2.5, BAND[0])
                     self.assertLessEqual(px + 2.5, BAND[1])
 
-    # ---- the strip fills the pill (owner, 22 Dec 1:12 PM photo: "Waveform should stretch the whole screen")
+    # ---- the strip fills the pill (22 Dec photo: it fills the width)
     def render(self, s, now):
         """render_strip in voicechat.c, line for line, into the 246 x 56 band: the columns with ink and their alphas"""
         w, h = BAND[1] - BAND[0], BAND_H
@@ -377,7 +377,7 @@ class Logic(unittest.TestCase):
         self.assertFalse(self.lib.vc_unpack_rows(out, n - 1, back, w, h))   # cut short: refused
         self.assertFalse(self.lib.vc_unpack_rows(out, n, back, 4, h))       # too wide for the picture
 
-    # ---- the pal in a circle (owner 19 Dec 11:18 AM: a black square over Messages; "needs to be in a circle")
+    # ---- the pal in a circle (19 Dec: a black square over Messages; it belongs in a circle)
     def small_pal(self, n=64):
         # a made-up pal: black backdrop, a grey body in the middle with a black eye inside it
         px = (ctypes.c_uint16 * (n * n))()
@@ -404,9 +404,9 @@ class Logic(unittest.TestCase):
         self.assertEqual(self.lib.vc_face_scale(0, 340), 256)
 
     def test_scene_face_sits_higher_over_the_clock(self):
-        # owner, 23 Dec 10:28 AM: "the animation sits on top of the clock ... a depth layer": a scene (wider
+        # 23 Dec: the character stands in front of the clock: a scene (wider
         # than any pal) stands in front of the clock's lower half; Monster, Santa, Moss... keep their place
-        # 11:57 AM: "the faded edge at the bottom needs to be more aligned with the bottom of the screen": a scene
+        # a scene
         # stands on the bottom edge, whatever its size (reindeer5: 359x335 px of art at 300/359)
         sc = 300 * 256 // 359
         self.assertEqual(self.lib.vc_face_top(359, 335, sc, 145, 464), 464 - 335 * sc // 256)
@@ -422,7 +422,7 @@ class Logic(unittest.TestCase):
         self.assertIn("#define VCF_SCENE_W   300", h)
 
     def test_scene_is_measured_from_a_frame_with_art(self):
-        # owner, 23 Dec 11:01 AM photo: reindeer5 fades in from black (its frame 0 is empty), so the home face never
+        # 23 Dec photo: reindeer5 fades in from black (its frame 0 is empty), so the home face never
         # measured it: full size, at the last face's place, the clock over it. Stills come from the middle frame.
         self.assertEqual(self.lib.vc_still_frame(179), 89)
         self.assertEqual(self.lib.vc_still_frame(36), 18)
@@ -436,7 +436,7 @@ class Logic(unittest.TestCase):
         self.assertIn("profile, VCF_PAL_W, VCF_PAL_TOP, VCF_SCENE_W, VCF_SCENE_BOTTOM);", (FW / "voicechat_face.c").read_text())
 
     def test_a_full_screen_scene_keeps_its_size(self):
-        # owner, 23 Dec 2:38 PM: reindeer5 "stretch roughly between edge to edge": the 466 px cut is shown 1:1
+        # 23 Dec: reindeer5 edge to edge: the 466 px cut is shown 1:1
         self.assertEqual(self.lib.vc_face_scale_for(440, 340, 300), 256)
         self.assertEqual(self.lib.vc_face_scale_for(359, 340, 300), 300 * 256 // 359)   # the 380 px scenes: as before
 
@@ -453,7 +453,7 @@ class Logic(unittest.TestCase):
             self.assertEqual(self.lib.vc_face_top(w, 300, 256, 145, 464), 145)
 
     def test_a_freeze_loop_is_broken(self):
-        # 23 Dec 12:05 PM: the card stopped answering mid-face, the main loop waited on it in nav_card_count_poll, and
+        # 23 Dec: the card stopped answering mid-face, the main loop waited on it in nav_card_count_poll, and
         # the 20 s freeze check restarted Puffs every 30 s, before Wi-Fi: it never came back on its own
         self.assertEqual(self.lib.vc_boot_face_mode(0), 0)   # a normal boot: the saved face
         self.assertEqual(self.lib.vc_boot_face_mode(1), 1)   # one freeze: the built-in set
@@ -474,7 +474,7 @@ class Logic(unittest.TestCase):
         self.assertIn('xTaskCreate(card_count_task, "cardcount"', poll)
 
     def test_new_upload_of_the_same_face_is_measured_again(self):
-        # owner, 23 Dec 10:48 AM: reindeer5 re-uploaded at 380 px (was 466) drew shifted left, cut on the right
+        # 23 Dec: reindeer5 re-uploaded at 380 px (was 466) drew shifted left, cut on the right
         # and under the clock: the home face kept the 466 set's box and scale (baked once per name)
         vc = (FW / "voicechat.c").read_text()
         self.assertIn("if (pal && !strcmp(pal, s_baked_pal)) s_baked_pal[0] = 0;", vc)
@@ -516,7 +516,7 @@ class Logic(unittest.TestCase):
         for h in range(1, 13):
             for m in range(60):
                 self.assertLessEqual(self.lib.vc_clock_width(f"{h}:{m:02d}".encode(), g, -2), cmax)
-        # test_clock_scaled_fits_in_place: at 90% (3:35 PM, B), drawn straight from the font into the
+        # test_clock_scaled_fits_in_place: at 90% (B), drawn straight from the font into the
         # picture's own colour plane, then packed: every time is over half the widest, so it fits in place
         self.lib.vc_clock_render_scaled.argtypes = [ctypes.c_char_p, ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int, ctypes.c_int,
                                                     ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_int]
@@ -535,8 +535,8 @@ class Logic(unittest.TestCase):
 
 
 class StripFillsThePill(unittest.TestCase):
-    """Owner, 22 Dec 12:23 PM (photo): the pill centred on the screen; 1:12 PM (photo of a call): "Waveform should
-    stretch the whole screen", so the bars run from the left round end to the button (stretching wins over
+    """22 Dec (photo): the pill centred on the screen; (photo of a call): it fills the width,
+    so the bars run from the left round end to the button (stretching wins over
     centring the bars). The real defines from voicechat.c / voicechat_logic.h / home_mic.h, compiled."""
 
     @classmethod
@@ -602,7 +602,7 @@ class Presence(unittest.TestCase):
         vc = self.read("voicechat.c")
         init = vc[vc.index("void voicechat_init(void)"):]
         init = init[:init.index("\n}\n")]
-        self.assertIn("s_on = true;", init)               # UI v2 always (owner, 21 Dec 7:13 PM), whatever NVS says
+        self.assertIn("s_on = true;", init)               # UI v2 always (21 Dec), whatever NVS says
         self.assertNotIn("nvs_get_u8", init)
         self.assertIn("static bool s_on;", vc)
 
@@ -613,7 +613,7 @@ class Presence(unittest.TestCase):
 
     def test_settings_rows(self):
         nav = self.read("nav.c")
-        self.assertNotIn('m_group(pg, "UI");', nav)   # no Classic | UI v2 choice any more (owner, 21 Dec 7:13 PM)
+        self.assertNotIn('m_group(pg, "UI");', nav)   # no Classic | UI v2 choice any more (21 Dec)
         self.assertNotIn('"Classic"', nav)
         self.assertNotIn('"Voice strip (beta)"', nav)
         self.assertNotIn("voicechat_set(", nav)
@@ -634,7 +634,7 @@ class Presence(unittest.TestCase):
         talk = self.read("talk.c")
         self.assertIn("bool talk_listening(void)", talk)
 
-    def test_starts_at_boot(self):   # UI v2 always (owner, 21 Dec 7:13 PM)
+    def test_starts_at_boot(self):   # UI v2 always (21 Dec)
         vc = self.read("voicechat.c")
         init = vc[vc.index("void voicechat_init(void)"):]
         self.assertIn("    start();", init[:init.index("\n}\n")])
@@ -681,7 +681,7 @@ class Presence(unittest.TestCase):
         self.assertIn("if (!s_wave || !s_call ||", vc)
 
     def test_no_long_jobs_in_ui_v2(self):
-        """Owner, 19 Dec 12:57 PM: no long-running jobs in UI v2. No "Working on it" chip, no collapse
+        """19 Dec: no long-running jobs in UI v2. No "Working on it" chip, no collapse
         chevron, no answer card sliding up over a blurred home: every answer comes in Messages."""
         vc, face, nav, talk = self.read("voicechat.c"), self.read("voicechat_face.c"), self.read("nav.c"), self.read("talk.c")
         for gone in ("chip_show(", "s_chip", "vc_chip_shown", "VC_CHIP_AFTER_MS", "voicechat_answer_card", "s_card",
@@ -729,11 +729,11 @@ class Presence(unittest.TestCase):
         self.assertNotIn("VC_BIG", vc)
         self.assertIn("vcface_bake((const uint16_t *)still, w, h);", bake)   # the still read stays: the home face's place
         self.assertLess(bake.index("vcface_bake("), bake.rindex("heap_caps_free(still);"))
-        self.assertNotIn("s_small", bake)                                      # no Messages pal (1:12 PM)
+        self.assertNotIn("s_small", bake)                                      # no Messages pal
         self.assertIn("face ? LV_RADIUS_CIRCLE : AW_TILE_R", w)               # the card's tile: round
 
     def test_face_clock_whole_digits(self):
-        # owner photo, 19 Dec 11:21 AM: the clock's digits were cut off at the bottom. Every glyph fits in
+        # owner photo, 19 Dec: the clock's digits were cut off at the bottom. Every glyph fits in
         # the font's line, the label's box is that whole line (never a fixed height), and it draws over
         # the pal's opaque frame (made after it), with its baseline at VCF_CLOCK_BASE (187 since 3:35 PM, at 90%).
         import re
@@ -749,7 +749,7 @@ class Presence(unittest.TestCase):
         self.assertGreaterEqual(max(int(h) for h, _ in glyphs), 140)   # ~150 px digits
         face = self.read("voicechat_face.c")
         b = face[face.index("static void build(void)"):]
-        # (12:43 PM: behind the pal) the label is pictured whole, then drawn after the pal above its outline
+        # (behind the pal) the label is pictured whole, then drawn after the pal above its outline
         self.assertLess(b.index("s_pal = lv_image_create"), b.index("s_clock = lv_obj_create"))
         self.assertIn("int w = vc_clock_render_scaled(s_ctext, s_glyphs, CLOCK_FONT_BITMAP, CLOCK_LS, s_lh,", face)   # straight from the font
         self.assertIn("s_lh = lv_font_get_line_height(&CLOCK_FONT);", face)
@@ -758,7 +758,7 @@ class Presence(unittest.TestCase):
         self.assertIn('"oswald_180_clock.c"', self.read("CMakeLists.txt"))
 
     def test_face_clock_never_lost(self):
-        # owner photo, 19 Dec 2:22 PM: the clock had vanished after dictating and leaving Messages, and came
+        # owner photo, 19 Dec: the clock had vanished after dictating and leaving Messages, and came
         # back only when Music was opened and closed. Its picture was a ~200 KB snapshot plus a ~150 KB buffer
         # made each minute; with PSRAM in pieces after the record screen and Messages both failed, and the
         # minute was marked shown anyway. Now: one buffer made at build, nothing allocated per minute, and
@@ -795,7 +795,7 @@ class Presence(unittest.TestCase):
         self.assertNotIn("ESP_LOGI", chk)                          # battery.log lines, not serial spam
 
     def test_face_alerts_in_the_status_pill(self):
-        # pick B's pill under the clock moved to the status pill on every screen (owner, 12:46-12:47 PM)
+        # pick B's pill under the clock moved to the status pill on every screen
         face, w = self.read("voicechat_face.c"), self.read("watch.c")
         self.assertNotIn("vcface_alerts", face + w)
         self.assertNotIn("ui_status_alerts(", w)   # and from there to the Alerts app's icon (29 Dec)
@@ -818,7 +818,7 @@ class Presence(unittest.TestCase):
         self.assertNotRegex(vc, r'"[^"]*vstrip[^"]*ms')     # fps, never ms
 
 
-    def test_stop_takes_one_tap(self):   # owner, 21 Dec 1:44 PM: "a few taps of the stop icon ... for it to actually stop"
+    def test_stop_takes_one_tap(self):   # 21 Dec: Stop needed a few taps
         d = pathlib.Path(tempfile.mkdtemp())
         subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-o", str(d / "tap.so"), str(FW / "voicechat_logic.c"), "-lm"], check=True)
         f = ctypes.CDLL(str(d / "tap.so")).vc_tap_counts

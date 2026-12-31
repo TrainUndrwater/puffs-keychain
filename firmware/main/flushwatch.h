@@ -5,7 +5,7 @@
 //  - esp_lcd_panel_io_register_event_callbacks: the "sent" interrupt is noted on its way to the
 //    adapter; a strip still unsent after 500 ms wakes the LVGL task anyway (it waits forever)
 //  - lv_draw_layer_alloc_buf: a layer that gets no memory is counted and logged; after a short wait its drawing is
-//    skipped, never retried forever under the display lock (layer_fail_logic.h, 27 Dec 16:56 freeze)
+//    skipped, never retried forever under the display lock (layer_fail_logic.h, 27 Dec freeze)
 #pragma once
 #include <stdint.h>
 #include <stdbool.h>

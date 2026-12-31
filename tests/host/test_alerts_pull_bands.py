@@ -1,4 +1,4 @@
-"""29 Dec 10:51:44: after two talks PSRAM had 1105 KB free but its largest piece was 336 KB, so three Alerts pulls found no
+"""29 Dec: after two talks PSRAM had 1105 KB free but its largest piece was 336 KB, so three Alerts pulls found no
 room for their one 424 KB picture and drew the live list: 25-27 fps against 32-38. The picture is now taken in the fewest
 bands that fit; one piece is asked for only when there is one (a failed ask set off the memory rescue)."""
 import pathlib, re, subprocess, tempfile, unittest

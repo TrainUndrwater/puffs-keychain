@@ -1,4 +1,4 @@
-"""27 Dec 9:16: Juniper picked in Faces showed her first frame 344 ms after the pick, but her loop opens with ~0.5 s
+"""27 Dec: Juniper picked in Faces showed her first frame 344 ms after the pick, but her loop opens with ~0.5 s
 of near-still frames, so she seemed to take ages to start. tools/face_start.py finds the first frame that moves
 (three steps in a row over 2.0 mean brightness change on the lit area), tools/puffs_add_face.py adds start=N to the
 profile line it prints, and the keychain starts a picked face there (only a pick: not a wake, a state change or a

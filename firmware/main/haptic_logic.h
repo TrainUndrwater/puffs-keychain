@@ -54,7 +54,7 @@
 #define DA_CFG1_TRACKING 0x0E   // FREQ_TRACK | ACCELERATION | RAPID_STOP: all off to drive off resonance
 
 // TOP_CFG1 (bits, Linux da7280.c: 0 AMP_PID, 1 RAPID_STOP, 2 ACCELERATION, 3 FREQ_TRACK, 4 BEMF_SENSE,
-// 5 ACTUATOR_TYPE 0 = LRA). The owner, 16 Dec 6:35 PM: the motor is held firm, so frequency tracking
+// 5 ACTUATOR_TYPE 0 = LRA). 16 Dec: the motor is held firm, so frequency tracking
 // is on (SparkFun's guide had it off for a squeezed board, which can't find resonance and faults),
 // and with it the chip's own rapid stop, which a pattern asking for a crisp stop turns on for its
 // length (haptic.c). Active acceleration (0x04) was tried the same evening: every pattern ended
@@ -117,8 +117,8 @@ typedef struct {
 
 const haptic_pattern_t *haptic_pattern(int id);   // NULL if out of range
 int haptic_find(const char *name);                // -1 if unknown
-// Whether a tap's buzz may play (16 Dec 10:21 PM): never while a buzz is playing or queued (it would cut
-// it short), once per 80 ms. In the Haptics app too (20 Dec 7:01 PM: all button taps): what plays a
+// Whether a tap's buzz may play (16 Dec): never while a buzz is playing or queued (it would cut
+// it short), once per 80 ms. In the Haptics app too (20 Dec: all button taps): what plays a
 // pattern of its own there is marked UI_PRESS_OWN_HAPTIC
 int haptic_tap_ok(int busy, long long now_us, long long last_us);
 // Does this haptic_click play the tap buzz (20 Dec)? Only the every-tap click ("tap"); detents, ticks
@@ -129,10 +129,10 @@ int haptic_click_is_buzz(const char *as);
 int haptic_quick(const char *name);
 // Did a buzz go wrong? 0 no, 'c' cut short by a newer one, 'f' the chip's fault bits, 's' over 20 ms longer than asked
 int haptic_buzz_odd(int done, int n, int want_ms, int took_ms, int fault);
-// The minute's count (27 Dec 20:04: 8 buzzes an I2C timeout dropped showed as "cut", the summary saying 0 dropped):
+// The minute's count (27 Dec: 8 buzzes an I2C timeout dropped showed as "cut", the summary saying 0 dropped):
 // 'd' a buzz the bus dropped comes first, else as haptic_buzz_odd
 int haptic_buzz_kind(int done, int n, int want_ms, int took_ms, int fault, int dropped);
-// One tap, one buzz (owner, 20 Dec 1:49 PM: Messages taps felt hard and long, then short): for
+// One tap, one buzz (20 Dec: Messages taps felt hard and long, then short): for
 // HAPTIC_TAP_QUIET_US after a tap's buzz no other buzz starts (a mic tap's equalizer Thinking, a text tick)
 #define HAPTIC_TAP_QUIET_US 300000
 int haptic_quiet_after_tap(long long now_us, long long tap_us);
@@ -151,10 +151,10 @@ size_t haptic_pin_candidates(haptic_pins_t *out, size_t max);
 // fault bits in IRQ_EVENT1 worth reporting (over-current, actuator, warning, sequence)
 #define DA_FAULT_MASK 0xF0
 // ...and those that mean something broke: E_WARNING alone is the drive held at the motor's rated ceiling, which every
-// tap at strength 100 does (20 Dec 9:07 PM: 5 of 6 good taps were logged as faults)
+// tap at strength 100 does (20 Dec: 5 of 6 good taps were logged as faults)
 #define DA_BROKEN_MASK (DA_FAULT_MASK & ~DA_E_WARNING)
 
-// the boot probe (17 Dec 8:20 AM): tries, the wait between them, the clocks that free a stuck bus
+// the boot probe (17 Dec): tries, the wait between them, the clocks that free a stuck bus
 #define HAPTIC_PROBE_TRIES 3
 #define HAPTIC_PROBE_GAP_MS 50
 #define HAPTIC_RECOVER_CLOCKS 9

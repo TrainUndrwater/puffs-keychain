@@ -1,5 +1,5 @@
-"""GPT calls while the Mac is off (owner, 21 Dec 6:59-7:00 PM: "this is just a personal device that never leaves home
-... I'm not concerned about that"; 7:11 PM: "eliminate Mac dependencies", so nothing about these calls goes back to the
+"""GPT calls while the Mac is off (21 Dec: the key may stay on the device;
+no need for the Mac, so nothing about these calls goes back to the
 Mac). Puffs keeps the Mac's kit (key + call settings) from GET /live/kit and starts the call with OpenAI itself when
 the Mac doesn't answer. The decisions (live_kit_logic.c) run here as compiled C; the hooks are checked in the sources;
 and no log line anywhere near the key can carry it."""
@@ -155,7 +155,7 @@ class Hooks(unittest.TestCase):
         self.assertIn("live_kit_init(); live_kit_start();", m)
         self.assertIn("live_kit_nudge();   // after a call through the Mac", read("live.c"))
 
-    def test_no_usage_goes_back_to_the_mac(self):   # owner, 7:11 PM: "eliminate Mac dependencies"
+    def test_no_usage_goes_back_to_the_mac(self):   # owner: no need for the Mac
         for f in ("live_kit.c", "live.c", "live_kit_logic.c", "live_kit_logic.h"):
             self.assertNotIn("/live/kit/used", read(f), f)
             self.assertNotIn("kit_used", read(f), f)
@@ -232,7 +232,7 @@ if __name__ == "__main__":
     unittest.main()
 
 
-class MacWaitIsOneWait(unittest.TestCase):   # 22 Dec 6:46 AM: Mac closed, calls took 11 s to connect, twice
+class MacWaitIsOneWait(unittest.TestCase):   # 22 Dec: Mac closed, calls took 11 s to connect, twice
     def test_one_deadline_and_remembered(self):
         root = pathlib.Path(__file__).resolve().parents[2] / "firmware" / "main"
         live = (root / "live.c").read_text()

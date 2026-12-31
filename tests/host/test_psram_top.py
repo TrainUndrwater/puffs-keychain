@@ -1,4 +1,4 @@
-"""27 Dec 3:34-3:42 PM, six callsim rounds (callsim, Pals, Music, home) on 6debcb2e: PSRAM's largest 424, 328, 328,
+"""27 Dec, six callsim rounds (callsim, Pals, Music, home) on 6debcb2e: PSRAM's largest 424, 328, 328,
 244, 244, 228 KB, 180 on the Z's after, 544 only once the dot let the big Z and the face's read-ahead go. The maps
 (psram map ...) showed the read-ahead's 32 KB blocks and the call's kept 128 + 32 KB buffers coming back, after each
 free, at the bottom of the big free block while a few KB of small pieces took their old places. Now those pieces,

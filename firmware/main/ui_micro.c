@@ -25,7 +25,7 @@
 #define ADDED_W     8
 #define ADDED_H     6
 
-// A prize wheel's ticks (owner, 16 Dec 8:04 PM): the Click buzz and its thump, each gap longer than the
+// A prize wheel's ticks (16 Dec): the Click buzz and its thump, each gap longer than the
 // last, as the wheel slows. The first right away; the speaker has been woken by the touch (audio_click_warm).
 #define TICK_GAP_MS   70
 #define TICK_SLOW_MS  40   // each gap this much longer
@@ -35,7 +35,7 @@ static void tick_one(void *arg)
 {
     (void)arg;
     if (s_ticks_left <= 0) return;
-    haptic_click(HL_CLICK, true);   // Selection, the click everywhere (2:01 PM), with its clack
+    haptic_click(HL_CLICK, true);   // Selection, the click everywhere, with its clack
     if (--s_ticks_left > 0) {
         esp_timer_start_once(s_tick_t, s_tick_gap * 1000);
         s_tick_gap += TICK_SLOW_MS;
@@ -177,10 +177,10 @@ bool ui_micro_hold_buzz(void)
     return haptic_play_events(&p);
 }
 bool ui_micro_tap_quiet(void) { return haptic_quiet_after_tap(esp_timer_get_time(), s_tap_at); }
-// Every control made with ui_press clicks when it's tapped (owner, 16 Dec 8:07/8:09 PM; back 9:03 PM)
+// Every control made with ui_press clicks when it's tapped (16 Dec; back 9:03 PM)
 void ui_haptic_tap(void) { ui_micro_tap(); }
 
-// Every tap on anything that acts clicks, not only ui_press controls (owner, 16 Dec 10:21 PM: the app
+// Every tap on anything that acts clicks, not only ui_press controls (16 Dec: the app
 // switcher, settings rows, approving, to-dos): the touch input reports each real tap (never a scroll or
 // drag) with the object it landed on. A whole-screen panel (home, a panel's background) only soaks up
 // touches, so it stays quiet, as does anything without an event handler or with its own buzz.
@@ -192,7 +192,7 @@ static void tap_any_cb(lv_event_t *e)
     ui_micro_tap();
 }
 static void tap_down_cb(lv_event_t *e) { lv_indev_get_point(lv_event_get_current_target(e), &s_down); }   // the indev itself
-// Real time (coordinator for the owner, 17 Dec 2:05 PM): a button or row that isn't in anything that
+// Real time (coordinator for 17 Dec): a button or row that isn't in anything that
 // scrolls clicks when the finger goes DOWN. In a list that scrolls it still clicks on release, so the
 // start of a scroll never ticks.
 static bool in_scroller(lv_obj_t *o)
@@ -223,7 +223,7 @@ void ui_micro_tap_everywhere(void)
         }
 }
 
-// ---- Text (owner, 17 Dec 5:51 PM; 18 Dec 9:53 AM: the Thinking pulses are gone, too many vibrations
+// ---- Text (17 Dec; 18 Dec: the Thinking pulses are gone, too many vibrations
 // with text rendering at the same time, and the text tick is the plain Selection click)
 // A light tap as each block of text appears (a reply bubble, a new sentence): at most one every
 // TEXT_GAP_MS, never while a finger is on the glass (scrolling: the owner disliked scroll buzzes).
@@ -953,7 +953,7 @@ bool ui_micro_todo_done(lv_obj_t *label)
     return true;
 }
 
-// ---- slider detents (owner, 17 Dec 1:04 PM): an esp_timer, like the ticks, so no LVGL timer here
+// ---- slider detents (17 Dec): an esp_timer, like the ticks, so no LVGL timer here
 static volatile int s_det_pend;
 static esp_timer_handle_t s_det_t;
 static bool s_det_running;
@@ -966,7 +966,7 @@ static void detent_tick(void *arg)
     s_det_pend = pend;
     if (act == HL_DET_IDLE) { esp_timer_stop(s_det_t); s_det_running = false; return; }
     if (act == HL_DET_DROP) { haptic_skipped(); return; }
-    haptic_click("detent", false);   // Selection's tap (owner, 17 Dec 2:01 PM), vibration only, no clack
+    haptic_click("detent", false);   // Selection's tap (17 Dec), vibration only, no clack
 }
 void ui_detent_begin(ui_detent_t *d, int v, int lo, int hi) { d->last = det_step(v, lo, hi); }
 void ui_detent_move(ui_detent_t *d, int v, int lo, int hi)

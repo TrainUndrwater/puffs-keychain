@@ -1,4 +1,4 @@
-"""The alert stack (owner, 11 Dec 8:13, from the approved mockup): the badge opens
+"""The alert stack (11 Dec, from the approved mockup): the badge opens
 rounded cards; a card follows a sideways drag and is cleared past half its width
 (springs back under); a tap opens only that alert in Messages with three buttons
 that suit its type, the third always Ask, which opens the mic."""
@@ -24,7 +24,7 @@ def should_clear(dx):   # card_should_clear, as written
 
 class AlertStackTest(unittest.TestCase):
     def test_badge_opens_the_stack(self):
-        self.assertNotIn("badge_cb", WATCH)   # the badge has no tap (owner, 19 Dec 2:29 PM)
+        self.assertNotIn("badge_cb", WATCH)   # the badge has no tap (19 Dec)
         self.assertIn("list_open(3)", WATCH)
         page = body(WATCH, "if (s_list_page == 3) {", "} else if (s_list_page == 0) {")
         self.assertIn('page_title(s_list, "Alerts", false);', page)
@@ -45,7 +45,7 @@ class AlertStackTest(unittest.TestCase):
         self.assertIn("lv_obj_remove_flag(s_list, LV_OBJ_FLAG_SCROLLABLE);", pressing)
 
     def test_half_width_threshold_both_ways(self):
-        # since 11 Dec 7:43 the decision is ui_drag's (shared): projected rest past half the
+        # since 11 Dec the decision is ui_drag's (shared): projected rest past half the
         # card either way, so a fast fling clears too (test_round3.SharedDrag)
         rel = body(WATCH, "int go = ui_drag_release(&s_cd.g, p.x, CARD_W, 12);", "\n    } else if (code == LV_EVENT_CLICKED")
         self.assertIn("card_fly(c, s_cd.dx, go > 0 ? 520 : -520, true);", rel)   # flies off the way it went

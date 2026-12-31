@@ -44,7 +44,7 @@
 #if CONFIG_PUFFS_TALK_OVER
 #define TALK_OVER_ON 1   // talking over the answer: the mics listen while it speaks
 #else
-#define TALK_OVER_ON 0   // turn by turn (owner, 17 Dec 1:58 PM): the mics stay closed while it speaks
+#define TALK_OVER_ON 0   // turn by turn (17 Dec): the mics stay closed while it speaks
 #endif
 #if CONFIG_PUFFS_WAKE_WORD
 #define MIC_ALWAYS 1   // the wake word listens all the time
@@ -158,7 +158,7 @@ bool audio_mic_on(void) { return s_mic_is_open; }
 
 // The speaker's amplifier (GPIO 46): the codec powers it whenever the speaker is open, and muting
 // alone leaves it drawing. Now it is cut after 5 s of quiet and powered again, with the DAC still
-// muted, just before a sound (battery, 17 Dec 10:36 PM).
+// muted, just before a sound (battery, 17 Dec).
 #define AMP_IO        BSP_POWER_AMP_IO
 #define AMP_IDLE_US   5000000
 #define AMP_SETTLE_MS 15
@@ -269,7 +269,7 @@ void audio_note_pause(bool on) { atomic_store(&s_note_paused, on); }
 bool audio_note_paused(void) { return audio_note_active() && atomic_load(&s_note_paused); }
 int audio_note_level(void) { return atomic_exchange(&s_note_level, 0); }
 void audio_note_on_done(void (*cb)(const vn_rec_t *)) { s_note_done = cb; }
-// Always-on listening is gone (owner, 17 Dec): without CONFIG_PUFFS_ALWAYS_ON nothing turns it on,
+// Always-on listening is gone (17 Dec): without CONFIG_PUFFS_ALWAYS_ON nothing turns it on,
 // so the mic opens only for a press, a tap or BOOT.
 #ifdef CONFIG_PUFFS_ALWAYS_ON
 #define AMBIENT_BUILT 1
@@ -292,17 +292,17 @@ void audio_set_ambient_saved(bool on)
     ESP_LOGI("audio", "recording %s (saved)", on ? "on" : "off");
 }
 
-// No "Read aloud" setting (owner, 15 Dec 5:59 PM): answers are always spoken, Silent is the one
+// No "Read aloud" setting (15 Dec): answers are always spoken, Silent is the one
 // mute. An old saved aloud=0 in NVS is no longer read, so it can't keep answers quiet.
 
 static int s_vol = -1;   // speaker volume 10-100, -1: not read from NVS yet
-// Never fully silent (owner, 10 Dec: the slider at 0 muted every answer);
+// Never fully silent (10 Dec: the slider at 0 muted every answer);
 // Incognito is the only mute. A saved value under this is raised on boot.
 #define VOL_MIN 10
 int audio_volume(void)
 {
     if (s_vol < 0) {
-        uint8_t v = 100;   // loud by default: kids listen from across the room (owner, 9 Dec)
+        uint8_t v = 100;   // loud by default: kids listen from across the room (9 Dec)
         nvs_handle_t n;
         if (nvs_open("puffs", NVS_READONLY, &n) == ESP_OK) { nvs_get_u8(n, "vol", &v); nvs_close(n); }
         s_vol = v > 100 ? 100 : v < VOL_MIN ? VOL_MIN : v;
@@ -481,7 +481,7 @@ ptt_rec_t *audio_ptt_take(size_t *samples)
 }
 void audio_ptt_drop(ptt_rec_t *r) { ptt_drop(r); }
 
-// Incognito (owner, 10 Dec): no sound at all, the speaker stays muted; replies
+// Incognito (10 Dec): no sound at all, the speaker stays muted; replies
 // come as text only. Saved in NVS ("incog").
 static int8_t s_incog = -1;
 bool audio_incognito(void)
@@ -505,7 +505,7 @@ void audio_set_incognito(bool on)
 
 
 #if CONFIG_PUFFS_TALK_OVER || CONFIG_PUFFS_LIVE_VOICE
-// Talk over the answer (owner, 16 Dec; Meta's gadget SDK has it as software AEC): while the voice
+// Talk over the answer (16 Dec; Meta's gadget SDK has it as software AEC): while the voice
 // plays, the mics go through ESP-SR's full-duplex echo canceller with what we sent to the speaker
 // as its reference, so the voice detector hears you and not the answer. Speaking over the answer
 // for a moment interrupts it, like a BOOT press, and what you said becomes the next question.
@@ -608,7 +608,7 @@ static bool live_on(void)
 }
 static volatile bool s_spk_held;   // audio_speaker_on(true): the voice owns the speaker
 static volatile int64_t s_spk_off_us;   // when the voice let the speaker go
-// Turn by turn (owner, 17 Dec 1:58 PM / 2:06 PM: it heard its own reply): the follow-up mic opens
+// Turn by turn (17 Dec: it heard its own reply): the follow-up mic opens
 // only once the voice has let the speaker go and its last samples have left it
 bool audio_speaker_quiet(int tail_ms)
 {
@@ -661,7 +661,7 @@ void audio_live(void (*mic)(const int16_t *mono, size_t n))
     }
 }
 #endif
-// A voice sample in Settings (17 Dec, owner: Settings went janky while one played): the speaker
+// A voice sample in Settings (17 Dec: Settings went janky while one played): the speaker
 // held like an answer, but no echo canceller, since there is nothing to talk over
 void audio_speaker_sample(bool on)
 {
@@ -705,7 +705,7 @@ void audio_play_raw(const int16_t *samples, size_t n)
 }
 #endif
 
-// Loudness compensation keyed to the volume (owner, 10 Dec; as phones do):
+// Loudness compensation keyed to the volume (10 Dec; as phones do):
 // quiet, the ear loses the low end first, so the lowest band this speaker
 // really plays (~1 kHz; measured 10 Dec, nothing much below 800 Hz) gets up
 // to +6 dB at 10% volume, tapering to none at 70% and up, where more would
@@ -758,13 +758,13 @@ void audio_play(const int16_t *samples, size_t n)
     }
 }
 
-// Start and end chimes (owner, 10 Dec: the two-note beep grated): a kalimba
+// Start and end chimes (10 Dec: the two-note beep grated): a kalimba
 // arpeggio, C5 E5 G5 up to start and down to end, 80 ms apart, each note a
 // sine plus a soft third harmonic with a 3 ms attack and a 0.28 s decay. The
 // backup (CONFIG_PUFFS_CHIME_BUBBLE) is a 0.16 s bubble glide. Made and played
 // by a small task, so the screen never waits on the ~1.4 s of sound.
-// Every chime and the error cue 4 dB down (owner, 13 Dec 6:48 PM: "the chime ... lower that a little
-// bit so it's in line with the speaking voice"). Measured through the keychain's own gain (voice x2
+// Every chime and the error cue 4 dB down (13 Dec).
+// Measured through the keychain's own gain (voice x2
 // with its soft knee): Chatterbox replies -19 to -22.5 dBFS RMS, the Kalimba chime -17 (-14.7 for
 // the louder "your turn" one); a held tone reads louder than speech at the same RMS, so -4 dB puts
 // the Kalimba at -21, in the voice's range. The volume setting and its 10% floor are unchanged.
@@ -841,11 +841,11 @@ static int chime_render(bool rising, float gain, int16_t **out, int style)
         }
     }
     } else if (style == 1 || style == 3) {   // Bubble: 3 as it was, 1 the same only louder
-    // the original Bubble (owner, 11 Dec: the reworked higher one sounded wrong):
+    // the original Bubble (11 Dec: the reworked higher one sounded wrong):
     // the same pure 0.16 s 500-900 Hz glide, only louder (peak 0.92, was 0.6).
     // No round-off: its overtones land at 1.5-2.7 kHz, where this speaker is
     // 30-40 dB louder than at 500-900 Hz, so they drowned the bubble and it
-    // sounded like a different, higher chime (owner, 11 Dec: "still the weird chime")
+    // sounded like a different, higher chime (11 Dec)
     const float dur = 0.16f, f0 = rising ? 500.0f : 800.0f, f1 = rising ? 900.0f : 450.0f;
     const int body = (int)(SAMPLE_RATE * dur);
     n = lead + body + SAMPLE_RATE * 80 / 1000;
@@ -897,7 +897,7 @@ static int chime_render(bool rising, float gain, int16_t **out, int style)
     return n;
 }
 
-// The "that didn't work" cue (owner, 10 Dec: a failed ask had no sound, and
+// The "that didn't work" cue (10 Dec: a failed ask had no sound, and
 // nothing to read when you aren't looking): two soft kalimba notes falling a
 // minor third, G4 then E4, 140 ms apart, a little quieter than the chimes.
 static int error_render(int16_t **out)
@@ -929,11 +929,11 @@ static int error_render(int16_t **out)
 // boot: a press plays at once instead of after the sound is worked out (10 Dec)
 static int16_t *s_chime_buf[7];   // one channel each (13 Dec: left and right were the same samples, kept twice)
 static int s_chime_n[7];
-#define CHIME_CLICK 5   // the Click buzz's tick (owner, 16 Dec 7:09 PM)
-#define CHIME_TAP   6   // the same, half as loud: every control tap (owner, 16 Dec 8:09 PM, back 9:03 PM)
+#define CHIME_CLICK 5   // the Click buzz's tick (16 Dec)
+#define CHIME_TAP   6   // the same, half as loud: every control tap (16 Dec, back 9:03 PM)
 #define IS_TICK(v)  ((v) == CHIME_CLICK || (v) == CHIME_TAP)
 
-// The Click tick (owner, 16 Dec 7:09 PM; 7:22 PM "I can't hear any clicks": the first one, 8 ms of
+// The Click tick (16 Dec; too quiet to hear: the first one, 8 ms of
 // high-passed noise at about -26 dBFS with a 1.2 ms decay, was too faint for this speaker). Now a struck
 // tick: 3.2 kHz with a 1.6 kHz body, 2.5 ms decay over 15 ms, peaking at 30 % of full scale (a chime
 // peaks at 28 % after its trim, but rings for half a second, so the tick still reads far quieter).
@@ -950,12 +950,12 @@ static volatile int64_t s_click_warm_until;   // ms; 0 = not warm
 static bool click_warm(void) { return s_click_warm_until && esp_timer_get_time() / 1000 < s_click_warm_until; }
 static int click_render(int16_t **out, float gain)
 {
-    // owner 9:02 PM, "click still has no sound": the low thump (120-220 Hz) is below what the little
+    // the click had no sound: the low thump (120-220 Hz) is below what the little
     // speaker can play. A light "clack" it can: a woody knock, 1.4 kHz with a 3.1 kHz edge, ~4 ms
     const int lead = 0, len = SAMPLE_RATE * 10 / 1000, n = lead + len;
     int16_t *buf = heap_caps_calloc(n, sizeof(int16_t), MALLOC_CAP_SPIRAM);
     if (!buf) return 0;
-    // 17 Dec 11:06 AM, with the new 8-ohm speaker (owner): "more of a CLACK than a CLICK", higher and
+    // 17 Dec, with the new 8-ohm speaker: a softer click was wanted, higher and
     // sharper, and 100% only sounded medium. Now a bright snap: 3.4 kHz with a 5 kHz edge and a 2.2 kHz
     // body, decays of 0.6-2 ms, a 0.4 ms noise burst for the crack, normalised to 85 % of full scale
     // (was ~35 %: about +8 dB). Click volume is applied as a dB curve when it plays (CLICK_DB_RANGE).
@@ -984,7 +984,7 @@ int audio_click_lead_ms(void) { return click_warm() ? CLICK_WARM_LEAD_MS : CLICK
 static void chime_silence(int ms);
 // A chime to the speaker: the same samples on both channels, as they were stored before,
 // a piece at a time (each write waits for room in the I2S queue, as the one long write did).
-// The piece is copied out through internal RAM (27 Dec 16:59: the start chime choppy just after a restart, PSRAM busy
+// The piece is copied out through internal RAM (27 Dec: the start chime choppy just after a restart, PSRAM busy
 // with the face's card reads and a call starting): 1 KB of internal RAM, was 2 KB of PSRAM
 #define CHIME_PIECE 256
 static int16_t s_chime_st[CHIME_PIECE * 2];
@@ -1056,15 +1056,15 @@ static void chime_play_gain(const int16_t *m, int n, float g)
         n -= k;
     }
 }
-// Settings > Chimes: 0 Kalimba (default), 1 Bubble (owner, 10 Dec)
+// Settings > Chimes: 0 Kalimba (default), 1 Bubble (10 Dec)
 static int8_t s_chime_style = -1;
-// Settings > Sound > Chime (owner, 11 Dec: pick like a voice); saved as 0-3, kept as they were
+// Settings > Sound > Chime (11 Dec: pick like a voice); saved as 0-3, kept as they were
 const char *audio_chime_name(int style)
 {
     return style == 1 ? "Bubble (louder)" : style == 2 ? "Beep" : style == 3 ? "Bubble" : style == 4 ? "Marimba" :
            style == 5 ? "Glass bell" : style == 6 ? "Breath" : "Kalimba";
 }
-// Click volume, set in the Haptics app (owner, 16 Dec 10:15 PM): the speaker's gain for the ticks, as a
+// Click volume, set in the Haptics app (16 Dec): the speaker's gain for the ticks, as a
 // share of the volume setting. The samples stay full size: halving them made the clack vanish twice.
 static int s_click_vol = -1;
 int audio_click_volume(void)
@@ -1118,7 +1118,7 @@ static void chime_silence(int ms)   // zeros to the speaker: the amplifier wakes
 }
 static volatile int64_t s_chime_play_at;   // ms: when a chime last started playing
 // A chime asked for and not yet played out, and when the last one ended (ms): the mic waits for
-// both (owner, 17 Dec 5:18 PM: in chat, the chime after each answer, then listen)
+// both (17 Dec: in chat, the chime after each answer, then listen)
 static volatile bool s_chime_pending;
 static volatile int64_t s_chime_end_at, s_chime_asked_at;
 bool audio_chime_done(int tail_ms)
@@ -1155,7 +1155,7 @@ static void chime_task(void *arg)
             continue;
         }
         if (msg == CHIME_MSG_RESTYLE) {   // a new set picked: save it, make it, then play its start chime
-            // below the screen while it works (owner, 11 Dec 7:55: at 9, above LVGL's 6 on this
+            // below the screen while it works (11 Dec: at 9, above LVGL's 6 on this
             // core, making the sounds froze the picker's dots); back up to 9 to play
             vTaskPrioritySet(NULL, 4);
             nvs_handle_t h;
@@ -1240,7 +1240,7 @@ void audio_click_warm(void)
 void audio_set_chime_style(int style)
 {
     s_chime_style = style >= 0 && style <= 6 ? style : 0;
-    audio_chime_warm();   // saved and made in the chime task, off the screen's task (owner, 11 Dec 7:55)
+    audio_chime_warm();   // saved and made in the chime task, off the screen's task (11 Dec)
     int msg = CHIME_MSG_RESTYLE;
     xQueueSend(s_chime_q, &msg, 0);
 }
@@ -1449,7 +1449,7 @@ static void capture_task(void *arg)
     int near_hold = 0;
     int voice_run_ms = 0;     // recent voice, for starting
     int quiet_ms = 0;         // time since last voice, for stopping
-    // Your voice, not the room's (owner, 11 Dec: a noisy room with people
+    // Your voice, not the room's (11 Dec: a noisy room with people
     // talking never let a question end). While you ask, the detector learns
     // how loud YOU are (close to the mics, much louder than voices across the
     // room) and counts only sound within 10 dB of that as you talking; the
@@ -1465,7 +1465,7 @@ static void capture_task(void *arg)
     s_capture_th = xTaskGetCurrentTaskHandle();
     for (;;) {
         close_owed_send(0);   // a stalled card's owed CLOSE, as soon as there's room (no-op almost always)
-        // Nothing listening: the ES7210 off, nothing read (battery, 17 Dec 10:36 PM). It opens
+        // Nothing listening: the ES7210 off, nothing read (battery, 17 Dec). It opens
         // again for an ask, a note, a follow-up window, the voice playing, or a hold.
         bool want = atomic_load(&s_ptt_on) || atomic_load(&s_session) != SESS_NONE ||
                     atomic_load(&s_note_req) || atomic_load(&s_ambient_enabled) ||
@@ -1584,11 +1584,11 @@ static void capture_task(void *arg)
         float e5 = 0;
         for (int k = 0; k < 5; k++) e5 += powf(10.0f, lv5[k] / 10.0f);
         float smooth = 10.0f * log10f(e5 / 5 + 1e-12f);   // the last 100 ms
-        // 6 dB over the room is enough while you ask (owner, 11 Dec: a voice only
+        // 6 dB over the room is enough while you ask (11 Dec: a voice only
         // 6-8 dB over the room never counted at the usual 12 dB, and the ask ended)
         bool loudish = smooth > fmaxf(noise_floor + 6.0f, (float)CONFIG_PUFFS_VAD_MIN_DBFS);
         // the first 800 ms are the chime and the press, never you: not learned from
-        // (owner, 11 Dec: the chime set the level, your voice never counted, cut at 15 s)
+        // (11 Dec: the chime set the level, your voice never counted, cut at 15 s)
         if (near_hold > 0) { near_hold--; loudish = false; }
         if (loudish && smooth > talker) talker += (smooth - talker) * 0.3f;
         talker -= 0.004f;   // faster let room talk pass for you (11 Dec simulation)
@@ -1597,7 +1597,7 @@ static void capture_task(void *arg)
         if (near) atomic_store(&s_near_heard, true);
         ask_quiet_ms = near ? 0 : ask_quiet_ms + FRAME_MS;
         atomic_store(&s_voice_run_ms, (int)voice_run_ms);
-        atomic_store(&s_quiet_ms, quiet_ms);   // this morning's pause detection for asks too (owner's pick, 11 Dec)
+        atomic_store(&s_quiet_ms, quiet_ms);   // this morning's pause detection for asks too (11 Dec)
 
         int sess = atomic_load(&s_session);
 

@@ -1,6 +1,6 @@
 // panel_logic.h: the books for the app panels on home (no LVGL: host tests run it). One app is open; while it slides
 // in, the one it slid over stays up under it, then hides. Every way an app opens, lands, leaves or is taken over by the
-// drawer goes through here, so no panel is ever left showing with nothing that owns it (owner, 22 Dec 10:23 AM: Cameras
+// drawer goes through here, so no panel is ever left showing with nothing that owns it (22 Dec: Cameras
 // stayed on screen under home's buttons once the app over it was pulled away before it landed, and no pull took it).
 // Panels are nav.c's objects; here they're only pointers.
 #pragma once

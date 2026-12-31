@@ -1,4 +1,4 @@
-"""19 Dec 4:00 PM: battery.log reaches the Mac at the keychain's own check-ins (POST /batlog), not only when
+"""19 Dec: battery.log reaches the Mac at the keychain's own check-ins (POST /batlog), not only when
 the Mac's 30-minute copy can reach it (it can't while the keychain rests with Wi-Fi off)."""
 import ctypes, pathlib, re, subprocess, sys, tempfile, unittest
 
@@ -151,7 +151,7 @@ class FirmwarePushes(unittest.TestCase):
 
 
 class TasksGiveTheirMemoryBack(unittest.TestCase):
-    """20 Dec 8:56 PM: resting on the dock the keychain lost 13 KB of internal RAM an hour. Each battery.log push (every
+    """20 Dec: resting on the dock the keychain lost 13 KB of internal RAM an hour. Each battery.log push (every
     2 minutes) made a WithCaps task that ended with vTaskDelete, which never frees one (ESP-IDF idf_additions.c)."""
 
     def test_no_withcaps_task_ends_with_plain_delete(self):

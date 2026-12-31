@@ -1,4 +1,4 @@
-"""iram-2: callsim took only 8 KB of internal RAM, a real call ~26 KB (27 Dec 19:41, by itself: from 26 KB to 0 at talk,
+"""iram-2: callsim took only 8 KB of internal RAM, a real call ~26 KB (27 Dec, by itself: from 26 KB to 0 at talk,
 largest block 7 KB throughout). Now a real call's take in its pieces, never leaving under 8 KB free (a skipped piece is
 logged as short), and its log line has internal free/largest before, low during the hold, and after."""
 import ctypes
@@ -31,7 +31,7 @@ class CallsimInternal(unittest.TestCase):
         self.assertEqual(sum(self.kb), 26)        # from 26 KB to 0
         self.assertLessEqual(max(self.kb), 7)     # never over the 7 KB largest block it had
         self.assertGreater(len(self.kb), 1)
-        self.assertIn("27 Dec 19:41", (M / "live_gate_logic.h").read_text())
+        self.assertIn("battery.log (27 Dec, by itself)", (M / "live_gate_logic.h").read_text())
 
     def run_sim(self, free):
         took = short = 0

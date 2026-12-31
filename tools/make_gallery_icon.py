@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""tools/drawer-icons/gallery.png: the Gallery app's drawer icon (owner, 22 Dec 5:40 PM: "You find a drawer icon").
+"""tools/drawer-icons/gallery.png: the Gallery app's drawer icon (22 Dec).
 400 x 400 RGBA in the drawer's watchOS style (round tile, soft top-to-bottom gradient, rim, top sheen), a warm
 orange-to-pink, with Lucide's "images" glyph in white over a light shadow. The glyph is Lucide's geometry
 (lucide.dev, ISC licence; "images": a 16 x 16 rx 2 rect at 6,2, a circle r 2 at 12,8, the mountain line

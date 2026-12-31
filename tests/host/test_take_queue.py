@@ -1,4 +1,4 @@
-"""Record at any time (owner, 20 Dec 6:57 PM): nothing dropped, asked in the order recorded, Puffs quiet meanwhile."""
+"""Record at any time (20 Dec): nothing dropped, asked in the order recorded, Puffs quiet meanwhile."""
 import subprocess
 import tempfile
 import unittest

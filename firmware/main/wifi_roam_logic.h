@@ -10,7 +10,7 @@
 #define ROAM_WEAK_MS      60000    // ...for this long, while idle: look for a better access point
 #define ROAM_GAP_MS       600000   // at most one look every 10 minutes
 #define ROAM_BETTER_DB    8        // move only to one this much stronger
-// So weak that it hardly works (29 Dec 3:44 PM: it stayed on one at -82 with another heard at -75):
+// So weak that it hardly works (29 Dec: it stayed on one at -82 with another heard at -75):
 #define ROAM_POOR_RSSI      (-80)
 #define ROAM_POOR_GAP_MS    120000 // at most one routine look every 2 minutes there
 #define ROAM_POOR_BETTER_DB 5      // still in both scans (roam_pick2)
@@ -74,7 +74,7 @@ bool roam_off_this_build(const uint8_t *stored, int n, const uint8_t elf_sha[32]
 // the signal is under ROAM_MOVING_RSSI: one look every ROAM_MOVING_GAP_MS, and one more ROAM_MOVING_GAP_MS after the
 // walk stops. Never busy (a call, a recording, an upload, an install). Only carried + weak costs a scan (~1-2 s radio).
 #define ROAM_MOVING_RSSI    (-67)
-// 29 Dec 5:38 PM (the strongest one, and stay with it): carried, every reading stands alone (no average) and
+// 29 Dec (the strongest one, and stay with it): carried, every reading stands alone (no average) and
 // weak means a look at every 5 s tick, to whichever is 5 dB stronger in both scans
 #define ROAM_MOVING_GAP_MS  4500
 #define ROAM_AFTER_STOP_MS  5000
@@ -116,7 +116,7 @@ uint16_t roam_chans_learn(uint16_t known, uint16_t heard, bool full);
 // The index to move to, or -1.
 #define ROAM_STILL_BETTER_DB 5
 int roam_pick2(const int8_t *s1, const int8_t *s2, int n, int cur, int cur_avg, bool still);
-// Carried: against the signal right now. 29 Dec 7:14 PM, a walk between two of them: four moves in 35 s. So for
+// Carried: against the signal right now. 29 Dec, a walk between two of them: four moves in 35 s. So for
 // ROAM_LOCK_MS after a move (moved_at, 0: none) another has to be ROAM_LOCK_BETTER_DB better: it stays, unless it's really worse
 #define ROAM_LOCK_MS        30000
 #define ROAM_LOCK_BETTER_DB 12

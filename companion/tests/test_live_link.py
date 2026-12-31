@@ -246,7 +246,7 @@ class LinkTest(unittest.TestCase):
 
 
 class MacOff(unittest.TestCase):
-    """GPT calls while the Mac is off: the keychain keeps a copy of the Mac's key (owner, 21 Dec 6:59 and 7:00 PM)."""
+    """GPT calls while the Mac is off: the keychain keeps a copy of the Mac's key (21 Dec)."""
 
     def start(self, key="sk-test-not-real"):   # puffs-allow-secret (a dummy)
         from unittest import mock
@@ -302,7 +302,7 @@ class KitRoute(unittest.TestCase):
 
 class Samples(unittest.TestCase):
     def test_the_other_voices_are_made_while_you_hear_the_first(self):
-        """21 Dec 11:57 AM: each took 8 to 11 s, so the owner had moved on before any played."""
+        """21 Dec: each took 8 to 11 s, so the owner had moved on before any played."""
         from unittest import mock
         made, bad = [], []
 

@@ -29,7 +29,7 @@ static hm_place_t s_shown;   // home (all of them), an open drawing (the mic), o
 static bool s_playing;   // Sonos shows home_tile_sonos_on, not the glass (22 Dec)
 static int64_t s_play_checked;
 static void talk_pressed(void);
-static int64_t s_talk_until;   // a talk press: the buttons stay away until the strip takes over (3:37 PM)
+static int64_t s_talk_until;   // a talk press: the buttons stay away until the strip takes over
 
 static bool s_press_drawing;   // this press began over an open drawing (it may be on its way back by the let-go)
 static void tap_cb(lv_event_t *e)
@@ -143,7 +143,7 @@ void home_mic_tick(void)
         if (!s_btn) return;
     }
     bool pressed = esp_timer_get_time() / 1000 < s_talk_until && !talk_listening();   // the press, till the mic opens
-    // home itself, settled, only (owner, 22 Dec 10:24 AM: "should only exist on the home page"): never over an app,
+    // home itself, settled, only (22 Dec): never over an app,
     // a sheet, or a panel nav.c still shows (nav_home_settled)
     // the talking bar from home counts as listening (27 Dec): a call's bar is up long after the press's 2.5 s, and the
     // top button's call never set them; back only once the bar has gone and the call is over

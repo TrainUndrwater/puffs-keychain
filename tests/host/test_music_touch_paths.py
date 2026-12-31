@@ -152,7 +152,7 @@ class Paths(unittest.TestCase):
         self.assertTrue(final is None and live == [], (live, final))
         self.assertLess(self.play(path_hold_then_arc(330, 400, -90, turn_ms=1000), 60)[2], CAP)   # quieter: down below the limit
 
-    # 29 Dec 2:45:03 PM: "ring turn: from 7, 24 deg off the ring, r 214, 61 ms", then "ring hold: 7 -> 45, sent": a pull
+    # 29 Dec: "ring turn: from 7, 24 deg off the ring, r 214, 61 ms", then "ring hold: 7 -> 45, sent": a pull
     # straight down from the top right, taken for a turn, through the middle
     def test_the_pull_down_that_sent_45(self):
         x, y = round(233 + 214 * math.cos(math.radians(-24))), round(233 + 214 * math.sin(math.radians(-24)))

@@ -1,5 +1,4 @@
-"""Volume on the buttons in Messages (owner's decision card, 21 Dec 2:13 PM, "Volume in Messages, any mode": "In Messages
-top = louder, bottom = quieter, with a small volume bar; you talk with the on-screen mic. Other screens unchanged.").
+"""Volume on the buttons in Messages (21 Dec).
 The decisions (hw_volume_logic.c) run here as compiled C; the bar is laid out and drawn by real LVGL from hw_volume.c's
 own code. HWVOL_PNG=path also writes the drawn bar as a PNG."""
 import math
@@ -188,7 +187,7 @@ class Wiring(unittest.TestCase):
         self.assertIn("bool nav_chat_on_top(void) { return s_v[SHEET_CHAT] > 0 && !s_panel && s_v[SHEET_TRAY] <= 0; }",
                       self.src("nav.c"))
 
-    def test_voice_page_uses_the_same_library(self):   # owner, 21 Dec 7:01 PM: one library, Messages and Voice
+    def test_voice_page_uses_the_same_library(self):   # 21 Dec: one library, Messages and Voice
         hv = (FW / "hw_volume.c").read_text()
         here = hv[hv.index("bool hw_volume_here(void)"):]
         here = here[:here.index("\n}\n")]
@@ -221,7 +220,7 @@ class Wiring(unittest.TestCase):
         self.assertIn('if (!cam_quiet_now() && !audio_incognito()) haptic_click("detent", false);', f)
         self.assertIn("if (woke_screen) return;", f)
 
-    def test_lvgl_on_the_lvgl_task(self):   # 21 Dec 5:15 PM: main's stack ran out drawing the bar from there
+    def test_lvgl_on_the_lvgl_task(self):   # 21 Dec: main's stack ran out drawing the bar from there
         f = H.func(MV, "void hw_volume_event(int arg, bool woke_screen)")
         for gone in ("bar_show(", "nav_volume_changed(", "lv_obj_"):
             self.assertNotIn(gone, f)

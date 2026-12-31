@@ -1,4 +1,4 @@
-"""iOS redesign 22 (owner approved 12 Dec, 10:12 PM): thinking on home uses the chat's own
+"""iOS redesign 22 (12 Dec): thinking on home uses the chat's own
 typing bubble in Puffs' column instead of the cream "One sec..." bubble by the pal's head, and
 your words stay in the blue bubble on the right of the column, not centred."""
 import unittest

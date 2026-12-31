@@ -1,4 +1,4 @@
-"""23 Dec 12:05 PM restart loop: the main loop waited on the SD card behind the face player and the freeze check
+"""23 Dec restart loop: the main loop waited on the SD card behind the face player and the freeze check
 restarted Puffs every 30 s. The card's log lines (storage_event, storage_append: battery.log) are queued and written
 by a task of their own; restarts, power off and deep sleep drain the queue first; and the main loop itself names no
 direct card call (fopen/opendir/readdir/stat/unlink/rename, storage_count_inbox)."""

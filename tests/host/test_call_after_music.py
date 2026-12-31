@@ -1,4 +1,4 @@
-"""28 Dec 19:40:48: Music closed, the face came back (taking its 8 KB internal card-read buffer), and a call started
+"""28 Dec: Music closed, the face came back (taking its 8 KB internal card-read buffer), and a call started
 within seconds with internal RAM's largest piece at 8 KB: 103 failed 8192 B asks, connect took 10 s. Now, while a call
 connects, the face gives back what it holds internally and takes nothing internal again in the call, so the call's
 asks come first. The guard stays: a call from home keeps the face moving, and the face's frame return is held only

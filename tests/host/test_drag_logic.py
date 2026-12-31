@@ -1,4 +1,4 @@
-"""Gesture fixes, 13 Dec 1:30-1:32 PM (owner): chat took several swipes to open on the beta, and
+"""Gesture fixes, 13 Dec: chat took several swipes to open on the beta, and
 the alerts list went home when he tried to scroll it. drag_logic.c is compiled and run here."""
 import ctypes, pathlib, re, subprocess, tempfile, unittest
 
@@ -30,7 +30,7 @@ class DragVal(ctypes.Structure):
 
 
 class VolumeSlider(Lib):
-    """29 Dec 2:45 PM: a volume moves by the finger, never to it, and never from the top edge."""
+    """29 Dec: a volume moves by the finger, never to it, and never from the top edge."""
     def test_by_the_finger_and_back_at_once(self):
         L, d = self.lib, DragVal()
         L.drag_val_begin(ctypes.byref(d), 40, 10, 100, 166, 200)
@@ -43,7 +43,7 @@ class VolumeSlider(Lib):
 
 
 class AlertsPull(Lib):
-    """Owner, 19 Dec 2:32 PM: the pull to Alerts follows the finger (it opened only on the let-go)."""
+    """19 Dec: the pull to Alerts follows the finger (it opened only on the let-go)."""
     def test_follows_1to1_then_stickier_never_past(self):
         y = self.lib.watch_pull_y
         self.assertEqual(y(0), -466)
@@ -132,7 +132,7 @@ class Wiring(unittest.TestCase):
 
 
 class RubberBand(unittest.TestCase):
-    """Owner, 16 Dec 8:25 PM ('quick and rubbery'), card 9:08 PM: half speed past the end, stiffening;
+    """16 Dec ('quick and rubbery'), card 9:08 PM: half speed past the end, stiffening;
     back most of the way in ~120 ms, then eased."""
     @classmethod
     def setUpClass(cls):
@@ -170,7 +170,7 @@ class RubberBand(unittest.TestCase):
 
 
 class SheetPull(unittest.TestCase):
-    """Owner, 16 Dec 10:04 PM: pulling the chat down is fast to respond, then a little stickier;
+    """16 Dec: pulling the chat down is fast to respond, then a little stickier;
     the settle is quick then slow, with no long glide."""
     @classmethod
     def setUpClass(cls):
@@ -215,7 +215,7 @@ class SheetPull(unittest.TestCase):
 
 
 class TapNotDrag(unittest.TestCase):
-    """16 Dec 10:25 PM review of the tap Click everywhere: LVGL sends CLICKED after a hand-made drag
+    """16 Dec review of the tap Click everywhere: LVGL sends CLICKED after a hand-made drag
     (a chat pull from the alerts badge, a pal swipe, a card swipe, a volume drag), so the Click checks
     the finger's travel; one Click per answer pill (its own, through haptic_tap_ok)."""
     @classmethod

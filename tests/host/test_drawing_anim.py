@@ -1,8 +1,8 @@
-"""Animated drawings (owner OK'd "Build animated drawings on Puffs, as in this mockup?", 23 Dec 4:18 PM). An animated ask
+"""Animated drawings, 23 Dec). An animated ask
 is the same model asked for a looping GIF; the draw task makes each frame a JPEG for the camera player, frame 0 the
 drawing's still. The GIF decoder (gif_logic.c) and the request (draw_logic.c) run here as compiled C, checked against
 Pillow-made GIFs whose decoded frames were compared with Pillow's own, pixel for pixel; fox.gif (the real answer of
-23 Dec 8:26 AM, build/gif-test) when it's there. The hooks are checked in the sources."""
+23 Dec, build/gif-test) when it's there. The hooks are checked in the sources."""
 import hashlib
 import json
 import pathlib

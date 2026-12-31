@@ -3,7 +3,7 @@
 // The bridge checks mail and the to-do list every few minutes and keeps a
 // short queue of items that need you. Here: an orange count badge on home,
 // and the Watching app (the queue, your watches with Pause / Delete, settings).
-// Every conversation is in Messages (owner, 11 Dec 6:18): an alert arrives there
+// Every conversation is in Messages (11 Dec): an alert arrives there
 // as Puffs' message with No / Yes, a yes writes the draft there and you change it
 // there by voice, and watches are set up there. Puffs never sends mail.
 #pragma once
@@ -82,7 +82,7 @@ uint16_t *watch_camera_still_full(const char *id, int *side);
 // status: the HTTP status, 0 when nothing came back (place_card.c: a place card's map)
 int watch_bridge_get(const char *path, uint8_t *out, int cap, int timeout_ms, int *status);
 
-// The Watch home screen's Smart Stack (home_watch.c, owner 18 Dec 8:37 PM): the alerts waiting on you,
+// The Watch home screen's Smart Stack (home_watch.c, 18 Dec): the alerts waiting on you,
 // copied out under the lock. t1/t2 are the card's two lines (the title and the question, or the
 // question and where it came from). Returns how many (at most max).
 typedef struct { char id[24], t1[48], t2[96], type[10], source[12]; int64_t at; int age; } watch_alert_t;

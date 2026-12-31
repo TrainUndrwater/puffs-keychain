@@ -4,7 +4,7 @@
 // side by side, dots at the bottom, the page follows the finger left and right:
 //   Speakers (left)  -  Now playing (middle, where it opens)  -  Recent (right)
 // Up and down are never Music's: a swipe up brings the app drawer over it and a
-// swipe down brings the chat, as on every screen (owner, 11 Dec 7:35). A list that
+// swipe down brings the chat, as on every screen (11 Dec). A list that
 // is scrolled away from its end scrolls first.
 // Waking the keychain while a speaker is playing opens it on Now playing.
 // Asking by voice ("pause", "play the dance party playlist in the kitchen") answers
@@ -26,10 +26,10 @@ lv_obj_t *music_card_create(lv_obj_t *parent, const char *json);
 bool music_now_playing(char *title, size_t tn, char *room, size_t rn);   // the Watch face: playing now? (any task)
 bool music_card_json(const char *json);   // is this card JSON a music card?
 
-// Home is Now playing while Sonos plays (owner, 11 Dec 11:26): Music was opened as home, and
+// Home is Now playing while Sonos plays (11 Dec): Music was opened as home, and
 // the screens' idle return leaves it alone.
 bool music_is_home(void);
-// the idle return with Sonos playing (11 Dec 1:29): Music stays up and goes back to Now playing
+// the idle return with Sonos playing (11 Dec): Music stays up and goes back to Now playing
 // instead of closing and opening again (that cost ~560 KB of PSRAM for a moment). Display lock held.
 bool music_wants_home(void);   // Music is up and Sonos plays (or Music is home already)
 bool music_off_now(void);      // ... but on another page or the Volume panel

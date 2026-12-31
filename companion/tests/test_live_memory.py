@@ -134,7 +134,7 @@ class Video(unittest.TestCase):
         mem.CallTools(self.tools, a).run("video_note", {"words": "hi"})
         self.assertEqual(self.taught, [])
 
-    def test_a_list_goes_to_the_screen(self):   # show_text (owner, 22 Dec 12:23 PM: a recipe, formatted)
+    def test_a_list_goes_to_the_screen(self):   # show_text (22 Dec: a recipe, formatted)
         told = []
         t = mem.CallTools(self.tools, mem.About({}, "", brain(), self.cams), tell=lambda **k: told.append(k))
         said, bad = t.run("show_text", {"markdown": "## Steps\n1. Mix\n2. Bake "})
@@ -311,7 +311,7 @@ class Hello(Base):
             loud, hush = (base64.b64encode(v * 3000).decode() for v in (b"\x00\x10", b"\x05\x00"))
             for d in [hush] * 3 + [loud] * 5 if self.speaks else []:
                 self.ai.send({"type": "session.output_audio.delta", "delta": d})
-            for _ in range(40):              # the sound goes on after the last word, silent (21 Dec 11:29 AM)
+            for _ in range(40):              # the sound goes on after the last word, silent (21 Dec)
                 time.sleep(0.05)
                 try:
                     self.ai.send({"type": "session.output_audio.delta", "delta": hush})
@@ -414,7 +414,7 @@ class Again(Base):
 
 
 class Cards(unittest.TestCase):
-    """The weather and now-playing cards, in a call (owner's first real calls, 21 Dec 11:31 AM)."""
+    """The weather and now-playing cards, in a call (owner's first real calls, 21 Dec)."""
 
     def test_a_weather_question_shows_the_card_and_needs_no_search(self):
         shown, sky = [], types.SimpleNamespace(
@@ -444,7 +444,7 @@ class Cards(unittest.TestCase):
         self.assertEqual(sent[1], (b"F", b'{"temp": 44}'))
 
     def test_a_video_remark_gpt_never_noted_is_kept_after_the_call(self):
-        """21 Dec 8:19 PM: GPT said "Got it" and kept nothing."""
+        """21 Dec: GPT said "Got it" and kept nothing."""
         taught = []
         cams = types.SimpleNamespace(teach=lambda eid, w, fix="": taught.append((eid, w)) or "Got it.")
         on = mem.About({}, "")
@@ -459,7 +459,7 @@ class Cards(unittest.TestCase):
         self.assertIsNone(mem.About({}, "").keep_unnoted(said))   # not about a video
 
     def test_a_draft_is_shown_whole_in_messages(self):
-        """Owner, 21 Dec 7:04 PM: in a call the draft was paraphrased, not shown."""
+        """21 Dec: in a call the draft was paraphrased, not shown."""
         told = []
         tools = types.SimpleNamespace(run=lambda n, a: ("Saved the draft.", False), ACTION_TOOLS=("draft_email",),
                                       last_draft={"to": ["sam@example.com"], "subject": "Thursday", "body": "Hi Sam,\n\nYes!"})
@@ -488,7 +488,7 @@ class Cards(unittest.TestCase):
 
 
 class FromOpenAI(unittest.TestCase):
-    """OpenAI's own ids, times, limits and error codes, next to ours (owner, 21 Dec 12:12 PM)."""
+    """OpenAI's own ids, times, limits and error codes, next to ours (21 Dec)."""
     HEADERS = {"X-Request-Id": "req_1", "openai-processing-ms": "120", "x-ratelimit-remaining-requests": "59",
                "x-ratelimit-reset-tokens": "6m0s", "x-ratelimit-odd": "some words here", "openai-organization": "their name"}
 

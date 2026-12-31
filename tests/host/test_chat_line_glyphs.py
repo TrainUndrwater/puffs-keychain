@@ -1,5 +1,5 @@
-"""Every grey line in a chat is drawn in CHAT_FONT_TIME (inter_semibold_20), which has ASCII and the bullet only
-. Each string sent to those lines, literal or macro,
+"""Every grey line in a chat is drawn in CHAT_FONT_TIME (inter_semibold_20), which has ASCII and the bullet only.
+Each string sent to those lines, literal or macro,
 must be made of glyphs that font has."""
 import pathlib
 import re

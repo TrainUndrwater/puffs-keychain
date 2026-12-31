@@ -7,10 +7,10 @@
 #include "esp_timer.h"
 #include "ui_fps.h"   // ui_fps_real_press_at
 
-// 24, not 8 (22 Dec 11:21 AM: a Mac-off call ended as the camera player opened; eight lines in that second filled it
+// 24, not 8 (22 Dec: a Mac-off call ended as the camera player opened; eight lines in that second filled it
 // and the call's "live mem", "live call" and "live end" were lost). In PSRAM: the lines are only copied, under the lock
 #define N 40   // (29 Dec: 24 filled as a call ended into Music, and the slide's own fps line was lost)
-// ...and a call's own few lines (use_log_keep) have 16 more that only they may fill: 28 Dec 8:44, a call ended as a clip
+// ...and a call's own few lines (use_log_keep) have 16 more that only they may fill: 28 Dec, a call ended as a clip
 // opened over it, and 7 lines of that second were lost
 #define KEEP 16
 #define ALL (N + KEEP)

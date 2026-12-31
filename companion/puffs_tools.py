@@ -60,7 +60,7 @@ TOOL_DEFAULTS = {
     "location": None,
     "web_searches": 2,             # most web searches per question; 0 turns web search off
     "calendar_days": 7,            # how far ahead the calendar tool may look
-    # "Here's a task for Claude Desktop: ..." (owner, 10 Dec). "prefill": opens a new
+    # "Here's a task for Claude Desktop: ..." (10 Dec). "prefill": opens a new
     # Claude Desktop chat with the task typed in (the owner presses send); "tasklist":
     # adds it to "Desktop tasks.md" in the Puffs vault instead; "off": no hand-off.
     "desktop_handoff": "prefill",
@@ -71,7 +71,7 @@ MAX_HITS = 8
 
 
 
-# what Puffs says once a draft is on the screen in Messages (owner, 11 Dec)
+# what Puffs says once a draft is on the screen in Messages (11 Dec)
 DRAFT_SHOWN = ("It's on the user's screen now, whole, in Messages. Reply with exactly one short sentence: "
                "\"Here's your draft. Any changes?\" Never read it out or summarize it. If they ask for changes, "
                "call draft_email again with the same name and the full new text, then reply \"Here it is. "
@@ -80,7 +80,7 @@ DRAFT_SHOWN = ("It's on the user's screen now, whole, in Messages. Reply with ex
 
 # iCloud Drive moves notes it thinks you don't need off the Mac ("dataless"); reading
 # one waits for the download, and with the network slow an ask waited 9 minutes
-# (owner, 11 Dec 7:18 "Mac took too long"). Asks skip them; a background thread
+# (11 Dec). Asks skip them; a background thread
 # brings them back for next time.
 SF_DATALESS = 0x40000000
 
@@ -293,9 +293,9 @@ class RestVault(FileVault):
 
 # ------------------------------------------------------------- local note search
 #
-# Personal questions ("How old is my daughter?") are answered from the notes on
+# Personal questions (a question about the family) are answered from the notes on
 # this Mac first: the best few snippets go to Claude with the question, so one
-# call is usually enough (owner, 10 Dec: eight rounds of vault_search took three
+# call is usually enough (10 Dec: eight rounds of vault_search took three
 # minutes). The text of every note is kept in memory and re-read only when a
 # file changes, so a search is a few milliseconds.
 
@@ -358,7 +358,7 @@ class NoteIndex:
             fetch_in_background(away)
 
     def search(self, query: str, limit: int) -> list[dict]:
-        """vault_search from memory (owner, 17 Dec 5:56 PM: make the notes search faster): the same
+        """vault_search from memory (17 Dec: make the notes search faster): the same
         rule as FileVault.search (every word in the note, the most mentions first, then the newest),
         without walking and reading the folders on every call."""
         words = [w.lower() for w in re.findall(r"\w+", query) if len(w) > 1]
@@ -453,7 +453,7 @@ def slugify(text: str) -> str:
 
 
 def plain_email(text: str) -> str:
-    """An email body as plain text: Markdown marks taken out (owner, 11 Dec: a
+    """An email body as plain text: Markdown marks taken out (11 Dec: a
     draft had literal **Laptop** in Fastmail). Lists with "- " stay as they are."""
     t = re.sub(r"\*\*(.+?)\*\*", r"\1", text, flags=re.S)
     t = re.sub(r"(?<![\w*])__(.+?)__(?![\w*])", r"\1", t, flags=re.S)
@@ -546,7 +546,7 @@ CONTACTS_APP = Path(__file__).resolve().parent / "contacts" / "bin" / "Puffs Con
 
 def contacts_find(query: str, wait: float = 10.0) -> list[str]:
     """People in the Contacts app whose name matches, read only, through Puffs Contacts (its own app, so it
-    keeps its own Contacts permission; owner's yes, 21 Dec 2:08 PM). One line each."""
+    keeps its own Contacts permission, 21 Dec). One line each."""
     import tempfile
     import time
     query = " ".join(str(query or "").split())[:100]
@@ -644,7 +644,7 @@ DRAW_CHANGE = {"type": "string", "description": ("only when this talk began over
 DRAW_CHANGE_MAX = 160   # firmware draw_logic.h
 DRAW_CHANGE_SAID = ("Changing their drawing itself now; the new one shows in Messages in about a minute. Tell them in a few words. "
                     "The next change is made to that one.")
-# owner, 21 Dec 8:17 PM: "it shouldn't tell me to look in messages since I'm already in messages"
+# 21 Dec: no "look in Messages" when already in Messages
 DRAW_SAID = ("Drawing it now. The picture appears right here on their screen by itself: just say you're drawing it, "
              "and never tell them to look in Messages or anywhere else.")
 # the keychain's own words for the same tool, for when the Mac is off: firmware live_tools_logic.h LT_VNOTE_JSON
@@ -709,7 +709,7 @@ TOOL_DEFS = [
           {"id": S}, ["id"]),
     _tool("calendar", "List the user's calendar events from today on.",
           {"days": {"type": "integer", "description": "How many days, from 1"}}, ["days"]),
-    # your own watches (owner, 9 Dec): any wording; Puffs picks the source and schedule
+    # your own watches (9 Dec): any wording; Puffs picks the source and schedule
     _tool("create_watch", "Set up something to keep an eye on when the user asks you to watch for, track, "
           "monitor or tell them when something happens (a price, stock, news, a to-do coming "
           "due). Never new email: that isn't checked, so say so. It is only a proposal: the user confirms it with Watch it. After calling it, say "
@@ -736,7 +736,7 @@ TOOL_DEFS = [
     _tool("forget", "Drop a remembered fact when the user says 'forget that', 'forget about X' or says a "
           "memory is wrong. Leave 'what' empty for the last thing you remembered.",
           {"what": {"type": "string", "description": "Words from the fact, or empty for the latest"}}, ["what"]),
-    # (no Mac jobs: asks like "research this" are answered in chat, owner 19 Dec 1:18 PM)
+    # (no Mac jobs: asks like "research this" are answered in chat, 19 Dec)
     _tool("handoff_to_desktop", "Pass a task to Claude Desktop on the user's Mac, which has more of their "
           "personal context, ONLY when the user clearly hands it over: 'here's a task for Claude Desktop: ...', "
           "'ask Claude Desktop to ...'. Never for email: write email drafts yourself with draft_email, even "
@@ -780,7 +780,7 @@ TOOL_DEFS = [
           "any question about a voice note, voice memo or recorded meeting ('what was in my last voice note', 'what are my "
           "to-dos from the meeting'). Read-only.",
           {"query": {"type": "string", "description": "A few words it was about, or empty for the newest"}}, ["query"]),
-    # a place card in Messages (owner, 22 Dec 1:12 PM): the Mac draws its map (puffs_place.py), the bridge sends the card
+    # a place card in Messages (22 Dec): the Mac draws its map (puffs_place.py), the bridge sends the card
     _tool("show_place", puffs_place.DESCRIPTION, puffs_place.PROPS, puffs_place.REQUIRED),
 ]
 
@@ -800,7 +800,7 @@ class Tools:
                                [(f"@{name}/", v.root, exclude) for name, (v, exclude) in self.read_vaults.items()])
         # things you explicitly ask for (lists, email drafts) go where your other
         # Claude reads them, e.g. "~/Documents/Obsidian Vault/Claude/From Puffs";
-        # unset = the Puffs vault (owner, 9 Dec)
+        # unset = the Puffs vault (9 Dec)
         ad = self.cfg.get("actions_dir")
         self.actions = FileVault(Path(ad).expanduser()) if ad else None
         self.log_activity = log_activity
@@ -961,7 +961,7 @@ class Tools:
 
     def t_vault_append(self, path, text):
         self.vault.append(self._str(path, "path"), self._str(text, "text"))
-        self.saved_where = getattr(self, "saved_where", []) + ["Saved to notes"]   # written: Puffs' tick (owner, 22 Dec)
+        self.saved_where = getattr(self, "saved_where", []) + ["Saved to notes"]   # written: Puffs' tick (22 Dec)
         self.log_activity(f"Added to {safe_rel(path)}", "done")
         return f"Added to {safe_rel(path)}."
 
@@ -1265,7 +1265,7 @@ class Tools:
                 now = sonos.move_to(room)
             elif action == "whats_playing":
                 now = sonos.now_playing(sonos.zone(room) if room else None)
-            elif action in ("play", "resume"):   # Play on what's loaded, the whole group (owner, 16 Dec)
+            elif action in ("play", "resume"):   # Play on what's loaded, the whole group (16 Dec)
                 action = "resume"
                 now = sonos.resume(room=room, heard=getattr(self, "music_heard", None))
             else:
@@ -1337,7 +1337,7 @@ class Tools:
     LISTS_MAX = 3000   # characters of lists in every ask: names and items, a few lists
 
     def lists_for_brain(self) -> str:
-        """Every list, whole, in the context (owner, 16 Dec 8:43 AM: "presents for my kids" spent a round
+        """Every list, whole, in the context (16 Dec: a question the lists could answer spent a round
         on list_read and vault_search before answering, and timed out). Small, read fresh per ask."""
         src = self.actions or self.vault
         d = getattr(src, "root", None)
@@ -1372,10 +1372,10 @@ class Tools:
 
     def t_draft_email(self, name, subject, body, to=None, account=None):
         body = plain_email(self._str(body, "body"))
-        if len(re.findall(r"\w", body)) < 2:   # a placeholder ("x"): never a mailbox draft (11 Dec 7:44, a
+        if len(re.findall(r"\w", body)) < 2:   # a placeholder ("x"): never a mailbox draft (11 Dec, a
             raise ToolError("Not saved: the draft has no text. Only write a draft when the user asks for one.")   # weather ask touched "noop")
         to = [a.strip() for a in (to or []) if isinstance(a, str) and re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", a.strip())]
-        # a voice can't spell an address: keep only ones found in the user's mail or notes (owner, 11 Dec)
+        # a voice can't spell an address: keep only ones found in the user's mail or notes (11 Dec)
         seen = set(getattr(self, "seen_addrs", set()))
         prev = f"Drafts/{slugify(self._str(name, 'name'))}.md"   # a revision keeps its recipients
         if (self.actions or self.files).exists(prev):
@@ -1391,7 +1391,7 @@ class Tools:
         old_acct, old_id = old.get("account", ""), old.get("mail_id", "")
         acct, mail_id, note, in_mail = "", "", "", False
         # a reply to a [TEST] alert (tools/seed_test_watches.py) goes to example.com, a domain
-        # that can never be real: the vault note only, never a mailbox (owner, 11 Dec 7:46)
+        # that can never be real: the vault note only, never a mailbox (11 Dec)
         test_only = bool(to) and all(a.lower().rsplit("@", 1)[-1] in TEST_DOMAINS for a in to)
         if self.mail and not test_only:
             try:
@@ -1417,7 +1417,7 @@ class Tools:
         files.write(path, draft_note(name, ", ".join(to), subject, body, mail_id, acct if mail_id else ""))
         if not to and old.get("to"):   # a revision without recipients keeps the ones it had
             to = self.ADDR_RE.findall(str(old["to"]))
-        # shown on the keychain's draft screen after the reply, to read and change (owner, 11 Dec)
+        # shown on the keychain's draft screen after the reply, to read and change (11 Dec)
         self.last_draft = {"name": self._str(name, "name"), "to": to, "subject": subject, "body": body,
                            "account": acct if mail_id else ""}
         self.log_activity(f"{'Revised' if old else 'Drafted'} email: {subject}"[:120], "done")
@@ -1478,7 +1478,7 @@ class Tools:
         if not files.exists(path):
             raise ToolError("no draft by that name")
         text = files.read(path)
-        d = parse_draft(text)   # shown on the keychain's draft screen, ready for changes (owner, 11 Dec)
+        d = parse_draft(text)   # shown on the keychain's draft screen, ready for changes (11 Dec)
         self.last_draft = {"name": self._str(name, "name"), "to": self.ADDR_RE.findall(str(d.get("to", ""))),
                            "subject": str(d.get("subject", "")), "body": d.get("body", ""),
                            "account": str(d.get("account", ""))}

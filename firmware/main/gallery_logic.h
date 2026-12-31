@@ -1,4 +1,4 @@
-// gallery_logic.h: the Gallery app's arithmetic (owner, 22 Dec 5:40 PM), no LVGL or files: host-tested
+// gallery_logic.h: the Gallery app's arithmetic (22 Dec), no LVGL or files: host-tested
 // (tests/host/test_gallery.py). The grid: 3 square tiles across, no gaps, 155 px edge to edge, newest first.
 #pragma once
 #include <stdbool.h>
@@ -37,7 +37,7 @@ gallery_call_t gallery_call_pic(bool in_frame_block, int frame_blocks_free, size
 void gallery_mine_make(uint16_t *out, int d, int r, uint16_t edge, const uint16_t *thm, int s);
 #define GALLERY_THUMB_BYTES (GALLERY_TILE * GALLERY_TILE * 2)
 // full screen at the glass's size, shown 1:1 (when a piece is free). 464, not 466: the decoder's widest (CAM_ALERT_PX,
-// a multiple of 16); at 466 every decode failed ("didn't open (no decode)", 23 Dec 7:34 AM) and the thumbnail stayed up
+// a multiple of 16); at 466 every decode failed ("didn't open (no decode)", 23 Dec) and the thumbnail stayed up
 #define GALLERY_GLASS  464
 // the full picture's side for the PSRAM free and its largest block: the glass's size (shown 1:1, plays an animated
 // drawing's frames, drags at full speed) by the camera player's own rule (camplay_fits: one block for it, 300 KB

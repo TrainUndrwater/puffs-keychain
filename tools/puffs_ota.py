@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Flash the keychain over Wi-Fi (owner, 19 Dec; docs/OTA.md). No USB cable.
+Flash the keychain over Wi-Fi (19 Dec; docs/OTA.md). No USB cable.
 
     python3 tools/puffs_ota.py                      # firmware/build/mem/puffs.bin
     python3 tools/puffs_ota.py --build firmware/build/ota
@@ -98,7 +98,7 @@ def lineage_refusal(running, build, rollback=None, ancestor=is_ancestor):
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    # no default (27 Dec 17:20: "--screens pals" alone installed the stale 16 Dec firmware/build/mem): always named
+    # no default (27 Dec: "--screens pals" alone installed the stale 16 Dec firmware/build/mem): always named
     ap.add_argument("--build", default=None, help="build folder holding puffs.bin (required to install)")
     ap.add_argument("--shots", default=None, help="only take pictures of these screens (comma-separated); installs nothing")
     ap.add_argument("--rollback", default=None, help="going back on purpose: the rollback's name (its hash); skips the "
@@ -110,7 +110,7 @@ def main(argv=None) -> int:
                     "moment ago (closing Music or a sheet), never in a call, a recording, a camera clip or on low battery")
     ap.add_argument("--timeout", type=int, default=600, help="seconds to wait for the keychain (default 600)")
     ap.add_argument("--screens", default="home", help="once it's good, a picture of each of these screens for the owner "
-                    "(owner, 23 Dec 11:25 AM), comma-separated; \"\" for none. Default: home")
+                    "(23 Dec), comma-separated; \"\" for none. Default: home")
     args = ap.parse_args(argv)
 
     token = json.loads((Path.home() / ".config/puffs/config.json").read_text())["token"]
@@ -179,7 +179,7 @@ def main(argv=None) -> int:
 
 
 def screens_after(screens: str) -> int:
-    """Owner, 23 Dec 11:25 AM: "if we push out an update, you should give me a screenshot of that specific screen":
+    """23 Dec: an update shows a screenshot of the screen it changed:
     after a good install, Puffs wakes, opens each screen and sends its picture (tools/puffs_screen.py --via-bridge).
     The install already counts as done: a missing picture is said, not a failure."""
     names = [s.strip() for s in screens.split(",") if s.strip()]

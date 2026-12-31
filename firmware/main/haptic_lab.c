@@ -1,4 +1,4 @@
-// The Haptics lab (experimental app, the person 16 Dec 5:58 PM, approved mockup of 4 screens):
+// The Haptics lab (experimental app, the person 16 Dec, approved mockup of 4 screens):
 //   Library      every preset as a card with its waveform; tap plays it, long-press opens it
 //   Feel & rate  the waveform large, Feel it, thumbs down / up (logged), Edit (built-ins)
 //   Edit         Strength, Tempo, Sharpness, Crisp stop; Update saves over the preset, Reset restores it
@@ -51,11 +51,11 @@ static const char *TAG = "hlab";
 #define WAVE_MAX_W 150        // a card's dots and pills (Heartbeat is 96 px), clipped past this
 #define C_DOT      0xE5E5EA
 #define C_DOT_ON   0xB48CFF
-#define SLIDER_W   300   // skinnier: room either side to drag the page (owner, 17 Dec 11:35 AM; was 380)
+#define SLIDER_W   300   // skinnier: room either side to drag the page (17 Dec; was 380)
 #define SLIDER_H   50
 
-// Home (owner, 17 Dec 9:52 AM, mock-up v3): Strength and Click volume, then Advanced (PG_ADV: Experimental, Taps, Settings; 21 Dec 12:53 PM)
-enum { PG_HOME, PG_LIB, PG_FEEL, PG_EDIT, PG_MAKE, PG_SET, PG_EXP, PG_PAD, PG_XEDIT, PG_ADV, PG_N };   // Volume feel gone: its B is every slider now (17 Dec 1:04 PM)
+// Home (17 Dec, mock-up v3): Strength and Click volume, then Advanced (PG_ADV: Experimental, Taps, Settings; 21 Dec)
+enum { PG_HOME, PG_LIB, PG_FEEL, PG_EDIT, PG_MAKE, PG_SET, PG_EXP, PG_PAD, PG_XEDIT, PG_ADV, PG_N };   // Volume feel gone: its B is every slider now (17 Dec)
 #define MINE_MAX 8
 #define MINE_BASE 100          // item ids: presets 0.., saved ones MINE_BASE + k
 
@@ -204,7 +204,7 @@ static void log_it(const char *name, const hl_seq_t *q, const char *what)
 static void play(const hl_seq_t *q, const char *name)
 {
     if (!haptic_ensure()) { nav_toast("No haptic motor found"); return; }   // a second look first
-    if (name && !strcmp(name, HL_CLICK)) {   // UI (every tap) is Selection now (owner, 17 Dec 2:01 PM)
+    if (name && !strcmp(name, HL_CLICK)) {   // UI (every tap) is Selection now (17 Dec)
         audio_click_warm();   // keeps the speaker awake while in the app
         haptic_click(HL_CLICK, true);
         return;
@@ -217,7 +217,7 @@ static void back_cb(lv_event_t *e) { (void)e; hlab_back(); }
 static void title(lv_obj_t *pg, const char *t)
 {
     lv_obj_t *h = row(pg, 64);
-    lv_obj_set_style_margin_top(h, 12, 0);   // clear of the status strip (17 Dec 2:04 PM)
+    lv_obj_set_style_margin_top(h, 12, 0);   // clear of the status strip (17 Dec)
     ui_back_button(h, &inter_bold_28, 0xF2F2F2, t, back_cb, NULL, NULL);   // chevron and title: one target (ui_press, shared)
 }
 
@@ -277,12 +277,12 @@ static lv_obj_t *card(lv_obj_t *pg, const char *name, const char *sub)
     return c;
 }
 
-// ---- Chip features (owner, 16 Dec 7:01 PM): the DA7280's extras, switchable to compare by feel
+// ---- Chip features (16 Dec): the DA7280's extras, switchable to compare by feel
 static lv_obj_t *s_res_card;
 static void res_sub(void)
 {
     char t[80], v[16], o[16];
-    haptic_info_t h;   // the chip's own readings (7:09 PM): supply during the last buzz, motor impedance
+    haptic_info_t h;   // the chip's own readings: supply during the last buzz, motor impedance
     haptic_info(&h);
     if (h.vdd_mv > 0) snprintf(v, sizeof(v), "%d.%02d V", h.vdd_mv / 1000, h.vdd_mv % 1000 / 10);
     else snprintf(v, sizeof(v), "no V reading");
@@ -361,7 +361,7 @@ static void build_library(lv_obj_t *pg)
     for (int g = 0; g < HL_GRP_N; g++)   // the same cards as before, under the mock-up's group headers
     for (int i = 0; i < n + s_mine_n; i++) {
         int item = i < n ? i : MINE_BASE + i - n;
-        // Purr off shows right below Purr on (owner, 16 Dec 10:17 PM); it stays last in the table
+        // Purr off shows right below Purr on (16 Dec); it stays last in the table
         if (on >= 0 && off > on && i > on && i <= off) item = i == on + 1 ? off : i - 1;
         char name[24], sub[64];
         item_name(item, name, sizeof(name));
@@ -407,8 +407,8 @@ typedef struct {
     int (*disp)(int);   // what the value reads as (Sharpness: its Hz), NULL: the value itself
     void (*done)(void); // when the finger lifts (Click volume: one click at the new level)
     int start;          // the value when the finger went down
-    ui_detent_t det;    // its 1 % clicks (owner, 17 Dec 1:04 PM)
-    bool quiet;         // no 1 % clicks: the Experimental Intensity / Sharpness (owner's rule, 1:10 PM), whose
+    ui_detent_t det;    // its 1 % clicks (17 Dec)
+    bool quiet;         // no 1 % clicks: the Experimental Intensity / Sharpness (owner's rule), whose
                         // done plays the event itself at the new values
     bool vol;           // a volume: moved by the finger, never to it; a tap or a pull from the top edge does nothing (29 Dec)
     bool dec;           // shows the value as 0.00-1.00 (it runs 0-100)
@@ -433,7 +433,7 @@ static void slider_cb(lv_event_t *e)
 {
     slider_t *s = lv_event_get_user_data(e);
     lv_event_code_t code = lv_event_get_code(e);
-    // Sideways drags move the slider, up-and-down ones scroll the page (owner, 17 Dec 11:31 AM: hard to
+    // Sideways drags move the slider, up-and-down ones scroll the page (17 Dec: hard to
     // scroll past all the sliders): the first 8 px decide; a tap still sets the value where it lands.
     static lv_point_t p0;
     static int mode;   // 0 undecided, 1 the slider's, 2 the page's
@@ -452,7 +452,7 @@ static void slider_cb(lv_event_t *e)
     } else {
         if (mode == 2) return;
         if (mode == 0) {
-            int d = drag_slide_decide(p.x - p0.x, p.y - p0.y);   // ±35° of sideways (17 Dec 4:09 PM)
+            int d = drag_slide_decide(p.x - p0.x, p.y - p0.y);   // ±35° of sideways (17 Dec)
             if (d == 0) return;
             mode = d > 0 ? 1 : 2;
             if (mode == 2) return;
@@ -484,7 +484,7 @@ static slider_t *slider(lv_obj_t *pg, const char *name, int *v, int min, int max
     lv_obj_center(s->track);
     lv_obj_set_style_clip_corner(s->track, true, 0);
     lv_obj_add_flag(s->track, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_flag(s->track, UI_PRESS_OWN_HAPTIC);   // a slider never sets off the tap Click (17 Dec 11:38 AM); its own callbacks decide
+    lv_obj_add_flag(s->track, UI_PRESS_OWN_HAPTIC);   // a slider never sets off the tap Click (17 Dec); its own callbacks decide
     lv_obj_remove_flag(s->track, LV_OBJ_FLAG_GESTURE_BUBBLE | LV_OBJ_FLAG_EVENT_BUBBLE | LV_OBJ_FLAG_SCROLLABLE);   // an up-down drag scrolls the page
     lv_obj_set_ext_click_area(s->track, 6);   // keeps the sides free for scrolling
     int lh = lv_font_get_line_height(&inter_semibold_22);
@@ -616,14 +616,14 @@ static void build_feel(lv_obj_t *pg)
     }
 }
 
-// Sharpness (owner, 16 Dec 6:39 PM): soft on the left, crisp on the right, read as the drive
+// Sharpness (16 Dec): soft on the left, crisp on the right, read as the drive
 // frequency; the middle is the motor's own resonance, where the chip tracks and brakes
 static int sharp_hz(int v) { return hl_sharp_hz(v - HL_SHARP_MID, haptic_resonance_hz()); }
-// Click volume (owner, 16 Dec 10:15 PM): the clack's loudness, previewed with a Click as it changes
+// Click volume (16 Dec): the clack's loudness, previewed with a Click as it changes
 static int s_click_vol_ui;
 static void click_vol_changed(void) { audio_set_click_volume(s_click_vol_ui); }
-// one click where the finger lifts, at that level (owner, 16 Dec 10:20 PM): the sound only, no buzz
-// (17 Dec 11:38 AM: no vibrate for a volume)
+// one click where the finger lifts, at that level (16 Dec): the sound only, no buzz
+// (17 Dec: no vibrate for a volume)
 static void click_vol_done(void) { audio_click_at(false); }
 static void click_vol_slider(lv_obj_t *pg)
 {
@@ -637,7 +637,7 @@ static void sharp_slider(lv_obj_t *pg, int *v, void (*changed)(void))
     slider(pg, "Sharpness", v, 0, 100, " Hz", changed)->disp = sharp_hz;
 }
 
-// ------------------------------------------------------------------ Home (17 Dec 9:52 AM)
+// ------------------------------------------------------------------ Home (17 Dec)
 static void nav_card_cb(lv_event_t *e) { show_dir((int)(intptr_t)lv_event_get_user_data(e), 1); }
 static lv_obj_t *nav_card(lv_obj_t *pg, const char *name, const char *sub, int page)
 {
@@ -663,14 +663,14 @@ static void build_home(lv_obj_t *pg)
     lv_obj_center(text(row(pg, 26), &inter_semibold_16, C_SUB, "0% = no click sound"));
     lv_obj_t *gap = row(pg, 10);
     (void)gap;
-    // the rest behind one row (owner, 21 Dec 12:53 PM): Strength and Click volume are what most want
+    // the rest behind one row (21 Dec): Strength and Click volume are what most want
     nav_card(pg, "Advanced", "Experimental, taps, chip settings", PG_ADV);
 }
-// Advanced: today's pages (owner, 20 Dec 12:30 PM): Experimental first, then Taps, then Settings
+// Advanced: today's pages (20 Dec): Experimental first, then Taps, then Settings
 static void build_adv(lv_obj_t *pg)
 {
     title(pg, "Advanced");
-    // Experimental (haptics phase 2, owner 17 Dec 1:10 PM): orange outline and a PHASE 2 badge
+    // Experimental (haptics phase 2, 17 Dec): orange outline and a PHASE 2 badge
     lv_obj_t *x = nav_card(pg, "Experimental", "Named haptics, like iOS", PG_EXP);
     lv_obj_set_style_border_color(x, lv_color_hex(C_ORANGE), 0);
     lv_obj_set_style_border_width(x, 2, 0);
@@ -687,7 +687,7 @@ static void build_adv(lv_obj_t *pg)
 }
 
 // ------------------------------------------------------------------ Experimental (haptics phase 2)
-// Owner, 17 Dec 1:06 / 1:10 PM (mock-up approved): named haptics like iOS (haptic_event.h). A list in
+// 17 Dec (mock-up approved): named haptics like iOS (haptic_event.h). A list in
 // three sections (tap to feel, hold to edit), a Feel pad (up = intensity, right = sharpness) and an
 // editor (a timeline of the haptic's events, Intensity and Sharpness for the selected one). The owner's
 // rule: these two sliders and the pad never give the standard 1 % slider clicks; lifting the finger
@@ -769,7 +769,7 @@ static void x_row_cb(lv_event_t *e)
 {
     int item = (int)(intptr_t)lv_event_get_user_data(e);
     if (lv_event_get_code(e) == LV_EVENT_LONG_PRESSED) { s_xitem = item; s_xsel = 0; show_dir(PG_XEDIT, 1); return; }
-    x_play_item(item);   // on touch-down: real time (owner, 17 Dec 2:05 PM); a hold then opens the editor
+    x_play_item(item);   // on touch-down: real time (17 Dec); a hold then opens the editor
 }
 // a dot per event: size = intensity, colour amber -> white-blue with sharpness; a buzz is a pill
 static void x_glyph(lv_obj_t *c, const hx_event_t *ev, int n)
@@ -980,7 +980,7 @@ static void x_play_edit(void)
     hx_pattern_t p = { name, snd, (uint8_t)s_xev_n, s_xev };
     if (haptic_ensure()) haptic_play_events(&p);
 }
-// Live while dragging (owner, 17 Dec 2:05 PM: it played only after the finger lifted): every value
+// Live while dragging (17 Dec: it played only after the finger lifted): every value
 // change plays the event at its new values, at most every HX_PAD_GAP_MS. Still no 1 % detents.
 static int64_t s_x_at;
 static void x_changed(void)
@@ -1232,7 +1232,7 @@ static void build_make(lv_obj_t *pg)
 }
 
 // ------------------------------------------------------------------ pages
-// iOS-style page change (owner, 16 Dec 6:27 PM): back slides the page out to the right over the
+// iOS-style page change (16 Dec): back slides the page out to the right over the
 // one it goes back to, which follows from -30 %; forward mirrors it. 250 ms, ease-out, and only
 // while it moves: the leaving page floats over (or under) the new one, then is emptied and hidden.
 #define SLIDE_MS   250
@@ -1251,8 +1251,8 @@ static void slide_exec(void *o, int32_t v)
     }
 }
 // The page a page goes back to (-1: Settings). Pages on the way back stay built while their
-// sub-page is open (hidden, not deleted), so a swipe back can show them underneath (owner, 17 Dec
-// 4:36-4:37 PM); they're rebuilt when gone back to, so their sliders and state are fresh.
+// sub-page is open (hidden, not deleted), so a swipe back can show them underneath (17 Dec);
+// they're rebuilt when gone back to, so their sliders and state are fresh.
 static int parent_of(int pg)
 {
     switch (pg) {
@@ -1292,7 +1292,7 @@ static void slide_finish_now(void)
 static void show_now(int page, int dir);
 static void show(int page) { show_now(page, 0); }
 // A tap's own page is rebuilt after its event has finished, never inside it: rebuilding deletes the
-// button whose callback is still running (a crash on 16 Dec 6:36 PM was heap corruption in the UI
+// button whose callback is still running (a crash on 16 Dec was heap corruption in the UI
 // task). Taps in the app go through here; hlab_show / hlab_shown (no tap) stay direct.
 static int s_pend_page = -1, s_pend_dir;
 static void show_async(void *u)
@@ -1426,7 +1426,7 @@ static void gesture_cb(lv_event_t *e)
 
 // The panel is a child of home, never a screen of its own: lv_screen_active() was always home, so this
 // said "not showing", every row tap also queued a tap Click, and the Click cut the row's pattern short
-// (owner, 16 Dec 9:56 PM: Music up / down no longer right). Shown = not hidden and on the glass.
+// (16 Dec: Music up / down no longer right). Shown = not hidden and on the glass.
 bool hlab_showing(void) { return s_panel && lv_obj_is_visible(s_panel); }
 void hlab_build(lv_obj_t *panel)
 {
@@ -1435,7 +1435,7 @@ void hlab_build(lv_obj_t *panel)
     mine_load();
     s_scroll = lv_obj_create(panel);
     lv_obj_remove_style_all(s_scroll);
-    // full height (owner, 17 Dec 11:29 AM: the bottom tenth was black); the swipe-up-to-close strip is a
+    // full height (17 Dec: the bottom tenth was black); the swipe-up-to-close strip is a
     // see-through layer on top that hands its touches to the panel, as the bare strip did
     lv_obj_set_size(s_scroll, 466, 466);
     lv_obj_set_pos(s_scroll, 0, 0);
@@ -1461,7 +1461,7 @@ void hlab_build(lv_obj_t *panel)
         lv_obj_add_flag(pg, LV_OBJ_FLAG_HIDDEN);
         s_page[k] = pg;
     }
-    // no close strip at the bottom edge: a pull down closes every app (nav.c pull_down_tick, owner 20 Dec 12:35 PM)
+    // no close strip at the bottom edge: a pull down closes every app (nav.c pull_down_tick, 20 Dec)
     s_play_timer = lv_timer_create(play_timer_cb, 40, NULL);
     lv_timer_pause(s_play_timer);
 }

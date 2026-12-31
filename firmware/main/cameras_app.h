@@ -1,6 +1,6 @@
-// Since 18 Dec 9:40 PM (owner's card): TWO pages, Today then Settings; the camera grid (page 1
+// Since 18 Dec: TWO pages, Today then Settings; the camera grid (page 1
 // below) is gone, its mute and Pause all now at the end of Settings.
-// The Cameras app (mockup firmware/mockups/cameras-app.png, OK'd 17 Dec 10:58 PM): a drawer app
+// The Cameras app (mockup firmware/mockups/cameras-app.png, OK'd 17 Dec): a drawer app
 // with three pages, swiped sideways. 1 Cameras: each camera's last picture and when, long-press
 // mutes it for an hour, Pause all 1 h. 2 Today: what the cameras flagged today with Claude's line
 // (family sightings counted, never shown); tap replays it full screen. 3 Settings: full screen,

@@ -1,4 +1,4 @@
-"""21 Dec 12:37 PM (owner): camera alerts reach the green dot in seconds. By day on battery the dot keeps Wi-Fi joined and
+"""21 Dec: camera alerts reach the green dot in seconds. By day on battery the dot keeps Wi-Fi joined and
 the chip sleeps between its beacons; at night, on the charger, awake and with the Mac out of reach the old rules hold."""
 import ctypes, pathlib, subprocess, tempfile, unittest
 

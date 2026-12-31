@@ -97,9 +97,9 @@ home left/right unchanged (14 ms, paced by the pal animation, not by drawing).
   14.5, alert tap to chat 22.2, Watching 33.1, Music open 13.3, page to Controls 40.8,
   Music swipe 36.6, Recent up 52.8, Speakers up 37.7, settings 20.2, home swipe 19.6.
 
-## 120 MHz flash and PSRAM (config/perf-120mhz.cfg; owner's go, 13 Dec 11:47 AM)
+## 120 MHz flash and PSRAM (config/perf-120mhz.cfg; owner's go, 13 Dec)
 
-**Not kept.** Owner, 12:30 PM: no 120 MHz. Rolled back at 12:33 PM to the 80 MHz set of the final
+**Not kept.** Owner: no 120 MHz. Rolled back at 12:33 PM to the 80 MHz set of the final
 commit (boot log: "esp_psram: Speed: 80MHz", app c8b9c57). The cfg file stays on the branch, unused.
 
 Flashed 12:01 PM with its own bootloader. Boot: "esp_psram: Speed: 120MHz", "SPI SRAM memory
@@ -188,7 +188,7 @@ The cache is not a lever: Meta uses the same 32 KB / 64 KB as we do.
 - secrets.cfg was only referenced in place by the build, never read or copied.
 - The serial command channel and test hooks exist only in builds with config/perf-serial.cfg.
 
-## Sign-off build (13 Dec 12:33 PM)
+## Sign-off build (13 Dec)
 
 perf/30fps c8b9c57 on dev fb776bf, 80 MHz, measurement build (config/perf-serial.cfg).
 tools/preflash.sh: all passed (12:13 PM). One full run 12:34-12:37 PM: 0 restarts, 0 panic or
@@ -199,7 +199,7 @@ config/perf-single-strip.cfg (one 48-line strip), config/perf-te-sync.cfg (libra
 config/perf-te-wait.cfg (our TE wait), config/perf-120mhz.cfg (120 MHz flash and PSRAM),
 config/perf-serial.cfg (serial test channel; on in the sign-off build, off in normal builds).
 
-## Open item: alerts, Music Recent and Speakers scroll at 40-50 ms (13 Dec 1:05 PM)
+## Open item: alerts, Music Recent and Speakers scroll at 40-50 ms (13 Dec)
 
 At 10:42 AM these measured 15.6, 4.5 and 12.5 ms; since about 11 AM they measure 41, 50 and
 39-46 ms. Ruled out by measurement: the title shadow (a test build without it: 42.5, 74.7,

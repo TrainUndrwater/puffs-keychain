@@ -1,5 +1,5 @@
-"""A drawing in a call (owner, 22 Dec 12:24 PM, -80 dBm): the sound stuttered while a picture came in, and refining it
-("make it hazier, like a Glimmer Glass filter") went nowhere. The voice comes first now (the draw task below every
+"""A drawing in a call (22 Dec, -80 dBm): the sound stuttered while a picture came in, and refining it
+(the old one goes hazy) went nowhere. The voice comes first now (the draw task below every
 sound task, its answer read in paced pieces during a call), and a newer ask replaces the one being drawn."""
 import ctypes
 import pathlib

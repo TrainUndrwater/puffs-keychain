@@ -1,4 +1,4 @@
-"""20 Dec 7:01 PM: plugging in USB plays "Purr, quick" (Music up from 19 Dec 3:41 PM). Once per real plug-in,
+"""20 Dec: plugging in USB plays "Purr, quick" (Music up from 19 Dec). Once per real plug-in,
 3 s apart at most, never on a cable's bounce, in the quiet hours, at boot, over the Haptics app or another buzz."""
 import ctypes, pathlib, subprocess, tempfile, unittest
 

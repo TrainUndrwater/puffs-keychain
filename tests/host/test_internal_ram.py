@@ -1,4 +1,4 @@
-"""19 Dec 1:13 PM: a Wi-Fi flash failed "no room for the task" (internal RAM, largest block ~7 KB).
+"""19 Dec: a Wi-Fi flash failed "no room for the task" (internal RAM, largest block ~7 KB).
 Big static buffers that need neither DMA nor an interrupt live in PSRAM (EXT_RAM_BSS_ATTR)."""
 import pathlib
 import unittest

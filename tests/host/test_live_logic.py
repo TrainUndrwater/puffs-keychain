@@ -1,4 +1,4 @@
-"""Live voice on the keychain (owner, 21 Dec 2026): the Mac's frames, hanging up by itself, the sound
+"""Live voice on the keychain (21 Dec 2026): the Mac's frames, hanging up by itself, the sound
 waiting for the speaker, and that press-to-talk stays turn by turn."""
 import subprocess, tempfile, unittest
 from pathlib import Path

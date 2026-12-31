@@ -1,4 +1,4 @@
-"""Accept / Decline on an invite set your PARTSTAT on the real Fastmail event (owner, 22 Dec 10:15 PM). Mocked server."""
+"""Accept / Decline on an invite set your PARTSTAT on the real Fastmail event (22 Dec). Mocked server."""
 import io
 import json
 import sys
@@ -121,7 +121,7 @@ class Rsvp(unittest.TestCase):
             cd.rsvp(INVITE, "accepted", server(FakeFastmail([], auth_ok=False)), now=0, log=lambda *_: None)
 
     def test_sign_in_never_asks_the_root(self):
-        """Owner, 23 Dec: setup said "PROPFIND 404" (it asked "/", which Fastmail doesn't serve)."""
+        """23 Dec: setup said "PROPFIND 404" (it asked "/", which Fastmail doesn't serve)."""
         f = FakeFastmail([])
         self.assertEqual(server(f).me(), ("/dav/calendars/user/me/", {ME}))
         self.assertEqual(f.calls[0], ("PROPFIND", "https://caldav.fastmail.com/dav/calendars"))

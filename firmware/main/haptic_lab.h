@@ -1,4 +1,4 @@
-// The Haptics lab app (haptic_lab.c): a panel nav.c opens from Settings (owner, 21 Dec 12:53 PM).
+// The Haptics lab app (haptic_lab.c): a panel nav.c opens from Settings (21 Dec).
 #pragma once
 #include <stdbool.h>
 #include "lvgl.h"

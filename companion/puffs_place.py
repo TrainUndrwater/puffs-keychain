@@ -1,5 +1,5 @@
-"""The place card (owner, 22 Dec 1:12 PM: "Build a maps card ... about a location"; 1:16 PM: "Apple Maps with drive
-time ... always from my home address"; 1:17 PM: "just build the Mac version with a card fallback").
+"""The place card (22 Dec: a card about a location; Apple Maps with the drive time from home;
+the Mac makes it, with a plain card as fallback).
 
 When Puffs talks about a specific place someone could go to, the brain calls show_place (the Claude talk path, the
 GPT call's CallTools, and Puffs' own tools with the Mac off). Here, with the Mac on:
@@ -49,7 +49,7 @@ DESCRIPTION = (
     "park, venue, landmark, address), with its name and city, and its street address if you know it. Then answer in "
     "one or two short spoken sentences; don't read the address out, it's on the card.")
 PROPS = {
-    "name": {"type": "string", "description": "The place's name, e.g. 'Space Needle'"},
+    "name": {"type": "string", "description": "The place's name, e.g. 'Eiffel Tower'"},
     "address": {"type": "string", "description": "Street address and city if known, else just the city"},
     "lat": {"type": "number", "description": "Latitude if you know it, else 0"},
     "lon": {"type": "number", "description": "Longitude if you know it, else 0"},
@@ -62,7 +62,7 @@ NOT_FOUND = "Shown as a card without a map (the Mac couldn't find it on the map)
 # the push-to-talk prompt's rule (puffs_bridge VOICE_STYLE)
 RULE = "When you name a specific place someone could go to, call show_place with its name and city. "
 
-# A street address in a reply, when no tool was called: "4100 First Avenue South", "400 Broad St", "85 Pike Street"
+# A street address in a reply, when no tool was called: "4100 Third Avenue South", "400 Cedar St", "85 Main Street"
 STREET_RE = re.compile(
     r"\b(\d{1,6}(?:-\d{1,5})?\s+(?:(?:[NSEW]|North|South|East|West|NE|NW|SE|SW)\.?\s+)?"
     r"(?:[A-Z0-9][\w'.-]*\s+){0,4}?"
@@ -73,7 +73,7 @@ ORDINALS = ("First", "Second", "Third", "Fourth", "Fifth", "Sixth", "Seventh", "
 
 
 def street_address(text: str) -> str | None:
-    """The first street address in a reply ("... at 4100 First Avenue South."), or None."""
+    """The first street address in a reply ("... at 4100 Third Avenue South."), or None."""
     m = STREET_RE.search(text or "")
     if not m:
         return None
@@ -240,7 +240,7 @@ class Places:
         home = plain(self.cfg.get("home_address"), 160)
         ask = {"name": name, "address": address, "lat": num(args.get("lat")), "lon": num(args.get("lon")),
                "sizes": SIZES, "dark": False}
-        fixed = coords(self.cfg.get("home_coords"))     # the one home (owner, 22 Dec 3:38 PM), no geocoding
+        fixed = coords(self.cfg.get("home_coords"))     # the one home (22 Dec), no geocoding
         if fixed:
             home = home or "home"
             ask["home_lat"], ask["home_lon"] = fixed
@@ -270,8 +270,8 @@ class Places:
         return c, SHOWN.format(drive=f", with a {c['drive']} from home" if "drive" in c else ""), False
 
 
-if __name__ == "__main__":   # a quick look on this Mac: python3 puffs_place.py "Space Needle" "Seattle"
+if __name__ == "__main__":   # a quick look on this Mac: python3 puffs_place.py "Golden Gate Bridge" "San Francisco"
     import sys
     p = Places({}, cache=Path(tempfile.mkdtemp()))
-    print(json.dumps(p.show({"name": sys.argv[1] if len(sys.argv) > 1 else "Space Needle",
-                             "address": sys.argv[2] if len(sys.argv) > 2 else "Seattle"}), indent=1))
+    print(json.dumps(p.show({"name": sys.argv[1] if len(sys.argv) > 1 else "Golden Gate Bridge",
+                             "address": sys.argv[2] if len(sys.argv) > 2 else "San Francisco"}), indent=1))

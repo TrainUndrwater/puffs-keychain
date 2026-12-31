@@ -1,6 +1,6 @@
 """No standing "can't reach your Mac" notice in Messages; an ask that needs the Mac says so, and only then.
 
-29 Dec 2026, 7:20 AM: remove the Mac disconnected message from Messages, since it's no longer required."""
+29 Dec 2026: remove the Mac disconnected message from Messages, since it's no longer required."""
 import ctypes
 import pathlib
 import re

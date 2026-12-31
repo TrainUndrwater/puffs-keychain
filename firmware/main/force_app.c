@@ -3,7 +3,7 @@
 //   Teach     40 presses, one thing asked at a time, where the dot is (30 Dec): firm holds, pushes on landing, taps, slides; no pop. Each
 //             one's whole map is recorded, the rule comes from the record, on the Mac
 //   Practice  a push pops, as it does everywhere, and a card springs up
-//   Feel      the four pops (ui_micro.c): a tap plays one and it's THE pop from then on (29 Dec 8:20 PM)
+//   Feel      the four pops (ui_micro.c): a tap plays one and it's THE pop from then on (29 Dec)
 // It opens on Teach till it was taught, then on Practice. While either runs no touch is read but by them: a swipe (two in Teach), a while with no
 // finger, sleep, a call or an alert ends it, and the buttons are there. Nothing runs while it's closed.
 #include "force_app.h"

@@ -1,4 +1,4 @@
-"""Silent's bell (16 Dec 6:17 PM): the one-shot ring's timing (bell_anim.c) against the person's
+"""Silent's bell (16 Dec): the one-shot ring's timing (bell_anim.c) against the person's
 numbers, the pre-drawn frames (tools/make_bell_icon.py -> icon_bell.c) matching it, and the
 wiring: the drawer pill rings on a tap, the home status icon never animates."""
 import ctypes, math, re, subprocess, tempfile, unittest

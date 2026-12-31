@@ -158,7 +158,7 @@ def main(argv: list[str]) -> int:
         problems += scan_diff(git("diff", "--cached", "--unified=0"), "")
         problems += private_word_problems(git("diff", "--cached", "--unified=0"), "")
 
-    # family pictures never go into git (owner, 21 Dec 2:38 PM): any avatar/family-* path, tracked or staged
+    # family pictures never go into git (21 Dec): any avatar/family-* path, tracked or staged
     for path in git("ls-files", "--cached", "--", "avatar").splitlines():
         if is_private_avatar(path):
             problems.append(f"family picture would be in git: {path}")

@@ -1,4 +1,4 @@
-"""mem_rescue says what kind of memory failed (28 Dec 19:40:48: 103 failed 8192 B asks, all internal, as a call
+"""mem_rescue says what kind of memory failed (28 Dec: 103 failed 8192 B asks, all internal, as a call
 started; the line read as a PSRAM rescue): the last failed ask's kind and a count per kind since the last line."""
 import ctypes, pathlib, subprocess, tempfile, unittest
 

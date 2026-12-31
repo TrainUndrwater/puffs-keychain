@@ -1,8 +1,8 @@
-"""What a live call shares with the rest of Puffs (owner, 21 Dec 10:48 AM: a full lift and shift):
+"""What a live call shares with the rest of Puffs (21 Dec: a full lift and shift):
 the last minutes of talk, the camera video or alert it is about, and what was said, afterwards.
 
 Live calls go to OpenAI, which can keep them for 30 days unless zero data retention is approved. The owner
-doesn't want that for personal data (21 Dec 10:53 AM), so a call starts with nothing at all until:
+doesn't want that for personal data (21 Dec), so a call starts with nothing at all until:
   "voice_personal"  the recent talk, notes, lists and memories (off); the two below need it too
   "voice_private"   mail, calendar and email drafts (off)
   "voice_cameras"   what the cameras and alerts said, with the names in it (off)
@@ -23,7 +23,7 @@ from pathlib import Path
 
 import puffs_sonos
 
-CALLS_FILE = Path("~/Documents/Puffs/Logs/live-calls.jsonl").expanduser()   # with the rest of Puffs (owner, 20 Dec)
+CALLS_FILE = Path("~/Documents/Puffs/Logs/live-calls.jsonl").expanduser()   # with the rest of Puffs (20 Dec)
 KEEP_CALLS = 1000
 MOST_TURNS, MOST_CHARS = 12, 600          # of the talk before a call
 MOST_BACK = 12                            # exchanges of a call kept for the next asks; the chat log has them all
@@ -98,8 +98,8 @@ def repeat_said(now: float | None = None) -> None:
 
 
 def drawn_again(last, subject: str, animated: bool, now: float | None = None) -> bool:
-    """The same picture again, just after it was drawn: the next call reads the ask in the talk it carries
-   . A changed picture (fewer than half its words
+    """The same picture again, just after it was drawn: the next call reads the ask in the talk it carries.
+   A changed picture (fewer than half its words
     the same), or the still one again moving, goes through; so does an explicit "again" (CallTools.again)."""
     if not last or (now if now is not None else time.monotonic()) - last[0] > DRAW_AGAIN_S or last[2] != animated:
         return False
@@ -252,7 +252,7 @@ class About:
         if cfg.get("voice_personal") is not True or cfg.get("voice_cameras") is not True:
             return
         last = getattr(brain, "last_about", None) if brain is not None and not brain._fresh() else None
-        if not eid and last:              # "no, that was my wife", said by starting a call
+        if not eid and last:              # a correction, said by starting a call
             eid, self.said = last["id"], last["said"]
         if eid and cameras is not None and cameras.knows(eid):
             self.eid, self.cameras, self.text = eid, cameras, cameras.asking(eid)
@@ -409,7 +409,7 @@ class Finder:
         return 200, b'{"ok": true}'
 
 
-# What kind of music a name is (27 Dec 7:40 PM: a playlist asked for by its bare title reached Sonos as only that, and a made-up station
+# What kind of music a name is (27 Dec: a playlist asked for by its bare title reached Sonos as only that, and a made-up station
 # by that name was started in place of the playlist; Sonos said yes and nothing loaded). The kind goes along in the words
 # Sonos' search gets; a name whose kind isn't known is a playlist, a station only when they ask for one.
 KINDS = ("playlist", "album", "song", "artist", "station")
@@ -440,7 +440,7 @@ class CallTools:
               "press talk. Only when they ask to switch to Anthropic or Claude, or to stop using OpenAI or GPT.",
               "input_schema": {"type": "object", "properties": {}, "additionalProperties": False}}
 
-    # a list for their screen (owner, 22 Dec 12:23 PM: a recipe's ingredients and steps): the voice can't carry it
+    # a list for their screen (22 Dec: a recipe's ingredients and steps): the voice can't carry it
     SHOW = {"name": "show_text", "description": "Show a list on their screen in Messages, as Puffs' message: for an answer "
             "that is naturally a list or steps (a recipe, directions, a checklist). Short Markdown only: \"## Heading\" "
             "lines, \"- item\" lines, \"1. step\" lines; no tables or links. Then say one or two sentences, never the list.",
@@ -648,7 +648,7 @@ class CallTools:
             self._tell(card=self._tools.music_card)
             self._tools.music_card = None
         d = getattr(self._tools, "last_draft", None)
-        if name in ("draft_email", "draft_read") and d:     # the email itself, whole, in Messages (owner, 21 Dec 7:04 PM)
+        if name in ("draft_email", "draft_read") and d:     # the email itself, whole, in Messages (21 Dec)
             to = ", ".join(d.get("to") or [])
             head = (f"To: {to}\n" if to else "") + (f"Subject: {d.get('subject')}\n" if d.get("subject") else "")
             self._tell(draft=(head + "\n" + str(d.get("body") or "").strip()).strip()[:4000])

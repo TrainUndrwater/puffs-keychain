@@ -103,7 +103,7 @@ class InACall(unittest.TestCase):
         self.assertEqual(f.answer(b"nonsense")[0], 400)
 
     def test_a_title_goes_out_as_a_playlist_never_a_made_up_station(self):
-        """27 Dec 7:40 PM: a playlist asked for by its bare title started a station by that name."""
+        """27 Dec: a playlist asked for by its bare title started a station by that name."""
         for kind, query, sent in (("playlist", "Quiet Lanterns", "the playlist Quiet Lanterns"), (None, "Quiet Lanterns", "the playlist Quiet Lanterns"),
                                   ("mood", "relaxing classical", "the playlist relaxing classical"), ("artist", "Otter Band", "Otter Band"),
                                   ("album", "Moonlit Otters", "the album Moonlit Otters"), ("song", "Tide by Otter Band", "Tide by Otter Band"),

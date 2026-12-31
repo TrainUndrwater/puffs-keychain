@@ -1,4 +1,4 @@
-"""27 Dec 9:15: a face upload (PUT /api/sprites/<pal>/<file>) held the home face still for about a minute while the
+"""27 Dec: a face upload (PUT /api/sprites/<pal>/<file>) held the home face still for about a minute while the
 owner used Puffs. Now an upload gives way: refused with 409 "in use: touched N s ago" within 3 min of a touch (or a
 button, the dock, a call), stopped between receive blocks when a touch comes mid-file (the .part goes, the socket
 closes), and the face is held only while a 64 KB stash is written to the card. tools/puffs_upload_pals.py waits

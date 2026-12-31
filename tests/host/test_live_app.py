@@ -1,4 +1,4 @@
-"""The Live app (owner, 21 Dec 2026): in the build, hangs up when you leave, and shares the mics and speaker with nothing."""
+"""The Live app (21 Dec 2026): in the build, hangs up when you leave, and shares the mics and speaker with nothing."""
 import re
 import unittest
 from pathlib import Path
@@ -13,7 +13,7 @@ class LiveApp(unittest.TestCase):
         for f in ("live.c", "live_logic.c", "live_rtc.c", "live_app.c"):
             self.assertIn(f'"{f}"', c)
             self.assertTrue((M / f).exists(), f)
-        # no Live tile (owner, 21 Dec 12:53 PM): its icon stays on disk, out of the build
+        # no Live tile (21 Dec): its icon stays on disk, out of the build
         self.assertTrue((M / "icon_live.c").exists())
         self.assertNotIn('"icon_live.c"', c)
         # one list on each side, same voices, same order; it fits Settings' rows, and live.c has no list of its own
@@ -27,7 +27,7 @@ class LiveApp(unittest.TestCase):
             self.assertNotIn(f'"{v}"', rd("live.c"))
         self.assertIn("default y", rd("Kconfig.projbuild").split("config PUFFS_LIVE_VOICE")[1].split("help")[0])
 
-    def test_no_live_app_panel(self):   # owner, 21 Dec 12:53 PM: Live is the AI page's OpenAI side, not a drawer app
+    def test_no_live_app_panel(self):   # 21 Dec: Live is the AI page's OpenAI side, not a drawer app
         nav = rd("nav.c")
         for gone in ("live_open_panel", "s_livep", "icon_live", "TILE_LIVE", "liveapp_"):
             self.assertNotIn(gone, nav)
@@ -47,7 +47,7 @@ class LiveApp(unittest.TestCase):
         self.assertIn("if (audio_incognito() || talk_busy() || atomic_exchange(&s_busy, true)) return false;", rd("live.c"))
 
     def test_the_key_is_never_built_in(self):
-        # 21 Dec 6:59-7:00 PM the owner let Puffs keep a copy of the Mac's key for calls while the Mac is off
+        # 21 Dec the owner let Puffs keep a copy of the Mac's key for calls while the Mac is off
         # (tests/host/test_mac_off_calls.py). It comes only from the Mac at run time: never in the build or a setting,
         # and only live.c's call by itself talks to OpenAI with it
         for f in ("live.c", "live_app.c", "live_logic.c", "live_rtc.c", "live_kit.c", "live_kit_logic.c"):
@@ -138,7 +138,7 @@ class GptVoice(unittest.TestCase):
         self.assertIn("call_look(false);", off[:off.index("\n}\n")])
         self.assertIn("(voicechat_moving() && !live_busy())", rd("nav.c"))   # new bubbles still slide up
 
-    # the owner's mock-up "Live voice in Messages", approved 21 Dec 11:14 AM
+    # the owner's mock-up, approved 21 Dec
     def body(self, src, head):
         self.assertIn(head, src)
         f = src[src.index(head):]
@@ -163,12 +163,12 @@ class GptVoice(unittest.TestCase):
     def test_the_strip_says_who_speaks_and_hangs_up_in_orange(self):
         v = rd("voicechat.c")
         self.assertIn("c565(s_call && live_speaking() ? VC_PUFFS_RGB : VC_STRIP_RGB)", v)
-        self.assertIn("#define VC_PUFFS_RGB VC_STRIP_RGB", v)   # white while Puffs speaks (owner, 21 Dec 7:04 PM)
+        self.assertIn("#define VC_PUFFS_RGB VC_STRIP_RGB", v)   # white while Puffs speaks (21 Dec)
         self.assertNotIn("F2C894", v.replace("warm 0xF2C894 from", ""))
         look = self.body(v, "static void call_look(bool on)")
         self.assertIn("hide(s_send_go, true);", look)                                      # never the arrow
         self.assertIn("hide(s_send_end, false);", look)                                    # a white square
-        self.assertIn("lv_obj_set_style_bg_color(s_send, lv_color_hex(VC_STOP), 0);", look)   # in every turn (22 Dec 9:23 PM)
+        self.assertIn("lv_obj_set_style_bg_color(s_send, lv_color_hex(VC_STOP), 0);", look)   # in every turn (22 Dec)
         self.assertRegex(v, r"#define VC_STOP +0xFF9F0A")
         self.assertIn("s_send = circle(s_ov, VC_STOP_D, VC_STOP);", v)   # 68 px in the glass bar (27 Dec)
         end = self.body(v, "static void rec_end(int64_t now)")
@@ -178,7 +178,7 @@ class GptVoice(unittest.TestCase):
 
     def test_the_call_leaves_a_line_that_it_ended(self):
         n, c = rd("nav.c"), rd("live_chat.c")
-        self.assertNotIn("Live • GPT", n)   # (owner, 21 Dec 11:59 AM: "get rid of GPT Live within messages")
+        self.assertNotIn("Live • GPT", n)   # (21 Dec)
         self.assertIn('"%sCall ended", n', c)   # no length (30 Dec)
         self.assertNotIn("Call ended •", c)
         self.assertEqual((c.count("nav_chat_live_call(true);"), c.count("nav_chat_live_call(false);")), (1, 1))
@@ -186,7 +186,7 @@ class GptVoice(unittest.TestCase):
         self.assertLess(press.index("voicechat_live(true);"), press.index("nav_chat_live_call(true);"))   # the strip, then Messages behind it
         self.assertIn("settle(SHEET_CHAT, true);", self.body(n, "void nav_chat_live_open(void)"))        # the shared sheet
         flush = self.body(n, "static void notes_flush(void)   // display lock held\n{")
-        # owner, 21 Dec 11:31 AM: more space above it, and white
+        # 21 Dec: more space above it, and white
         self.assertIn("chat_row(s_note_call ? KIND_CALL : KIND_LINE);", flush)
         self.assertIn("uint32_t c = s_light ? 0x000000 : 0xFFFFFF;", flush)
         self.assertIn("regroup();", flush)
@@ -199,7 +199,7 @@ class GptVoice(unittest.TestCase):
         n = rd("nav.c")
         self.assertIn("nav_chat_weather(json);", self.body(n, "void nav_chat_live_card(const char *json)"))
         self.assertIn("if (s_turn != TURN_REPLYING || !s_live) start_reply();", self.body(n, "void nav_chat_live_say(const char *more)"))
-        # but after a weather card its words are only spoken (22 Dec 9:03 AM: test_media_bubble WeatherTurnIsSpokenNotTyped)
+        # but after a weather card its words are only spoken (22 Dec: test_media_bubble WeatherTurnIsSpokenNotTyped)
         self.assertIn("if (s_said_by_card) { bsp_display_unlock(); return; }", self.body(n, "void nav_chat_live_say(const char *more)"))
 
     def test_a_call_leaves_time_for_buzzes_and_for_messages_to_move(self):
@@ -259,7 +259,7 @@ class GptVoice(unittest.TestCase):
         self.assertIn('"Couldn\'t play %s"', v)
         self.assertIn("/live/hello?voice=%s", v)
 
-    def test_the_switch_is_on_the_ai_page(self):   # owner, 21 Dec 12:53 PM: two check rows on Settings > AI
+    def test_the_switch_is_on_the_ai_page(self):   # 21 Dec: two check rows on Settings > AI
         nav = rd("nav.c")
         ai = nav[nav.index('m_title(pg, "AI", true);'):nav.index("// SOUND & VOICE: Volume")]
         for n in ('"Mac + Anthropic"', '"Voices run on your Mac"', '"OpenAI"', '"Live voice, like a phone call"',
@@ -277,7 +277,7 @@ class GptVoice(unittest.TestCase):
         f = nav[nav.index("static void voice_side_cb(lv_event_t *e)"):]
         self.assertIn("voices_ask_gpt(gpt);", f[:f.index("\n}\n")])
 
-    # owner, 21 Dec 11:24 AM: one main switch, the Mac's; the keychain asks for a change and follows what the Mac says
+    # 21 Dec: one main switch, the Mac's; the keychain asks for a change and follows what the Mac says
     @staticmethod
     def part(s, head):
         f = s[s.index(head):]

@@ -1,6 +1,6 @@
 """Messages always shows one of its two talk controls: the microphone, or the talking bar in its place.
 
-29 Dec 2026, 7:20 AM: the microphone was gone in Messages after an animated drawing. The bar was hidden once as
+29 Dec 2026: the microphone was gone in Messages after an animated drawing. The bar was hidden once as
 Messages started down and never shown again, and the microphone waited for the call to end: a pull that sprang back
 mid-call left neither. The real rule (vc_bar_away) is compiled and run over each case, tick by tick."""
 import ctypes

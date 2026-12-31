@@ -1,5 +1,5 @@
 """text_opa is inherited in LVGL: a label made inside an object that sets text_opa below COVER draws
-at that opacity unless it sets its own (19 Dec 7:53 AM: Music's white titles read grey because the
+at that opacity unless it sets its own (19 Dec: Music's white titles read grey because the
 front label sat inside its 35 % shadow). Sweep: every object given a partial text_opa either has no
 child made in it, or the child sets LV_OPA_COVER."""
 import pathlib, re, unittest

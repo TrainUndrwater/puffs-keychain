@@ -195,7 +195,7 @@ class Presence(unittest.TestCase):
             self.assertIn(w, end)
         self.assertNotIn("return", teach)                         # one way out
         self.assertEqual(read("sync.c").count('"teach.log"'), 2)
-        for gone in ("Signal test", "Try it\"", "tsig_test", "xTaskCreate", '"motion.h"', "motion_", "haptic_play"):   # 29 Dec 5:32 PM: Teach and Practice, on the signal alone
+        for gone in ("Signal test", "Try it\"", "tsig_test", "xTaskCreate", '"motion.h"', "motion_", "haptic_play"):   # 29 Dec: Teach and Practice, on the signal alone
             self.assertNotIn(gone, app)
         self.assertNotIn("force_logic", cm)
         self.assertNotIn("haptic_stop", app)                    # nothing here cuts a buzz short (29 Dec: the let-go's cut the pop's)

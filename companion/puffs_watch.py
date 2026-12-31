@@ -7,7 +7,7 @@ looks at the to-do list, asks Claude which items need you, and keeps each one
 as a short spoken question. It also runs the web watches you start by voice.
 The keychain polls GET /watch for the count. New mail is not checked (30 Dec).
 
-Rules (owner, 9 Dec):
+Rules (9 Dec):
   * Puffs never sends mail. A yes makes ONE draft per item (puffs_mail), and
     every change replaces that same draft. You send it yourself.
   * Only short lines are spoken; drafts are shown, not read out.
@@ -78,7 +78,7 @@ their own words and order, only tidied (filler and grammar). Answer with the ful
 
 # ---------------------------------------------------------------- your own watches
 # "Watch for Dana's email about the lease", "tell me if the Lego calendar drops
-# under $30": started by voice, confirmed with Watch it (owner, 9 Dec). Stored in
+# under $30": started by voice, confirmed with Watch it (9 Dec). Stored in
 # watch.json with the rest (never in git). Puffs never sends or buys.
 WATCH_MAX = 10
 WATCH_EVERY = {"15min": 15, "hourly": 60, "daily": 1440}
@@ -173,7 +173,7 @@ class Watcher:
             if w["source"] == "mail" and w["status"] in ("active", "proposed"):
                 w.update(status="paused", latest="New email isn't checked anymore")
         self._wake = threading.Event()
-        # Accept / Decline on an invite: the RSVP on the real event (owner, 22 Dec 5:44 PM: Accept drafted a mail).
+        # Accept / Decline on an invite: the RSVP on the real event (22 Dec: Accept drafted a mail).
         # rsvp(item, "accepted" | "declined") -> True once the calendar took it, False if it couldn't; None: no
         # calendar connection here. Never a draft, never a sent mail. tick: what the Saved tick says after it.
         self.rsvp = None
@@ -196,7 +196,7 @@ class Watcher:
 
     def _claude(self, system: str, user: str, max_tokens: int = 1500, background: bool = False) -> str:
         """background = the sorting Puffs does on its own (to-do items, watch matching): it stops with
-        the month's money for extras, and runs on Haiku (owner, 18 Dec 10:29 AM, to fit $5 a month;
+        the month's money for extras, and runs on Haiku (18 Dec, to fit $5 a month;
         "watch_model" in config.json changes it, "" = the talk model)."""
         import puffs_llm
         budget = getattr(self, "budget", None)
@@ -292,7 +292,7 @@ class Watcher:
     # -------------------------------------------------------------- the keychain
     @staticmethod
     def alert_type(i: dict) -> str:
-        """Which three buttons an alert gets on the keychain (owner, 11 Dec 8:13):
+        """Which three buttons an alert gets on the keychain (11 Dec):
         invite (Decline / Accept), reply (Skip / Draft reply), question (No / Yes),
         todo (Snooze / Done), watch (Stop watching / Got it); each with Ask."""
         q = (i.get("question") or "").lower()
@@ -370,7 +370,7 @@ class Watcher:
                       "at": int(i["ts"]),   # the exact time, for the card (age_min alone drifted a minute, 18 Dec)
                       "kind": "hit" if i.get("watch") and not i.get("to_addr") else "", "type": self.alert_type(i),
                       **({"camera": i["camera"]} if i.get("camera") else {})}
-                     # newest first (owner, 18 Dec 7:50 AM: new alerts at the top of the stack)
+                     # newest first (18 Dec: new alerts at the top of the stack)
                      for i in sorted(self.state["items"], key=lambda i: -i.get("ts", 0))
                      if i.get("snooze_until", 0) <= now and not i.get("chat_draft")]
             watches = [{"id": w["id"], "title": w["title"], "line": self._w_short(w), "status": self.watch_line(w["id"]),
@@ -418,7 +418,7 @@ class Watcher:
 
     def adopt_chat_draft(self, d: dict) -> str:
         """An email draft Puffs wrote in a reply (draft_email): reviewed and
-        changed on the keychain's draft screen like Watching's (owner, 11 Dec),
+        changed on the keychain's draft screen like Watching's (11 Dec),
         without becoming a Watching card. Changes go through draft_email, so
         the vault note and the mail draft stay one and the same."""
         with self.lock:
@@ -518,11 +518,11 @@ class Watcher:
         log(f"heard {said!r} -> {intent}")
         if it.get("chat_draft") and intent in ("no", "snooze", "rule"):
             # a draft they asked for: "I don't want ..." is a change to it, not "skip this"
-            # (owner, 11 Dec: "I don't want you to ..." closed the draft)
+            # (11 Dec: a change that starts with "I don't want" closed the draft)
             intent = "edit"
             out = {"intent": "edit", "say": "Updated."}
         if it.get("chat_draft") and in_draft and intent == "yes":
-            intent = "handled"   # "looks good, save it": done (owner, 11 Dec: it kept listening)
+            intent = "handled"   # "looks good, save it": done (11 Dec: it kept listening)
         if it.get("chat_draft") and intent == "handled":
             # a draft they asked for: nothing to mark or mute, and it's never deleted
             with self.lock:
@@ -655,7 +655,7 @@ class Watcher:
         return len(self.state["watches"]) < n
 
     def alerts_for_brain(self) -> tuple[str, set]:
-        """Alerts waiting on the person, for the chat (owner, 11 Dec: all conversation in one
+        """Alerts waiting on the person, for the chat (11 Dec: all conversation in one
         chat). Returns (text for the brain, addresses a reply may go to)."""
         now = time.time()
         with self.lock:
@@ -681,8 +681,8 @@ class Watcher:
                 "'Okay.' Never answer an alert they didn't mean.", addrs)
 
     def about_alert(self, iid: str) -> str:
-        """What a question asked with Ask under an alert is about (owner, 11 Dec 9:36: "who is
-        Sam?" got "I'm not sure"): the alert's own words and details, for the brain."""
+        """What a question asked with Ask under an alert is about (11 Dec: a question about a name in it
+         got "I'm not sure"): the alert's own words and details, for the brain."""
         with self.lock:
             it = self._item(iid)
             it = dict(it) if it else None
@@ -697,7 +697,7 @@ class Watcher:
             self.state["chat_shown"] = {"id": iid, "at": time.time()}
 
     def pause(self, wid: str, on: bool) -> bool:
-        """Pause or resume a watch from the Watching app (owner, 11 Dec 6:18): a paused
+        """Pause or resume a watch from the Watching app (11 Dec): a paused
         watch keeps its place in the list but isn't checked."""
         with self.lock:
             w = self._w(wid)
@@ -724,7 +724,7 @@ class Watcher:
                          at: float | None = None) -> None:
         """A camera saw something worth telling you (puffs_cameras): it joins Waiting on you
         as a "watch" alert (Stop watching / Got it), newest camera alert per camera only.
-        The card (owner, 18 Dec 7:08 AM, camera-card-v2.png): what happened, then where."""
+        The card (18 Dec, camera-card-v2.png): what happened, then where."""
         with self.lock:
             src = _short(place or where, 24) or "Camera"   # "Driveway", not "1. Driveway camera"
             self.state["items"] = [i for i in self.state["items"]

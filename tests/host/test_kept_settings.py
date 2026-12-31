@@ -1,5 +1,5 @@
-"""Fixes that a merge or an old build folder could quietly drop (person, 17 Dec 7:03 PM:
-"add a test for it ... small point releases"): each has a test here or beside its feature."""
+"""Fixes that a merge or an old build folder could quietly drop (person, 17 Dec:
+small tests for small releases): each has a test here or beside its feature."""
 import subprocess, sys, tempfile, unittest
 from pathlib import Path
 
@@ -46,7 +46,7 @@ class LvglTask(unittest.TestCase):
 
 
 class SwipeIntoChat(unittest.TestCase):
-    """16 Dec 3:54 PM (9aa70bf): 40 px toward open opens the chat; a flick too quick to track opens it too."""
+    """16 Dec (9aa70bf): 40 px toward open opens the chat; a flick too quick to track opens it too."""
     def test_short_pull(self):
         n = (FW / "nav.c").read_text()
         self.assertIn("#define SHEET_OPEN_PX 40", n)
@@ -58,18 +58,18 @@ class SwipeIntoChat(unittest.TestCase):
 
 
 class ChatOpensMidScreen(unittest.TestCase):
-    """17 Dec 7:02 PM: the newest message ended at the middle. SUPERSEDED 19 Dec 8:33 AM (owner,
-    "All of Messages", chat-bottom.png): opening goes to the bottom like everything else."""
+    """17 Dec: the newest message ended at the middle. SUPERSEDED 19 Dec,
+    chat-bottom.png): opening goes to the bottom like everything else."""
     def test_open_paths(self):
         n = (FW / "nav.c").read_text()
         self.assertNotIn("CHAT_MID_Y", n)
         self.assertIn("static void scroll_open_mid(void) { scroll_newest(); }", n)
-        self.assertEqual(n.count("scroll_open_mid();"), 2)   # the Chat tile, Music's edge swipe (19 Dec 2:18 PM: a pull down on home is Alerts)
+        self.assertEqual(n.count("scroll_open_mid();"), 2)   # the Chat tile, Music's edge swipe (19 Dec: a pull down on home is Alerts)
 
 
 class PalStillUnderSheets(unittest.TestCase):
     """The pal stops animating while a sheet is out or moving (no pal frames to redraw under it);
-    checked 17 Dec 7:20 PM when the swipe into chat felt janky."""
+    checked 17 Dec when the swipe into chat felt janky."""
     def test_holds(self):
         n = (FW / "nav.c").read_text()
         self.assertIn("sprites_hold(HOLD_DRAG, true);", n)      # Apps rising
@@ -80,8 +80,8 @@ class PalStillUnderSheets(unittest.TestCase):
 
 
 class HeapPoisoningOff(unittest.TestCase):
-    """17 Dec 7:20 PM it went on to hunt the PSRAM overrun; that was the AEC buffer (601ddc4). 19 Dec (memory
-    research, owner 3:11 PM): off again, ~18 KB of internal RAM back."""
+    """17 Dec it went on to hunt the PSRAM overrun; that was the AEC buffer (601ddc4). 19 Dec (memory
+    research): off again, ~18 KB of internal RAM back."""
     def test_defaults(self):
         d = (ROOT / "firmware" / "sdkconfig.defaults").read_text()
         self.assertNotIn("\nCONFIG_HEAP_POISONING_LIGHT=y", d)
@@ -98,7 +98,7 @@ class CoredumpSummaryAtBoot(unittest.TestCase):
 
 
 class PanelDragSurvivesClose(unittest.TestCase):
-    """17 Dec 7:34 PM crash: a held panel drag moved a panel that had closed (translate_y on NULL)."""
+    """17 Dec crash: a held panel drag moved a panel that had closed (translate_y on NULL)."""
     def test_guard(self):
         n = (FW / "nav.c").read_text()
         i = n.index("static void notes_drag_cb(lv_event_t *e)")
@@ -107,14 +107,14 @@ class PanelDragSurvivesClose(unittest.TestCase):
 
 
 class ClickOnEveryTap(unittest.TestCase):
-    """Owner, 16 Dec 8:07/8:09 PM: every control tap Clicks (buzz + thump); not on scrolls or drags."""
+    """16 Dec: every control tap Clicks (buzz + thump); not on scrolls or drags."""
     def test_hook(self):
         p = (FW / "ui_press.c").read_text()
         self.assertIn("lv_obj_add_event_cb(o, press_cb, LV_EVENT_CLICKED | LV_EVENT_PREPROCESS, NULL);", p)
         self.assertIn("if (lv_event_get_code(e) == LV_EVENT_CLICKED) {   // a real tap, not a scroll or drag", p)
 
     def test_on_again_through_the_gate(self):
-        """16 Dec 10:21 PM: on again; every tap goes through haptic_tap_ok (TapClickNeverCutsARow)."""
+        """16 Dec: on again; every tap goes through haptic_tap_ok (TapClickNeverCutsARow)."""
         p = (FW / "ui_press.c").read_text()
         self.assertNotIn("CONFIG_PUFFS_TAP_CLICK", p)
         self.assertIn("if (!lv_obj_has_flag(o, UI_PRESS_OWN_HAPTIC)) ui_haptic_tap();", p)
@@ -123,7 +123,7 @@ class ClickOnEveryTap(unittest.TestCase):
 
 
 class OwnHapticSkipsTapClick(unittest.TestCase):
-    """16 Dec 8:28 PM: the drawer's Silent pill plays Silent on/off itself, so no tap Click on top."""
+    """16 Dec: the drawer's Silent pill plays Silent on/off itself, so no tap Click on top."""
     def test_opt_out(self):
         p = (FW / "ui_press.c").read_text()
         self.assertIn("if (!lv_obj_has_flag(o, UI_PRESS_OWN_HAPTIC)) ui_haptic_tap();", p)
@@ -131,11 +131,11 @@ class OwnHapticSkipsTapClick(unittest.TestCase):
 
 
 class PullDownOverAlertsBadge(unittest.TestCase):
-    """Owner, 16 Dec 8:25 PM: a pull down starting on the alerts badge opened alerts, not the chat."""
+    """16 Dec: a pull down starting on the alerts badge opened alerts, not the chat."""
     def test_badge_feeds_home_drag(self):
         w = (FW / "watch.c").read_text()
         self.assertIn("nav_home_drag_attach(s_badge);", w)   # a pull from the badge is home's pull: Alerts
-        self.assertNotIn("badge_cb", w)                        # and a tap does nothing (owner, 19 Dec 2:29 PM)
+        self.assertNotIn("badge_cb", w)                        # and a tap does nothing (19 Dec)
 
     def test_drag_marks_and_tap_doesnt(self):
         n = (FW / "nav.c").read_text()
@@ -143,4 +143,4 @@ class PullDownOverAlertsBadge(unittest.TestCase):
         body = n[n.index("static void drag_cb(lv_event_t *e)"):n.index("void nav_home_drag_attach")]
         self.assertIn("s_last_was_drag = false;", body)   # every press starts as a tap
         self.assertIn("if (LV_ABS(dx) < 8 && LV_ABS(dy) < 8) return;", body)   # small moves stay a tap
-        self.assertIn("watch_pull_end(sheet_opens(dy, v), v);", body)   # a pull down opens Alerts (owner, 19 Dec 2:18 PM; was the chat)
+        self.assertIn("watch_pull_end(sheet_opens(dy, v), v);", body)   # a pull down opens Alerts (19 Dec; was the chat)

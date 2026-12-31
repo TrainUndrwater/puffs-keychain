@@ -1,4 +1,4 @@
-// The controller rows LVGL never writes (bottom line, owner 13 Dec 11:21 AM). Turned 90 degrees
+// The controller rows LVGL never writes (bottom line, 13 Dec). Turned 90 degrees
 // the controller has 480 row addresses; LVGL's 466 rows go to addresses gap..gap+465. The rest
 // are filled with a copy of the LVGL row next to them, so if the glass shows any of them they
 // carry on the picture instead of drawing a line.
@@ -16,7 +16,7 @@ void margin_row(uint16_t *dst, const uint16_t *lvgl_row, int n);
 // orange), -1 for a content row
 int margin_probe_slot(int y);
 
-// When the margins are rewritten (13 Dec 2:22 PM: Music's pink bottom row stayed on the black
+// When the margins are rewritten (13 Dec: Music's pink bottom row stayed on the black
 // drawer). A changed edge row is never dropped: within MARGIN_GAP_US of the last write it waits,
 // and the tick (an LVGL timer, every 50 ms) writes it once the gap has passed.
 #define MARGIN_GAP_US 100000

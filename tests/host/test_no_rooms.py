@@ -1,5 +1,5 @@
-"""No weather rooms (owner, 22 Dec 12:00 PM: "drop the weather stuff from messages altogether ... the new backgrounds
-the animated weather it's just too much ... the current weather card we have is good enough"). The sky pictures behind
+"""No weather rooms (22 Dec).
+The sky pictures behind
 Messages (room.c, its kept 106 KB PSRAM picture, the JPEGs in flash) and the drifting fog (room_fog.c, its timer and
 "fog:" log line) are gone. The weather card stays as it was, and so do a weather turn's rules: no text bubble, the
 300 ms word hold, a drawing ask never a weather ask (weather_turn_logic.c, run here compiled)."""

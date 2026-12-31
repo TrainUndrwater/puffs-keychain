@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""One light screen pass on the keychain (owner, 19 Dec 4:00 PM), with no cable and no route to it: the
+"""One light screen pass on the keychain (19 Dec), with no cable and no route to it: the
 bridge tells it in its answer to the next battery.log push (every 2 minutes while its Wi-Fi is up); it runs
 once it has been untouched for 2 minutes, outside the quiet hours (firmware/main/screen_pass.c), and its
 "st ..." lines come back in ~/Documents/Puffs/Logs/puffs-battery.log at the push after.
-A soak (owner 19 Dec 4:53 PM) is the same steps round after round: soak --minutes 10 (one round is ~72 s;
+A soak (19 Dec) is the same steps round after round: soak --minutes 10 (one round is ~72 s;
 20 rounds at most; a touch or the quiet hours stop it). summary --since HH:MM gives per step fps min/median,
 the memory floors and any restart since.
 Usage: tools/screen_pass.py arm [--rounds N] | soak [--minutes M] | read [--since HH:MM] | summary --since HH:MM"""
@@ -20,7 +20,7 @@ ap.add_argument("--day", default="")
 ap.add_argument("--port", type=int, default=8765)
 ap.add_argument("--since", default="")
 a = ap.parse_args()
-ROUND_S = 142   # with the two Nest player steps (19 Dec 5:20 PM) and the curved bar A/B (22 Dec)
+ROUND_S = 142   # with the two Nest player steps (19 Dec) and the curved bar A/B (22 Dec)
 if a.what in ("arm", "soak"):
     rounds = a.rounds if a.what == "arm" else math.ceil(a.minutes * 60 / ROUND_S)
     rounds = max(1, min(rounds, 20))

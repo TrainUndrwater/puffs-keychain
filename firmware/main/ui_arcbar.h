@@ -1,4 +1,4 @@
-// ui_arcbar.h: the curved scroll bar (owner, 22 Dec 3:42 PM): one helper for Messages, Alerts and Settings, in
+// ui_arcbar.h: the curved scroll bar (22 Dec): one helper for Messages, Alerts and Settings, in
 // place of LVGL's straight bar. An arc along the round glass's right edge, centre 233,233, radius 226, 7 px, round
 // ends, -25 to +25 degrees around 3 o'clock. The track is white at 26%, the thumb solid white (black in light mode).
 // It shows only while a finger scrolls (and its glide), then fades; never when the content fits. The thumb's length

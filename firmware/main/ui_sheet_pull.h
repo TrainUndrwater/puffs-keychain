@@ -1,5 +1,5 @@
-// ui_sheet_pull.h: one sheet that leaves with the finger, either way (owner 20 Dec 6:16 PM: "maybe there's a single
-// library for this swipe up ... for the alerts and the video playing experiences"). A top sheet (Alerts, the camera
+// ui_sheet_pull.h: one sheet that leaves with the finger, either way (20 Dec).
+// A top sheet (Alerts, the camera
 // player) is pushed up, a bottom sheet (Watching) pulled down: 1:1 from where the finger landed; let go past 1/frac of
 // the screen, or flicked past it, and it goes, else it springs back. Read from the pointer every 10 ms, so a list or a
 // button under the finger needn't pass the drag on. Its bar is ui_sheet_grabber (ui_drag.h), at the matching edge.

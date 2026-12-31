@@ -53,7 +53,7 @@ if __name__ == "__main__":
 
 
 class BottomProbe(FlushCopy):
-    """Bottom line hunt (owner photo, 13 Dec 11:21 AM): the brightness of rows 440..465 as LVGL
+    """Bottom line hunt (13 Dec): the brightness of rows 440..465 as LVGL
     flushed them, logged over serial, so a dark row in LVGL's frame is told from one on the glass."""
     def probe(self, x1, y1, x2, y2, rows):   # rows: one RGB565 value per row of the area
         w = x2 - x1 + 1
@@ -115,7 +115,7 @@ class EdgeRedrawLog(unittest.TestCase):
 
 
 class DrawerPill(unittest.TestCase):
-    """Drawer pill (owner photo 13 Dec 2:22 PM: a piece of the Music icon at rows ~428-440 under black).
+    """Drawer pill (owner photo 13 Dec: a piece of the Music icon at rows ~428-440 under black).
     The drawer already scrolls the whole screen (0..465); at scroll end it logs what LVGL last sent for
     rows 420..465 and redraws the drawer once, as chat does."""
     def test_rgb_probe(self):
@@ -144,7 +144,7 @@ class DrawerPill(unittest.TestCase):
 
 
 class ChatScrollEndColours(unittest.TestCase):
-    """Owner, 16 Dec 9:52: chat's bottom strip stale again; the colours before and after the repaint go to the log."""
+    """16 Dec: chat's bottom strip stale again; the colours before and after the repaint go to the log."""
     def test_logged(self):
         nav = (Path(__file__).resolve().parents[2] / "firmware" / "main" / "nav.c").read_text()
         self.assertIn('fbtrace_rgb_log("chat scroll end, before the repaint");', nav)

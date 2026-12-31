@@ -1,5 +1,5 @@
-"""Owner's card, 23 Dec 7:36 AM: the Characters app is called Faces. 7:36 AM: "Make whatever text font styling we're
-using for cameras standard for all text below an app icon": one drawer_label() for every tile, no tile of its own."""
+"""Owner's card, 23 Dec: the Characters app is called Faces. One text style for every name under an app icon:
+one drawer_label() for every tile, no tile of its own."""
 import re
 import unittest
 from pathlib import Path

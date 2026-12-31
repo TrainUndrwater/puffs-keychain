@@ -1,4 +1,4 @@
-// Camera alerts while the Mac is off (owner, 22 Dec 1:09 PM: "Picture and AI summary"). Puffs hears Google's events by
+// Camera alerts while the Mac is off (22 Dec). Puffs hears Google's events by
 // itself on a subscription of its own, shows Google's words at once, takes one still from the camera's live view, and
 // OpenAI says what happened, with the camera notes. With the Mac on, none of this runs.
 // Google's sign-in comes from the Mac once (GET /camera/kit, sealed, at home) and is kept in NVS: it can open the

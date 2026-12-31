@@ -1,5 +1,5 @@
-"""Equalizer bars anti-aliased (person, 18 Dec: "the equalizer lines are super jagged ... make sure the
-lines, especially the horizontal lines, are high resolution"). sprites.c's vbar, compiled on the host:
+"""Equalizer bars anti-aliased (person, 18 Dec: jagged lines.).
+sprites.c's vbar, compiled on the host:
 a bar at a slant has partly covered pixels along every edge (sides and square ends), a fully covered
 inside, and nothing outside; a bar a fraction longer shows it in its end pixels (sub-pixel lengths)."""
 import ctypes

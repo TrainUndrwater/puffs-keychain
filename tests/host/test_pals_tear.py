@@ -186,7 +186,7 @@ if __name__ == "__main__":
 
 
 class KeptBlockFreedOnce(unittest.TestCase):
-    """27 Dec 15:59 panic (tlsf_free assert in pal_res_give as Faces closed): the picture task freed the kept
+    """27 Dec panic (tlsf_free assert in pal_res_give as Faces closed): the picture task freed the kept
     270 px block as 'full' once the slot had taken it, then the sheet freed it again."""
     def test_full_freed_only_when_not_the_kept_block(self):
         body = NAV[NAV.index("static void pal_prep_task"):NAV.index("static void pal_q_make")]

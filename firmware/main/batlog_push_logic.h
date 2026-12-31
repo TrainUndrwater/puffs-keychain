@@ -1,7 +1,7 @@
 #pragma once
 #include <stdint.h>
 #include <stdbool.h>
-// battery.log to the Mac at the keychain's own pace (coordinator, 19 Dec 4:00 PM: the Mac's 30-minute copy
+// battery.log to the Mac at the keychain's own pace (coordinator, 19 Dec: the Mac's 30-minute copy
 // can't reach a resting keychain): what goes to the card also waits here until the bridge has it (POST
 // /batlog). The buffer keeps the newest whole lines when the bridge is away a long time. Host-tested
 // (tests/host/test_batlog_push.py).

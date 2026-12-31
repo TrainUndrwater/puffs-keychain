@@ -1,4 +1,4 @@
-"""Haptics and Settings run to the bottom of the round screen (owner, 17 Dec 11:29 AM: the bottom ~10%
+"""Haptics and Settings run to the bottom of the round screen (17 Dec: the bottom ~10%
 was black, the lists stopped at 392 px). Swipe-up-to-close stays, on a transparent strip over the list."""
 import os, re, unittest
 
@@ -26,7 +26,7 @@ if __name__ == '__main__':
 
 
 class SlidersNoTapClick(unittest.TestCase):
-    """17 Dec 11:38 AM: dragging Volume feel B buzzed more than its 1 % clicks. Haptics sliders are marked as
+    """17 Dec: dragging Volume feel B buzzed more than its 1 % clicks. Haptics sliders are marked as
     having their own haptic, so the touch-wide tap Click never fires on them; B plays only its detents."""
     def test_tracks_marked(self):
         lab = rd('haptic_lab.c')
@@ -35,7 +35,7 @@ class SlidersNoTapClick(unittest.TestCase):
 
 
 class StaticCalibration(unittest.TestCase):
-    """17 Dec 11:39 AM: assembled, calibration is static. The closed-case resonance is the default when nothing is
+    """17 Dec: assembled, calibration is static. The closed-case resonance is the default when nothing is
     saved; nothing measures at boot or on a buzz by itself; the Resonance card's remeasure still can."""
     def test_case_default(self):
         h = rd('haptic.c')
@@ -49,7 +49,7 @@ class StaticCalibration(unittest.TestCase):
 
 
 class BrakeSignedWithKick(unittest.TestCase):
-    """17 Dec 11:45 AM: Click edited stronger played a long buzz. With kick start on the chip reads the drive as
+    """17 Dec: Click edited stronger played a long buzz. With kick start on the chip reads the drive as
     unsigned, so the -100 brake was a forward push. The brake drops acceleration (signed) at resonance too, the
     config goes back to plain after every pattern, and a newer press still cuts the playing one short."""
     def test_brake(self):
@@ -61,7 +61,7 @@ class BrakeSignedWithKick(unittest.TestCase):
 
 
 class SameTapEveryTime(unittest.TestCase):
-    """17 Dec 11:47 AM: UI (every tap) felt different on the second tap. A kick start held at the ceiling no longer
+    """17 Dec: UI (every tap) felt different on the second tap. A kick start held at the ceiling no longer
     makes later plays kick-less: nothing is learned between plays."""
     def test_nothing_learned(self):
         h = rd('haptic.c')
@@ -69,7 +69,7 @@ class SameTapEveryTime(unittest.TestCase):
 
 
 class EverySliderClicks(unittest.TestCase):
-    """17 Dec 1:04 PM: Volume feel B is the standard for every slider: one vibrate-only click per 1 % of the range
+    """17 Dec: Volume feel B is the standard for every slider: one vibrate-only click per 1 % of the range
     crossed, 26 ms apart, at most 2 waiting, none after the finger lifts; a tap sets quietly. Music up / down gone."""
     def test_helper(self):
         u, h = rd('ui_micro.c'), rd('ui_micro.h')
@@ -100,7 +100,7 @@ class EverySliderClicks(unittest.TestCase):
         self.assertEqual(L.hl_detent_pending(0, 40, 2), 2)  # a flick: capped
 
 class BrakeHalfCycle(unittest.TestCase):
-    """17 Dec 11:50 AM: Crisp stop's 6 ms reverse was a whole 158 Hz cycle, ending in step and setting the motor
+    """17 Dec: Crisp stop's 6 ms reverse was a whole 158 Hz cycle, ending in step and setting the motor
     going again. The brake is half a cycle from the saved resonance, inside DRO, acceleration off, then drive off."""
     def test_half_cycle(self):
         h = rd('haptic.c')
@@ -116,7 +116,7 @@ class BrakeHalfCycle(unittest.TestCase):
 
 
 class ClickKeepsItsKick(unittest.TestCase):
-    """17 Dec 12:39 PM: UI (every tap) all over the place again after kick start was taken off clicks (and a
+    """17 Dec: UI (every tap) all over the place again after kick start was taken off clicks (and a
     6.3 ms kick-less drive put in), where at 11:56 AM, with the kick, taps felt steady. Clicks keep the kick;
     nothing is learned between plays and the brake stays a true half-cycle reverse."""
     def test_kick(self):
@@ -128,7 +128,7 @@ class ClickKeepsItsKick(unittest.TestCase):
 
 
 class HapticStackAndReprobe(unittest.TestCase):
-    """17 Dec 12:01 PM: the haptic task overflowed its 3.5 KB stack (the per-buzz log opens events.log on the SD
+    """17 Dec: the haptic task overflowed its 3.5 KB stack (the per-buzz log opens events.log on the SD
     card) and the keychain restarted; after it, no motor found. 7 KB stack; a missing motor is looked for again
     on a wanted buzz every 3 s, not once."""
     def test_stack(self):
@@ -139,7 +139,7 @@ class HapticStackAndReprobe(unittest.TestCase):
 
 
 class NoSuchPatternIsSafe(unittest.TestCase):
-    """17 Dec 1:06 PM: a host test asked for a pattern that was just removed and Python crashed in hl_tune_apply.
+    """17 Dec: a host test asked for a pattern that was just removed and Python crashed in hl_tune_apply.
     No pattern (an index past the end) plays nothing and never reads through NULL."""
     def test_null(self):
         import ctypes, subprocess, tempfile

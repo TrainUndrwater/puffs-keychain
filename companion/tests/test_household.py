@@ -1,4 +1,4 @@
-"""The camera notes copied from Puffs (puffs_household, owner 22 Dec 8:54 AM). A temp folder; made-up names only."""
+"""The camera notes copied from Puffs (puffs_household, 22 Dec). A temp folder; made-up names only."""
 import json
 import stat
 import sys

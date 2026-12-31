@@ -1,4 +1,4 @@
-// Silent's bell (16 Dec 6:17 PM): the timing of the one-shot ring, pure so the host tests check it
+// Silent's bell (16 Dec): the timing of the one-shot ring, pure so the host tests check it
 // and tools/make_bell_icon.py draws the same frames. Silent on: the bell swings (a decaying
 // 160 ms wobble about its top, the clapper lagging), then the slash draws in from top-left to
 // bottom-right. Silent off: the same swing while the slash wipes away in the first 140 ms.

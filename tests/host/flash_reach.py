@@ -1,5 +1,5 @@
 """Which tasks with a stack in PSRAM can reach a call that MAPS flash into memory. That freezes the cache, and with the
-stack behind the cache the chip stops (30 Dec 1:55 PM and 27 Dec: GET /api/ota read the update's state in the web server).
+stack behind the cache the chip stops (30 Dec and 27 Dec: GET /api/ota read the update's state in the web server).
 Plain flash and NVS reads and writes are fine from any stack here: with SPIRAM_FETCH_INSTRUCTIONS and SPIRAM_RODATA on,
 IDF leaves the cache on for them (SPI_FLASH_CACHE_NO_DISABLE in spi_flash_os_func_app.c).
 A plain call graph over firmware/main's own C: names called in each function's body. A function only named (a callback)

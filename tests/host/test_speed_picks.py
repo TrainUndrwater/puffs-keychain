@@ -1,4 +1,4 @@
-"""Speed picks (owner, 16 Dec 7:31 PM): each one stays in the build."""
+"""Speed picks (16 Dec): each one stays in the build."""
 import pathlib
 import unittest
 

@@ -1,4 +1,4 @@
-"""Owner, 16 Dec: "begin work on using both cores". Two LVGL draw threads; what they share is locked."""
+"""16 Dec: two cores.. Two LVGL draw threads; what they share is locked."""
 import unittest
 from pathlib import Path
 
@@ -7,7 +7,7 @@ FW = Path(__file__).resolve().parents[2] / "firmware"
 
 class OneDrawThread(unittest.TestCase):
     """Two draw units were measured slower (chat scroll 75-104 ms a frame against 24-53 with one,
-    16 Dec 10:16): one unit, its stack in internal RAM as LVGL makes it, no glyph lock."""
+    16 Dec): one unit, its stack in internal RAM as LVGL makes it, no glyph lock."""
     def test_config(self):
         d = (FW / "sdkconfig.defaults").read_text()
         self.assertIn("CONFIG_LV_DRAW_SW_DRAW_UNIT_CNT=1", d)
@@ -15,7 +15,7 @@ class OneDrawThread(unittest.TestCase):
 
 
 class WakeOnSecondCore(unittest.TestCase):
-    """Owner, 16 Dec 9:38: wake-word listening moves to the second core; capture (10) stays above it."""
+    """16 Dec: wake-word listening moves to the second core; capture (10) stays above it."""
     def test_switch(self):
         k = (FW / "main" / "Kconfig.projbuild").read_text()
         i = k.index("config PUFFS_WAKE_CORE")
@@ -27,7 +27,7 @@ class WakeOnSecondCore(unittest.TestCase):
 
 
 class WakeWordOff(unittest.TestCase):
-    """Owner, 16 Dec 10:57 (card "Turn it off"): the wake word is off in the shipped build; BOOT still asks."""
+    """16 Dec (card): the wake word is off in the shipped build; BOOT still asks."""
     def test_off_in_build(self):
         cfg = (FW / "config" / "m6-wake.cfg").read_text()
         self.assertIn("# CONFIG_PUFFS_WAKE_WORD is not set", cfg)

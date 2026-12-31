@@ -1,5 +1,5 @@
 #pragma once
-// A draw callback's "what's under it, drawn first" (27 Dec 2:12 and 2:17 PM: two 20 s freezes in 'nav' with Music's
+// A draw callback's "what's under it, drawn first" (27 Dec: two 20 s freezes in 'nav' with Music's
 // volume screen / Speakers sheet up and PSRAM at 9 KB free). LVGL keeps a draw task whose layer buffer it can't get
 // ("Allocating layer buffer failed. Try later") and the old loops dispatched it again forever, holding the display
 // lock. ui_layer_drain gives up after UI_DRAIN_MS (logged, at most every 5 s): the caller skips its own drawing.

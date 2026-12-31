@@ -1,4 +1,4 @@
-"""Owner, 27 Dec 2026: Meta's characters are out; the pictures show the owner's own. The old art and its
+"""27 Dec 2026: Meta's characters are out; the pictures show the owner's own. The old art and its
 file names must not come back, and every picture the docs name must exist."""
 import re
 import unittest
@@ -23,7 +23,7 @@ class OwnCharacters(unittest.TestCase):
             for m in re.findall(r"(?:docs/)?guide-images/[\w./-]+\.(?:png|jpg|webp|mp4)", (ROOT / d).read_text()):
                 self.assertTrue((ROOT / "docs" / m.removeprefix("docs/")).exists(), (d, m))
 
-    def test_guide_moves_all_four(self):   # owner, 27 Dec: moving versions of all four across the page
+    def test_guide_moves_all_four(self):   # 27 Dec: moving versions of all four across the page
         g = (ROOT / "docs/guide.html").read_text()
         for n in ("pip", "juniper", "finn", "ollie"):
             self.assertIn(f"motion/face-{n}.mp4", g)

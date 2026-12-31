@@ -1,4 +1,4 @@
-"""The Watch home screen (owner approved 18 Dec 2026, 8:37 PM: "Build it"; spec watch-home-kit/
+"""The Watch home screen; spec watch-home-kit/
 WATCH-HOME-SPEC.md, the playground "Puffs Watch home screen"). Settings > Appearance > Home screen:
 Pals (unchanged) or Watch. These checks fail if any piece goes missing from a branch: the setting,
 the face, the Oswald digit font, the stack's order rule, the clock fitting beside the date, and the
@@ -103,7 +103,7 @@ class Presence(unittest.TestCase):
         self.assertIn('nvs_get_u8(n, "home_layout", &v);', self.hw)
         look = self.nav[self.nav.index("// DISPLAY (was Appearance)"):self.nav.index("// SOUND & VOICE")]
         self.assertIn('m_group(pg, "HOME SCREEN");', look)
-        self.assertIn('s_home_pick = m_choice(pg, "Faces", "Watch", home_watch_on(), home_pick_cb, 0);', look)   # 21 Dec 12:53 PM
+        self.assertIn('s_home_pick = m_choice(pg, "Faces", "Watch", home_watch_on(), home_pick_cb, 0);', look)   # 21 Dec
         self.assertIn("home_watch_set(", self.nav)
 
     def test_face_built_and_ticked(self):

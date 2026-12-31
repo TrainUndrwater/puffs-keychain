@@ -1,11 +1,11 @@
-// Puffs Maps: the place card's map (owner, 22 Dec 1:12 PM "Build a maps card", 1:16 PM "Apple Maps with drive time",
-// 1:17 PM "just build the Mac version with a card fallback"). A tiny background app (maps/build.sh, the Mac's own swiftc:
+// Puffs Maps: the place card's map (22 Dec, with Apple Maps and the drive time,
+//  the Mac makes it, with a plain card as fallback). A tiny background app (maps/build.sh, the Mac's own swiftc:
 // no package, no key, no download), started like Puffs Contacts: the bridge asks the launcher, which runs
 //
 //   open -g -n -a "Puffs Maps.app" --stdout <temp>/puffs-map-XXXX.txt --args '<ask JSON>'
 //
 // (it has to run outside the bridge's sandbox: there MapKit finds places but can't load the map's tiles). The ask:
-//   {"name": "...", "address": "...", "lat": 47.62, "lon": -122.35, "home": "...", "out": "<temp>/puffs-map-XXXX",
+//   {"name": "...", "address": "...", "lat": 40.12, "lon": -100.35, "home": "...", "out": "<temp>/puffs-map-XXXX",
 //    "sizes": [[368, 151, 2, 736], [464, 464, 1, 464]], "dark": false}
 // A size is [width, height, scale, canvas]: a map width x height points, drawn at scale px a point, in the middle of a
 // canvas x canvas black square (the keychain's JPEG decoder takes squares a multiple of 8: the card's 366 x 150 strip

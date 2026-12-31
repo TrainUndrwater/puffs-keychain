@@ -1,4 +1,4 @@
-"""One retry for the forecast and for Gmail's IMAP connect (owner, 11 Dec: Open-Meteo
+"""One retry for the forecast and for Gmail's IMAP connect (11 Dec: Open-Meteo
 handshake timeouts, Gmail TimeoutError); the last weather card stays if both fail."""
 import sys, unittest
 from pathlib import Path

@@ -1,5 +1,5 @@
-// home_mic.h: the buttons on home (owner, 19 Dec 11:28-11:30 AM, options A and C: "if you just pick up
-// the device for the first time, you have no idea how to actually interact with it"). On every home:
+// home_mic.h: the buttons on home (19 Dec, options A and C: a first-time user must see how to use it).
+// On every home:
 // Voice strip's clock face, the Classic Pals home and the Watch home. The mic is a talk-button press;
 // a Sonos button mirrors it at the lower left; both are clear glass (ui_frost), Sonos its gradient tile while it plays (home_tiles.h).
 #pragma once

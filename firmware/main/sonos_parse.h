@@ -1,5 +1,5 @@
 // sonos_parse: the text side of talking to Sonos speakers straight from the keychain
-// (owner, 11 Dec 8:47: "ideally this bypasses my mac"). No LVGL, no ESP-IDF, no heap:
+// (11 Dec). No LVGL, no ESP-IDF, no heap:
 // the host tests compile it (tests/host/test_sonos_direct.py).
 #pragma once
 // A picture link's buffer. Sonos Radio's run to ~300 characters, more with their "&amp;"s: cut at 256
@@ -49,8 +49,8 @@ const char *sp_play_mode(bool shuffle, const char *repeat);
 
 // "apple", "spotify" or "other" from a URI's sid.
 const char *sp_service(const char *uri);
-// music, for "Now playing is home": not a TV (HDMI/optical), not line-in, not nothing (owner, 12 Dec
-// 9:47 PM: in bed, nothing playing, and Now playing kept coming up)
+// music, for "Now playing is home": not a TV (HDMI/optical), not line-in, not nothing (12 Dec:
+// in bed, nothing playing, and Now playing kept coming up)
 bool sp_is_music(const char *uri);
 bool sp_tv_in_use(const char *uri, const char *ht);   // its source is a TV, and a signal comes in
 // "Apple Music didn't respond. Sign in again in the Sonos app" for a refused service link; false for radio.
@@ -67,7 +67,7 @@ void sp_device_text(char *s);
 void sp_fault(const char *xml, char *code, size_t n);
 
 // A container link Sonos reports while it plays (Apple Music "00040000album%3a123?sid=204&flags=0&sn=1")
-// that it refuses to queue again (11 Dec 10:07, UPnP 500 on Theater) -> the forms Sonos stores in
+// that it refuses to queue again (11 Dec, UPnP 500 on Theater) -> the forms Sonos stores in
 // its own favorites. k = 0: x-rincon-cpcontainer:1004206calbum%3a123?sid=204&flags=8300&sn=1;
 // k = 1: the same without the ?.... The metadata's item id changed to match. false = no form k.
 // sn_now: the account number Sonos uses for Apple Music now (from a playing track), tried first; -1 = unknown.
@@ -88,7 +88,7 @@ bool sd_group_settled(bool joining, const char *room_coord, const char *room_uui
 // Does a room whose group leader is coord still follow leader_uuid?
 bool sd_follows(const char *coord, const char *leader_uuid);
 
-// Sonos volume is capped from the keychain (owner, 15 Dec: "cap the volume at 25%", after a guest
+// Sonos volume is capped from the keychain (15 Dec: a volume limit, after a guest
 // turned it all the way up). Every volume the keychain sends goes through these right before the
 // speaker call. Each room has its own limit: SONOS_VOL_MAX unless the Mac's config gives that room another; none past SONOS_VOL_CEIL. The rooms' limits come from the Mac ("volume_limits") and are
 // kept in NVS, so they hold with the Mac off. A speaker set louder in the Sonos app is left alone.

@@ -162,7 +162,7 @@ class Logic(Lib):
         self.assertFalse(f(t, t - 3600))   # the time isn't set yet
         self.assertFalse(f(0, 100))
 
-    def test_no_add_context_on_now(self):   # 29 Dec 6:05 PM: on Now it says nothing of which alert it's for
+    def test_no_add_context_on_now(self):   # 29 Dec: on Now it says nothing of which alert it's for
         t = read("now.c") + read("now_logic.c") + read("now_logic.h")
         for gone in ("Add context", "T_ADD", "visitor(", "watch_open_alert_listen"):   # with or without a fresh alert
             self.assertNotIn(gone, t)
@@ -670,7 +670,7 @@ class Rows(unittest.TestCase):
             "2:A Song With a|2:Name That R...|~Kitchen + 2", "2:Supercalifra...|~Kitchen", "2:Supercalifragilist...|2:ends",
             "2:Une|2:promenade...|~Kitchen", "0 wrong"])
 
-    def test_no_row_comes_goes_or_moves_while_it_is_up(self):   # 29 Dec 8:46 PM
+    def test_no_row_comes_goes_or_moves_while_it_is_up(self):   # 29 Dec
         src = (FW / "now.c").read_text()
         a, b = src.index("enum { SW_TOP"), src.index("bool now_changed(void)")
         fn = src[src.index("typedef struct {   // all it shows"):src.index("static model_t s_shown")] + src[a:b]
@@ -681,7 +681,7 @@ class Rows(unittest.TestCase):
             self.assertEqual(subprocess.run([d + "/h"], capture_output=True, text=True, check=True).stdout,
                              "0 of 24576 bad; once: weather 1, song 1, 6; twice: weather 1, song 1, 6; its tap: song 3; 5 min left")
 
-    def test_every_weather_line_fits(self):   # "Rain stops at 11 ..." on Puffs, 29 Dec 8:46 PM
+    def test_every_weather_line_fits(self):   # "Rain stops at 11 ..." on Puffs, 29 Dec
         import lvgl_host as H
         if not H.available():
             self.skipTest("no LVGL here")

@@ -449,7 +449,7 @@ class InstalledCopy(unittest.TestCase):
 
 
 class MonthInDollars(unittest.TestCase):
-    """Owner, 18 Dec: no more than $5 a month. Real token use is turned into
+    """18 Dec: no more than $5 a month. Real token use is turned into
     dollars; asks stop at the limit, web watches at 60% of it."""
 
     def make(self, **kw):

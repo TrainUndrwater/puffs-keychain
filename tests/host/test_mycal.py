@@ -36,21 +36,21 @@ WHERE = [   # the calendar's words, then the place and the street line shown
     ('to be determined', '', ''),
     ('Microsoft Teams Meeting', '', ''),
     ('https://us02web.zoom.example/j/123456', '', ''),
-    ('Sample Field House, 1200 Sample St, Springfield, WA 98000, United States', 'Sample Field House', '1200 Sample St'),
-    ('1200 Sample St\nSpringfield, WA 98000\nUnited States', '1200 Sample St', ''),
+    ('Sample Field House, 1200 Sample St, Springfield, IL 62000, United States', 'Sample Field House', '1200 Sample St'),
+    ('1200 Sample St\nSpringfield, IL 62000\nUnited States', '1200 Sample St', ''),
     ('Maple Park', 'Maple Park', ''),
     ('Maple Park, Springfield', 'Maple Park', ''),
     ('Lakeview Community Center', 'Lakeview Community Center', ''),
-    ('12B Oak Lane, Springfield WA 98000', '12B Oak Lane', ''),
+    ('12B Oak Lane, Springfield IL 62000', '12B Oak Lane', ''),
     ('Field #2', 'Field #2', ''),
     ('Gate A12', 'Gate A12', ''),
-    ('Sample Dental, 400 N Example Ave, Suite 210, Springfield, WA', 'Sample Dental', '400 N Example Ave'),
+    ('Sample Dental, 400 N Example Ave, Suite 210, Springfield, IL', 'Sample Dental', '400 N Example Ave'),
     ('The Old Mill – Upper Hall', 'The Old Mill - Upper Hall', ''),
     ('Meet', '', ''),
     ('Phone call', '', ''),
     ('Online', '', ''),
-    ('Sample Pool, 85 Pike Street, Rivertown, WA 98001, USA', 'Sample Pool', '85 Pike Street, Rivertown'),
-    ('4100-4120 First Avenue South, Springfield', '4100-4120 First Avenue South', ''),
+    ('Sample Pool, 85 Main Street, Rivertown, IL 62001, USA', 'Sample Pool', '85 Main Street, Rivertown'),
+    ('4100-4120 Third Avenue South, Springfield', '4100-4120 Third Avenue South', ''),
     ('Cafe Example, Rivertown', 'Cafe Example', 'Rivertown'),
 ]
 NOTES = [   # as they come, and as shown
@@ -109,7 +109,7 @@ class Logic(unittest.TestCase):
 
     def test_what_a_map_is_asked_for(self):   # an address, or a name that can only be one place: never a guess
         ask = lambda w: self.event(title="T", where=w).ask.decode()  # noqa: E731
-        self.assertEqual(ask("Sample Pool, 85 Pike Street, Rivertown, WA 98001, USA"), "85 Pike Street, Rivertown")
+        self.assertEqual(ask("Sample Pool, 85 Main Street, Rivertown, IL 62001, USA"), "85 Main Street, Rivertown")
         self.assertEqual(ask("Lakeview Community Center"), "Lakeview Community Center")
         self.assertEqual(ask("Cafe Example, Rivertown"), "Cafe Example, Rivertown")
         for w in ("Room 4", "Zoom", "TBD", "Maple Park", "https://zoom.example/j/1", "", "Online"):
@@ -175,11 +175,11 @@ class Logic(unittest.TestCase):
         text = "Bring the blue bag\\, please\\nPark in back\\n" + "Join Zoom Meeting\\nhttps://zoom.example/j/1\\n\\n" + "And a towel"
         folded = "DESCRIPTION:" + text
         folded = "\r\n ".join(folded[i:i + 60] for i in range(0, len(folded), 60)) + "\r\n"
-        g = self.longs(self.one(more=folded + "LOCATION:Sample Pool\\n85 Pike Street\\nRivertown\\, WA\r\n"))[0]
+        g = self.longs(self.one(more=folded + "LOCATION:Sample Pool\\n85 Main Street\\nRivertown\\, IL\r\n"))[0]
         e = Ev()
         self.l.mcl_event(C.byref(e), C.byref(g), b"")
         self.assertEqual(e.notes, b"Bring the blue bag, please. Park in back. And a towel")
-        self.assertEqual((e.place, e.street, e.ask), (b"Sample Pool", b"85 Pike Street, Rivertown", b"85 Pike Street, Rivertown"))
+        self.assertEqual((e.place, e.street, e.ask), (b"Sample Pool", b"85 Main Street, Rivertown", b"85 Main Street, Rivertown"))
 
     def test_eight_at_most_the_soonest(self):
         many = [self.one(f"E{i:02d}", f"20261231T{i:02d}0000Z", f"20261231T{i + 3:02d}0000Z") for i in range(15, 3, -1)]

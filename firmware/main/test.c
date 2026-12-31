@@ -331,7 +331,7 @@ bool test_command(const char *cmd, char *reply, size_t reply_n)
     // "haptic trace <preset>": the IMU while a preset plays, for how a hit feels: the peak swing of
     // |a| from the still level before it, and how long until the case is still again.
     // "haptic tracex <level> <ms> <sharp -50..50> <brake 0/1>": the same for one pulse made up here
-    // (17 Dec 12:52 PM: Sharpness 177 Hz runs long; Volume feel C's levels)
+    // (17 Dec: Sharpness 177 Hz runs long; Volume feel C's levels)
     {
         int idx, lv, ms, sh, br;
         hl_seq_t q = { 0 };

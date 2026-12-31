@@ -1,5 +1,5 @@
 // The camera notes: short lines about who and what the household's cameras see ("Robin: takes the recycling out on
-// Mondays"), kept on Puffs (owner, 22 Dec 8:54 AM; the design they said yes to on 21 Dec: after a call one small GPT
+// Mondays"), kept on Puffs (22 Dec; the design they said yes to on 21 Dec: after a call one small GPT
 // request picks out what was said, and the lines go into every call and every new clip's description).
 // The parts that need no hardware (tests/host/test_house_notes.py).
 #pragma once

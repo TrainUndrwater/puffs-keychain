@@ -12,7 +12,7 @@ typedef struct { int64_t calm_since; } mem_retake_t;   // calm_since: -1 (or 0 a
 // held: the block is in; blocked: a call or an install is on, or an allocation failed since the last look
 bool mem_retake_due(mem_retake_t *s, int64_t now_ms, bool held, bool blocked, size_t largest);
 
-// What kind of memory a failed ask wanted (28 Dec 19:40:48: 103 failed 8192 B asks, all internal, read as a PSRAM
+// What kind of memory a failed ask wanted (28 Dec: 103 failed 8192 B asks, all internal, read as a PSRAM
 // rescue): its caps as flags. DMA first (internal DMA RAM), then PSRAM, then internal; none of them (a plain malloc's
 // default caps): "any"
 enum { MEM_FAIL_INTERNAL, MEM_FAIL_PSRAM, MEM_FAIL_DMA, MEM_FAIL_ANY, MEM_FAIL_KINDS };

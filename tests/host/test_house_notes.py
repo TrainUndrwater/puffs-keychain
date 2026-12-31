@@ -1,4 +1,4 @@
-"""The camera notes on Puffs (owner, 22 Dec 8:54 AM): after a call, one small request picks out what was said about the
+"""The camera notes on Puffs (22 Dec): after a call, one small request picks out what was said about the
 cameras; the lines are kept on the SD card, go into every call, and to the Mac for the clips. Made-up names only."""
 import json
 import pathlib

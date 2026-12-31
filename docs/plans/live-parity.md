@@ -44,7 +44,7 @@
 
 1. The voice message doesn't fold into your bubble: a call has no send moment.
 
-## Live Messages (owner's mock-up, approved 21 Dec 11:14 AM)
+## Live Messages (owner's mock-up, approved 21 Dec)
 
 - The waveform rises from the bottom at the press and Messages slides up behind it. It stays for the whole call: no
   arrow, an orange button with a white square that hangs up, and the bars are warm (#F2C894) while Puffs speaks.

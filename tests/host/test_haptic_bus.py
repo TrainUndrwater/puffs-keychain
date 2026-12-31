@@ -1,4 +1,4 @@
-"""27 Dec 20:03: from the first I2C timeout on the DA7280's own bus every buzz failed, its stop too, until a reboot
+"""27 Dec: from the first I2C timeout on the DA7280's own bus every buzz failed, its stop too, until a reboot
 ("haptics crashed"). Now a dropped buzz whose stop also fails recovers the bus (hb_recover: the driver's reset, else
 the bus and device made anew), then stops again. The rebuild frees s_dev, so it must never meet another task's use
 of the handle: the haptic task owns s_dev/s_bus, and every path from another task takes s_bus_mx, which the recovery

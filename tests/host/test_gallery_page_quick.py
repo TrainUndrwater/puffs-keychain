@@ -1,4 +1,4 @@
-"""Gallery's swipe while a drawing's full picture isn't there yet (28 Dec 8:53: 4-7 fps right after a turn, the one just
+"""Gallery's swipe while a drawing's full picture isn't there yet (28 Dec: 4-7 fps right after a turn, the one just
 turned to and its neighbour both scaled 3x by LVGL in every frame, and no block for "enlarge once"). Both thumbnails are
 now drawn as Faces draws its own, by rows straight into the strip, with no memory at all. The real swipe functions of
 gallery.c with a real touch in real LVGL: LVGL never scales while it moves, the pixels are right, smooth again at rest."""

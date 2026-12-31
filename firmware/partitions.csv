@@ -3,7 +3,7 @@
 # nvs and phy_init keep their old places, so settings survive the switch to two app slots.
 nvs,      data, nvs,     0x9000,   0x6000,
 phy_init, data, phy,     0xf000,   0x1000,
-# Two app slots for flashing over Wi-Fi (owner, 19 Dec; docs/OTA.md): the build runs from one,
+# Two app slots for flashing over Wi-Fi (19 Dec; docs/OTA.md): the build runs from one,
 # the next one is written to the other. A build is ~2.8 MB. ota_0 sits where factory was, so a
 # USB flash still lands in the same place.
 ota_0,    app,  ota_0,   0x10000,  5M,

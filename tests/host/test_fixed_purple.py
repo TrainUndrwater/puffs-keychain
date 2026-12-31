@@ -1,5 +1,5 @@
-"""Owner, 22 Dec 12:25 PM: "for both messages and alert, just the same purple 4-color gradient when the
-purple monster is shown ... it doesn't change, even if you switch avatars". Messages and Alerts draw one
+"""22 Dec: one purple gradient for Messages and Alerts..
+Messages and Alerts draw one
 fixed gradient (PUFFS_PURPLE_* in ui_backdrop.h), the monster's own colours as the keychain worked them
 out per pal until then (avatar_pal_colours at 65%), on one set of bands made at boot and kept."""
 import re

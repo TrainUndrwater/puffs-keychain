@@ -1,4 +1,4 @@
-"""The grab bar never touches what's next to it, on any sheet at rest (owner photo, 20 Dec 7:07 PM: the drawer's
+"""The grab bar never touches what's next to it, on any sheet at rest (owner photo, 20 Dec: the drawer's
 Silent pill slid up behind it). Worked out from the numbers the code lays out with: at least 8 px clear to the first
 thing under a bar at the top, or above a bar at the bottom. A list passing under the bar while it scrolls is fine."""
 import re

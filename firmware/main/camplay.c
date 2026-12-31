@@ -3,7 +3,7 @@
 #include "jpeg_mem.h"    // jpeg_mem_internal: the decoder's tables in internal RAM
 #include "live.h"
 #include "calm_call_logic.h"   // a call connecting: the decoder's internal tables go (28 Dec)
-#include "psram_top.h"   // psram_malloc_if_room (27 Dec 16:56)
+#include "psram_top.h"   // psram_malloc_if_room (27 Dec)
 #include "mem_note.h"   // the clip's ~430 KB buffers are the pool's (handed on to the face, not freed); bigbuf_put frees any other
 #include "camplay.h"
 #include "mac_status.h"
@@ -39,10 +39,10 @@
 #include "ui_meas.h"   // the tear meter's clip line (27 Dec)
 
 static const char *TAG = "camplay";
-#define GAP_MS 50    // the Mac's frames are 0.1 s apart; played at 2x so it reads as motion (owner, 19 Dec 12:48 PM: "play the frames more quickly")
+#define GAP_MS 50    // the Mac's frames are 0.1 s apart; played at 2x so it reads as motion (19 Dec)
 #define THUMB_PX 72
 // Full-size frames come as JPEGs (~20 KB, decoded here in a few tens of ms) instead of 166 KB of
-// raw pixels, which arrived at about half a frame a second (owner, 18 Dec 10:56 AM). An older
+// raw pixels, which arrived at about half a frame a second (18 Dec). An older
 // event or bridge without them: the raw frames, as before.
 #define JPG_MAX (128 * 1024)   // a 352 px still at q3 can pass 64 KB
 
@@ -97,7 +97,7 @@ static void lock(void) { if (!s_mu) s_mu = xSemaphoreCreateMutex(); xSemaphoreTa
 static void unlock(void) { xSemaphoreGive(s_mu); }
 
 // A pass is over (s_mu held). A live alert plays once, right away, behind its download (~3 fps); then once more at full
-// speed from the SD card (owner's card, 20 Dec 7:39 PM: "Play slow, then replay smooth"). Once only, whatever comes
+// speed from the SD card (20 Dec). Once only, whatever comes
 static bool replay_due(void)
 {
     bool due = s.loops && s.late && !s.again && !s.raw;
@@ -166,7 +166,7 @@ static int64_t s_pair_since;
 static int s_cap_side;   // camplay_cap_next: the next CAMPLAY_FULL start plays no bigger than this
 void camplay_cap_next(int side) { s_cap_side = side; }
 // A clip's frame block (~430 KB): a free frame block or the pool's, else the heap only if it fits with a round-up's
-// spare, so the ask never fails (27 Dec 19:07:57: "psram rescue: 4 failed allocs (last 434328 B)" right after a clip
+// spare, so the ask never fails (27 Dec: "psram rescue: 4 failed allocs (last 434328 B)" right after a clip
 // saved, each failure waking mem_rescue and giving its reserve away). NULL: the caller's 352 px / one-buffer / still path
 #define CAM_ASK_SPARE PSRAM_ROOM_SPARE   // 16 KB: covers the round-up to a whole frame (3.7 KB) and the heap's own bytes
 static uint16_t *cam_ask(size_t n) { return bigbuf_get_if_room(n, CAM_ASK_SPARE); }
@@ -216,7 +216,7 @@ void camplay_start(lv_obj_t *img, const char *id, camplay_size_t size, const voi
                     ESP_LOGW(TAG, "%s: second buffer not yet (PSRAM largest %u KB)", id, blk);
                     return;
                 }
-                // 22 Dec 11:54 AM: PSRAM in pieces after a call (largest 288 KB), so the second 430 KB never came and
+                // 22 Dec: PSRAM in pieces after a call (largest 288 KB), so the second 430 KB never came and
                 // the clip never started in 5 tries. Past a second: the still's buffer alone plays it
                 a = b; b = NULL;
                 use_log("camera clip: one buffer, no room for its pair in %d ms (PSRAM largest %u KB)", waited, blk);
@@ -228,7 +228,7 @@ void camplay_start(lv_obj_t *img, const char *id, camplay_size_t size, const voi
         a = cam_ask(bytes + 16);   // the kept block first
         b = size == CAMPLAY_STILL || one ? NULL : cam_ask(bytes + 16);
     }
-    if (a && !b && size == CAMPLAY_FULL) {   // PSRAM tight (19 Dec 2:24 PM: the still showed, the clip never
+    if (a && !b && size == CAMPLAY_FULL) {   // PSRAM tight (19 Dec: the still showed, the clip never
         // started): play from one buffer rather than not at all; a frame may tear while it decodes
         ESP_LOGW(TAG, "%s: one buffer only (PSRAM largest %u KB)", id, (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
         perf_note("{\"k\":\"camplay_onebuf\",\"psram_largest_kb\":%u}", (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
@@ -236,7 +236,7 @@ void camplay_start(lv_obj_t *img, const char *id, camplay_size_t size, const voi
         bigbuf_put(a); bigbuf_put(b);
         ESP_LOGW(TAG, "%s: no room to play (%u KB; PSRAM largest %u KB)", id, (unsigned)(2 * bytes / 1024),
                  (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
-        // 21 Dec 7:05 PM: a card tapped right after a call showed its still and never played, with nothing in the
+        // 21 Dec: a card tapped right after a call showed its still and never played, with nothing in the
         // log (PSRAM largest 288 KB then); the next one says so
         use_log("camera clip: no room to play %d px (PSRAM largest %u KB)", side, (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
         perf_note("{\"k\":\"camplay_noroom\",\"psram_largest_kb\":%u}", (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
@@ -286,7 +286,7 @@ void camplay_start(lv_obj_t *img, const char *id, camplay_size_t size, const voi
         ESP_LOGW(TAG, "no clip player task: the watch worker plays clips");
     }
     poke_player();
-    if (s_wake) s_wake();   // the first frame now: the worker could be asleep for up to 0.5 s (18 Dec 1:25 PM, "laggy")
+    if (s_wake) s_wake();   // the first frame now: the worker could be asleep for up to 0.5 s (18 Dec, slow)
     ESP_LOGI(TAG, "%s playing at %d px%s", id, side, loops ? "" : ", until it goes");
     if (side != CAM_ALERT_PX) use_log("camera clip: playing at %d px (PSRAM largest %u KB)", side, (unsigned)(largest / 1024));
 }
@@ -297,7 +297,7 @@ uint16_t *camplay_reserve(void)
     if (!s_pre[0]) {
         size_t bytes = (size_t)CAM_ALERT_PX * CAM_ALERT_PX * 2;
         // One buffer is enough for the slide: the still goes in it. The pal's frames are still held then (player mode
-        // frees them once it lands), so the pair often doesn't fit yet (20 Dec 13:36: free 995 KB, largest 720 KB:
+        // frees them once it lands), so the pair often doesn't fit yet (20 Dec: free 995 KB, largest 720 KB:
         // the 352 px still slid at 12 fps); the second is taken at camplay_start, after the pal let go.
         size_t free_now, largest;
         bigbuf_room_pic(&free_now, &largest);   // the block kept from boot counts: the still never falls to 352 for a hole
@@ -348,7 +348,7 @@ int camplay_wait_ms(void)
     int ms = 500;
     // the player's frames (from the card) aren't the worker's to wait for
     if (s.on && !s.held && (s.worker || s.raw || s.still || !s_player)) {   // a frame waiting for the screen (ready) too: it napped the whole 500 ms after every frame,
-        int64_t d = s.ready >= 0 ? 0 : s.due - now_ms();   // so clips ran at 1.7 fps (owner 20 Dec 6:42 PM: not playing)
+        int64_t d = s.ready >= 0 ? 0 : s.due - now_ms();   // so clips ran at 1.7 fps (20 Dec: not playing)
         ms = d < 10 ? 10 : d > 500 ? 500 : (int)d;
     }
     unlock();
@@ -383,7 +383,7 @@ static void frame_path(char *p, size_t n, const char *id, int i)
     snprintf(leaf, sizeof(leaf), "%02d.jpg", i);
     clip_path(p, n, id, leaf);
 }
-// only with room (27 Dec 16:56: failed 128 KB asks with PSRAM at 99 KB gave away the last-resort block)
+// only with room (27 Dec: failed 128 KB asks with PSRAM at 99 KB gave away the last-resort block)
 static uint8_t *jpg_take(void)
 {
     for (int k = 0; k < 2; k++) {
@@ -442,7 +442,7 @@ static int clip_gap(const char *id, int *frames, bool *idx)
 }
 
 // A frame that came from the Mac goes onto the card as it plays (do it once: Messages, a replay or
-// the stack's card then reads the card, not the Wi-Fi; owner, 18 Dec 1:25 PM "still a bit laggy")
+// the stack's card then reads the card, not the Wi-Fi, 18 Dec)
 static bool card_write(const char *id, int i, const uint8_t *jpg, int n)
 {
     if (!storage_ready() || !cam_alert_id_ok(id)) return false;
@@ -460,7 +460,7 @@ static bool card_write(const char *id, int i, const uint8_t *jpg, int n)
     return true;
 }
 static void card_done(const char *id, int n);
-// The alert's still on the card (owner, 18 Dec 6:19 PM "Preloading must happen"): saved as it
+// The alert's still on the card (18 Dec): saved as it
 // arrives, so Messages reads it from the card and never waits on the Mac. Kept 48 h like clips.
 #define STILL_I 99   // its file: 99.jpg beside a clip's 00.jpg...
 int camplay_still_read(const char *id, uint8_t *buf, int cap)
@@ -554,7 +554,7 @@ static void cache_clip(const char *id)
         int n = watch_request_st(path, (char *)s_jpg, JPG_MAX, 4000, &st);
         if (n <= 4 || s_jpg[0] != 0xFF || s_jpg[1] != 0xD8) {
             // only the Mac saying "no such frame" ends the clip. A timeout or a dropped answer is not
-            // the end (19 Dec 1:14 PM: the driveway clip never moved; a short pass was kept as the clip)
+            // the end (19 Dec: the driveway clip never moved; a short pass was kept as the clip)
             if (st == 404) break;
             ESP_LOGW(TAG, "%s: clip to the card stopped at frame %d (status %d): next poke tries again", id, i, st);
             perf_note("{\"k\":\"camcache_fail\",\"frame\":%d,\"status\":%d}", i, st);
@@ -598,7 +598,7 @@ static void rm_dir(const char *dir)
     rmdir(dir);
 }
 
-// the screen pass's Nest player step when no camera alert is in the stack (5:39 PM: both steps refused): the
+// the screen pass's Nest player step when no camera alert is in the stack (both steps refused): the
 // newest whole clip on the card; false if none
 bool camplay_newest_cached(char *out, size_t n)
 {
@@ -658,7 +658,7 @@ void camplay_progress(bool *passed_once, long long *since_frame_ms)
 bool camplay_holds_awake(void) { lock(); bool on = s.on && (s.loops || s.passes < CAMPLAY_AWAKE_PASSES); unlock(); return on; }
 
 // JPEG -> RGB565 (little-endian, as LVGL draws it) into px; false if it isn't one we can use.
-// The decoder's own RGB565 output came out wrong on the glass (owner's photo, 18 Dec 12:39 PM:
+// The decoder's own RGB565 output came out wrong on the glass (owner's photo, 18 Dec:
 // orange as yellow, grey as purple, a pink dot grid; the Mac's frames were right). So it decodes
 // to plain RGB888, 8 or 16 lines at a time into a small buffer (~14 KB), and we pack 565 ourselves.
 static uint8_t *s_blk;
@@ -684,7 +684,7 @@ static bool decode_sz(const uint8_t *in, int len, uint16_t *px, int side, int *g
     bool ok = decode_locked(in, len, px, side, got_side);
     bool bigger = s_bigger;
     xSemaphoreGive(s_dec_mu);
-    // 23 Dec 7:01 PM ("clicking alerts doesn't play video", "animated gifs not animated"): with PSRAM in pieces
+    // 23 Dec (alerts didn't play their video, animated drawings stood still): with PSRAM in pieces
     // (largest 296 KB) the player takes 352 px buffers, and every 464 px frame was refused, so the still never
     // moved. Such a frame is shrunk to the buffer's size instead
     if (!ok && bigger) {
@@ -719,7 +719,7 @@ static bool decode_locked(const uint8_t *in, int len, uint16_t *px, int side, in
     bool ok = hdr && info.width == side && info.height == side &&
               jpeg_dec_get_outbuf_len(h, &need) == JPEG_ERR_OK && need > 0 &&
               jpeg_dec_get_process_count(h, &count) == JPEG_ERR_OK && count > 0;
-    if (ok && need > s_blk_len) {   // once, at the biggest frame's size, in PSRAM (19 Dec 1:14 PM: a 464 px
+    if (ok && need > s_blk_len) {   // once, at the biggest frame's size, in PSRAM (19 Dec: a 464 px
         // clip after a 352 px still needed a bigger block; jpeg_calloc_align put ~22 KB in internal RAM,
         // whose largest free block was ~7 KB, so every clip frame failed and the still never moved)
         if (s_blk) bigbuf_put(s_blk);
@@ -909,8 +909,8 @@ static void frame_done(int k, uint16_t *px, int gen, int i, int got, int want, i
         s.on = false;
     }
     unlock();
-    // no card work under s_mu
-    // : the file, then the note of it
+    // no card work under s_mu:
+    // the file, then the note of it
     if (mark && card_frames(id, NULL) < 0) {
         card_done(id, i);
         lock();
@@ -953,7 +953,7 @@ void camplay_fetch(void)
     char path[80];
     bool from_card = false;
     bool still = s.still;
-    if (still && jpg_buf()) {   // the alert's one sharp picture (owner, 18 Dec 5:21 PM)
+    if (still && jpg_buf()) {   // the alert's one sharp picture (18 Dec)
         snprintf(path, sizeof(path), "/camera/frame?id=%s&f=still", id);
         int n = watch_request(path, false, (char *)s_jpg, JPG_MAX, 4000);
         if (n > 4 && decode_ms(s_jpg, n, px, side, NULL, &dec, 0)) got = want;
@@ -980,7 +980,7 @@ void camplay_fetch(void)
                     unlock();
                 }
             } else if (st != 404 && s_retry < 5) {   // no answer, or a frame that wouldn't decode: the same
-                // frame again shortly, never "the clip ended" (19 Dec 1:14 PM: one hiccup made a 1-frame clip)
+                // frame again shortly, never "the clip ended" (19 Dec: one hiccup made a 1-frame clip)
                 s_retry++;
                 ESP_LOGW(TAG, "%s: frame %d didn't come (status %d, %d bytes): try %d", id, i, st, n, s_retry);
                 perf_note("{\"k\":\"camframe_retry\",\"frame\":%d,\"status\":%d,\"bytes\":%d}", i, st, n);
@@ -1226,7 +1226,7 @@ void camplay_tick(void)
             unlock();
             lv_obj_set_width(s.fill, lv_obj_get_width(s.track) * (at > n ? n : at) / n);
         }
-        if (s.ring) {   // the rim: how far through the clip (owner, 19 Dec 11:20 AM)
+        if (s.ring) {   // the rim: how far through the clip (19 Dec)
             lock();
             int n = s.n ? s.n : 25, at = s.next ? s.next : n;
             unlock();
@@ -1277,8 +1277,8 @@ lv_obj_t *camplay_bar(lv_obj_t *parent, int w)
     return t;
 }
 
-// The replay button (owner, 18 Dec 12:40 PM: "too small ... enlarge that from a touch perspective,
-// but the user can't actually see it ... if I touch it, the white background"): an invisible hit box
+// The replay button (18 Dec):
+// an invisible hit box
 // REPLAY_HIT px bigger on every side holds the visible circle; pressing turns the circle white with a
 // dark arrow. A tap is checked here (under 14 px of travel), so a stale drag flag can't eat it.
 #define REPLAY_HIT 16

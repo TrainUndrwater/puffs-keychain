@@ -1,4 +1,4 @@
-// The Guide app's drawer icon (owner, 19 Dec 1:52 PM: orange, a stylised QR glyph), watchOS round
+// The Guide app's drawer icon (19 Dec: orange, a stylised QR glyph), watchOS round
 // like the other drawer icons. Pixels written by tools/make_drawer_icons.py from
 // tools/drawer-icons/guide.png. RGB565 + 8-bit alpha, drawn 1:1.
 #include "lvgl.h"

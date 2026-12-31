@@ -21,19 +21,19 @@ Every model call goes through `companion/puffs_llm.py`. With GPT chosen, it take
 
 ## Next
 
-1. **One switch, not two** (owner, 21 Dec 11:24 AM: "GPT entirely via the cloud, or MacBridge plus Claude"). The rules:
+1. **One switch, not two** (21 Dec). The rules:
    - The choice lives on the Mac. The Mac app, the keychain's Voice page and saying it all change that one choice. The keychain keeps a copy (`gptvoice`) so it knows what to do before the Mac answers.
    - Keychain: a tap sends `POST /model?use=gpt|claude` and moves only once the reply's `now` says so; otherwise it shows `say`. When `/status` has a different `"model"`, the copy follows it. An older Mac sends no `"model"`: keep the copy.
    - First time only: a keychain that already had GPT on sends `use=gpt` once, so the update doesn't switch it off.
    - With GPT on, talk starts a GPT-Live call and everything else goes through `puffs_llm`. With Claude on, talk is recorded and answered as before.
    - "Switch to Claude" works inside a call too (`use_claude`), from the next press.
-   - The names on the keychain: **Mac + Anthropic** and **OpenAI** (owner, 21 Dec 12:43 PM; Mac + Claude and GPT before).
+   - The names on the keychain: **Mac + Anthropic** and **OpenAI** (21 Dec; Mac + Claude and GPT before).
    - What "entirely via the cloud" can't mean yet: with GPT on, the sound, voice and thinking are OpenAI's, but the Mac must still be on. It starts each call and has the notes, mail, cameras and lists. That is by choice: see the last section.
 2. A Mac app that isn't built around one company: keys and limits for both, side by side.
 
 ## The Mac stays the home for private things
 
-Decided by the owner, 21 Dec 11:26 AM: "I'd rather keep things Mac local, even if it's small, instead of moving all this stuff to cloud." So there is no cloud service in the plan. Sign-ins, keys, notes, mail, calendar, lists and cameras stay on the Mac, and the Mac has to be on, with either model. What a question needs still goes to the chosen model's company.
+Decided by 21 Dec: private things stay on the Mac, even if it's small, and don't move to the cloud. So there is no cloud service in the plan. Sign-ins, keys, notes, mail, calendar, lists and cameras stay on the Mac, and the Mac has to be on, with either model. What a question needs still goes to the chosen model's company.
 
 What's left is making the Mac side need less looking after:
 

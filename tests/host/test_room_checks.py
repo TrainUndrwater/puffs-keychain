@@ -1,4 +1,4 @@
-"""27 Dec 16:56 freeze run: a camera clip took PSRAM to 99 KB and its still's 128 KB JPEG buffer was asked for 9 times
+"""27 Dec freeze run: a camera clip took PSRAM to 99 KB and its still's 128 KB JPEG buffer was asked for 9 times
 and failed; Gallery's file read (47 KB) failed 18 times and was logged "no file"; each failed ask gave away
 mem_rescue's last-resort block. Now those asks look at PSRAM's largest piece first (psram_malloc_if_room), Gallery reads
 the file first and decodes smaller when the two don't fit, the grow's full-screen picture is taken only with room, and
