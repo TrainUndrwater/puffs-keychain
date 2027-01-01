@@ -340,7 +340,7 @@ class StillFirst(unittest.TestCase):
         self.assertIn("#define CAM_FULL_PX CAM_STILL_PX", self.cam)
         self.assertNotIn("lv_image_set_scale(s_img, 256", self.cam)
         # the clip plays once over the still, then holds (18 Dec)
-        self.assertIn("camplay_start(s_img, clip, CAMPLAY_FULL, s_px ? &s_dsc : NULL, s_opened ? 0 : 1);", self.cam)
+        self.assertIn("camplay_start(s_img, clip, CAMPLAY_FULL, s_px ? &s_dsc : NULL);", self.cam)
 
     def test_second_line_is_one_line(self):
         self.assertIn("lv_label_set_long_mode(s_where, LV_LABEL_LONG_DOT);", self.cam)
@@ -378,7 +378,7 @@ class LeavesNothingBehind(unittest.TestCase):
 
     def test_a_camera_is_never_an_item(self):
         p = H.func(self.watch, "static void parse_summary(const char *buf)\n{")
-        self.assertRegex(p, r"if \(w->cam\) \{[^}]*cams_put\(w\);\s*local_cam_gone\(w->id\);[^}]*\} else if \(s_d\.n < MAX_ITEMS\) s_d\.items\[s_d\.n\+\+\] = \*w;")
+        self.assertRegex(p, r"if \(w->cam\) \{[^}]*cams_put\(w\);\s*local_cam_gone\(w->id\);[^}]*\} else if \(marks_has\([^}]*\} else if \(s_d\.n < MAX_ITEMS\) s_d\.items\[s_d\.n\+\+\] = \*w;")
         self.assertIn("if (l->cam) continue;", H.func(self.watch, "static void local_merge(bool from_mac)"))
 
     def test_words_kept_by_id_for_add_context(self):
@@ -393,7 +393,10 @@ class LeavesNothingBehind(unittest.TestCase):
 #include <stdio.h>
 #include <string.h>
 #define EXT_RAM_BSS_ATTR
-""" + t + "\n" + W[a:b] + r"""
+#define cam_own_seen(...) ((void)0)   // test_cam_own.py
+#define s_local (&w0)
+#define LOCAL_N 1
+""" + t + "\nstatic witem_t w0;\n" + W[a:b] + r"""
 int main(void) {
     witem_t w; char l[164], p[164];
     for (int i = 0; i < 9; i++) { memset(&w, 0, sizeof w); snprintf(w.id, 24, "c%d", i); snprintf(w.title, 48, "line %d", i); strcpy(w.source, "Place"); strcpy(w.question, i & 1 ? "Place - more" : ""); cams_put(&w); }
@@ -581,8 +584,8 @@ class OnePlayer(unittest.TestCase):
         self.assertIn("watch_open_camera(s_camcards[k].id,", self.body(self.nav, "static void camcard_tap_cb("))
         self.assertIn("LV_SYMBOL_PLAY", self.nav)   # the play mark on the still
 
-    def test_the_player_plays_once_and_a_tap_closes_it(self):
-        self.assertIn("camplay_start(s_img, clip, CAMPLAY_FULL, s_px ? &s_dsc : NULL, s_opened ? 0 : 1);", self.cam)
+    def test_the_player_plays_and_a_tap_closes_it(self):
+        self.assertIn("camplay_start(s_img, clip, CAMPLAY_FULL, s_px ? &s_dsc : NULL);", self.cam)
         tap = self.body(self.cam, "static void tap_cb(")
         self.assertIn("leave(false);", tap)
         self.assertNotIn("watch_open_alert_id", tap)   # never Messages from the player
@@ -613,7 +616,7 @@ class LiveTakesOver(unittest.TestCase):
         self.assertNotIn("pill_show", self.cam)
 
     def test_still_autoplays(self):
-        self.assertIn("camplay_start(s_img, clip, CAMPLAY_FULL, s_px ? &s_dsc : NULL, s_opened ? 0 : 1);", self.cam)
+        self.assertIn("camplay_start(s_img, clip, CAMPLAY_FULL, s_px ? &s_dsc : NULL);", self.cam)
 
     def test_quiet_hours_kept(self):
         self.assertIn("bool quiet = !s_wait.force && cam_quiet_now();", self.cam)
@@ -795,8 +798,8 @@ class RimFollowsTheClip(unittest.TestCase):
         self.assertIn("lv_arc_set_angles(s.ring, 0, 360 * (at > n ? n : at) / n);", play)
         self.assertIn("s.img = s.track = s.fill = s.ring = NULL;", play)   # never points at a deleted arc
 
-    def test_opened_player_loops(self):
-        self.assertIn("CAMPLAY_FULL, s_px ? &s_dsc : NULL, s_opened ? 0 : 1);", (FW / "cam_alert.c").read_text())
+    def test_every_player_loops(self):
+        self.assertIn("CAMPLAY_FULL, s_px ? &s_dsc : NULL);", (FW / "cam_alert.c").read_text())
 
 
 class LoopingPlayerStillSleeps(unittest.TestCase):
@@ -808,7 +811,7 @@ class LoopingPlayerStillSleeps(unittest.TestCase):
         play = (FW / "camplay.c").read_text()
         main = (FW / "main.c").read_text()
         cam = (FW / "cam_alert.c").read_text()
-        self.assertIn("s.on && (s.loops || s.passes < CAMPLAY_AWAKE_PASSES)", play)
+        self.assertIn("s.on && s.passes < CAMPLAY_AWAKE_PASSES", play)
         self.assertIn("s_screen == SCREEN_AWAKE && camplay_holds_awake()", main)
         self.assertNotIn("camplay_busy()) {", main)
         self.assertGreaterEqual(play.count("s.passes++"), 2)   # both ways round count
@@ -875,21 +878,22 @@ class CamerasTodayShowsEvents(unittest.TestCase):
 
     def test_never_a_bare_title(self):
         f = self.fn("static void fill_today(")
-        say = f.index('s_away ? "Your Mac is asleep or offline" : "Loading"')
+        say = f.index('lost ? "Your Mac is asleep or offline" : "Loading"')
         self.assertLess(say, f.index("if (!s_d) return;"))
-        self.assertIn("if (!s_d->nev && !s_away) {", f)   # "Nothing yet today" only when the Mac said so
+        self.assertIn("const bool lost = s_away && !hearing();", f)   # "Nothing yet today" only when the Mac said so, or Puffs hears Google itself
+        self.assertIn("if (!n && (lost || !s_asked)) {", f)           # with something in the list it looks as with the Mac (31 Dec)
 
     def test_asks_again_while_open(self):
         w = self.fn("static void worker(")
-        self.assertIn("s_open && s_away ? pdMS_TO_TICKS(wait) : portMAX_DELAY", w)   # closed: asleep, no polling
+        self.assertIn("!s_open ? 0 : s_away ? pdMS_TO_TICKS(wait) : portMAX_DELAY", w)   # closed: it ends, no polling
         self.assertIn("wait * 2 > RETRY_MAX_MS ? RETRY_MAX_MS : wait * 2", w)
-        self.assertIn("if (s_open && !s_away) { s_away = true; fill(PG_TODAY); }", w)
-        self.assertIn("s_away = false;", w[w.index("s_d = d;"):])
+        self.assertIn("s_away = !got;", w)
+        self.assertIn("if (first && !d->v.l.nev) fill(PG_TODAY);", w)   # said once, not at every try
 
     def test_last_list_kept_for_today_only(self):
-        self.assertIn("data_drop_px(s_d);", self.fn("void camapp_hidden("))
-        self.assertNotIn("s_d = NULL", self.fn("void camapp_hidden("))
-        self.assertIn("!same_day(s_got_at, time(NULL))", self.fn("void camapp_shown("))
+        # since 31 Dec the words are cam_own.c's (test_cam_own.py: midnight, a restart); every open shows its copy of today's
+        self.assertIn("data_free(s_d);", self.fn("void camapp_hidden("))
+        self.assertIn("cam_own_view(&s_d->v);", self.fn("void camapp_shown("))
         self.assertIn("d->thumb[i] = NULL;", self.fn("static void data_drop_px("))   # never drawn once freed
 
 
@@ -932,7 +936,7 @@ class CamerasPagesSlide(unittest.TestCase):
 
     def test_words_before_pictures(self):
         w = self.a[self.a.index("static void worker("):]
-        self.assertLess(w.index("for (int k = 0; k < PG_N; k++) fill(k);"), w.index('"s=thumb"'))
+        self.assertLess(w.index("for (int k = 0; k < PG_N; k++) refill(k);"), w.index("mac_px("))
         self.assertIn("if (s_open && s_d == d && have) {", w)
 
 
@@ -953,7 +957,7 @@ class TodayRowOpensThePlayer(unittest.TestCase):
     def test_clip_plays_even_without_a_still(self):
         cam = (FW / "cam_alert.c").read_text()
         self.assertIn("if (s_clip_wait && now_ms() >= s_clip_retry_at && (camplay_cached(clip) || now_ms() - s_still_at > 8000)   // on the card", cam)
-        self.assertIn("s_px ? &s_dsc : NULL, s_opened ? 0 : 1);", cam)
+        self.assertIn("s_px ? &s_dsc : NULL);", cam)
         self.assertNotIn('"No picture"', cam)
 
 
@@ -1288,8 +1292,9 @@ class CameraClipsReallyPlay(unittest.TestCase):
 
     def test_plays_while_it_downloads(self):
         c = self.fn("static void cache_clip(const char *id)\n{")
-        self.assertLess(c.index("coming(id, i + 1);"), c.index("camplay_fetch();"))
-        self.assertIn("s_jpg_used = now_ms();", c)
+        got = self.fn("static bool clip_frame_in(")   # (31 Dec: the whole clip in one answer, each frame handed here)
+        self.assertLess(got.index("coming(d->id, i + 1);"), got.index("camplay_fetch();"))
+        self.assertIn("s_jpg_used = now_ms();", got)
         self.assertLess(c.index("card_frames(id, NULL) > 0"), c.index("sync_connected()"))   # on the card: no Mac needed
         self.assertIn('coming("", 0);', self.fn("void camplay_cache(const char *id)"))
         self.assertIn("s.next >= s_have", self.fn("void camplay_fetch(void)"))   # waits for the download, never asks twice
@@ -1363,7 +1368,7 @@ int run(void) {
         c = self.fn(self.play, "static void cache_clip(const char *id)\n{")
         loop = c[c.index("for (; i < 100; i++) {"):]
         self.assertLess(loop.index("s_yield()"), loop.index("frame_saved(p)"))
-        self.assertLess(loop.index("frame_saved(p)"), loop.index("watch_request_st("))   # never the same frame twice
+        self.assertLess(loop.index("frame_saved(p)"), loop.index("watch_request_frames("))   # never the same frame twice
         self.assertIn("camplay_set_yield(clip_yield);", self.watch)
 
     def test_today_rows_only_while_docked_and_resting(self):
@@ -1421,40 +1426,29 @@ int run(void) {
         self.assertLess(f.index("if (!talk_hushed()) return;"), f.index("if (!camplay_cached(on)) return;"))
 
 
-class LiveAlertReplaysSmooth(unittest.TestCase):
-    """Owner's card, 20 Dec, slow at first, then smooth: a live alert's video plays at once behind its
-    download, then once more at full speed when it's saved, then holds."""
+class LiveAlertKeepsPlaying(unittest.TestCase):
+    """A live alert's video goes round for as long as it is on the glass: it stood on its last frame for 16 of its 30 s and
+    looked stuck (31 Dec). The first round is behind its download, the rest from the card."""
 
-    def test_the_real_pass_counting(self):
+    def test_nothing_but_a_still_ends_a_clip_that_has_frames(self):
         play = (FW / "camplay.c").read_text()
-        f = play[play.index("static bool replay_due(void)"):]
-        f = f[:f.index("\n}\n") + 3]
-        fetch = play[play.index("static void frame_done("):]
-        fetch = fetch[:fetch.index("\n}\n")]
-        fetch += play[play.index("void camplay_fetch(void)"):play.index("void camplay_tick(void)")]
-        # both ends of a pass: past the last frame (the first time round), and at the known last frame (after it)
-        first = "if (!replay_due() && s.loops && --s.loops == 0) s.on = false;"
-        known = "if (s.next == 0 && !replay_due() && s.loops && --s.loops == 0) s.on = false;"
-        self.assertEqual(fetch.count(first), 1)
-        self.assertEqual(fetch.count(known), 1)
-        self.assertIn("if (behind || !from_card) s.late = true;", fetch)
-        self.assertIn("bool behind = s_have > 0 && !strcmp(s.id, s_coming);", fetch)
-        self.assertIn("s.late = s.again = false;", play[play.index("void camplay_start("):play.index("int camplay_wait_ms(void)")])
-        c = ("#include <stdbool.h>\nstatic struct { int loops, next; bool late, again, raw, on; } s;\n" + f +
-             "int passes(int loops, int slow, int always, int raw) {\n"
-             " s.loops = loops; s.late = s.again = false; s.raw = raw; s.on = true; s.next = 0; int n = 0;\n"
-             " while (s.on && n < 9) { n++; if (always || (slow && n == 1)) s.late = true;\n"
-             "  if (n == 1) { " + first + " } else { " + known + " } }\n return n; }\n")
-        with tempfile.TemporaryDirectory() as d:
-            src, so = pathlib.Path(d) / "r.c", pathlib.Path(d) / "r.so"
-            src.write_text(c)
-            subprocess.run(["cc", "-w", "-shared", "-fPIC", "-o", str(so), str(src)], check=True)
-            passes = ctypes.CDLL(str(so)).passes
-            self.assertEqual(passes(1, 1, 0, 0), 2)   # behind its download: once more, then it holds
-            self.assertEqual(passes(1, 0, 0, 0), 1)   # saved already, at full speed: no replay
-            self.assertEqual(passes(1, 1, 1, 0), 2)   # nothing could be saved, the replay's slow too: still only one
-            self.assertEqual(passes(1, 1, 0, 1), 1)   # raw frames are never saved: a replay would be as slow
-            self.assertEqual(passes(0, 1, 0, 0), 9)   # one you opened loops as before
+        f = play[play.index("static void frame_done("):]
+        f = f[:f.index("\n}\n")]
+        ends = [x.strip() for x in f.splitlines() if "s.on = false" in x]
+        self.assertEqual(ends, ["if (still) s.on = false;   // the still: shown and held", "s.on = false;"])
+        self.assertLess(f.index("no first frame"), f.rindex("s.on = false;"))      # the other: no frames at all
+        self.assertIn("if (s.n && s.next >= s.n) { s.next = 0; s.passes++; }", f)
+        self.assertNotIn("loops", play[play.index("void camplay_start("):play.index("bool camplay_playing(")])
+
+    def test_it_still_closes_on_time(self):
+        cam, play = (FW / "cam_alert.c").read_text(), (FW / "camplay.c").read_text()
+        self.assertIn("*passed_once = !s.on || s.still || s.passes >= 1;", play)      # 30 s, once round: not kept by the loop
+        self.assertIn("if (!s_opened && cam_alert_close_due(on, passed, since))", cam)
+
+    def test_a_round_is_read_from_the_card_first(self):                              # no download per round
+        play = (FW / "camplay.c").read_text()
+        self.assertIn("if (s.next == 0) { round = s.worker; s.worker = false; }", play)
+        self.assertIn("mark = !raw && s.saved == i;", play)
 
 
 class CameraPlayerNoExtraAlloc(unittest.TestCase):

@@ -14,6 +14,7 @@
 #include <stdbool.h>
 #include "lvgl.h"
 
+int music_room_names(char *out, size_t n, int wait_ms);   // the Sonos rooms Puffs knows, "Den|Loft", and how many. None yet: the speakers are asked, for up to wait_ms. Not on LVGL's task
 void music_init(void);                 // after Wi-Fi: starts the worker (no polling until needed)
 void music_build(lv_obj_t *panel);     // nav: fills the panel, at each opening that finds none (display lock held)
 void music_slid(void);         // its slide in is over (nav.c): a talk its card's tap ends, ends now

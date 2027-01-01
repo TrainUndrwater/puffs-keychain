@@ -7,11 +7,13 @@ closed     it came up again on a newer build, on for 6 hours or more, in two run
 
 A bug that comes back after that opens again as "new", with how many times it has come back. A bug that got worse
 (a kind of trouble not seen before) is also "new" again, so it gets sent again. "Not tested" never closes anything.
+So is a crash at a place in the program not told before, even when it reads the same.
 A bug marked "every" in bugs.json (Tell Puffs) is sent again each time it happens.
 """
 import json
 from pathlib import Path
 
+ELSEWHERE = "It stopped at a place in the program not seen before (the evidence has where)"
 CLEAN_RUNS = 2
 CLEAN_HOURS = 6     # hours a build must have been on before a quiet run counts: five minutes prove nothing (25 Dec)
 
@@ -33,16 +35,18 @@ def save(out, log):
 def update(log, res):
     """The log after one run's results."""
     for b in res["bugs"]:
-        i = log.get(b["id"])
-        if b["state"] == "problem" or b.get("fresh"):
+        i, marks = log.get(b["id"]), set(b.get("marks", []))
+        other = marks - set(i["marks"]) if i and "marks" in i else set()      # no marks kept yet: what the log holds now was told before
+        if b["state"] == "problem" or b.get("fresh") or other:
             saw = [r["what"] for r in b["recent"]] if b["hits"] else []
             saw += [w for w in b.get("fresh", []) if w not in saw]      # on a version already replaced: not hidden by the one on Puffs now
             saw += [f"Test fails: {t}" for t in b["tests"]["failed"]]
             kinds = sorted({kind(w) for w in saw})
+            saw += [ELSEWHERE] if other else []
             if not i or i["status"] == "closed":
                 i = log[b["id"]] = {"id": b["id"], "title": b["title"], "opened": res["at"], "came_back": i["came_back"] + 1 if i else 0,
                                     "status": "new", "sent": "", "kinds": []}
-            elif set(kinds) - set(i["kinds"]) or (b.get("every") and saw and b["last"] > i["last"]):
+            elif other or set(kinds) - set(i["kinds"]) or (b.get("every") and saw and b["last"] > i["last"]):
                 i["status"] = "new"
             i.update(last=b["last"] if b["hits"] or b.get("fresh") else res["at"], build=res["build"], times=b["hits"], saw=saw,
                      kinds=sorted(set(i["kinds"]) | set(kinds)), clean=0)
@@ -50,6 +54,8 @@ def update(log, res):
             i["clean"] += 1
             if i["clean"] >= CLEAN_RUNS:
                 i.update(status="closed", closed=res["at"])
+        if marks and b["id"] in log:
+            log[b["id"]]["marks"] = sorted(marks | set(log[b["id"]].get("marks", [])))
     return log
 
 

@@ -50,6 +50,7 @@ LV_FONT_DECLARE(inter_regular_22) LV_FONT_DECLARE(inter_semibold_20) LV_FONT_DEC
 ''', re.search(r"enum \{ MP_HOME.*?\};", NAV).group(0), re.search(r"enum \{ TILE_CHAT.*?\};", NAV).group(0), defs, '''
 static lv_obj_t *s_home, *s_settings, *s_set_scroll, *s_ai_val;
 static int s_m_back;
+static void ui_sheet_title(lv_obj_t *o) {}   // its fade: test_sheet_title.py
 static void ui_page_follow_back(lv_obj_t *o, const void *b) {}
 static void ui_arcbar_attach(lv_obj_t *o) {}
 static void ui_meas_scroll(lv_obj_t *o, const char *n) {}   // the tear meter (27 Dec): not measured here

@@ -287,7 +287,7 @@ static void list_build(void)
     lv_obj_set_flex_flow(s_list, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(s_list, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     ui_page_follow(s_list);
-    label(s_list, &inter_bold_28, C_WHITE, "Voice notes");
+    ui_sheet_title(label(s_list, &inter_bold_28, C_WHITE, "Voice notes"));
     s_empty = plain(s_list_pg, 340, 90);
     lv_obj_align(s_empty, LV_ALIGN_CENTER, 0, -20);
     lv_obj_align(label(s_empty, &inter_semibold_26, C_WHITE, "No voice notes yet"), LV_ALIGN_TOP_MID, 0, 0);

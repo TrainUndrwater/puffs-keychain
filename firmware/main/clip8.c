@@ -23,16 +23,19 @@ static uint8_t *buf_take(size_t *cap)
     *cap = b ? n : 0;
     return b;
 }
-// a talk began since it was taken: the big one goes back first (its connecting needs the room), a small one is taken
+// Reading: a talk began since it was taken: the big one goes back first (its connecting needs the room), a small one is taken
 static void buf_fit(uint8_t **b, size_t *cap)
 {
     if (*b && *cap == BUF_BYTES && !calm_iram_take_ok(calm_call_live(live_mem_state()))) { heap_caps_free(*b); *b = NULL; *cap = 0; }
     if (!*b) *b = buf_take(cap);
 }
 
+// Writing, the buffer is PSRAM's (31 Dec): the SD card's driver takes its own from internal RAM for each write and gives it back, as
+// many commands as before. One held here through a whole drawing lay beside the driver's for each piece of the GIF read and for the
+// still written, 8 + 8 KB (4 + 4 in a talk)
 bool clip8_out_open(clip8_out_t *o, const char *path)
 {
-    buf_fit(&o->buf, &o->cap);
+    if (!o->buf) o->cap = (o->buf = heap_caps_aligned_alloc(64, BUF_BYTES, MALLOC_CAP_SPIRAM)) ? BUF_BYTES : 0;
     o->n = 0;
     o->fd = o->buf ? open(path, O_WRONLY | O_CREAT | O_TRUNC, 0664) : -1;
     o->bad = o->fd < 0;

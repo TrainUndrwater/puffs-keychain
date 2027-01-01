@@ -1,6 +1,7 @@
 #include "mem_note.h"
 #include <stddef.h>
 #include <stdbool.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include "esp_heap_caps.h"
@@ -45,6 +46,9 @@ static bool walk_cb(walker_heap_into_t heap, walker_block_info_t b, void *user)
 // What keeps two big free pieces apart (28 Dec: 1.4 MB free as 565 + 232 + 578 + 102, the largest 576): the used bytes
 // between two free ones of SPLIT_FREE or more, when they're few. The first block's size, and its first word when that
 // points into the program (a class, a callback: the ELF names it), never its contents otherwise
+// (The heap follows the program in the same range: 3c690fe0 and 3c665938 in a log were blocks, not code: 31 Dec)
+extern char _ext_ram_bss_end;
+bool mem_in_program(unsigned w) { return (w >= 0x3C000000u && w < (unsigned)(uintptr_t)&_ext_ram_bss_end) || (w >= 0x42000000u && w < 0x44000000u); }
 #define SPLIT_FREE (64 * 1024)
 #define SPLIT_USED (16 * 1024)
 typedef struct { char *s; size_t cap, len; size_t free0, used, first; unsigned n, word, said; } split_t;
@@ -56,7 +60,7 @@ static bool split_cb(walker_heap_into_t heap, walker_block_info_t b, void *user)
         if (!m->n++) {
             m->first = b.size;
             m->word = b.size >= 4 ? *(const unsigned *)b.ptr : 0;
-            if (!((m->word >= 0x3C000000u && m->word < 0x3E000000u) || (m->word >= 0x42000000u && m->word < 0x44000000u))) m->word = 0;
+            if (!mem_in_program(m->word)) m->word = 0;
         }
         m->used += b.size;
         return true;
@@ -112,7 +116,7 @@ static bool census_cb(walker_heap_into_t heap, walker_block_info_t b, void *user
     census_t *c = user;
     if (!b.used || (b.size >= 4096) != c->big) return true;
     unsigned key = b.size >= 4 ? *(const unsigned *)b.ptr : 0;
-    if (!((key >= 0x3C000000u && key < 0x3E000000u) || (key >= 0x42000000u && key < 0x44000000u)) || b.size >= 4096) key = (unsigned)b.size;
+    if (!mem_in_program(key) || b.size >= 4096) key = (unsigned)b.size;
     int i = 0;
     while (i < c->n && c->k[i].key != key) i++;
     if (i == CENSUS_KINDS) { c->other += b.size; return true; }

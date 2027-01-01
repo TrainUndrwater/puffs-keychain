@@ -169,7 +169,7 @@ class OneCurve(unittest.TestCase):
         self.assertIn("ui_glide_watch(s_chat_list, glide_rest);", n)
         self.assertIn("LV_INDEV_STATE_PRESSED) return;", n[n.index("static void glide_rest(void)\n{"):][:300])
         self.assertIn("if (!ms || !chat_fully_out() || (voicechat_moving() && !live_busy())) return;", n)
-        self.assertIn("if (s_live_call) ui_glide_go_newest(s_chat_list, ms, LIVE_FLOAT_PX);", n)
+        self.assertIn("if (s_live_call && !s_card_held) ui_glide_go_newest(s_chat_list, ms, LIVE_FLOAT_PX);", n)
         self.assertIn("else ui_glide_go(s_chat_list, ms);", n)
         gone = w[w.index("static void card_gone("):]
         gone = gone[:gone.index("\n}\n")]

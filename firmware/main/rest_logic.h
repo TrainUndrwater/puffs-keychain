@@ -2,11 +2,16 @@
 #include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <string.h>
 // The rest screen (29 Dec): after a minute idle only home's own clock stays, dim, where it always is;
 // on battery the panel then goes off, day and night. On the charger the time stays. (Before: the Z's, then a green dot.)
-// The panel while only the time shows: a fixed level, not a share of the slider (30 Dec). The panel gets 17 and 12 of 255
-#define REST_DAY_PCT 7
+// The panel while only the time shows: levels of its own, not a share of the slider, by day (sunrise to sunset) and by night. These
+// are where they start; rest_level.h changes and keeps them. The panel gets 38 and 12 of 255 (31 Dec: 20 by day was too dark)
+#define REST_DAY_PCT 15
 #define REST_NIGHT_PCT 5
+#define REST_PCT_MIN 3
+#define REST_PCT_MAX 40
+#define REST_GLIDE_MS 300       // from one to the other while the time shows
 #define REST_CLOCK_SEC 600      // on battery: the time, then off
 #define REST_CLOCK_NIGHT_SEC 180   // ...10:30 PM to 7 AM
 #define WAKE_RAMP_MS 200        // from the time to the slider's level, the face coming in with it
@@ -25,6 +30,21 @@ static inline bool rest_time_back(bool power_known, bool on_battery, bool clock)
 static inline bool rest_ours(bool on_battery, int64_t woke, int64_t owner, int64_t remote)
 {
     return on_battery && remote && remote >= woke - 2000 && owner < woke && owner < remote;
+}
+
+static inline bool rest_pct_ok(int pct) { return pct >= REST_PCT_MIN && pct <= REST_PCT_MAX; }
+// "day 15", "night 5", nothing before or after
+static inline bool rest_cmd_read(const char *s, bool *day, int *pct)
+{
+    const bool d = !strncmp(s, "day ", 4);
+    if (!d && strncmp(s, "night ", 6)) return false;
+    s += d ? 4 : 6;
+    int v = 0, n = 0;
+    for (; n < 2 && *s >= '0' && *s <= '9'; n++) v = v * 10 + *s++ - '0';
+    if (!n || *s || !rest_pct_ok(v)) return false;
+    *day = d;
+    *pct = v;
+    return true;
 }
 
 static inline int rest_ramp_pct(int from, int to, int64_t ms)
@@ -53,9 +73,9 @@ static inline bool rest_sun_up(double lat, double lon, int64_t t)
     return sin(lat * R) * sin(dec) + cos(lat * R) * cos(dec) * cos(h) > -0.014538;
 }
 // now: 0 or a clock not set yet: night. placed: home's place is known (not yet: night too)
-static inline int rest_panel_pct(bool placed, double lat, double lon, int64_t now)
+static inline bool rest_by_day(bool placed, double lat, double lon, int64_t now)
 {
-    return placed && now > 1700000000 && rest_sun_up(lat, lon, now) ? REST_DAY_PCT : REST_NIGHT_PCT;
+    return placed && now > 1700000000 && rest_sun_up(lat, lon, now);
 }
 // The sun's next rise and set as seen from t's own day: the edges within 12 h of the noon nearest to it. False: none (far north)
 static inline bool rest_sun_times(double lat, double lon, int64_t t, int64_t *up, int64_t *down)

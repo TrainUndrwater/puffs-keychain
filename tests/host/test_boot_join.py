@@ -34,8 +34,7 @@ def lib():
     L.roam_boot_text.argtypes = [ctypes.c_char_p, ctypes.c_int, ctypes.c_int, ctypes.c_char_p, ctypes.c_char,
                                  ctypes.c_int, ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p,
                                  ctypes.POINTER(ctypes.c_uint8), ctypes.POINTER(ctypes.c_int8), ctypes.c_int]
-    L.roam_full_wanted.argtypes = [ctypes.POINTER(ctypes.c_int8), ctypes.c_int, ctypes.c_int, ctypes.c_int,
-                                   ctypes.c_int64, ctypes.c_int64]
+    L.roam_full_wanted.argtypes = [ctypes.POINTER(ctypes.c_int8), ctypes.c_int, ctypes.c_int, ctypes.c_int]
     L.roam_full_wanted.restype = ctypes.c_bool
     L.roam_pick2.argtypes = [ctypes.POINTER(ctypes.c_int8), ctypes.POINTER(ctypes.c_int8), ctypes.c_int, ctypes.c_int,
                              ctypes.c_int, ctypes.c_bool]
@@ -134,9 +133,9 @@ class BootJoin(unittest.TestCase):
         self.assertIn('none %d dB better", a, cur.rssi, k, bar);', src)
         self.assertNotIn('none %d dB better", a, cur.rssi, k, ROAM_BETTER_DB)', src)
 
-    def full(self, s, cur_avg, kind, now=1000 * MIN, last=0):
+    def full(self, s, cur_avg, kind):
         a = (ctypes.c_int8 * len(s))(*s)
-        return self.L.roam_full_wanted(a, len(s), cur_avg, kind, now, last)
+        return self.L.roam_full_wanted(a, len(s), cur_avg, kind)
 
     def test_full_scan_only_when_weak_and_in_its_contexts(self):
         self.assertFalse(self.full([-60, -80], -75, AFTER))   # one strong enough: quick looks only
@@ -146,17 +145,18 @@ class BootJoin(unittest.TestCase):
         self.assertFalse(self.full([-67, 0], 0, BOOT))
         self.assertFalse(self.full([-75, -80], -75, -1))      # the routine weak look: as before
         self.assertFalse(self.full([-75, -80], -75, 10))      # before a call: never
-        # carried: at most once every 3 min
-        self.assertTrue(self.full([-75], -75, MOVING, now=100 * MIN, last=0))
-        self.assertFalse(self.full([-75], -75, MOVING, now=100 * MIN, last=100 * MIN - 2 * MIN))
-        self.assertTrue(self.full([-75], -75, MOVING, now=100 * MIN, last=100 * MIN - 3 * MIN))
+        # carried: never, however weak (31 Dec: 2 to 5 s away from the channel each time)
+        for s in ([-75], [-88, -86], [0, 0]):
+            self.assertFalse(self.full(s, -88, MOVING))
+        d = (FW / "sync.c").read_text()
+        d = d[d.index("if (s_look_kind == LOOK_MOVING) {   // carried it asks again"):]
+        self.assertLess(d.index('roam_look_line("none heard");'), d.index("roam_scan(0)"))
 
     def test_fourth_ap_on_another_channel_found_by_full_scan_and_joined(self):
         # joined to A at -75 on ch6; B, C also on ch6 (known channels: ch6 only); D on ch11 at -60
         known = 1 << 6
         quick = [-75, -82, -80, 0]               # the quick look on ch6 can't hear D
         self.assertTrue(self.full(quick, -75, AFTER))
-        self.assertTrue(self.full(quick, -75, MOVING))
         p1 = (ctypes.c_int8 * 4)(-76, -83, -80, -60)   # full pass 1
         p2 = (ctypes.c_int8 * 4)(-75, -81, 0, -61)     # full pass 2 (C's beacon missed)
         for still in (False, True):
@@ -167,10 +167,10 @@ class BootJoin(unittest.TestCase):
         # the full passes teach ch11
         self.assertEqual(self.L.roam_chans_learn(known, (1 << 6) | (1 << 11), True), (1 << 6) | (1 << 11))
         src = (FW / "sync.c").read_text()
-        self.assertIn("roam_full_wanted(s_scan1, ap_n(), roam_avg_get(&s_avg), s_look_kind, now, s_full_at)", src)
+        self.assertIn("roam_full_wanted(s_scan1, ap_n(), roam_avg_get(&s_avg), s_look_kind)", src)
         self.assertIn("s_look_stage = 4;", src)
         self.assertIn("int8_t *ps = s_look_stage == 2 || s_look_stage == 4 ? s_scan2 : s_scan1;", src)
-        self.assertIn("roam_full_wanted(s_boot_m, ap_n(), 0, ROAM_LOOK_BOOT, now, 0)", src)
+        self.assertIn("roam_full_wanted(s_boot_m, ap_n(), 0, ROAM_LOOK_BOOT)", src)
 
     def test_boot_one_full_pass_then_confirm(self):
         """iram-2: a weak boot did two full passes (~2.2 s each, 8.4 s to an address). Now one full pass, then a

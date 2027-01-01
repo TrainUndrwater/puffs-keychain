@@ -696,7 +696,7 @@ void speaker_tiles_open(lv_obj_t *over, const uint32_t col[3], const st_room_t *
     s_up = true;
     const uint32_t c[3] = { st_dark(col[0]), st_dark(col[1]), st_dark(col[2]) };
     int64_t t0 = esp_timer_get_time();
-    const bool bands = ui_backdrop_set(&s_bd, c[0], c[1], c[2], UI_SLIDE_FLOOR_KB * 1024 + 450 * 1024);   // once a song; no room: one colour
+    const bool bands = ui_backdrop_set(&s_bd, c[0], c[1], c[2], 770 * 1024);   // once a song; no room: one colour
     lv_obj_set_style_bg_color(s_root, lv_color_hex(c[2]), 0);
     if (bands) lv_obj_remove_flag(s_bd.box, LV_OBJ_FLAG_HIDDEN);
     else lv_obj_add_flag(s_bd.box, LV_OBJ_FLAG_HIDDEN);

@@ -6,6 +6,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <time.h>
 #include "live_logic.h"
 
 // ---- the kit
@@ -28,9 +29,27 @@ int kit_most_ms(int most_seconds);   // the longest a call by itself may run, ms
 typedef enum { MAC_ANSWERED, MAC_UNREACHED } mac_reach_t;   // ANSWERED: its reply headers came, whatever the code
 int live_mac_wait_ms(bool have_kit);                        // the Mac's connect + headers timeout
 bool live_try_mac(bool mac_known_off, bool have_kit);       // false: go straight to OpenAI (the Mac is known to be off)
+// Puffs' own way for every talk (a hidden setting, off until switched on): the same, the Mac on or not. Without a kit, or away, the Mac still
+// takes it: a talk is never lost to the switch
+bool live_own_way(bool own, bool have_kit, bool away);
+// Its own start came to nothing before anything was paid for (no memory, the key refused): the Mac takes the talk after all, once. sent:
+// the session was asked for and not plainly refused, so it may exist. ms: since the talk began, so that the Mac still has its time
+#define LIVE_OWN_BACK_MS 6000
+bool live_own_back(bool own, bool sent, bool stopping, bool mac_off, int ms);
+bool live_refused(int status);                              // OpenAI made no session, and the Mac's own key may do better
+// ...and what only the Mac's lookups were told: the day, the time and the town they live in (city "": not told). Its length, 0: no clock
+#define LIVE_OWN_FACTS_MAX 200
+size_t live_own_facts(char *out, size_t n, time_t now, const char *city);
+void live_own_words(char *s);                               // the Mac isn't off then: the sentences that say so, put right in place
 // After the Mac's try: start it with OpenAI? Only if the Mac never answered (an answer means it may have opened a
 // paid session already), Puffs holds a kit, and it is at home (the kit is the home network's)
 bool live_go_solo(mac_reach_t mac, bool have_kit, bool away);
+
+// ---- OpenAI's door: the last connection's secrets, kept, so the next one skips the certificates (a new one: seconds of arithmetic
+// in a talk's rush). Made in a quiet moment, and again before OpenAI's ticket for it runs out (18 h, 31 Dec)
+#define LIVE_DOOR_S (12 * 3600)
+#define LIVE_DOOR_RETRY_S 1800
+bool live_door_due(bool have_kit, bool on, bool kept, int age_s, int tried_s);   // on: Wi-Fi is there. ages: seconds since, -1: never
 
 // ---- a call by itself: when it ends. heard: the last words either way or Puffs' sound
 #define LIVE_SOLO_QUIET_MS  60000    // a quiet minute, as the Mac's QUIET_SECONDS

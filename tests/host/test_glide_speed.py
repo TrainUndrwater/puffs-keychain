@@ -139,6 +139,9 @@ SHOT = r"""#include "lvgl.h"
 #include <stdio.h>
 #include <string.h>
 #include "ui_shot.h"
+#include "src/draw/lv_draw_buf_private.h"
+static size_t most; static int left; static lv_draw_buf_malloc_cb get;   // free memory in pieces: `left` more over `most` bytes
+static void *pieces(size_t n, lv_color_format_t cf) { return most && n > most && left-- <= 0 ? NULL : get(n, cf); }
 static uint32_t T; static uint32_t tick(void) { return T; }
 static uint8_t fb[466 * 466 * 2];
 static void flush(lv_display_t *d, const lv_area_t *a, uint8_t *p) { lv_display_flush_ready(d); }
@@ -169,9 +172,11 @@ int main(void)
     lv_obj_set_style_shadow_width(s, 20, 0); lv_obj_set_style_shadow_opa(s, LV_OPA_50, 0);
     lv_obj_update_layout(sheet);
     lv_draw_buf_t *whole = lv_snapshot_take(sheet, LV_COLOR_FORMAT_RGB565);
-    int bands[] = { 1, 2, 3, 4, 5, 8 };
+    lv_draw_buf_handlers_t *hd = lv_draw_buf_get_handlers(); get = hd->buf_malloc_cb; hd->buf_malloc_cb = pieces;
+    int bands[] = { 1, 2, 3, 4, 5, 8, 2 };
     for (unsigned k = 0; k < sizeof bands / sizeof bands[0]; k++) {
         ui_shot_t sh;
+        if (k == 6) { most = 130 * 1024; left = 1; }   // one large piece, then only smaller ones
         if (!ui_shot_take(&sh, sheet, bands[k])) { printf("bands %d failed\n", bands[k]); continue; }
         int w = lv_area_get_width(&sh.area), h = lv_area_get_height(&sh.area), diff = 0;
         for (int y = 0; y < h; y++) {
@@ -200,9 +205,10 @@ class PictureInBands(unittest.TestCase):
         out = H.run(SHOT, H.FW / "ui_shot.c")
         got = [l.split() for l in out.splitlines()]
         shots = [dict(zip(l[0::2], map(int, l[1::2]))) for l in got if l[0] == "bands"]
-        self.assertEqual(len(shots), 6, out)
-        for s in shots:
-            self.assertEqual(s["held"], s["bands"], s)
+        self.assertEqual(len(shots), 7, out)
+        self.assertEqual((shots[6]["bands"], shots[6]["held"]), (2, 4), out)   # the second half didn't fit: in four, not live
+        for i, s in enumerate(shots):
+            if i < 6: self.assertEqual(s["held"], s["bands"], s)
             self.assertEqual((s["w"], s["h"]), (s["whole_w"], s["whole_h"]), s)
             self.assertGreater(s["w"], 466, s)              # what it draws past its edges is in it, as in lv_snapshot_take
             self.assertEqual(s["rows_differ"], 0, s)
@@ -222,7 +228,7 @@ class PictureInBands(unittest.TestCase):
         self.assertIn("ui_shot_row(&s->pic, y - o->y1 + ext)", S)
         self.assertIn("ui_slide_drop(&s_open_pic);", N)
         self.assertIn('"ui_shot.c"', (H.FW / "CMakeLists.txt").read_text())
-        self.assertTrue(re.search(r"#define UI_SLIDE_FLOOR_KB 3\d\d\b", (H.FW / "ui_slide.h").read_text()))
+        self.assertTrue(re.search(r"#define UI_SLIDE_FLOOR_KB 1[5-9]\d\b", (H.FW / "ui_slide.h").read_text()))
 
 
 if __name__ == "__main__":

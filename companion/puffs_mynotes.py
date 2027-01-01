@@ -15,6 +15,13 @@ with the Mac off a question's matching notes go to OpenAI, as they do in a call 
 What it was asked to remember or forget with the Mac off (29 Dec): put into Memory.md, the same file the
 Mac's own "remember" keeps, and that note packed again at once. The answer has the copy's new stamp; the keychain keeps
 its own list until its copy has that stamp, so nothing is missing in between. The same asks again change nothing.
+What it was asked to add to a list or a note then (31 Dec) comes the same way, in a body of its own:
+    {"do": "list"|"note", "id": "<16 hex>", "to": "Shopping"|"Notes/Garden.md", "add": ["milk", ...]}
+Each id is taken once (TAKEN). A bridge from before answers 400, and the keychain keeps them.
+A line changed, taken out or put back then (31 Dec) too, in a body of its own, in order (puffs_tools.take_edits):
+    {"do": "change"|"remove"|"back", "id", "to": "Lists/Shopping.md", "line": "- [ ] milk", "new": (change), "ref": (back) the id of the removal}
+Only in a note the copy can hold, and only a line that is in there exactly once. The answer names those not done: "no": [ids].
+A line that went is kept in REMOVED, outside the notes: 60 days at least, 500 lines; with no room nothing is taken out.
 A note always lives in the same pack (by its path), so a changed note resends one small pack; a deleted one's pack comes
 again without it. A pack's name is made from what is in it, so the same notes give the same name and are never resent.
 
@@ -49,6 +56,9 @@ AWAY_WAIT_S = 30 * 60           # notes that are only in iCloud: waited for this
 
 MEMORY = puffs_tools.Tools.MEMORY_FILE   # remember_logic.h's RM_NOTE; always in the copy, however old or full
 ASKS_MAX = 24
+TAKEN = "App/puffs-added.json"     # the ids of what was added; no words in it. App is never in the copy
+REMOVED = "App/puffs-removed.json"  # the lines Puffs took out or changed, as they were
+EDITS = ("change", "remove", "back")
 
 
 def allowed(cfg: dict) -> bool:
@@ -80,6 +90,7 @@ def _entry(rel: str, changed: float, text: str) -> bytes:
 class Copy:
     def __init__(self, cfg: dict, log=print, live: bool = True, tools=None):
         self.tools = tools               # puffs_tools.Tools: it writes Memory.md
+        self._adding = threading.Lock()
         self._folder = threading.Lock()  # one look at a time (the timer's, and the asks')
         self.cfg, self.log, self.live = cfg, log, live   # live: GPT calls are on; without them nobody could ask
         self.root = Path(cfg.get("vault") or "~/Documents/Puffs").expanduser() / (cfg.get("folder") or "")
@@ -124,23 +135,59 @@ class Copy:
         """Taken even with the copy switched off: what was asked before that isn't lost with it."""
         try:
             asks = json.loads(body)["asks"]
-            asks = [(a["do"], a["text"], a.get("day") or "") for a in asks]
+            if not isinstance(asks, list) or len(asks) > ASKS_MAX:
+                raise ValueError
+            adds = [(a["do"], a["id"], a["to"], a["add"]) for a in asks if a.get("do") in ("list", "note")]
+            for _, i, to, lines in adds:
+                if not (isinstance(i, str) and re.fullmatch(r"[0-9a-f]{16}", i) and isinstance(to, str) and isinstance(lines, list) and lines
+                        and all(isinstance(x, str) and x.strip() for x in lines)):
+                    raise ValueError
+                puffs_tools.safe_rel(to)
+            edits = [a for a in asks if a.get("do") in EDITS]
+            if edits and len(edits) != len(asks):
+                raise ValueError
+            for a in edits:
+                words = [a["line"]] + ([a["new"]] if a["do"] == "change" else [])
+                ids = [a["id"]] + ([a["ref"]] if a["do"] == "back" else [])
+                if not (all(isinstance(i, str) and re.fullmatch(r"[0-9a-f]{16}", i) for i in ids) and isinstance(a["to"], str)
+                        and all(isinstance(w, str) and w.strip() and "\n" not in w and "\r" not in w for w in words)):
+                    raise ValueError
+                puffs_tools.safe_rel(a["to"])
+            asks = [(a["do"], a["text"], a.get("day") or "") for a in asks if a.get("do") not in ("list", "note", *EDITS)]
             if len(asks) > ASKS_MAX or not all(isinstance(x, str) for a in asks for x in a) or any(a[0] not in ("remember", "forget") for a in asks):
                 raise ValueError
-        except (ValueError, TypeError, KeyError, AttributeError):
+        except (ValueError, TypeError, KeyError, AttributeError, puffs_tools.ToolError):
             return 400, b"{}"
         if self.tools is None:
             return 503, b"{}"
         try:
-            kept, gone = self.tools.take_asks(asks)
+            kept, gone = self.tools.take_asks(asks) if asks else (0, 0)
+            refused = []
+            if edits:
+                with self._adding:
+                    refused = self.tools.take_edits(edits, self.root / TAKEN, self.root / REMOVED, self.may_edit)
+            if adds:
+                with self._adding:       # one sent again while the first is still being written waits for it
+                    added = self.tools.take_adds(adds, self.root / TAKEN)
             on = self.live and allowed(self.cfg)
             if on and not self.look():   # some notes are still in iCloud only: asked again later
                 return 503, b"{}"
         except Exception as e:           # the disk, Obsidian or a permission: the keychain keeps them and asks again
-            self.log(f"notes for Puffs: what it was asked to remember couldn't be saved yet ({e.__class__.__name__})")
+            self.log(f"notes for Puffs: what it was asked to keep couldn't be saved yet ({e.__class__.__name__})")
             return 503, b"{}"
-        self.log(f"notes for Puffs: {kept} things to remember and {gone} to forget came from the keychain")
-        return 200, json.dumps({"stamp": self.stamp if on else "off"}).encode()
+        if edits:
+            self.log(f"notes for Puffs: {len(edits) - len(refused)} of {len(edits)} changed lines from the keychain are in the notes, {len(refused)} weren't as it had them")
+        elif asks or not adds:
+            self.log(f"notes for Puffs: {kept} things to remember and {gone} to forget came from the keychain")
+        if adds:
+            self.log(f"notes for Puffs: {added} of {len(adds)} additions to lists and notes from the keychain written, the rest were here already")
+        return 200, json.dumps({"stamp": self.stamp if on else "off", **({"no": refused} if edits else {})}).encode()
+
+    @staticmethod
+    def may_edit(rel: str) -> bool:
+        """A note the copy can hold (_files), and not Memory.md: "forget" has its own way."""
+        parts = rel.split("/")
+        return not (any(x.startswith(".") for x in parts) or (len(parts) > 1 and parts[0].casefold() in LEFT_OUT) or rel.casefold() == MEMORY.casefold())
 
     # ---- the folder
     def _look(self) -> None:

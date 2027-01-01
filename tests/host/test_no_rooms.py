@@ -115,7 +115,7 @@ class WeatherTurnRules(unittest.TestCase):
         n = read("nav.c")
         self.assertIn("#define CHAT_WEATHER_HOLD_MS 300", n)
         self.assertIn("s_weather_ask = weather_turn_ask(text);", body(n, "static void you_set(const char *text)"))
-        self.assertIn("if (s_turn != TURN_NONE && !music_card_json(json)) s_said_by_card = true;",
+        self.assertIn("if (s_turn != TURN_NONE && !card_with_words(json)) s_said_by_card = true;",
                       body(n, "void nav_chat_weather(const char *json)"))
         self.assertIn('#include "weather_turn_logic.h"', n)
 

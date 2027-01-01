@@ -18,6 +18,7 @@
 #include "live_kit.h"
 #include "live_kit_logic.h"
 #include "mac_status.h"
+#include "month_count.h"
 #include "nvs.h"
 #include "sonos_direct.h"
 #include "sonos_find_logic.h"
@@ -421,6 +422,7 @@ static find_t ask(const char *query, const char *group, char *got, char *body, c
     int64_t t1 = now_ms();
     int len = (int)strlen(body);
     a->st = post(*c, (const char *const[]){ body }, &len, 1, got, ANSWER_MAX, end, yield, false, &sent, &a->n);
+    month_asked(sent, a->st, got, a->n, MO_IN_SONOS, 400);
     a->ms = (int)(now_ms() - t1);
     if (give_way(yield)) return FIND_IN_CALL;
     if (a->st != 200) return FIND_FAILED;
@@ -490,6 +492,7 @@ again:
     // the same connection when it is still open; the first answer's output is sent from where it lies, then written over
     st2 = post(c, (const char *const[]){ body, early ? early : out.p + 1, tail },
                (const int[]){ (int)strlen(body), early ? early_n : (int)(out.e - out.p - 2), (int)strlen(tail) }, 3, got, ANSWER_MAX, end, STAY, true, &went, &n);
+    month_asked(went, st2, got, n, MO_IN_SONOS, 400);
     if (st2 == DROPPED) { st2 = 0; r = FIND_DROPPED; goto done; }
     if (early && st2 >= 400 && st2 < 500 && st2 != 429) {   // it isn't taken any more, and nothing was started: searched for now
         use_log("sonos find: what was found in the talk was refused (%d): searched for again", st2);

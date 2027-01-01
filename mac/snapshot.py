@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Pictures of the Mac app's panel from made-up data, for checking how it looks before it's installed (26 Dec).
 
-    mac/snapshot.py OUTDIR [PuffsBar binary]      all-well.png, needs-you.png, sees.png, restart.png, dark.png
+    mac/snapshot.py OUTDIR [PuffsBar binary]      all-well.png, needs-you.png, sees.png, restart.png, dark.png, puffs-off.png,
+                                                  sending.png
 
 Build first (swift build -c release in mac/PuffsBar). It starts no bridge and leaves the running app alone.
 """
@@ -38,10 +39,13 @@ def states(now: float) -> dict:
         {"key": "vnotes", "title": "1 couldn't be written up", "sub": "", "since": now - 600}]
     bad["health"]["panel"]["notes"]["failed"] = 1
     bad["updates"] = ["The bridge's new version starts with Restart."]
+    off, sending = copy.deepcopy(well), copy.deepcopy(well)   # the picker: Puffs away, a pick on its way
+    off["health"]["model"].update(off=True, note="Puffs can't be reached right now.")
+    sending["health"]["model"].update(sending="claude", note="Sending to Puffs\u2026")
     changed = copy.deepcopy(well)
     changed["switches"]["voice_personal"] = False
     return {"all-well": (well, []), "needs-you": (bad, []), "sees": (well, ["sees"]), "restart": (changed, ["sees"]),
-            "dark": (bad, ["dark"])}
+            "dark": (bad, ["dark"]), "puffs-off": (off, []), "sending": (sending, [])}
 
 
 def main(argv: list) -> int:

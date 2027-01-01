@@ -197,8 +197,8 @@ class Maps(unittest.TestCase):
 
     def test_the_days_limit(self):
         c = Count()
-        self.assertEqual(sum(self.l.maps_count(C.byref(c), 2026363) for _ in range(500)), 60)
-        self.assertTrue(self.l.maps_count(C.byref(c), 2026364))
+        self.assertEqual(sum(self.l.maps_count(C.byref(c), 2026363, 60) for _ in range(500)), 60)
+        self.assertTrue(self.l.maps_count(C.byref(c), 2026364, 60))
         self.assertEqual([self.l.maps_say(s) for s in (200, 401, 403, 429, 500, 0, 404)], [0, 2, 2, 2, 1, 1, 1])
 
     def test_the_pictures_name(self):

@@ -21,6 +21,7 @@
 #include "live.h"
 #include "live_kit_logic.h"
 #include "mac_status.h"
+#include "month_count.h"
 #include "nav.h"
 #include "nvs.h"
 #include "sync.h"
@@ -40,6 +41,8 @@ static EXT_RAM_BSS_ATTR char s_v[KIT_V_MAX + 1], s_key[KIT_KEY_MAX + 1], s_sessi
 static int s_most_s;
 static EXT_RAM_BSS_ATTR char s_place[160];   // home for the forecast (wx_place_line), "": the Mac has none
 static bool s_have;
+static atomic_bool s_save_own;
+static atomic_bool s_own;                    // NVS "ownway", kept apart from the kit: a new kit or none leaves it
 static atomic_bool s_save_kit, s_erase_kit, s_due;
 
 static int64_t now_ms(void) { return esp_timer_get_time() / 1000; }
@@ -50,6 +53,9 @@ void live_kit_init(void)
 {
     s_lock = xSemaphoreCreateMutex();
     nvs_handle_t h;
+    uint8_t own = 0;
+    if (nvs_open("puffs", NVS_READONLY, &h) == ESP_OK) { nvs_get_u8(h, "ownway", &own); nvs_close(h); }
+    atomic_store(&s_own, own == 1);
     if (nvs_open(NS, NVS_READONLY, &h) != ESP_OK) return;   // none kept yet
     size_t nv = sizeof(s_v), nk = sizeof(s_key), ns = sizeof(s_session);
     int32_t most = 0;
@@ -67,6 +73,23 @@ void live_kit_init(void)
 }
 
 bool live_kit_have(void) { return s_have; }
+bool live_own_on(void) { return atomic_load(&s_own); }
+void live_own_set(bool on)       // any task; kept by the main loop (live_kit_tick)
+{
+    if (atomic_exchange(&s_own, on) == on) return;
+    atomic_store(&s_save_own, true);
+    use_log("live own way: %s", on ? "on" : "off");
+}
+static void own_save(void)
+{
+    nvs_handle_t h;
+    if (!atomic_load(&s_save_own) || !nav_still()) return;   // (a write to flash stops both cores)
+    atomic_store(&s_save_own, false);
+    if (nvs_open("puffs", NVS_READWRITE, &h) != ESP_OK) return;
+    nvs_set_u8(h, "ownway", atomic_load(&s_own));
+    nvs_commit(h);
+    nvs_close(h);
+}
 
 bool live_kit_take(char *key, size_t kn, char *session, size_t sn, int *most_ms)
 {
@@ -111,6 +134,7 @@ void live_kit_nudge(void)
 // ---- the main task: flash is written only here (a task with its stack in PSRAM can't)
 void live_kit_tick(void)
 {
+    own_save();
     if (!s_lock || !(atomic_load(&s_save_kit) || atomic_load(&s_erase_kit))) return;
     if (!atomic_load(&s_erase_kit) && !nav_still()) return;   // a write to flash stops both cores: never while something moves (31 Dec)
     if (xSemaphoreTake(s_lock, 0) != pdTRUE) return;   // next time round: the main loop never waits
@@ -228,6 +252,7 @@ static void kit_task(void *arg)
     atomic_store(&s_due, true);        // at boot, as soon as the Mac answers
     for (;;) {
         ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(LOOK_MS));
+        month_tick();
         int64_t t = now_ms();
         if (t >= next) atomic_store(&s_due, true);
         // from home only, with the Mac answering, and never in the middle of a call or a question

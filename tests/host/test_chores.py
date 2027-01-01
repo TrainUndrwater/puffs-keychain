@@ -54,11 +54,11 @@ class Chores(unittest.TestCase):
         self.assertRegex(t, r"due = s_kit_due = idle >= CHORE_STILL_MS && ")
 
     def test_every_one_asks_and_gives_it_back(self):
-        for f, ends in (("sonos_find.c", 2), ("mailcal.c", 2), ("mycal.c", 2), ("mapbox.c", 3), ("live_kit.c", 2)):
+        for f, ends in (("sonos_find.c", 2), ("mailcal.c", 2), ("mycal.c", 2), ("mapbox.c", 3), ("live_kit.c", 2), ("ready_place.c", 2)):
             s = (FW / f).read_text()
             self.assertEqual(len(re.findall(r"\bchore_begin(?:_after)?\(", s)), 1, f)
             self.assertEqual(s.count("chore_end();"), ends, f)   # done, couldn't start (and nothing due after all)
-            for m in re.finditer(r'"(?:sonoskit|mailkit|mycal|mapbox)", 8192[^;]*;', s):
+            for m in re.finditer(r'"(?:sonoskit|mailkit|mycal|mapbox|myplace)", 8192[^;]*;', s):
                 self.assertIn("!= pdPASS) {", m[0], f)
 
 

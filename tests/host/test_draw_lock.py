@@ -13,7 +13,8 @@ READS = re.compile(r"lv_(color_|font_get|event_get|obj_get(?!_index)|obj_has|obj
                    r"|image_src_get|anim_init|anim_set|anim_path|mem|timer_get|display_get|map|trigo|sqrt|point|text_|style_|indev_get|layer_"
                    r"|screen_active|array|malloc|free|rand|bezier|cubic|refr_get|snapshot_reshape)")
 WORD = re.compile(r"[{};]|\b(return|break|continue|goto)\b|\b(\w+)\s*\(")
-START = re.compile(r"xTaskCreate\w*\s*\(\s*(\w+)|\.handler\s*=\s*(\w+)|\.callback\s*=\s*(\w+)|esp_event_handler\w*register\s*\([^;]*?,\s*&?(\w+)\s*,")
+START = re.compile(r"xTaskCreate\w*\s*\(\s*(\w+)|\.handler\s*=\s*(\w+)|\.callback\s*=\s*(\w+)|esp_event_handler\w*register\s*\([^;]*?,\s*&?(\w+)\s*,"
+                   r"|nav_on_screen_task\s*\(\s*(\w+)\s*,")   # (handed over by the main loop: run there if the screen's task doesn't take it)
 
 
 def functions(files):
@@ -119,8 +120,8 @@ class DrawLock(unittest.TestCase):
         self.assertIn(("talk.c", "talk_task"), starts)
 
     def test_it_would_have_seen_the_freeze(self):   # 30 Dec
-        bad, _ = unlocked(self.without_lock("watch.c", "void watch_idle_close("))
-        self.assertIn("watch_idle_close", bad.get(("main.c", "app_main"), ""))
+        bad, _ = unlocked(self.without_lock("watch.c", "static void idle_close_run("))
+        self.assertIn("idle_close_run", bad.get(("watch.c", "idle_close_run"), ""))
 
     def test_it_sees_another_task_and_a_plain_change(self):
         bad, _ = unlocked(self.without_lock("nav.c", "void nav_chat_say("))

@@ -31,9 +31,8 @@ int camplay_still_read(const char *id, uint8_t *buf, int cap);
 bool camplay_still_save(const char *id, const uint8_t *jpg, int n);
 
 // Display lock held. img keeps showing what it shows (restore, if not NULL) until the first
-// frame lands. loops: how many times round before it holds still on the last frame (0 = until
-// the image goes). Starting another clip puts the previous image back to its restore picture.
-void camplay_start(lv_obj_t *img, const char *id, camplay_size_t size, const void *restore, int loops);
+// frame lands, then goes round until the image goes. Starting another clip puts the previous image back to its restore picture.
+void camplay_start(lv_obj_t *img, const char *id, camplay_size_t size, const void *restore);
 // Display lock held, just before camplay_start(.., CAMPLAY_FULL, ..): it plays no bigger than side (a Gallery drawing
 // open at 352 px: its 464 px frames shrunk to it), from one buffer if two don't fit (camplay_bufs)
 void camplay_cap_next(int side);
@@ -74,6 +73,7 @@ void camplay_tick(void);   // main loop: a fetched frame goes on screen (takes t
 // and camplay_cache_prune() now and then. Playback reads the card first, then the Mac.
 #define CAMPLAY_KEEP_S (48 * 3600)
 void camplay_cache(const char *id);
+void camplay_cache_later(void);   // the watch worker, idle, an alert up: a clip that wasn't made yet, or was cut short, again
 void camplay_set_yield(bool (*f)(void));   // asked before every frame it saves: true = stop here (carried on next time from there)
 bool camplay_cached(const char *id);   // any task: its frames are on the card, so it plays smooth
 void camplay_cache_prune(void);

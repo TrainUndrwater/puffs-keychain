@@ -79,7 +79,6 @@ bool roam_off_this_build(const uint8_t *stored, int n, const uint8_t elf_sha[32]
 #define ROAM_MOVING_GAP_MS  4500
 #define ROAM_AFTER_STOP_MS  5000
 #define ROAM_MOVING_BETTER_DB 5
-#define ROAM_MOVING_FULL_MS 60000   // home's channels heard nothing while carried: every channel at most this often
 #define ROAM_AFTER_LATE_MS  300000   // busy when the after-walk look was due, and still 5 min later: let it go
 typedef enum { LOOK_NONE, LOOK_MOVING, LOOK_AFTER_MOVING } roam_mv_kind_t;
 typedef struct {
@@ -116,6 +115,12 @@ uint16_t roam_chans_learn(uint16_t known, uint16_t heard, bool full);
 // The index to move to, or -1.
 #define ROAM_STILL_BETTER_DB 5
 int roam_pick2(const int8_t *s1, const int8_t *s2, int n, int cur, int cur_avg, bool still);
+// At rest, never back and forth: a look there moves at most once in ROAM_REST_GAP_MS after any move (moved_at, 0: none)
+#define ROAM_REST_GAP_MS 600000
+bool roam_rest_move_ok(int64_t moved_at, int64_t now_ms);
+// The moves in the last hour, this one with them (for the log). ring: the last ROAM_MOVES_N of them
+#define ROAM_MOVES_N 24
+int roam_moves_hour(int64_t ring[ROAM_MOVES_N], int64_t now_ms);
 // Carried: against the signal right now. 29 Dec, a walk between two of them: four moves in 35 s. So for
 // ROAM_LOCK_MS after a move (moved_at, 0: none) another has to be ROAM_LOCK_BETTER_DB better: it stays, unless it's really worse
 #define ROAM_LOCK_MS        30000
@@ -127,7 +132,6 @@ int roam_pick_moving(const int8_t *s1, const int8_t *s2, int n, int cur, int liv
 #define ROAM_HOLD_WEAK_RSSI (-78)
 #define ROAM_HOLD_WEAK_MS   15000
 bool roam_hold(int64_t *since, bool in_hand, int rssi, int64_t now_ms);
-bool roam_moving_full_ok(int64_t full_at, int64_t now_ms);   // full_at: the last look over every channel (0: never)
 // how much stronger one had to be in those scans (for the log)
 int roam_bar_db(const int8_t *s1, const int8_t *s2, int n, int cur, int cur_avg, bool still);
 
@@ -136,9 +140,9 @@ int roam_look_text(char *out, int n, const char *kind, int rssi, int avg, const 
                    int total_ms, const char *result);
 
 // The look log's line (27 Dec): "wifi: look (KIND) at -N dBm, M ms, result: ..."
-const char *roam_look_name(int kind);   // roam_mv_kind_t, or ROAM_LOOK_CALL / ROAM_LOOK_UNHEARD
-#define ROAM_LOOK_CALL     10   // "before call"
+const char *roam_look_name(int kind);   // roam_mv_kind_t, or ROAM_LOOK_UNHEARD
 #define ROAM_LOOK_UNHEARD  11   // "after 0-word call"
+#define ROAM_LOOK_TALK     13   // "in a talk" (talk_hold_logic.h)
 
 // A "none better" line at most this often (27 Dec: a look every 30 s while carried mustn't fill the log)
 #define ROAM_NOTE_GAP_MS 120000
@@ -146,26 +150,10 @@ bool roam_note_due(int64_t *last_ms, int64_t now_ms);
 
 // Access points heard (by label index, roam_label): their last signal, channel and when (0: never)
 typedef struct { int8_t rssi; uint8_t ch; int64_t at; } roam_heard_t;
-#define ROAM_HEARD_MS 60000   // heard this recently: still a choice
-// the strongest one heard within ROAM_HEARD_MS, not cur, at least ROAM_BETTER_DB over cur_rssi: its index, else -1
-int roam_heard_best(const roam_heard_t *h, int n, int cur, int cur_rssi, int64_t now_ms);
 // the 2.4 GHz channels home's access points were heard on (bit c: channel c), for a look on those only
 uint16_t roam_heard_channels(const roam_heard_t *h, int n);
 
-// A talk press on a weak signal (ROAM_CALL_WEAK_RSSI): before the call opens, move to one ROAM_BETTER_DB better when
-// that costs under ROAM_CALL_COST_MS: the last look's answers when it is under ROAM_CALL_FRESH_MS old, else a look
-// on the known channels only (ROAM_CALL_LOOK_MS at most). Else the call opens as before.
-#define ROAM_CALL_WEAK_RSSI (-72)
-#define ROAM_CALL_FRESH_MS  20000
-#define ROAM_CALL_LOOK_MS   400
-#define ROAM_CALL_JOIN_MS   600    // a join to a known access point on its channel, typically
-#define ROAM_CALL_COST_MS   1000
-#define ROAM_CALL_WAIT_MS   4000   // after a switch, the most the call waits for Wi-Fi (the move or the way back)
-typedef enum { CALL_GO, CALL_USE_LAST, CALL_LOOK_KNOWN } roam_call_plan_t;
-roam_call_plan_t roam_call_plan(int rssi, int64_t now_ms, int64_t last_look, uint16_t channels);
-bool roam_call_switch_ok(int look_ms, int channel);
-typedef enum { CW_WAIT, CW_UP, CW_FAILED } roam_call_wait_t;
-roam_call_wait_t roam_call_wait(int64_t waited_ms, bool connected);
+#define ROAM_CALL_WEAK_RSSI (-72)   // in a call: weak
 
 // In a call (27 Dec: the call came up, the model heard 0 words, nothing came back and nothing was said). Never a look
 // off-channel in a call (roam looks and the away network's home scan wait for it). The link watched every second:
@@ -229,14 +217,18 @@ int roam_boot_text(char *out, int n, int ms, const char *net, char ap, int rssi,
 // 28 Dec: the quick looks scan only channels heard before, so an access point on another channel (or a missed beacon) was never
 // heard. When the best home AP heard (or the joined one's averaged signal) is under ROAM_FULL_WEAK_RSSI: two full
 // all-channel active passes, ROAM_FULL_DWELL_MS a channel (~1.6 s each), merged best-of-two; the two passes are the
-// switch's usual two scans. At boot, after a stop, and while carried at most once every ROAM_FULL_MOVING_GAP_MS.
+// switch's usual two scans. At boot and after a stop. Never while carried (31 Dec: 72 of them in five days, 2 to 5 s away from
+// home's channel each, for 5 moves): home's channels only, and with none heard the next tick asks again.
 #define ROAM_FULL_WEAK_RSSI     (-68)
 #define ROAM_FULL_DWELL_MS      120
-#define ROAM_FULL_MOVING_GAP_MS 180000
 #define ROAM_LOOK_BOOT          12
-// s: the quick scan by label (0: not heard); cur_avg: the joined AP's averaged signal (0: none); kind: LOOK_MOVING,
-// LOOK_AFTER_MOVING, ROAM_LOOK_BOOT (others: never); last_full_ms: the last full look (0: never)
-bool roam_full_wanted(const int8_t *s, int n, int cur_avg, int kind, int64_t now_ms, int64_t last_full_ms);
+// s: the quick scan by label (0: not heard); cur_avg: the joined AP's averaged signal (0: none); kind: LOOK_AFTER_MOVING,
+// ROAM_LOOK_BOOT (others: never)
+bool roam_full_wanted(const int8_t *s, int n, int cur_avg, int kind);
+// Is the address the router gives the very one Puffs had on home's Wi-Fi moments ago (a move, or a drop and back)? Then no clash check.
+// mine: that address (0: none, or the last network was the away one); lost_ms, now_ms: a 32-bit clock that may wrap
+#define ROAM_SAME_ADDR_MS 60000
+bool roam_same_address(bool home, uint32_t mine, uint32_t offered, uint32_t lost_ms, uint32_t now_ms);
 void roam_merge_best(int8_t *out, const int8_t *a, const int8_t *b, int n);   // out[i]: the stronger heard (0: neither)
 
 // AP letters that mean the same access point across restarts (28 Dec). One access point shows several addresses differing only in the

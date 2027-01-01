@@ -24,7 +24,10 @@ class DarkUpdateBoot(unittest.TestCase):
         self.assertIn("if (dark_boot) s_screen = SCREEN_OFF;", self.up)
         self.assertLess(self.up.index("if (dark_boot) s_screen = SCREEN_OFF;"), self.up.index("bsp_display_backlight_on();"))
         self.assertIn("else {\n        bsp_display_backlight_on();", self.up)
-        self.assertIn('batlog("screen: an update\'s restart in the quiet hours, left dark");', self.up)
+        self.assertIn('batlog(rested ? "screen: an update\'s restart, left dark: it was resting" : "screen: an update\'s restart, left dark: quiet hours");', self.up)   # 31 Dec: by day it said quiet hours
+
+    def test_the_clock_is_local_before_the_quiet_hours_are_asked(self):
+        self.assertLess(MAIN.index("    wallclock_init();"), MAIN.index("bool dark_boot ="))
 
     def test_a_touch_lights_it_from_off(self):
         w = MAIN[MAIN.index("static void screen_wake(void)"):]

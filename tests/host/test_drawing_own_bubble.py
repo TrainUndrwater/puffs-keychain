@@ -64,6 +64,17 @@ class OwnBubble(unittest.TestCase):
     def test_moving(self):
         self.check(True)
 
+    def test_its_full_view_closed_leaves_messages_at_it(self):   # the other ways out of it: test_drawing_lands.py
+        o = D.run(f'''for (int i = 1; i <= 3; i++) {{ you(); draw(i * 1111); lands(false); {SETTLE} puffs(); }}
+    static int gm, am; lv_obj_t *const g = (void *)&gm, *const app = (void *)&am; char id[24] = ""; s_gallery = g;
+    for (int i = 0; i < 3; i++) if (strstr(s_camcards[i].id, "3")) snprintf(id, sizeof(id), "%s", s_camcards[i].id);
+    #define TRY(name, set, unset) lv_obj_scroll_to_y(s_chat_list, 0, LV_ANIM_OFF); tick(4); set; nav_chat_drawing_closed(id); printf("%s %d %d\\n", name, lv_obj_get_scroll_y(s_chat_list) > 0, (int)s_v[SHEET_CHAT]); unset; s_v[SHEET_CHAT] = 1; s_panel = NULL
+    TRY("messages", (void)0, (void)0); TRY("app", (s_panel = app, s_v[SHEET_CHAT] = 0), (void)0); TRY("app-over", s_panel = app, (void)0); TRY("home", s_v[SHEET_CHAT] = 0, (void)0);
+    TRY("gallery", (s_panel = g, s_v[SHEET_CHAT] = 0), (void)0); TRY("gallery-over", s_panel = g, (void)0); TRY("talk", s_live_call = true, s_live_call = false);
+    TRY("moving", s_sheets_move = true, s_sheets_move = false);''')
+        got = dict(re.findall(r"^(messages|app|app-over|home|gallery|gallery-over|talk|moving) (\d \d)$", o, re.M))
+        self.assertEqual(got, {"messages": "1 1", "app": "0 0", "app-over": "0 1", "home": "0 0", "gallery": "0 0", "gallery-over": "0 1", "talk": "0 1", "moving": "0 1"})
+
     def test_every_bubble_its_own_picture_as_you_scroll(self):
         o = D.run(f'''for (int i = 1; i <= 3; i++) {{ you(); draw(i * 1111); lands(i & 1); {SETTLE} puffs(); }}
     for (int i = 0; i < 3; i++) {{ lv_obj_update_layout(s_chat_list); lv_obj_scroll_to_view(lv_obj_get_parent(lv_obj_get_parent(s_camcards[i].clip)), LV_ANIM_OFF); tick(12); printf("at%d %d %d\\n", i, shows(i), on_glass(i)); }}
@@ -80,7 +91,20 @@ class OwnBubble(unittest.TestCase):
 
 class Source(unittest.TestCase):
     def test_new_rows_are_named_never_guessed(self):   # a waiting drawing is under every new row: the last one isn't the new one
-        self.assertNotIn("lv_obj_get_child(s_chat_list, -1)", NAV)
+        last = "lv_obj_get_child(s_chat_list, -1)"
+        practice = H.func(NAV, "static bool place_talk(int k)")   # (31 Dec: the made-up talk begins under the last row, never with a drawing waiting)
+        self.assertNotIn(last, NAV.replace(practice, ""))
+        self.assertNotIn(last, practice.replace(f"s_ptalk_last = s_wait_clip ? NULL : {last};", ""))
+
+    @unittest.skipUnless(H.available(), "needs the firmware's LVGL copy")
+    def test_the_practice_takes_out_only_its_own_rows(self):   # a drawing asked for meanwhile keeps its bubble
+        f = H.func(NAV, "static bool place_talk(int k)")
+        out = f[f.index("lv_obj_t *wr = "):f.index("s_chat_count += s_ptalk_lent")]
+        o = D.run(f'''you(); puffs(); lv_obj_t *s_ptalk_last = lv_obj_get_child(s_chat_list, 1); you(); puffs(); {{ {out} }} rows("plain"); you(); draw(1111); puffs(); rows("during"); {{ {out} }} rows("after");
+    lands(false); rows("landed");''')
+        self.assertIn("plain Y P\n", o)
+        self.assertIn("during Y P Y P D1=wait\nafter Y P D1=wait\n", o)
+        self.assertRegex(o, r"landed Y P D1=1111s?\n")
 
 
 class Harness(unittest.TestCase):

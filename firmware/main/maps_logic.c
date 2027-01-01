@@ -304,13 +304,13 @@ bool maps_url_drive(char *out, size_t n, const maps_at_t *from, const maps_at_t 
     point(&p, from);
     raw(&p, ";");
     point(&p, to);
-    char b[48];
+    char b[48] = "?";
     struct tm tm;
     const time_t t = (time_t)arrive;
     gmtime_r(&t, &tm);
-    strftime(b, sizeof(b), "?arrive_by=%Y-%m-%dT%H:%M:%SZ", &tm);
+    if (arrive) strftime(b, sizeof(b), "?arrive_by=%Y-%m-%dT%H:%M:%SZ&", &tm);
     raw(&p, b);
-    raw(&p, "&overview=false&steps=false&notifications=none&access_token=");
+    raw(&p, "overview=false&steps=false&notifications=none&access_token=");
     raw(&p, token);
     return p.ok;
 }
@@ -355,11 +355,23 @@ uint32_t maps_kept_age(const maps_kept_t *k)
     for (int i = 0; i < MAPS_KEEP; i++) if (k[i].id[0] && k[i].age > top) top = k[i].age;
     return top + 1;
 }
-bool maps_count(maps_count_t *c, int32_t day)
+bool maps_count(maps_count_t *c, int32_t day, int most)
 {
     if (c->day != day || c->n < 0) *c = (maps_count_t){ .day = day };
-    if (c->n >= MAPS_DAY_MOST) return false;
+    if (c->n >= most) return false;
     c->n++;
     return true;
+}
+const maps_known_t *maps_known(const maps_today_t *t, int32_t day, const char *id)
+{
+    if (t->form != MAPS_TODAY_FORM || t->day != day || !*id) return NULL;
+    for (int i = 0; i < MAPS_KNOWN; i++) if (!strncmp(t->k[i].id, id, sizeof(t->k[i].id))) return &t->k[i];
+    return NULL;
+}
+void maps_know(maps_today_t *t, int32_t day, const maps_known_t *k)
+{
+    if (t->form != MAPS_TODAY_FORM || t->day != day) { memset(t, 0, sizeof(*t)); t->form = MAPS_TODAY_FORM; t->day = day; }
+    const maps_known_t *had = maps_known(t, day, k->id);
+    t->k[had ? had - t->k : t->next++ % MAPS_KNOWN] = *k;
 }
 maps_say_t maps_say(int status) { return status == 200 ? MAPS_OK : status == 401 || status == 403 || status == 429 ? MAPS_STOP : MAPS_WAIT; }

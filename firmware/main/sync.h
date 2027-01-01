@@ -58,10 +58,13 @@ void sync_http_tls(esp_http_client_config_t *cfg);
 bool sync_authorized_signed_only(httpd_req_t *req);   // signed by the Mac, never the plain token (sends the 401 itself when not)
 int sync_rssi(void);
 char sync_ap(void);                                // the access point it is on, by its letter in the log; '-': none
-// The live task, before a call opens (27 Dec: a press at -82 dBm took 4.2 s and was never heard): on a weak signal,
-// move to an access point ROAM_BETTER_DB better first when that's quick (wifi_roam_logic.h roam_call_plan). False:
-// it moved and Wi-Fi didn't come back within ROAM_CALL_WAIT_MS (the call shouldn't open).
-bool sync_before_call(void);
+void sync_talk_first(void);   // the live task, as a call starts: a look for a better access point is dropped, none starts until it's over
+void sync_talk_on(bool on);   // a talk is on: a lost join is looked for on home's channels first, and no Wi-Fi mark changes on the screen
+// several times a second in a talk that is up (talk_hold_logic.h): the look for a better access point, and the move to it
+void sync_talk_tick(int rssi, int64_t sound_ms, bool carried, bool hold, bool began, bool speaking);
+bool sync_practice_drop(int ms);   // callsim: Wi-Fi really off for so long, then joined again. false: not on home's Wi-Fi
+int64_t sync_lost_at(void);   // ms since boot when Wi-Fi was last lost, a move to another access point too; 0: not since it started
+bool sync_moving(void);       // between two access points (a move begun before the press): the call waits for it
 // The weakest signal since sync_rssi_min_begin (0: none read; sync_rssi and the 5 s roam tick read it): a call's
 void sync_rssi_min_begin(void);
 int sync_rssi_min(void);

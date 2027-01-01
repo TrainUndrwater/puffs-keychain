@@ -49,9 +49,6 @@ class Poor(unittest.TestCase):
         self.assertEqual(pick([-52, -70], [-53, -70], -83), -1)    # the scans heard its own louder: no hop
         self.assertEqual(pick([-70, -66], [-70, -66], -70), -1)    # 4 dB
         self.assertEqual(pick([-70, -65], [-70, -65], -70), 1)     # 5
-        L.roam_moving_full_ok.argtypes = [ctypes.c_int64, ctypes.c_int64]
-        L.roam_moving_full_ok.restype = ctypes.c_bool
-        self.assertEqual([L.roam_moving_full_ok(*a) for a in ((0, 5000), (600000, 659999), (600000, 660000))], [True, False, True])
 
     def test_a_walk_between_two_moves_twice_not_four_times(self):   # 29 Dec
         L = self.L
@@ -104,9 +101,19 @@ class Poor(unittest.TestCase):
         self.assertLess(t.index("if (carried) roam_avg_add(&s_avg, 0);"), t.index("int avg = roam_avg_add(&s_avg, ap.rssi);"))
         d = s[s.index("if (s_roam_scanning) {   // the weak-signal look"):]
         self.assertEqual(d.count("roam_pick_moving(s_scan1, "), 2)
-        self.assertIn('if (s_look_kind == LOOK_MOVING && !roam_moving_full_ok(full_at, now)) {', d)
+        self.assertIn('if (s_look_kind == LOOK_MOVING) {', d)
         self.assertIn('roam_look_line("none heard");', d)
-        self.assertIn('if (!said) use_log("wifi: joined AP %c, %d dBm"', s)
+        self.assertIn('use_log("wifi: joined AP %c, %d dBm; off %d, joined %d, address %d ms"', s)
+
+    def test_a_loss_says_why_and_a_join_how_long(self):
+        s = (FW / "sync.c").read_text()
+        ev = s[s.index("static void wifi_event("):]
+        off = ev.index('use_log("wifi: off AP %c, %d dBm (reason %d%s)"')
+        self.assertLess(off, ev.index("s_connected = false;"))            # only what was joined: failed joins have their own line
+        self.assertLess(off, ev.index("s_roam_moving = false;"))
+        self.assertIn("id == WIFI_EVENT_STA_CONNECTED) {\n        s_on_at = ", ev)
+        mv = s[s.index("roam_guard_moved(&s_rguard);"):]
+        self.assertLess(mv.index("let_go_now();"), mv.index("esp_wifi_disconnect();"))
 
     def looks(self, rssi):
         r = Roam()

@@ -8,6 +8,7 @@ next restart. Now a restart only ever runs what was installed on purpose:
 
     tools/puffs_install.py                install the commit this repo is on (HEAD), then restart from the Puffs menu
     tools/puffs_install.py install dev    ...or a named branch or commit
+    tools/puffs_install.py restart        stop the bridge so the app starts what's installed; never during a talk (--hung-talk: one that hangs)
     tools/puffs_install.py status         what's installed, and whether the repo has moved on
     tools/puffs_install.py rollback       back to the build before this one
     tools/puffs_install.py remove         run from the repo again, as before (the builds stay on disk)
@@ -146,10 +147,27 @@ def rollback(root: Path = ROOT, say=print) -> Path | None:
     return older[0]
 
 
+def restart(hung: bool = False, health=None, stop=os.kill, say=print) -> int:
+    """TERM to the bridge, which the Mac app starts again. The talk check and the stop are one step."""
+    import signal
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import puffs_talk
+    h = (health or puffs_talk.health)()
+    why = puffs_talk.refusal(h, hung)
+    if why or not h:
+        say(f"not now: {why or 'the bridge does not answer'}")
+        return 3
+    stop(int(h["pid"]), signal.SIGTERM)
+    say(f"stopped {h['pid']}; the Mac app starts it again")
+    return 0
+
+
 def main(argv: list[str]) -> int:
     cmd = argv[0] if argv else "install"
     if cmd == "install":
         install(argv[1] if len(argv) > 1 else "HEAD")
+    elif cmd == "restart":
+        return restart("--hung-talk" in argv)
     elif cmd == "status":
         print(status())
     elif cmd == "rollback":

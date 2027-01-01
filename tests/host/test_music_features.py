@@ -98,7 +98,7 @@ class MusicFeatures(unittest.TestCase):
         self.assertIn("if (nvs_get_str(h, CAPS_NVS_KEY, s_caps_line, &len) != ESP_OK || !sp_caps_set(s_caps_line)) s_caps_line[0] = 0;", MUSIC)
 
     def test_recent_plays_where_music_is(self):   # a Recent tap plays on the room Music controls now, both ways
-        has(self, body(MUSIC, "static sd_play_t tap_send("), "*here ? sd_play(s_play_uri, s_play_meta, here, NULL) : sd_play(s_play_uri, s_play_meta, s_play_room, s_play_group)")
+        has(self, body(MUSIC, "static sd_play_t tap_send("), "const char *to = here;", "*to ? play_first(to) : sd_play(s_play_uri, s_play_meta, s_play_room, s_play_group)")
         p = body(MUSIC, "static void tap_play(")
         has(self, p, "here_room(here, sizeof(here));", '*here ? "&room=" : ""')
         self.assertEqual(MUSIC.count('"/music/play?id='), 1)   # the Mac only where nothing was sent, or refused

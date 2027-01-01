@@ -25,6 +25,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 BRIDGE_PORT = 8765   # the bridge on this Mac (config.json bridge_port)
+import puffs_talk  # noqa: E402  (never during a talk)
 import puffs_sign  # noqa: E402  (signed requests: the token itself is never sent)
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -108,6 +109,7 @@ def main(argv=None) -> int:
     ap.add_argument("--no-wait", action="store_true", help="stage it and return")
     ap.add_argument("--now", action="store_true", help="the owner said push: Puffs takes it at once though touched a "
                     "moment ago (closing Music or a sheet), never in a call, a recording, a camera clip or on low battery")
+    ap.add_argument("--hung-talk", action="store_true", help="a talk is open that hangs: install anyway")
     ap.add_argument("--timeout", type=int, default=600, help="seconds to wait for the keychain (default 600)")
     ap.add_argument("--screens", default="home", help="once it's good, a picture of each of these screens for the owner "
                     "(23 Dec), comma-separated; \"\" for none. Default: home")
@@ -134,6 +136,10 @@ def main(argv=None) -> int:
         if why:
             print(why)
             return 2
+        why = puffs_talk.refusal(puffs_talk.health(), args.hung_talk)   # last, right before Puffs gets it
+        if why:
+            print(f"not now: {why}")
+            return 3
         t0 = time.time()
         st = bridge_call(token, data, timeout=60, now=args.now)
     except urllib.error.HTTPError as e:

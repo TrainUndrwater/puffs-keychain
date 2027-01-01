@@ -32,7 +32,7 @@ class Guard(unittest.TestCase):
 
     def test_the_bridge_still_writes_these_lines(self):
         w = (ROOT / "companion" / "puffs_watch.py").read_text()
-        for s in ('_log("watch: " + msg)', 'log(f"camera alert: {where}: {line}")', 'log(f"watch hit: ', 'log(f"checked: {len(new)} new, {len(picked)} need you, {len(hits)} watch hits, '):
+        for s in ('_log("watch: " + msg)', 'log("camera alert: sent")', 'log("watch hit: one")', 'log(f"checked: {len(new)} new, {len(picked)} need you, {len(hits)} watch hits, '):
             self.assertIn(s, w)
 
 

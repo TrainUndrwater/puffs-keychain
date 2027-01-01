@@ -41,6 +41,9 @@ int ui_drag_edge(int32_t start_y, int32_t screen_h, int32_t edge_px);
 // drag_rubber_back). Inside the list it scrolls 1:1 with LVGL's momentum, as before.
 #include "lvgl.h"
 void ui_scroll_rubber(lv_obj_t *list);
+// A list's title, which scrolls with it: gone before it reaches the grab bar, whole again on the way back (31 Dec: the bar cut through
+// its letters). o: the label, or the row it is centred in. In a list with ui_scroll_rubber, among its first children or its page's
+void ui_sheet_title(lv_obj_t *o);
 // Follow the finger, for a full-screen page (17 Dec: one library for every page):
 // the rubber band past its ends when it scrolls, and when it all fits on the screen (nothing to
 // scroll, so LVGL gives it no elastic) the page itself stretches with an up-or-down drag on the same

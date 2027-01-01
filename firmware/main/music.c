@@ -54,6 +54,7 @@
 #include "status_bubble.h"
 #include "now.h"
 #include "speaker_tiles.h"
+#include "again.h"
 #include "sync.h"
 #include "talk.h"
 #include "app.h"
@@ -62,6 +63,8 @@
 #include "esp_random.h"
 #include "music_ask_card.h"
 #include "sonos_direct.h"
+#include "first_room.h"
+#include "first_logic.h"
 #include "sonos_test.h"
 #include "owner_guard.h"
 #include "sonos_rooms_logic.h"
@@ -303,16 +306,17 @@ static int request(const char *path, esp_http_client_method_t m, char *out, int 
 {
     return request_to(path, m, out, cap, timeout, false);
 }
-static int request_to(const char *path, esp_http_client_method_t m, char *out, int cap, int timeout, bool force)
+static int request_once(const char *path, esp_http_client_method_t m, char *out, int cap, int timeout, bool *left)
 {
-    if (!force && mac_down()) return -1;
+    *left = false;
     sync_seal_t *seal = NULL;
     esp_http_client_handle_t c = client(path, m, timeout, false, &seal);
     if (!c) return -1;
     int got = -1;
     bool answered = false;
     s_last_status = 0;
-    if (esp_http_client_open(c, 0) == ESP_OK && sync_http_write(c, seal, NULL, 0, true)) {
+    *left = esp_http_client_open(c, 0) == ESP_OK;
+    if (*left && sync_http_write(c, seal, NULL, 0, true)) {
         answered = esp_http_client_fetch_headers(c) >= 0;
         if (answered) s_last_status = esp_http_client_get_status_code(c);
         if (answered && s_last_status == 200) {
@@ -329,6 +333,20 @@ static int request_to(const char *path, esp_http_client_method_t m, char *out, i
         if (!mac_down()) music_log("the Mac didn't answer: skipped for %d s", MAC_DOWN_MS / 1000);
         s_mac_down_until = now_ms() + MAC_DOWN_MS;
     } else { s_mac_down_until = 0; }
+    return got;
+}
+static bool job_waits(void);
+static int request_to(const char *path, esp_http_client_method_t m, char *out, int cap, int timeout, bool force)
+{
+    if (!force && mac_down()) return -1;
+    const int64_t t0 = now_ms();
+    bool left;
+    int got = request_once(path, m, out, cap, timeout, &left);
+    if (got < 0 && again_due(m == HTTP_METHOD_POST, path, t0, left, s_last_status, job_waits)) {   // lost in a Wi-Fi drop: once more, if it may be (again.h)
+        const bool was = left;
+        got = request_once(path, m, out, cap, timeout, &left);
+        again_said(m == HTTP_METHOD_POST, path, t0, was, got >= 0);
+    }
     return got;
 }
 
@@ -463,6 +481,66 @@ static void ask_first_take(const cJSON *j)   // no line keeps what Puffs has
     int n = *s_first != 0;
     for (const char *p = s_first; *p; p++) n += *p == '|';
     use_log("music: ask first: %d room%s copied from the Mac%s", n, n == 1 ? "" : "s", ok ? "" : ", not on the card");   // no names
+}
+
+// The room music starts in first (first_room.h): Puffs' own setting, handed to sonos_direct.c here, on the worker. The Mac's old
+// "start_on" isn't read. 31 Dec's first builds kept the Mac's on the card: taken over once, where Puffs never had one of its own
+#define START_ON_PATH STORAGE_ROOT "/puffs/music_start_on.txt"
+static bool first_from_card(void)   // true: done with that file
+{
+    char l[FR_NAME_MAX + 3] = "";
+    if (!storage_ready() || !first_room_saved() || !first_room_get(l, sizeof(l))) return false;   // (flash not readable: it stays till that is known)
+    FILE *f = fopen(START_ON_PATH, "r");
+    if (!f) return true;
+    if (!fgets(l, sizeof(l), f)) l[0] = 0;
+    fclose(f);
+    char *end = strchr(l, '\n');
+    if (end) *end = 0;
+    if (first_room_never() && end && fr_name_ok(l)) { first_room_set(l, "from the card", 0); return false; }   // the file goes once it's kept
+    unlink(START_ON_PATH);
+    return true;
+}
+static void first_apply(void)       // no start is on its way: that one ends with the room it began with
+{
+    static unsigned seen;
+    char name[FR_NAME_MAX + 1];
+    const unsigned c = first_room_change();
+    if (c == seen) return;
+    seen = c;
+    first_room_get(name, sizeof(name));
+    sd_start_on(name);
+}
+static void first_gone(void)        // renamed, or away: no start finds it, so all goes as without it
+{
+    static bool said;
+    const char *z[SP_MAX_ZONES], *first = sd_first_name();
+    const int n = *first ? sd_names(z, SP_MAX_ZONES) : 0;
+    bool there = !n;
+    for (int i = 0; i < n; i++) there |= !strcasecmp(z[i], first);
+    if (!there && !said) use_log("music: first room: not among the rooms now, music starts as without it");
+    said = !there;
+}
+#define FIRST_TELL_TRIES 3          // an older bridge doesn't take it: again after the next change, or once the Mac was away
+static void first_tell(void)        // the Mac's own ways to start music go by it too. In the body, sealed: no address has the name
+{
+    static unsigned told, seen;
+    static int tries;
+    static int64_t next;
+    char name[FR_NAME_MAX + 1], out[64];
+    const unsigned c = first_room_change();
+    if (mac_known_offline()) { told = seen = 0; return; }
+    if (c != seen) { seen = c; tries = 0; next = 0; }
+    if (first_room_never()) return;     // flash was wiped, or it is new: the Mac keeps what it has. "none" is said only once it was asked for
+    if (told == c || tries >= FIRST_TELL_TRIES || now_ms() < next || !mac_online() || !first_room_get(name, sizeof(name))) return;
+    cJSON *b = cJSON_CreateObject();
+    cJSON_AddStringToObject(b, "room", name);
+    char *body = cJSON_PrintUnformatted(b);
+    cJSON_Delete(b);
+    const bool ok = body && watch_post("/music/first", body, out, sizeof(out), 3000) > 0;
+    cJSON_free(body);
+    if (ok) told = c;
+    else { tries++; next = now_ms() + 30000; }
+    if (ok || tries == FIRST_TELL_TRIES) music_log("first room: %s", ok ? "the Mac has it" : "the Mac didn't take it");
 }
 
 static bool parse_summary(const char *buf)
@@ -1479,11 +1557,18 @@ static bool want_rooms(const char *said, bool *one, bool start, char *out, size_
     return false;
 }
 static void offer_place(void) { xSemaphoreTake(s_mu, portMAX_DELAY); snprintf(s_offer_with, sizeof(s_offer_with), "%s", sd_room()); xSemaphoreGive(s_mu); }
+static bool s_gather;                        // worker only: the others join once it plays, so the answer waits a moment for them
 #define HEAD_START_MS 1500
+#define FIND_MS   20000            // the search itself, sign-in and all
+static sf_mark_t s_mark_was, s_mark_is;   // the leader before the order, and as last looked at (s_mu)
+static bool s_pressed;                    // worker only: this order had its one Play
+static int64_t s_sent_ms;                 // worker only: when Puffs' own order went to the leader
+static char s_find_was[224], s_find_group[SF_GROUP_MAX];   // what the room played before, and the group asked for (worker only)
 static void head_start(void)                 // the others are asked in, all at once, and get a moment: they start together then. Who is slower joins later
 {
     char tv[120], late[120];
     if (!*s_want) return;
+    if (sd_first_waits()) { sd_join_step(); return; }   // they join once it plays (first_plays)
     if (for_test() && sonos_test_late()) { sd_join_hold(25000); return; }   // (the silent test compares the two)
     for (int64_t by = now_ms() + (for_test() ? sonos_test_head(HEAD_START_MS) : HEAD_START_MS); now_ms() < by;) {
         int ms = sd_join_step();
@@ -1491,6 +1576,7 @@ static void head_start(void)                 // the others are asked in, all at 
         vTaskDelay(pdMS_TO_TICKS(ms > 200 ? 200 : ms));
     }
     sd_not_with_lead(tv, late, sizeof(tv));
+    if (sd_first_late()) snprintf(s_rooms_note, sizeof(s_rooms_note), " It didn't start in %.40s, so the others play without it for now: say so.", sd_first_name());
     size_t k = strlen(s_rooms_note);
     if (*tv) snprintf(s_rooms_note + k, sizeof(s_rooms_note) - k, " The TV is on in %.60s, so it was left out: say so.", tv);
     k = strlen(s_rooms_note);
@@ -1500,7 +1586,7 @@ static bool want_form(char *out, size_t n)   // their leader is ready, the other
 {
     char tv[120];
     if (!leave_first(out, n)) return false;
-    if (!*s_want) { offer_place(); return true; }
+    if (!*s_want && !sd_first_here(s_want, sizeof(s_want), s_new_music)) { offer_place(); return true; }
     int64_t t0 = now_ms();
     int asked = 1;
     for (const char *p = s_want; *p; p++) asked += *p == '|';
@@ -1513,8 +1599,53 @@ static bool want_form(char *out, size_t n)   // their leader is ready, the other
     else if (r == SD_FORM_NOT) snprintf(out, n, "Not played: the speakers didn't finish regrouping, so the music wasn't started.");
     if (r != SD_FORMED) return false;
     offer_place();
+    s_gather = sd_first_waits();
     head_start();
     return true;
+}
+
+static void first_joins(void)                // the first room plays: the others, all at once, and what is to be said about them
+{
+    if (!s_gather) return;
+    for (int64_t by = now_ms() + 15000; sd_first_going() && now_ms() < by;) {   // (its position moves within a second; what was loaded gets as long as an order)
+        int ms = sd_join_step();
+        if (ms < 0) break;
+        vTaskDelay(pdMS_TO_TICKS(ms > 200 ? 200 : ms));
+    }
+    if (sd_first_waits()) return;
+    s_gather = false;
+    head_start();
+}
+static bool first_over(void)                 // the first room refused it, or says nothing: the others are grouped, and have what an order must change read
+{
+    static sf_mark_t m;                      // PSRAM (extram.lf)
+    if (!sd_first_waits()) return false;
+    sd_form_t r = sd_first_over(s_apart_now, s_take, s_unsure);
+    use_log("music: first room: it didn't start there, %s", r == SD_FORMED ? "the others play" : "and no other room can");
+    if (r != SD_FORMED) return false;
+    s_gather = true;
+    head_start();
+    sd_join_hold(FIND_MS + 5000);
+    memset(&m, 0, sizeof(m));
+    for (int k = 0; k < 3 && !m.ok; k++) { sd_ask_again(); sd_mark(&m, NULL); }
+    if (!*m.group) return false;
+    xSemaphoreTake(s_mu, portMAX_DELAY);
+    s_mark_was = m;
+    memset(&s_mark_is, 0, sizeof(s_mark_is));
+    snprintf(s_voice.group, sizeof(s_voice.group), "%s", m.group);
+    xSemaphoreGive(s_mu);
+    snprintf(s_find_group, sizeof(s_find_group), "%s", m.group);
+    s_pressed = false;
+    return true;
+}
+static sd_play_t play_first(const char *where)   // s_play_uri to that room's leader; refused by the first room: to the others, at once
+{
+    sd_play_t r = sd_play(s_play_uri, s_play_meta, where, NULL);
+    if (r > SD_PLAY_REFUSED || !first_over()) return r;
+    s_sent_ms = now_ms();
+    r = sd_play(s_play_uri, s_play_meta, sd_room(), NULL);
+    sd_join_hold(0);
+    return r;
 }
 
 static bool rooms_act(const char *action, int value, char *out, size_t n)   // pause or volume in several rooms; false: another action
@@ -1555,9 +1686,6 @@ static bool plays_or_press(void)             // the leader took Play: it plays, 
     }
     return !still;                           // it is loading, or doesn't say
 }
-static sf_mark_t s_mark_was, s_mark_is;   // the leader before the order, and as last looked at (s_mu)
-static bool s_pressed;                    // worker only: this order had its one Play
-static int64_t s_sent_ms;                 // worker only: when Puffs' own order went to the leader
 static sd_play_t s_tap_sent;                 // worker only: how its latest order went
 static struct { char id[12]; sf_mark_t was; int64_t at; sd_play_t r; } s_out;   // worker only, PSRAM (extram.lf): voice_play's order went out and nobody knows how; the leader before it
 static atomic_llong s_out_ms;                // when it did; 0: none, or it plays
@@ -1590,12 +1718,13 @@ static void voice_play(const char *query, char *buf, char *out, size_t n)   // a
     xSemaphoreGive(s_mu);
     s_pressed = false;
     s_sent_ms = now_ms();
-    s_tap_sent = recent_uri(id) ? sd_play(s_play_uri, s_play_meta, where, NULL) : SD_PLAY_NOT_SENT;   // the room they said, else the one picked in Music, as a tap does
+    s_tap_sent = recent_uri(id) ? play_first(where) : SD_PLAY_NOT_SENT;   // the room they said, else the one picked in Music, as a tap does
     bool ok = s_tap_sent == SD_PLAY_PLAYS && plays_or_press(), out_ = !ok && s_tap_sent > SD_PLAY_REFUSED;
     memset(&s_out, 0, sizeof(s_out));
     if (out_) { snprintf(s_out.id, sizeof(s_out.id), "%s", id); s_out.was = was; s_out.at = s_sent_ms; s_out.r = s_tap_sent; }
     atomic_store(&s_out_ms, out_ ? s_sent_ms : 0);
     if (ok) {
+        sd_first_plays(NULL);
         s_fast_until = now_ms() + FAST_POLL_MS;
         snprintf(out, n, "Started %s in %s.", title, sd_room());
     } else snprintf(out, n, "%s didn't start: %s.", title, sd_refused() ? "the speakers refused it" : "the speakers didn't answer");
@@ -1627,13 +1756,11 @@ static bool try_other(void) { return live_busy() || atomic_load(&s_asked) != s_t
 #define HEARD_GAP 700
 #define HEARD_QUIET_MS 30000      // a speaker that loads new music answers nothing meanwhile, 17 s and more: waited for (30 Dec)
 #define HEARD_LOGS 6
-#define FIND_MS   20000            // the search itself, sign-in and all
 #define ANY_MS    32000            // all of it but the listening: past this nothing more is started
 static char s_zero_line[48];              // s_mu: the rooms at 0 as the last music started, for its card
 static atomic_bool s_silent;              // the last answer's rooms are all at 0 or muted: said, never changed
 #define SILENT_NOW   " The volume there is at 0, so nothing is heard until they turn it up: say so."
 #define SILENT_LATER " The volume there is at 0, so it won't be heard until they turn it up: say that too."
-static char s_find_was[224], s_find_group[SF_GROUP_MAX];   // what the room played before, and the group asked for (worker only)
 static void find_now(char *out, size_t n, bool *playing)
 {
     const mnow_t *w = &s_d->now;
@@ -1723,6 +1850,31 @@ static atomic_bool s_tap_toast;              // it failed with Music closed: sai
 static bool s_tap_lost;                      // worker only: its rooms don't agree who leads, so nothing may start
 static bool tap_took(void) { return by_list() && s_tap_sent == SD_PLAY_PLAYS; }
 #define TAP_WAKE_MS 25000
+// A finger's music where the room that starts by itself is among the rooms it is for: here's group as it is, or (here "") those a
+// Recent played on. 1: it leads, by itself; 0: no such room there, all as before; -1: no leader was ready
+static int first_form(const char *here)
+{
+    char tv[120];
+    if (!*sd_first_name()) return 0;
+    s_want[0] = s_apart_now[0] = s_take[0] = 0;
+    s_unsure = s_gather = false;
+    if (!*here && strchr(s_play_group, '|')) snprintf(s_want, sizeof(s_want), "%s", s_play_group);
+    else if (!sd_select(*here ? here : s_play_room) || !sd_first_here(s_want, sizeof(s_want), true)) { s_want[0] = 0; return 0; }
+    if (!sd_first_of(s_want)) { s_want[0] = 0; return 0; }
+    snprintf(s_take, sizeof(s_take), "%s", *here ? here : "");   // (that room was chosen by hand)
+    sd_form_t r = sd_form(s_want, "", s_take, false, false, tv, sizeof(tv));
+    s_gather = r == SD_FORMED;
+    if (s_gather) head_start();
+    return s_gather ? 1 : -1;
+}
+static void first_quiet(void)                // Play on what the group on screen has loaded: the room that starts by itself takes the lead, and the others wait for it
+{
+    char tv[120];
+    if (!*sd_first_name()) return;
+    s_want[0] = s_apart_now[0] = s_take[0] = 0;
+    s_unsure = s_gather = false;
+    if (sd_first_here(s_want, sizeof(s_want), false)) sd_form(s_want, "", "", false, true, tv, sizeof(tv));
+}
 static sd_play_t tap_send(const char *id, const char *here, unsigned asked)
 {
     static sf_mark_t m;
@@ -1737,7 +1889,10 @@ static sd_play_t tap_send(const char *id, const char *here, unsigned asked)
     if (!on) s_find_was[0] = 0;
     sd_ask_again();                          // a finger's asks: not kept from it by an earlier miss
     if (!sd_ready() || !recent_uri_rooms(id) || !(*here || recent_quiet())) return SD_PLAY_NOT_SENT;
-    if (*here && sd_lead_better(NULL) == SD_LEAD_LOST) { s_tap_lost = true; return SD_PLAY_NOT_SENT; }
+    const char *to = here;
+    int first = sd_first_late() ? 0 : first_form(here);
+    if (first < 0 || (*here && !first && !sd_first_late() && sd_lead_better(NULL) == SD_LEAD_LOST)) { s_tap_lost = true; return SD_PLAY_NOT_SENT; }
+    if (first || sd_first_late()) to = sd_room();   // the leader sd_form made
     // what an order must change. Silent: nothing is sent into that, it is asked till it answers, or another press wants its turn
     for (int64_t t0 = now_ms(); !sd_mark(&m, NULL) && !*m.state && now_ms() - t0 < TAP_WAKE_MS && atomic_load(&s_asked) == asked;) {
         sd_ask_again();
@@ -1750,7 +1905,7 @@ static sd_play_t tap_send(const char *id, const char *here, unsigned asked)
     snprintf(s_find_group, sizeof(s_find_group), "%s", m.group);
     // the chosen room as it's grouped now; none known: where it played, with its old group
     s_sent_ms = now_ms();
-    s_tap_sent = *here ? sd_play(s_play_uri, s_play_meta, here, NULL) : sd_play(s_play_uri, s_play_meta, s_play_room, s_play_group);
+    s_tap_sent = *to ? play_first(to) : sd_play(s_play_uri, s_play_meta, s_play_room, s_play_group);
     static const char *const SAID[] = { "not sent", "refused", "no answer to the list", "no answer to Play", "Play taken" };
     use_log("music tap: order: %s, before: %s, %d songs", SAID[s_tap_sent], m.ok ? m.state : "not known", m.songs);   // no names
     return s_tap_sent;
@@ -1816,7 +1971,7 @@ static bool new_or_press(void)   // new_music; and if it was loaded and the lead
 {
     static sf_mark_t seen;
     seen = s_mark_is;
-    if (new_music()) { s_plays_ms = now_ms(); return true; }
+    if (new_music()) { s_plays_ms = now_ms(); sd_first_plays(s_mark_is.pos); return true; }
     if (s_pressed || try_other() || (by_list() && s_tap_sent == SD_PLAY_ADDING)) return false;   // (a list that went in late: tap_rest)
     if (!sf_press_play(&s_mark_was, &seen, &s_mark_is, now_ms() - atomic_load(&s_order_ms))) return false;
     s_pressed = true;
@@ -1873,9 +2028,15 @@ static void voice_look(char *buf, char *out, size_t n)   // one short look at th
     sd_ask_again();
     if (!lead_awake(1500) || !new_or_press()) return;
     wish_plays();
+    first_joins();
     if (sd_group_id(group, sizeof(group)) && !strcmp(group, s_mark_is.group) && direct_state(buf)) voice_now(out, n);
     if (strncmp(out, "Playing ", 8)) snprintf(out, n, "Playing now.");   // (Music shows another room meanwhile)
 }
+// How long the first room has, from its order: a direct start took a real one 5 s; one through Sonos' cloud can be silent for 19 s
+// and more. Past it, or as soon as it says that it can't, the others play
+#define FIRST_DIRECT_MS 12000
+#define FIRST_CLOUD_MS  30000
+static int first_left(void) { return (int)(atomic_load(&s_order_ms) + (by_list() ? FIRST_DIRECT_MS : FIRST_CLOUD_MS) - now_ms()); }
 static void voice_heard(const char *room, char *buf, char *out, size_t n)   // Sonos took it: does the speaker play something new?
 {
     bool on = false, fresh = false, there = !*room;
@@ -1886,12 +2047,12 @@ static void voice_heard(const char *room, char *buf, char *out, size_t n)   // S
     static const int QUIET_GAP[] = { 500, 500, 1000, 2000 };   // the longer it says nothing, the more rarely it is asked
     int quiet = 0;                              // how many times in a row it said nothing
     bool loads = true;                          // no answer, or it changes over: longer than a leader that just stands there
-    while (!fresh && now_ms() - t0 < (loads && !job_waits() ? HEARD_QUIET_MS : HEARD_MS) && !try_other() && !(quiet && !for_test() && job_waits())) {   // (another press: that one's turn)
+    while (!fresh && now_ms() - t0 < (loads && !job_waits() ? HEARD_QUIET_MS : HEARD_MS) && !try_other() && !(sd_first_waits() && first_left() <= 0) && !(quiet && !for_test() && job_waits())) {   // (another press: that one's turn)
         asked++;
         sd_ask_again();   // a speaker busy with new music may miss a question: asked on, not given up on (27 Dec, 5 PM)
         sd_miss_clear();
         if (!there) there = sd_select(room);
-        bool wakes = lead_awake(2500), was_quiet = quiet > 0;
+        bool wakes = lead_awake(sd_first_waits() && first_left() < 2500 ? first_left() : 2500), was_quiet = quiet > 0;
         fresh = wakes && new_or_press();
         bool got = s_mark_is.ok;
         quiet = got ? 0 : quiet + 1;
@@ -1921,7 +2082,7 @@ static void voice_heard(const char *room, char *buf, char *out, size_t n)   // S
     use_log("sonos find: listened %d ms, the speaker answered %d of %d: %s%s; %d ms after the order, %d of %d rooms in", (int)(now_ms() - t0), answered, asked,   // no names
             fresh ? "something new plays" : !answered ? "never" : on ? "plays what it did before" : *state ? state : "nothing",
             moved ? "; its group is another one now" : "", (int)(now_ms() - atomic_load(&s_order_ms)), in, all);
-    if (fresh) wish_plays();
+    if (fresh) { wish_plays(); first_joins(); }
     if (fresh) { if (direct_state(buf)) voice_now(out, n); if (strncmp(out, "Playing ", 8)) snprintf(out, n, "Playing now."); }
     else if (!answered) snprintf(out, n, "Sonos took it, but the speakers didn't answer, so it may or may not play. Don't say that it plays.");
     else if (on) snprintf(out, n, "Sonos took it, but %s still plays what it did before. It may already have been that, or it is slow to start.", sd_room());
@@ -2029,7 +2190,7 @@ static sd_play_t wish_send(void)             // the leader is ready (go_now): it
         atomic_store(&s_order_ms, s_out.at);
         atomic_store(&s_other_order_ms, s_out.at);
         use_log("music: it was sent in the talk already: only watched");
-    } else s_tap_sent = sd_play(s_play_uri, s_play_meta, sd_room(), NULL);
+    } else s_tap_sent = play_first(sd_room());
     s_out.at = 0;
     if (s_tap_sent > SD_PLAY_REFUSED) { s_wish.list = true; wi_started(&s_wi, s_wish.words, s_wish.i); }
     else if (s_tap_sent == SD_PLAY_REFUSED && s_wish.i >= 0) wi_drop(&s_wi, s_wish.words, s_wish.uri, s_wish.title);   // it can't be played again: never tried again
@@ -2106,6 +2267,8 @@ static void voice_job(char *buf)
         goto done;
     }
     if (!strcmp(action, "lead")) { lead_next(); out[0] = 0; goto done; }
+    if (!strcmp(action, "others")) { snprintf(out, sizeof(out), "%d", first_over()); goto done; }
+    if (!strcmp(action, "back")) { sd_first_back(); out[0] = 0; goto done; }
     if (!strcmp(action, "ready")) { ready_look(out, sizeof(out)); goto done; }
     if (!strcmp(action, "heard")) { voice_heard(said, buf, out, sizeof(out)); goto done; }   // before the check below: one missed answer ended the listening
     if (!strcmp(action, "include")) { bring_first(out, sizeof(out)); direct_state(buf); goto done; }
@@ -2123,8 +2286,13 @@ static void voice_job(char *buf)
     s_want[0] = s_rooms_note[0] = s_first_out[0] = s_take[0] = 0;
     s_new_music = starts;
     if (starts && atomic_exchange(&s_take_fresh, false)) sd_take_new();
-    sd_join_stop();
-    sd_join_hold(0);
+    const bool beside = !strcmp(action, "now") || !strcmp(action, "volume") || !strcmp(action, "louder") || !strcmp(action, "quieter");
+    if (!beside || !(sd_first_waits() || sd_first_going())) {   // (the others still wait for the first room: a volume doesn't end that)
+        sd_join_stop();
+        sd_join_hold(0);
+        s_gather = false;
+    }
+    if (starts || !strcmp(action, "play")) sd_first_new();
     if (*said == SR_AS_GROUPED) {
         bool take = said[1] == *SR_TAKE;
         if (take) memmove(said + 1, said + 2, strlen(said + 2) + 1);
@@ -2170,13 +2338,17 @@ static void voice_job(char *buf)
         int i = 0;
         while (i < 4 && strcmp(action, ACT[i][0])) i++;
         if (i == 4) { snprintf(out, sizeof(out), "The speakers can't do that."); goto done; }
+        if (!i && !*s_want && sd_first_here(s_want, sizeof(s_want), false) && !want_form(out, sizeof(out))) goto done;   // (only where a room starts by itself)
         bool ok = sd_act(ACT[i][1], NULL);
+        if (ok) sd_first_plays(NULL);
         if (!ok && !i && sd_nothing_loaded()) snprintf(out, sizeof(out), "Nothing is loaded in %s. Ask what they'd like: anything played recently can be started by name.", sd_room());
         else if (ok) snprintf(out, sizeof(out), "%s in %s.", ACT[i][2], sd_room());
         else snprintf(out, sizeof(out), "That didn't work: %s.", sd_refused() ? "the speakers refused it" : "the speakers didn't answer");
     }
     direct_state(buf);   // the Music app shows it too
 done:
+    if (!strncmp(out, "Started ", 8) || !strncmp(out, "Playing ", 8) || !strncmp(out, "Skipped ", 8) || !strncmp(out, "Went back ", 10)) first_joins();
+    else if (*out && !atomic_load(&s_out_ms) && (!strcmp(action, "find") || !strcmp(action, "play") || skip || !strcmp(action, "pause"))) sd_first_back();   // nothing was started
     if (*s_rooms_note && (!strncmp(out, "Started ", 8) || !strncmp(out, "Playing ", 8) || !strncmp(out, "Sonos took it", 13))) {
         strlcat(out, s_rooms_note, sizeof(out));
         s_rooms_note[0] = 0;
@@ -2411,6 +2583,38 @@ static find_t tap_again(const char *id)      // the same order once more, straig
     int r = atoi(said);
     return r == SD_PLAY_NOT_SENT || r == SD_PLAY_REFUSED ? FIND_FAILED : r == SD_PLAY_PLAYS ? FIND_STARTED : FIND_UNSURE;
 }
+// The room that starts by itself doesn't: its time is over, it says that it can't, or it stands there with nothing new. Not when
+// somebody has paused it since, or another one leads it by now
+static bool first_gives_up(void)
+{
+    static sf_mark_t was, is;
+    if (for_test() || !sd_first_waits() || try_other()) return false;
+    xSemaphoreTake(s_mu, portMAX_DELAY);
+    was = s_mark_was;
+    is = s_mark_is;
+    xSemaphoreGive(s_mu);
+    if (is.ok && was.ok && (strcmp(is.lead, was.lead) || (!strcmp(is.state, "PAUSED_PLAYBACK") && strcmp(was.state, "PAUSED_PLAYBACK")))) return false;
+    if (is.ok && was.ok && sf_failed(&was, &is)) return true;
+    if (is.ok && !strcmp(is.state, "PLAYING")) return false;   // (still what it played before)
+    return first_left() <= 0 || !s_try.no;
+}
+static bool others_ok(void) { return !try_other(); }
+static find_t others_play(const char *id, const char *query, char moved[SF_GROUP_MAX])   // the same music, once, by another of the rooms
+{
+    char said[12];
+    if (!voice_ask_at("others", "", "", 0, said, sizeof(said), moved, NULL) || *said != '1') return FIND_FAILED;
+    find_t r = FIND_FAILED;
+    for (int k = 0; k < 3 && r != FIND_STARTED && r != FIND_UNSURE && !try_other(); k++) {
+        if (k) vTaskDelay(pdMS_TO_TICKS(1000 * k));
+        if (id || s_try.list) {
+            int how = voice_ask(id ? "order" : "wish", "", id ? id : "", 0, said, sizeof(said)) ? atoi(said) : SD_PLAY_UNSURE;
+            r = how == SD_PLAY_PLAYS ? FIND_STARTED : how > SD_PLAY_REFUSED ? FIND_UNSURE : FIND_FAILED;
+            if (r != FIND_FAILED) atomic_store(&s_order_ms, s_sent_ms);
+            else if (query) s_try.list = false;   // looked for by its name then
+        } else r = sonos_find_if(query, moved, FIND_MS, others_ok);
+    }
+    return r;
+}
 // id: a finger's Recent (query NULL), its first order sent by the worker already; else what was asked for by name
 static const char *order_watch(const char *id, const char *query, const char *group, const char *where, bool started, bool list, unsigned asked, int64_t at, char *text, size_t n)
 {
@@ -2445,6 +2649,26 @@ static const char *order_watch(const char *id, const char *query, const char *gr
             voice_ask("rest", "", "", 0, said, sizeof(said));
             from = now_ms();
             voice_ask("heard", where, "", 0, text, n);
+            continue;
+        }
+        const bool over = !again && !rest && first_gives_up();
+        if (over) {
+            again = true;
+            if (id) s_play_again = true;
+            ask_set(s_try.number, MUSIC_ASK_RETRYING);
+            find_t r = others_play(id, query, moved);
+            sd_join_hold(0);
+            use_log("music: first room: the others' order: %s, %d s after the first", r == FIND_STARTED ? "taken" : r == FIND_UNSURE ? "sent, no answer" : "not sent", (int)((now_ms() - at) / 1000));
+            if (r != FIND_STARTED && r != FIND_UNSURE) break;
+            sends++;
+            if (s_try.id || !s_try.list) { atomic_store(&s_order_ms, now_ms()); atomic_store(&s_other_order_ms, now_ms()); }
+            s_order_unsure = r == FIND_UNSURE;
+            direct = by_list();
+            pressed |= s_pressed;
+            s_pressed = false;
+            from = now_ms();
+            voice_ask("heard", "", "", 0, text, n);
+            answered |= !strstr(text, "speakers didn't answer");
             continue;
         }
         if (!s_try.no && !again && !rest) {
@@ -2533,6 +2757,7 @@ static void tap_task(void *arg)
         if (!on && !other) {
             s_fast_until = 0;
             tap_failed(why);
+            if (*sd_first_name()) { char t[8]; voice_ask("back", "", "", 0, t, sizeof(t)); }
         }
         post_job(J_RECENTS, NULL, NULL);
         xSemaphoreTake(s_mu, portMAX_DELAY);
@@ -2567,6 +2792,9 @@ static void tap_play(const char *id, unsigned asked, char *buf)   // the worker,
     int64_t at = now_ms();
     here_room(here, sizeof(here));
     s_play_again = false;
+    sd_join_stop();
+    sd_join_hold(0);
+    sd_first_new();
     sd_play_t r = tap_send(id, here, asked);
     if (atomic_load(&s_asked) != asked && r == SD_PLAY_NOT_SENT) {   // another press since: that one's turn
         xSemaphoreTake(s_mu, portMAX_DELAY);
@@ -2576,6 +2804,7 @@ static void tap_play(const char *id, unsigned asked, char *buf)   // the worker,
         return;
     }
     if (r > SD_PLAY_REFUSED) { tap_watch(id, here, asked, at); return; }
+    sd_first_back();                         // nothing was started there
     char why[48];
     int n = -1;
     bool played = false, unsure = false;
@@ -2770,6 +2999,7 @@ static const char *voice_try(const char *room, const char *query, unsigned numbe
     ask_set(number, plays(text) ? (atomic_load(&s_silent) ? MUSIC_ASK_SILENT : MUSIC_ASK_PLAYING) : !strncmp(text, "Not playing yet.", 16) ? MUSIC_ASK_WAITING
             : s_try.left ? MUSIC_ASK_CANCELLED : !strcmp(why, "Can't tell if it plays") ? MUSIC_ASK_CANT_TELL : MUSIC_ASK_NOT_STARTED);
     if (!plays(text)) atomic_store(&s_ask_end, now_ms());
+    if (!plays(text) && strncmp(text, "Not playing yet.", 16) && !s_try.left && *sd_first_name()) { char t[8]; voice_ask("back", "", "", 0, t, sizeof(t)); }
     if (!plays(text) && strncmp(text, "Not playing yet.", 16)) {   // it didn't start: a late yes adds nothing to what plays there
         xSemaphoreTake(s_mu, portMAX_DELAY);
         s_offer_with[0] = 0;
@@ -2999,6 +3229,14 @@ void music_later_tick(void)
         nav_toast(say);
     }
     if (why && !card) nav_toast(why);        // (the card says so itself)
+    static bool first_was;                   // it didn't start in the room that starts by itself, and the others play
+    const bool first_late = sd_first_late();
+    if (first_late && !first_was) {
+        char say[48];
+        snprintf(say, sizeof(say), "%.14s left out", sd_first_name());
+        nav_toast(say);
+    }
+    first_was = first_late;
     pill_tick(why);
     music_ask_t st;
     unsigned number = music_ask_status(&st);
@@ -3192,8 +3430,12 @@ static void worker(void *arg)
         if (!sync_connected()) { if (volj) s_vol_done++; continue; }   // the home Wi-Fi
         if (!set_up && storage_ready()) { sd_setup(); set_up = true; sonos_test_boot(); }   // (a silent test that was cut off: put back first)
         if (join_at && join_for != atomic_load(&s_asked)) { sd_join_stop(); join_at = 0; }   // something else was asked for
-        if (got_job && j.k == J_VOICE) { join_at = 1; join_for = atomic_load(&s_asked); join_test = s_voice.test; }
+        static bool card_read;
+        if (!card_read) card_read = first_from_card();
+        if (!join_at) first_apply();
+        if (got_job && (j.k == J_VOICE || j.k == J_PLAY || j.k == J_AGAIN || (j.k == J_ACT && !strcmp(j.a, "play")))) { join_at = 1; join_for = atomic_load(&s_asked); join_test = j.k == J_VOICE && s_voice.test; }
         atomic_store(&s_test_job, false);   // (a job of the test's says so itself, voice_job; else only its joining is: left on, a finger's volume would be refused later)
+        if (!got_job && !join_at) sd_first_back();   // (nothing, unless a start was left)
         if (!got_job && join_at) {
             if (now_ms() >= join_at) {
                 atomic_store(&s_test_job, join_test);
@@ -3205,6 +3447,8 @@ static void worker(void *arg)
         }
         static bool limits_asked;   // once Wi-Fi is up, then each time Music opens (music_shown)
         if (!limits_asked) { limits_asked = true; post_job(J_LIMITS, NULL, NULL); }
+        if (!got_job) first_gone();
+        if (!got_job && !join_at) first_tell();
         if (!got_job) cc_fetch_due();   // a chat card's cover still to come (Music open or not)
         char path[224], enc[100];
         if (got_job) {
@@ -3252,13 +3496,18 @@ static void worker(void *arg)
                 if (play) sd_ask_again();   // a finger's: not kept from the speakers by an earlier miss
                 if (sd_ready()) {
                     char rid[12];
+                    if (play) { sd_join_stop(); sd_first_new(); first_quiet(); }
                     bool ok = sd_act(j.a, j.v);
+                    if (play && ok) sd_first_plays(NULL);
                     // nothing loaded on the speakers (empty queue): start the newest Recent entry
                     if (!ok && sd_nothing_loaded() && newest_recent(rid, sizeof(rid)) && recent_uri_rooms(rid) && recent_quiet()) {
                         ESP_LOGI(TAG, "%s: nothing loaded, playing the newest Recent entry", j.a);
                         how = "nothing was loaded: the newest Recent";
-                        s_tap_sent = sd_play(s_play_uri, s_play_meta, s_play_room, s_play_group);
+                        sd_join_stop();
+                        int first = first_form("");
+                        s_tap_sent = first < 0 ? SD_PLAY_NOT_SENT : first ? play_first(sd_room()) : sd_play(s_play_uri, s_play_meta, s_play_room, s_play_group);
                         ok = s_tap_sent == SD_PLAY_PLAYS;
+                        if (ok) sd_first_plays(NULL);
                         if (!ok && s_tap_sent > SD_PLAY_REFUSED) { direct = true; n = 0; refused_line("Couldn't play"); press_done(play, false, false); break; }   // sent, no answer: not the Mac's too
                     }
                     if (ok && !strcmp(j.a, "vol")) ESP_LOGD(TAG, "vol: speakers directly, done");   // a drag sends many
@@ -3274,6 +3523,7 @@ static void worker(void *arg)
                         break;
                     }
                 }
+                if (play) sd_first_back();
                 ESP_LOGI(TAG, "%s: through the Mac", j.a);
                 int pv = 0, from = -1;
                 unsigned drag = 0;
@@ -6223,6 +6473,20 @@ lv_obj_t *music_card_create(lv_obj_t *parent, const char *json)
     return c;
 }
 
+int music_room_names(char *out, size_t n, int wait_ms)
+{
+    sp_zone_t *z = heap_caps_malloc(SP_MAX_ZONES * sizeof(*z), MALLOC_CAP_SPIRAM);
+    char room[48];
+    int c = 0;
+    size_t k = 0;
+    out[0] = 0;
+    const int64_t end = now_ms() + wait_ms;
+    for (bool asked = false; z && !(c = sd_zones(z, SP_MAX_ZONES, room, sizeof(room))) && s_q && now_ms() < end; vTaskDelay(pdMS_TO_TICKS(100)))
+        if (!asked) asked = post_job(J_STATE, NULL, NULL);
+    for (int i = 0; i < c && k < n; i++) k += snprintf(out + k, n - k, "%s%s", i ? "|" : "", z[i].name);
+    heap_caps_free(z);
+    return c;
+}
 void music_init(void)
 {
 #if CONFIG_PUFFS_MILESTONE >= 5

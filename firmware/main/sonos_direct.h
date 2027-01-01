@@ -44,6 +44,20 @@ void sd_take_new(void);            // another request: what the last one took of
 // take: rooms they named themselves for other music: those play it even when their TV is on ("": none).
 // Such a room leads only when no other can. In the group once, it isn't taken again: a TV that comes on after that stays on
 sd_form_t sd_form(const char *names, const char *apart, const char *take, bool unsure, bool goes_on, char *tv, size_t n);
+// The room that music starts on by itself (31 Dec: some speakers play only when they start first and the others are added after).
+// A private setting, a room's name; "": none, and none of this happens. Wherever that room is asked for with others and nothing goes
+// on there already, sd_form makes it the leader with nobody else in its group; the others get ready, and join as soon as it plays
+void sd_start_on(const char *name);
+bool sd_first_here(char *names, size_t n, bool fresh);   // Music's group as it is ("Den|Loft") has that room and others, so it goes by sd_form. fresh: new music, also where something plays
+bool sd_first_of(const char *names);
+bool sd_first_waits(void);        // it is by itself, and its music isn't heard yet
+void sd_first_plays(const char *pos);   // it is (its position then, or NULL), or Play was taken: the others join when its position moves
+bool sd_first_going(void);        // ...which hasn't been seen yet
+sd_form_t sd_first_over(const char *apart, const char *take, bool unsure);   // it doesn't start: the others, by another leader. It is told to join them till it does, so it never plays something else
+bool sd_first_late(void);         // that happened for this request
+const char *sd_first_name(void);
+void sd_first_new(void);          // another request: it may start first again
+void sd_first_back(void);         // nothing was started there: the rooms are together again as they were
 void sd_join_hold(int ms);      // no step for that long (a search knows the group by its number, which a join may change); 0: on again. Any task
 int sd_join_step(void);           // the worker, whenever it has a moment: ms till the next one, -1: nothing to do
 void sd_join_stop(void);          // something else was asked for

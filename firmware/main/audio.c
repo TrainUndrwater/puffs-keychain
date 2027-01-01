@@ -1011,6 +1011,11 @@ esp_err_t __wrap_i2s_channel_enable(i2s_chan_handle_t h)
     }
     return __real_i2s_channel_enable(h);
 }
+uint32_t audio_ran_empty(int *ms_each)
+{
+    *ms_each = (int)(atomic_load(&s_ovf_buf_bytes) / 4 * 1000 / SAMPLE_RATE);
+    return atomic_exchange(&s_ovf_run, 0);
+}
 static void chime_play(const int16_t *m, int n)
 {
     while (n > 0) {
@@ -1521,14 +1526,14 @@ static void capture_task(void *arg)
             diag_zero += z;
         }
 
-        double sq = 0, sq0 = 0, sq1 = 0;
+        int64_t sq = 0, sq0 = 0, sq1 = 0;   // whole numbers, the same sums to the last digit: this chip does a double in software (31 Dec)
         for (int i = 0; i < FRAME_SAMPLES; i++) {
             int32_t l = in[i * 2], r = in[i * 2 + 1];
             int16_t m = (int16_t)((l + r) / 2);
             mono[i] = m;
-            sq += (double)m * m;
-            sq0 += (double)l * l;
-            sq1 += (double)r * r;
+            sq += (int32_t)m * m;
+            sq0 += l * l;
+            sq1 += r * r;
         }
 #if CONFIG_PUFFS_TALK_OVER || CONFIG_PUFFS_LIVE_VOICE
         // the voice is playing: hear past it (the canceller opens with the answer, closes after)
@@ -1539,9 +1544,9 @@ static void capture_task(void *arg)
         bool fresh = over && !s_aec;
         if (over && (s_aec || aec_open())) {   // not for a voice sample
             if (fresh) barge_ms = -800;   // the canceller's first ~0.8 s is it learning the room: never a barge
-            double rq = sq, cq = 0;
+            int64_t rq = sq, cq = 0;
             aec_frame(mono);
-            for (int i = 0; i < FRAME_SAMPLES; i++) cq += (double)mono[i] * mono[i];
+            for (int i = 0; i < FRAME_SAMPLES; i++) cq += (int32_t)mono[i] * mono[i];
             sq = cq;
             raw_e += rq; clean_e += cq; raw_n++; clean_n++;
             float lc = dbfs(cq, FRAME_SAMPLES);
@@ -1776,11 +1781,11 @@ static void writer_task(void *arg)
             if (!f || failed) { atomic_fetch_add(&s_note_lost, h.len); break; }
             written += h.len;
             for (size_t o = 0; o + FRAME_SAMPLES * 2 <= h.len; o += FRAME_SAMPLES * 2) {
-                double e = 0;
+                int64_t e = 0;
                 for (int i = 0; i < FRAME_SAMPLES; i++) {
                     int16_t v;
                     memcpy(&v, payload + o + i * 2, 2);
-                    e += (double)v * v;
+                    e += (int32_t)v * v;
                 }
                 float db = dbfs(e, FRAME_SAMPLES);
                 vn_wave_add(&wave, db);

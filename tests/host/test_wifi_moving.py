@@ -111,7 +111,6 @@ class MovingLook(unittest.TestCase):
         L.roam_note_due.argtypes = [ctypes.POINTER(ctypes.c_int64), ctypes.c_int64]
         L.roam_note_due.restype = ctypes.c_bool
         L.roam_look_name.restype = ctypes.c_char_p
-        L.roam_heard_best.argtypes = [ctypes.POINTER(Heard), ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int64]
         L.roam_heard_channels.argtypes = [ctypes.POINTER(Heard), ctypes.c_int]
         L.roam_heard_channels.restype = ctypes.c_uint16
         L.roam_pick.argtypes = [ctypes.POINTER(ctypes.c_int8), ctypes.POINTER(ctypes.c_bool), ctypes.c_int, ctypes.c_int]
@@ -142,7 +141,6 @@ class MovingLook(unittest.TestCase):
         self.assertEqual(self.mv(m, False, 610 * S, -80, 641 * S), 2)     # LOOK_AFTER_MOVING
         self.assertEqual(self.L.roam_look_name(1), b"moving")
         self.assertEqual(self.L.roam_look_name(2), b"after moving")
-        self.assertEqual(self.L.roam_look_name(10), b"before call")
         self.assertEqual(self.L.roam_look_name(11), b"after 0-word call")
 
     def test_only_below_minus_67(self):
@@ -222,11 +220,7 @@ class MovingLook(unittest.TestCase):
 
     def test_heard_table(self):
         h = (Heard * 3)(Heard(-82, 1, 900 * S), Heard(-60, 6, 890 * S), Heard(-50, 11, 100 * S))
-        self.assertEqual(self.L.roam_heard_best(h, 3, 0, -82, 900 * S), 1)    # C is old news (> 60 s)
-        self.assertEqual(self.L.roam_heard_best(h, 3, 1, -60, 900 * S), -1)
         self.assertEqual(self.L.roam_heard_channels(h, 3), (1 << 1) | (1 << 6) | (1 << 11))
-        h[1].rssi = -75
-        self.assertEqual(self.L.roam_heard_best(h, 3, 0, -82, 900 * S), -1)   # 7 dB: stay
 
     def test_wired(self):
         s = (FW / "sync.c").read_text()
@@ -234,7 +228,7 @@ class MovingLook(unittest.TestCase):
         self.assertIn("bool carried = motion_carried(&carry_end);", tick)
         self.assertIn("roam_moving_look(&s_mv, carried, carry_end, avg, now, idle && !hold, after_busy || hold)", tick)
         self.assertIn("bool idle = !audio_note_active() && !talk_busy() && !live_busy()", tick)   # never recording/call
-        self.assertIn("!uploading();", tick)
+        self.assertIn("!uploading() && !sonos_find_busy();", tick)
         self.assertLess(tick.index("roam_moving_look("), tick.index("roam_should_look("))
         look = s[s.index("static void roam_look_line"):s.index("static void roam_tick")]
         self.assertIn("roam_look_text(line, sizeof(line), roam_look_name(s_look_kind), s_look_rssi, s_look_avg", look)
@@ -243,7 +237,8 @@ class MovingLook(unittest.TestCase):
         self.assertNotIn("MACSTR", look)
         done = s[s.index("if (s_roam_scanning) {   // the weak-signal look"):]
         self.assertIn('"stayed AP %c"', done)
-        self.assertIn('"moved AP %c\\u2192%c"', done)
+        self.assertIn('"moved AP %c\\u2192%c"', s[s.index("noinline)) move_to("):])
+        self.assertIn("move_to(best, cur.rssi);", done)
         self.assertIn("roam_note_due(&s_none_note, now)", done)
         self.assertIn("joining the strongest again", s)   # a move that fails: back by signal, said
         m = (FW / "motion.c").read_text()

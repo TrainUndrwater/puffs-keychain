@@ -38,7 +38,13 @@ final class Bridge: ObservableObject {
         let needs: [String]    // what OpenAI must be allowed to see before it can be chosen
     }
     /// Which company's model Puffs runs on (companion/puffs_model_switch.py). Missing on an older bridge.
-    struct Model: Decodable { let now: String; let gpt_ready: Bool; let say: String? }
+    /// now: what Puffs itself has, as it last said. The rest: missing on an older bridge, or with an older Puffs.
+    struct Model: Decodable {
+        let now: String; let gpt_ready: Bool; let say: String?
+        let sending: String?   // a pick on its way to Puffs, which hasn't said yet that it has it
+        let note: String?      // the line under the picker
+        let off: Bool?         // Puffs can't be reached: greyed out
+    }
     struct Features: Decodable {
         struct Cam: Decodable { let count: Int; let paused_min: Int }
         let cameras: Cam?
@@ -522,7 +528,7 @@ final class Bridge: ObservableObject {
         }
     }
 
-    /// Claude or GPT, for everything Puffs asks a model. Takes effect at once, no restart.
+    /// Claude or GPT, for everything Puffs asks a model. The bridge sends it to Puffs, whose choice it is.
     func useModel(_ name: String) {
         Task {
             let out = await bridgePost("/model?use=\(name)")

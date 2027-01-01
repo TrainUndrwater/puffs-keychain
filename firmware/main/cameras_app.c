@@ -5,12 +5,16 @@
 #include "camplay.h"
 #include "cam_alert.h"
 #include "cam_alert_logic.h"
+#include "cam_own.h"
 #include "ui_card.h"
 #include "ui_press.h"
 #include "ui_pager.h"
+#include "ui_meas.h"
 #include "ui_cache.h"
 #include "watch.h"
 #include "house_notes.h"
+#include "nav.h"   // nav_still
+#include "nest.h"
 #include <stdio.h>
 #include <string.h>
 #include <strings.h>
@@ -20,7 +24,6 @@
 #include "freertos/queue.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
-#include "cJSON.h"
 #include "bsp/esp-bsp.h"
 #include "misc/cache/instance/lv_image_cache.h"
 
@@ -31,11 +34,11 @@ LV_FONT_DECLARE(inter_semibold_16);
 
 static const char *TAG = "cameras";
 
-#define CAMS_N   4
-#define TODAY_N  8
-#define TILE_W   160      // puffs_cameras TILE_W x TILE_H, corners rounded there on black
-#define TILE_H   96
-#define THUMB    72
+#define TODAY_N  CO_EV
+#define THUMB_MAC 72   // as the Mac makes it
+#define THUMB    64
+#define ROW_H    92    // three whole rows end above the page dots (ui_pager.h)
+#define ROW_GAP  12
 #if CONFIG_PUFFS_LIVE_VOICE
 enum { PG_TODAY, PG_SET, PG_NOTES, PG_N };   // the camera grid went (18 Dec)
 #else
@@ -46,85 +49,44 @@ static const char *const SET_NAME[] = { "Full screen alerts", "Hide family", "De
 static const char *const SET_SUB[] = { "30 s, only when awake", "Faces stay on the Mac", "Skip strangers, show couriers", "9:30 PM to 7 AM, alerts wait" };
 #define SET_N 4
 
-typedef struct { char name[32], pic[24]; int ago, muted; } cam_t;
-typedef struct { char id[24], where[32], line[128]; long at; bool pic; } ev_t;
 typedef struct {
-    cam_t cam[CAMS_N]; int ncam;
-    ev_t ev[TODAY_N]; int nev;
-    int family, paused;
-    bool set[SET_N];
-    uint16_t *tile[CAMS_N], *thumb[TODAY_N];   // PSRAM, owned by whoever holds this
+    cam_own_view_t v;              // today's list and the mutes, as Puffs has them (cam_own.h)
+    uint16_t *thumb[TODAY_N];      // PSRAM, owned by whoever holds this
 } data_t;
 
 static ui_pager_t s_pager;   // Today and Settings side by side, sliding as Sonos' pages do (ui_pager)
 #define s_page s_pager.page
 static data_t *s_d;                                     // on screen (UI side, display lock)
-static lv_image_dsc_t s_tile_dsc[CAMS_N], s_thumb_dsc[TODAY_N];
+static lv_image_dsc_t s_thumb_dsc[TODAY_N];
 static QueueHandle_t s_q;
 typedef struct { char path[96]; int kind; char id[24], where[32], line[128]; } job_t;   // 0 load, 1 act, 2 replay, 3 the app was freed
 static TaskHandle_t s_task;   // (display lock)
 static volatile bool s_open;
-// The Mac asleep (20 Dec: Today was empty: it had been asleep since 4:13,
-// and one failed ask left the bare title): Today says so, shows today's last list if there is one, and asks again
-// by itself while the app is open
-static volatile bool s_away;
-static time_t s_got_at;   // when the list on screen came from the Mac
+static int s_seed;   // "camseed": how many made-up rows, 0 none
+// The Mac asleep (20 Dec: one failed ask left the bare title): the list is Puffs' own (31 Dec) and looks the same; only with nothing in
+// it, and Puffs not hearing Google itself either, Today says so. The Mac is asked again by itself while the app is open
+static volatile bool s_away, s_asked;   // s_asked: the Mac answered, or didn't, since the app was opened
+static bool s_deaf;                     // (the worker's) what the last look said about Google
 #define RETRY_MS     5000
 #define RETRY_MAX_MS 30000
 
 // ------------------------------------------------------------------ data
 static void data_drop_px(data_t *d)   // its pictures; the words (~2 KB) stay
 {
-    if (!d) return;
-    for (int i = 0; i < CAMS_N; i++) if (d->tile[i]) { heap_caps_free(d->tile[i]); d->tile[i] = NULL; }
-    for (int i = 0; i < TODAY_N; i++) if (d->thumb[i]) { heap_caps_free(d->thumb[i]); d->thumb[i] = NULL; }
+    for (int i = 0; d && i < TODAY_N; i++) if (d->thumb[i]) { heap_caps_free(d->thumb[i]); d->thumb[i] = NULL; }
 }
 static void data_free(data_t *d)
 {
-    if (!d) return;
     data_drop_px(d);
     heap_caps_free(d);
 }
-static bool same_day(time_t a, time_t b)
+static bool hearing(void)
 {
-    struct tm ta, tb;
-    localtime_r(&a, &ta);
-    localtime_r(&b, &tb);
-    return ta.tm_yday == tb.tm_yday && ta.tm_year == tb.tm_year;
-}
-
-static void str(char *dst, size_t n, const cJSON *j) { snprintf(dst, n, "%s", cJSON_IsString(j) ? j->valuestring : ""); }
-static int num(const cJSON *j, int d) { return cJSON_IsNumber(j) ? j->valueint : d; }
-
-static bool parse(data_t *d, const char *buf)
-{
-    cJSON *j = cJSON_Parse(buf);
-    if (!j) return false;
-    const cJSON *it;
-    cJSON_ArrayForEach(it, cJSON_GetObjectItem(j, "cameras")) {
-        if (d->ncam >= CAMS_N) break;
-        cam_t *c = &d->cam[d->ncam++];
-        str(c->name, sizeof(c->name), cJSON_GetObjectItem(it, "name"));
-        str(c->pic, sizeof(c->pic), cJSON_GetObjectItem(it, "pic"));
-        c->ago = num(cJSON_GetObjectItem(it, "ago_min"), -1);
-        c->muted = num(cJSON_GetObjectItem(it, "muted_min"), 0);
-    }
-    cJSON_ArrayForEach(it, cJSON_GetObjectItem(j, "today")) {
-        if (d->nev >= TODAY_N) break;
-        ev_t *e = &d->ev[d->nev++];
-        str(e->id, sizeof(e->id), cJSON_GetObjectItem(it, "id"));
-        str(e->where, sizeof(e->where), cJSON_GetObjectItem(it, "where"));
-        str(e->line, sizeof(e->line), cJSON_GetObjectItem(it, "line"));
-        const cJSON *at = cJSON_GetObjectItem(it, "at");
-        e->at = cJSON_IsNumber(at) ? (long)at->valuedouble : 0;
-        e->pic = cJSON_IsTrue(cJSON_GetObjectItem(it, "pic"));
-    }
-    d->family = num(cJSON_GetObjectItem(j, "family_hidden"), 0);
-    d->paused = num(cJSON_GetObjectItem(j, "paused_min"), 0);
-    const cJSON *st = cJSON_GetObjectItem(j, "settings");
-    for (int i = 0; i < SET_N; i++) d->set[i] = cJSON_IsTrue(cJSON_GetObjectItem(st, SET_KEY[i]));
-    cJSON_Delete(j);
-    return true;
+#if CONFIG_PUFFS_LIVE_VOICE
+    return nest_hearing();
+#else
+    return false;
+#endif
 }
 
 static uint16_t *fetch_px(const char *id, const char *size, int bytes)
@@ -136,6 +98,52 @@ static uint16_t *fetch_px(const char *id, const char *size, int bytes)
     snprintf(path, sizeof(path), "/camera/frame?id=%.23s&%s", id, size);   // an id is under 24 (cam_alert_id_ok)
     if (watch_request(path, false, px, bytes + 1, 6000) != bytes) { heap_caps_free(px); return NULL; }
     return (uint16_t *)px;
+}
+// "camseed N" (remote, by hand): N made-up rows with plain pictures, for a screenshot or the scroll's fps; 0: the real ones at the next
+// opening. Nothing is asked of the Mac, kept or changed meanwhile, and a tap opens nothing.
+static data_t *seed_data(void)
+{
+    static const char *const W[] = { "Front door", "Back yard", "Driveway" };
+    static const char *const L[] = { "A courier left a parcel", "A cat walked along the fence", "A red van turned around", "Someone rang the bell" };
+    static const uint16_t A[] = { 0x5BF3, 0x5C6B, 0x8BAC };
+    data_t *d = heap_caps_calloc(1, sizeof(data_t), MALLOC_CAP_SPIRAM);
+    for (int i = 0; d && i < s_seed && i < TODAY_N; i++) {
+        co_ev_t *e = &d->v.l.ev[d->v.l.nev++];
+        snprintf(e->where, sizeof(e->where), "%s", W[i % 3]);
+        snprintf(e->line, sizeof(e->line), "%s", L[i % 4]);
+        e->at = time(NULL) - i * 2700;
+        if ((d->thumb[i] = heap_caps_malloc(THUMB * THUMB * 2, MALLOC_CAP_SPIRAM))) for (int k = 0; k < THUMB * THUMB; k++) d->thumb[i][k] = A[i % 3];
+    }
+    if (d) d->v.any = true;
+    return d;
+}
+bool camapp_seed(int n)
+{
+    if (n < 0 || n > TODAY_N || s_open) return false;
+    s_seed = n;
+    return true;
+}
+static uint16_t *mac_px(const char *id)
+{
+    uint16_t *px = fetch_px(id, "s=thumb", THUMB_MAC * THUMB_MAC * 2);
+    uint16_t *out = px ? heap_caps_malloc(THUMB * THUMB * 2, MALLOC_CAP_SPIRAM) : NULL;
+    if (out) co_thumb(px, THUMB_MAC, out, THUMB);
+    heap_caps_free(px);
+    return out;
+}
+// The same from the alert's still on the card (camplay_still_save), for an event the Mac has no picture of, or no Mac
+static uint16_t *card_px(const char *id)
+{
+    enum { CAP = 128 * 1024, N = CAM_STILL_PX * CAM_STILL_PX * 2 };
+    uint8_t *jpg = heap_caps_malloc(CAP, MALLOC_CAP_SPIRAM);
+    uint16_t *px = jpg ? heap_caps_aligned_alloc(16, N, MALLOC_CAP_SPIRAM) : NULL, *out = NULL;
+    for (int w = 0; px && s_open && w < 2000 && !nav_still(); w += 50) vTaskDelay(pdMS_TO_TICKS(50));   // never under the app's slide
+    const int n = px && s_open ? camplay_still_read(id, jpg, CAP) : 0;
+    if (n > 4 && n < CAP && camplay_decode_still(jpg, n, px) && (out = heap_caps_malloc(THUMB * THUMB * 2, MALLOC_CAP_SPIRAM)))
+        co_thumb(px, CAM_STILL_PX, out, THUMB);
+    heap_caps_free(px);
+    heap_caps_free(jpg);
+    return out;
 }
 
 // ------------------------------------------------------------------ UI
@@ -158,6 +166,7 @@ static void title(lv_obj_t *pg, const char *t)
 {
     lv_obj_t *l = label(pg, &inter_semibold_26, 0xFFFFFF, t);
     lv_obj_set_style_margin_bottom(l, 14, 0);
+    ui_sheet_title(l);
 }
 static void set_dsc(lv_image_dsc_t *d, const uint16_t *px, int w, int h)
 {
@@ -173,30 +182,58 @@ static void post(int kind, const char *path, const char *id, const char *where, 
     snprintf(j.id, sizeof(j.id), "%s", id ? id : "");
     snprintf(j.where, sizeof(j.where), "%s", where ? where : "");
     snprintf(j.line, sizeof(j.line), "%s", line ? line : "");
-    if (s_q) xQueueSend(s_q, &j, 0);
+    if (s_q && (kind == 3 || !s_seed)) xQueueSend(s_q, &j, 0);   // made-up rows: nothing is asked or opened
 }
 
 
+static void fill(int k);
+static void refill(int k)   // where it was scrolled to stays (lv_obj_clean goes to the top)
+{
+    int32_t y = lv_obj_get_scroll_y(s_page[k]);
+    fill(k);
+    lv_obj_update_layout(s_page[k]);
+    lv_obj_scroll_to_y(s_page[k], y, LV_ANIM_OFF);
+}
+static void set_again(void *arg)   // after the tap: its card is gone by the time this has run
+{
+    (void)arg;
+    if (!s_open || !s_d) return;
+    cam_own_view_t *v = heap_caps_malloc(sizeof(*v), MALLOC_CAP_SPIRAM);
+    if (!v) return;
+    cam_own_view(v);
+    memcpy(s_d->v.muted, v->muted, sizeof(v->muted));
+    s_d->v.paused = v->paused;
+    heap_caps_free(v);
+    refill(PG_SET);
+}
 static void mute_cb(lv_event_t *e)   // a camera's row in Settings: mute it for an hour, or unmute
 {
     int i = (int)(intptr_t)lv_event_get_user_data(e);
-    if (!s_d || i >= s_d->ncam) return;
-    char path[48];
-    snprintf(path, sizeof(path), "/camera/mute?i=%d&min=%d", i, s_d->cam[i].muted ? 0 : 60);
+    if (!s_d || i >= s_d->v.l.ncam) return;
+    const int min = s_d->v.muted[i] ? 0 : 60;
+    if (cam_own_mute(s_d->v.l.cam[i].key, min)) { lv_async_call(set_again, NULL); return; }
+    char path[48];                 // an older bridge: no key, so it's the Mac's
+    snprintf(path, sizeof(path), "/camera/mute?i=%d&min=%d", i, min);
     post(1, path, NULL, NULL, NULL);
 }
 static void pause_cb(lv_event_t *e)
 {
     (void)e;
+    if (!s_d || s_seed) return;
+    const int min = s_d->v.paused ? 0 : 60;
+    if (!s_d->v.old || !min) cam_own_mute(CO_PAUSE, min);
+    if (!s_d->v.old) { lv_async_call(set_again, NULL); return; }
     char path[40];
-    snprintf(path, sizeof(path), "/camera/pause?min=%d", s_d && s_d->paused ? 0 : 60);
+    snprintf(path, sizeof(path), "/camera/pause?min=%d", min);
     post(1, path, NULL, NULL, NULL);
 }
 static void event_cb(lv_event_t *e)
 {
     int i = (int)(intptr_t)lv_event_get_user_data(e);
-    if (s_d && i < s_d->nev) watch_hush();   // never Puffs' voice under a video
-    if (s_d && i < s_d->nev) post(2, NULL, s_d->ev[i].id, s_d->ev[i].where, s_d->ev[i].line);
+    if (!s_d || i >= s_d->v.l.nev) return;
+    watch_hush();   // never Puffs' voice under a video
+    const co_ev_t *ev = &s_d->v.l.ev[i];
+    post(2, NULL, ev->id, ev->where, ev->line);
 }
 static void set_cb(lv_event_t *e)
 {
@@ -205,7 +242,7 @@ static void set_cb(lv_event_t *e)
     bool on = !lv_obj_has_state(sw, LV_STATE_CHECKED);
     if (on) lv_obj_add_state(sw, LV_STATE_CHECKED);
     else lv_obj_remove_state(sw, LV_STATE_CHECKED);
-    if (s_d) s_d->set[i] = on;
+    if (s_d) s_d->v.l.set[i] = on;
     char path[64];
     snprintf(path, sizeof(path), "/camera/settings?k=%s&on=%d", SET_KEY[i], on);
     post(1, path, NULL, NULL, NULL);
@@ -225,23 +262,25 @@ static const char *short_name(const char *nm, char *buf, size_t n)
 static void fill_today(lv_obj_t *pg)
 {
     title(pg, "Today");
-    if (s_away || !s_d) {   // never a bare title
-        lv_obj_t *l = label(pg, &inter_semibold_16, 0x8E8E93, s_away ? "Your Mac is asleep or offline" : "Loading");
+    const int n = s_d ? s_d->v.l.nev : 0;
+    const bool lost = s_away && !hearing();
+    if (!n && (lost || !s_asked)) {   // never a bare title
+        lv_obj_t *l = label(pg, &inter_semibold_16, 0x8E8E93, lost ? "Your Mac is asleep or offline" : "Loading");
         lv_obj_set_style_margin_bottom(l, 12, 0);
-    }
-    if (!s_d) return;
-    if (!s_d->nev && !s_away) {
+    } else if (!n) {
         lv_obj_t *l = label(pg, &inter_semibold_20, 0x8E8E93, "Nothing yet today");
         lv_obj_set_style_margin_top(l, 30, 0);
     }
+    if (!s_d) return;
     time_t now = time(NULL);
     struct tm tn, te;
     localtime_r(&now, &tn);
     char age[24];
-    for (int i = 0; i < s_d->nev; i++) {
-        ev_t *e = &s_d->ev[i];
+    for (int i = 0; i < n; i++) {
+        const co_ev_t *e = &s_d->v.l.ev[i];
         lv_obj_t *c = ui_card_create(pg, 386);
-        lv_obj_set_style_margin_bottom(c, UI_CARD_GAP, 0);
+        ui_card_set_height(c, ROW_H);
+        lv_obj_set_style_margin_bottom(c, ROW_GAP, 0);
         time_t at = e->at;
         localtime_r(&at, &te);
         ui_card_set_main(c, e->line);
@@ -258,9 +297,10 @@ static void fill_today(lv_obj_t *pg)
         lv_obj_add_flag(c, LV_OBJ_FLAG_GESTURE_BUBBLE);
         ui_press_add_then(c, event_cb, (void *)(intptr_t)i);
     }
-    if (s_d->family) {
+    const int fam = s_d->v.l.family;
+    if (fam) {
         char b[48];
-        snprintf(b, sizeof(b), "%d family sighting%s hidden", s_d->family, s_d->family == 1 ? "" : "s");
+        snprintf(b, sizeof(b), "%d family sighting%s hidden", fam, fam == 1 ? "" : "s");
         lv_obj_t *l = label(pg, &inter_semibold_16, 0x8E8E93, b);
         lv_obj_set_style_margin_top(l, 6, 0);
     }
@@ -285,7 +325,7 @@ static void fill_set(lv_obj_t *pg)
         lv_obj_set_style_pad_all(sw, -3, LV_PART_KNOB);
         lv_obj_set_style_anim_duration(sw, 120, 0);
         lv_obj_remove_flag(sw, LV_OBJ_FLAG_CLICKABLE);   // the whole card is the switch
-        if (s_d && s_d->set[i]) lv_obj_add_state(sw, LV_STATE_CHECKED);
+        if (s_d && s_d->v.l.set[i]) lv_obj_add_state(sw, LV_STATE_CHECKED);
         ui_card_set_trail(c, 56 + 18 + 18);
         lv_obj_set_user_data(c, sw);
         lv_obj_add_flag(c, LV_OBJ_FLAG_GESTURE_BUBBLE);
@@ -293,17 +333,17 @@ static void fill_set(lv_obj_t *pg)
     }
     // what the camera grid held (gone, 18 Dec): mute one camera for an hour,
     // or all of them
-    if (!s_d || !s_d->ncam) return;
+    if (!s_d || !s_d->v.l.ncam) return;
     char b[48], nb[48];
-    for (int i = 0; i < s_d->ncam; i++) {
-        cam_t *c = &s_d->cam[i];
+    for (int i = 0; i < s_d->v.l.ncam; i++) {
+        const int muted = s_d->v.muted[i];
         lv_obj_t *k = ui_card_create(pg, 386);
         lv_obj_set_style_margin_bottom(k, 10, 0);
-        ui_card_set_main(k, short_name(c->name, nb, sizeof(nb)));
-        if (c->muted) snprintf(b, sizeof(b), "Muted %d min \xc2\xb7 tap to unmute", c->muted);
+        ui_card_set_main(k, short_name(s_d->v.l.cam[i].name, nb, sizeof(nb)));
+        if (muted) snprintf(b, sizeof(b), "Muted %d min \xc2\xb7 tap to unmute", muted);
         else snprintf(b, sizeof(b), "Tap to mute for 1 h");
         ui_card_set_sub(k, b);
-        if (c->muted) lv_obj_set_style_text_color(ui_card_sub_label(k), lv_color_hex(0xFF9F0A), 0);
+        if (muted) lv_obj_set_style_text_color(ui_card_sub_label(k), lv_color_hex(0xFF9F0A), 0);
         lv_obj_add_flag(k, LV_OBJ_FLAG_GESTURE_BUBBLE);
         ui_press_add_then(k, mute_cb, (void *)(intptr_t)i);
     }
@@ -315,7 +355,7 @@ static void fill_set(lv_obj_t *pg)
     lv_obj_set_style_bg_opa(p, LV_OPA_COVER, 0);
     lv_obj_set_style_margin_top(p, 6, 0);
     lv_obj_add_flag(p, LV_OBJ_FLAG_CLICKABLE);
-    if (s_d->paused) snprintf(b, sizeof(b), "Paused %d min - Resume", s_d->paused);
+    if (s_d->v.paused) snprintf(b, sizeof(b), "Paused %d min - Resume", s_d->v.paused);
     else snprintf(b, sizeof(b), "Pause all 1 h");
     lv_obj_center(label(p, &inter_semibold_20, 0xFFFFFF, b));
     ui_press_add_then(p, pause_cb, NULL);
@@ -325,15 +365,10 @@ static void fill_set(lv_obj_t *pg)
 // Notes: what Puffs knows about who and what the cameras see, the newest first; tap one to delete it,
 // 22 Dec, mockup notes-screen.png). Kept on Puffs, so the page needs no Mac.
 static char s_ask[HOUSE_LINE_MAX + 1];   // the note whose card asks "Delete?"; "": none
-static void fill(int k);
 static void notes_again(void *arg)   // after the tap: its card is gone by the time this has run
 {
     (void)arg;
-    if (!s_open) return;
-    int32_t y = lv_obj_get_scroll_y(s_page[PG_NOTES]);
-    fill(PG_NOTES);
-    lv_obj_update_layout(s_page[PG_NOTES]);
-    lv_obj_scroll_to_y(s_page[PG_NOTES], y, LV_ANIM_OFF);
+    if (s_open) refill(PG_NOTES);
 }
 static void note_cb(lv_event_t *e)   // the tapped card's own line: the list may have changed since it was drawn
 {
@@ -439,10 +474,13 @@ static void worker(void *arg)
     job_t j;
     int wait = RETRY_MS;
     for (;;) {
-        if (xQueueReceive(s_q, &j, s_open && s_away ? pdMS_TO_TICKS(wait) : portMAX_DELAY) != pdTRUE) {
-            if (!s_open) continue;
-            j.kind = 0;   // the Mac didn't answer last time: ask again, less often each time
-            wait = wait * 2 > RETRY_MAX_MS ? RETRY_MAX_MS : wait * 2;
+        // closed and nothing left to do: it ends, also where the closing's own word found the queue full (31 Dec)
+        if (xQueueReceive(s_q, &j, !s_open ? 0 : s_away ? pdMS_TO_TICKS(wait) : portMAX_DELAY) != pdTRUE) {
+            if (!s_open) j.kind = 3;
+            else {
+                j.kind = 0;   // the Mac didn't answer last time: ask again, less often each time
+                wait = wait * 2 > RETRY_MAX_MS ? RETRY_MAX_MS : wait * 2;
+            }
         } else {
             wait = RETRY_MS;
         }
@@ -470,46 +508,60 @@ static void worker(void *arg)
             continue;
         }
         if (!s_open) continue;
+        const bool got = watch_request("/camera/app", false, buf, CBUF, 6000) > 0 && cam_own_mac(buf);
+        if (!got && !s_away) ESP_LOGW(TAG, "the Mac didn't answer /camera/app");
         data_t *d = heap_caps_calloc(1, sizeof(data_t), MALLOC_CAP_SPIRAM);
         if (!d) continue;
-        if (watch_request("/camera/app", false, buf, CBUF, 6000) <= 0 || !parse(d, buf)) {
-            ESP_LOGW(TAG, "the Mac didn't answer /camera/app");
-            heap_caps_free(d);
-            bsp_display_lock(-1);
-            if (s_open && !s_away) { s_away = true; fill(PG_TODAY); }   // said once, not at every try
-            bsp_display_unlock();
-            continue;
-        }
+        cam_own_view(&d->v);
         // the words at once, then the pictures (up to 8 asks: Today used to wait for the last one)
+        const bool deaf = !got && !hearing();
         bsp_display_lock(-1);
+        const bool first = !s_asked || deaf != s_deaf;   // what an empty Today says can change
+        s_away = !got;
+        s_asked = true;
+        s_deaf = deaf;
         bool on = s_open;
-        if (on) {
+        if (on && s_d && !memcmp(&s_d->v, &d->v, sizeof(d->v))) {   // what is on screen already
+            data_free(d);
+            d = s_d;
+            if (first && !d->v.l.nev) fill(PG_TODAY);
+        } else if (on && (d->v.any || s_d)) {
             data_t *old = s_d;
             s_d = d;
-            s_away = false;
-            s_got_at = time(NULL);
-            for (int k = 0; k < PG_N; k++) fill(k);   // the old pictures are off screen now
+            for (int i = 0; i < d->v.l.nev && old; i++) for (int k = 0; k < old->v.l.nev; k++)   // the pictures it had go over
+                if (!d->thumb[i] && old->thumb[k] && !strcmp(d->v.l.ev[i].id, old->v.l.ev[k].id)) { d->thumb[i] = old->thumb[k]; old->thumb[k] = NULL; }
+            for (int k = 0; k < PG_N; k++) refill(k);   // the old pictures are off screen now
             data_free(old);
-        } else data_free(d);
+        } else {
+            data_free(d);
+            d = NULL;
+            if (on && first) fill(PG_TODAY);
+        }
         bsp_display_unlock();
-        if (!on) continue;
+        if (!on || !d) continue;
         // fetched into px[], not into d: camapp_shown (the UI) may free d meanwhile, so it's only
         // touched under the lock, and only while it's still the list on screen
         uint16_t *px[TODAY_N] = { 0 };
-        char id[TODAY_N][24];
+        struct { char id[24]; bool mac, card; } want[TODAY_N] = { 0 };
         int n = 0, have = 0;
         bsp_display_lock(-1);
-        if (s_d == d) for (; n < d->nev && n < TODAY_N; n++) snprintf(id[n], sizeof(id[n]), "%s", d->ev[n].pic ? d->ev[n].id : "");
+        if (s_d == d) for (; n < d->v.l.nev; n++) {
+            const co_ev_t *e = &d->v.l.ev[n];
+            if (d->thumb[n]) continue;
+            snprintf(want[n].id, sizeof(want[n].id), "%s", e->id);
+            want[n].mac = got && e->pic;
+            want[n].card = e->pic || e->from != CO_MAC;
+        }
         bsp_display_unlock();
-        for (int i = 0; i < n && s_open; i++)
-            if (*id[i] && (px[i] = fetch_px(id[i], "s=thumb", THUMB * THUMB * 2))) have++;
+        for (int i = 0; i < n && s_open; i++) {
+            if (want[i].mac) px[i] = mac_px(want[i].id);
+            if (!px[i] && want[i].card) px[i] = card_px(want[i].id);
+            if (px[i]) have++;
+        }
         bsp_display_lock(-1);
         if (s_open && s_d == d && have) {
-            for (int i = 0; i < n; i++) { d->thumb[i] = px[i]; px[i] = NULL; }
-            int32_t y = lv_obj_get_scroll_y(s_page[PG_TODAY]);
-            fill(PG_TODAY);
-            lv_obj_update_layout(s_page[PG_TODAY]);
-            lv_obj_scroll_to_y(s_page[PG_TODAY], y, LV_ANIM_OFF);   // where you had scrolled it
+            for (int i = 0; i < n; i++) if (px[i] && !strcmp(want[i].id, d->v.l.ev[i].id)) { d->thumb[i] = px[i]; px[i] = NULL; }
+            refill(PG_TODAY);
         }
         bsp_display_unlock();
         for (int i = 0; i < n; i++) if (px[i]) heap_caps_free(px[i]);
@@ -524,10 +576,11 @@ void camapp_build(lv_obj_t *panel)
     for (int k = 0; k < PG_N; k++) {
         lv_obj_t *pg = s_page[k];
         lv_obj_set_style_pad_top(pg, UI_SHEET_TOP, 0);   // below the grab bar
-        lv_obj_set_style_pad_bottom(pg, 80, 0);
+        lv_obj_set_style_pad_bottom(pg, 38, 0);
         lv_obj_set_flex_flow(pg, LV_FLEX_FLOW_COLUMN);
         lv_obj_set_flex_align(pg, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     }
+    ui_meas_scroll(s_page[PG_TODAY], "cameras scroll");
     ui_cache_list(s_page[PG_TODAY]);   // a settled card is drawn once, then replayed as the pages slide
     if (!s_q) s_q = xQueueCreate(4, sizeof(job_t));
 }
@@ -537,10 +590,14 @@ void camapp_shown(void)
     s_open = true;
     if (!s_task && xTaskCreatePinnedToCoreWithCaps(worker, "cameras", 6144, NULL, 3, &s_task, 0, MALLOC_CAP_SPIRAM) != pdPASS) s_task = NULL;
     s_away = false;
+    s_asked = s_seed > 0;
 #if CONFIG_PUFFS_LIVE_VOICE
     s_ask[0] = 0;
 #endif
-    if (s_d && !same_day(s_got_at, time(NULL))) { data_free(s_d); s_d = NULL; }   // yesterday's list is never "Today"
+    data_free(s_d);
+    s_d = s_seed ? seed_data() : heap_caps_calloc(1, sizeof(data_t), MALLOC_CAP_SPIRAM);
+    if (s_d && !s_seed) cam_own_view(&s_d->v);   // today's, as of now: yesterday's is never "Today"
+    if (s_d && !s_d->v.any) { heap_caps_free(s_d); s_d = NULL; }
     for (int k = 0; k < PG_N; k++) fill(k);
     for (int k = 0; k < PG_N; k++) lv_obj_scroll_to_y(s_page[k], 0, LV_ANIM_OFF);
     ui_pager_go(&s_pager, PG_TODAY, false);
@@ -552,11 +609,11 @@ void camapp_hidden(void)
     s_open = false;
     ui_pager_go(&s_pager, PG_TODAY, false);   // closed mid-swipe: the finger is let go
     for (int k = 0; k < PG_N; k++) lv_obj_clean(s_page[k]);
-    for (int i = 0; i < CAMS_N; i++) lv_image_cache_drop(&s_tile_dsc[i]);
     for (int i = 0; i < TODAY_N; i++) lv_image_cache_drop(&s_thumb_dsc[i]);
-    data_drop_px(s_d);   // the words stay for the next open (today's only)
+    data_free(s_d);   // (the words are cam_own.c's)
+    s_d = NULL;
 }
-void camapp_freed(void)   // (today's list stays: ~2 KB of words)
+void camapp_freed(void)
 {
     ui_pager_gone(&s_pager);
     post(3, NULL, NULL, NULL, NULL);

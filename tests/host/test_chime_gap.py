@@ -70,6 +70,18 @@ class Gap(unittest.TestCase):
         self.assertIn("esp_driver_i2s", cm)
         self.assertIn("int audio_chime_cushion(int max_ms);", rd("audio.h"))
 
+    def test_a_talks_speaker_counted_too(self):
+        """31 Dec: a talk's voice stuttered with its ring never empty: the speaker's own queue is counted, only while Puffs
+        speaks, and never the idle queue before it; its task goes before the connection, the encoder and the screen"""
+        l = rd("live.c")
+        p = body(l, "static void speaker_task(void *arg)")
+        self.assertIn("chime_gap_piece(&s_stut, s_spk_db > -55 ? empty : 0);", p)
+        self.assertLess(p.index("audio_ran_empty(&s_stut_ms)"), p.index("audio_play(out, FRAME);        // waits"))
+        self.assertEqual(p.count("s_stut.pieces = 0;"), 2)      # after the chime, and with Silent on
+        self.assertIn('xTaskCreateWithCaps(speaker_task, "livespk", 4096, NULL, 8, NULL,', l)
+        self.assertIn('"live speaker: ran empty %d times while Puffs spoke, worst %d ms"', l)
+        self.assertIn("return atomic_exchange(&s_ovf_run, 0);", body(rd("audio.c"), "uint32_t audio_ran_empty(int *ms_each)"))
+
     def test_call_after_the_cushion(self):
         c = body(rd("live_chat.c"), "bool live_chat_press(const char *from)")
         self.assertLess(c.index("audio_chime(true);"), c.index("audio_chime_cushion(CALL_CHIME_WAIT_MS);"))

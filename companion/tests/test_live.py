@@ -447,6 +447,87 @@ class Private(unittest.TestCase):
         self.assertEqual(turn.run("list_add", {})[0][:9], "Not saved")   # mail was read: nothing is saved after
         self.assertIn("find_about first", live.LOOKUP)
 
+    def test_a_question_about_the_day_reads_the_calendar_alone(self):
+        """Practice, 31 Dec: a year of mail was searched for a question about the afternoon, 14.8 s."""
+        for query in ("this afternoon", "today's schedule", "post a parcel today", "calendar tomorrow"):
+            turn, ran = self.find({"voice_personal": True, "voice_private": True})
+            said, bad = turn.run("find_about", {"query": query})
+            self.assertFalse(bad)
+            self.assertEqual(ran, [("calendar", {"days": 2})], query)
+            self.assertIn("Dentist", said)                   # whole, not only the lines with the words in them
+            self.assertEqual(turn.run("list_add", {})[0][:9], "Not saved")
+        for query, n in (("Robin email today", 4), ("Robin's birthday", 4), ("note about this morning", 3)):
+            turn, ran = self.find({"voice_personal": True, "voice_private": True})
+            turn.run("find_about", {"query": query})
+            self.assertEqual(len(ran), n, query)
+        turn, ran = self.find({"voice_personal": True})      # no yes for the calendar: never read
+        turn.run("find_about", {"query": "this afternoon"})
+        self.assertEqual([n for n, _ in ran], ["vault_search"])
+
+    def test_the_search_is_a_week_each_way_and_contacts_only_for_details(self):
+        """31 Dec: no thorough search needed, last week's email at most."""
+        import datetime
+        turn, ran = self.find({"voice_personal": True, "voice_private": True})
+        today = datetime.date.today()
+        days = {today - datetime.timedelta(days=d) for d in (0, 3, 9)}
+        turn.tools.__class__.past = types.SimpleNamespace(get=lambda wait: {"lunch with robin": {"days": days, "area": ""},
+                                                                          "choir": {"days": days, "area": ""}})
+        said, _ = turn.run("find_about", {"query": "Robin"})
+        self.assertEqual({n: a.get("days") for n, a in ran}, {"vault_search": None, "mail_search": 7, "calendar": 8})
+        self.assertEqual(said.count("(past)"), 1)            # three days ago: not today, not nine days ago, not choir
+        self.assertIn(f"{today - datetime.timedelta(days=3)} (past) lunch with robin", said)
+        turn, ran = self.find({"voice_personal": True, "voice_private": True})
+        turn.talk = "Person: what's Robin's phone number"    # the word is in what they said, not in the search
+        turn.run("find_about", {"query": "Robin"})
+        self.assertIn("contacts", [n for n, _ in ran])
+        self.assertLessEqual(live.FIND_WAIT_S, 5)
+        self.assertIn("never find_about. If it finds nothing", live.LOOKUP)
+
+    def search(self, query, cfg=None, **says):
+        turn, _ = self.find({"voice_personal": True, "voice_private": True})
+        says = {"vault_search": ("Nothing found.", False), "mail_search": ("No mail found.", False), "calendar": ("No events.", False),
+                "contacts": ("No one by that name in Contacts.", False), **says}
+        turn.tools = type("T", (), {"cfg": cfg or {}, "run": lambda s, n, a: says[n]})()
+        return turn.run("find_about", {"query": query})[0]
+
+    def test_a_place_left_out_is_named_when_nothing_was_found(self):
+        said = self.search("plumber", mail_search=("mail is down", True))
+        self.assertIn("Couldn't be checked: mail. Your answer must say so", said)
+        said = self.search("plumber", mail_search=("No mail found. (home: couldn't read mail (OSError))", False))   # one account
+        self.assertIn("Couldn't be checked: mail.", said)
+        said = self.search("plumber", mail_search=("mail is down", True), vault_search=('[{"path": "Plumber.md"}]', False))
+        self.assertNotIn("Couldn't be checked", said)
+        self.assertNotIn("Couldn't be checked", self.search("plumber"))
+
+    def test_nothing_within_the_week_is_never_nothing_at_all(self):
+        for query in ("last plumber visit", "next dentist"):
+            said = self.search(query)
+            self.assertIn("never say there is none", said)
+            self.assertIn("mail_search and more days (up to 365)", said)
+            self.assertIn("can't be read further than 7 days ahead: say so", said)
+        self.assertIn("calendar, days 31", self.search("next dentist", cfg={"calendar_days": 31}))
+        self.assertNotIn("never say there is none", self.search("plumber", vault_search=('[{"path": "Plumber.md"}]', False)))
+
+    def test_a_person_in_todays_calendar_brings_what_is_noticed_and_the_place(self):
+        import datetime
+        import puffs_ahead
+        import puffs_notice
+        turn, _ = self.find({"voice_personal": True, "voice_private": True})
+        today = datetime.date.today()
+        fact = puffs_notice.HEAD + '\n"Choir with Robin": today is the last one.'
+        rows = f"{today:%a %Y-%m-%d} all day Choir with Robin\n{today:%a %Y-%m-%d} all day Dentist{fact}"
+        was, read = turn.tools.run, []
+        turn.tools = type("T", (), {"run": lambda s, n, a: (rows, False) if n == "calendar" else was(n, a)})()
+        turn.ahead = type("A", (), {"tell": lambda s, text: read.append(text) or puffs_ahead.STARTED})()
+        said, _ = turn.run("find_about", {"query": "Robin"})
+        self.assertIn(fact, said)
+        self.assertNotIn("Dentist", said)
+        self.assertEqual(read, [rows])
+        self.assertTrue(said.endswith(puffs_ahead.STARTED))
+        said, _ = turn.run("find_about", {"query": "Alex"})  # nothing of today's is about them
+        self.assertNotIn("Worth noticing", said)
+        self.assertEqual(len(read), 1)
+
     def test_without_the_yes_for_mail_it_searches_the_notes_only(self):
         turn, ran = self.find({"voice_personal": True})
         said, _ = turn.run("find_about", {"query": "Robin"})
@@ -612,6 +693,90 @@ class NoScreen(unittest.TestCase):
         t = live._Turn({"no_screen": True}, tools, lambda: "", "")
         self.assertNotIn("draw", t.allowed)
         self.assertEqual([d["name"] for d in t.defs], ["music"])
+
+
+class SayAgain(unittest.TestCase):
+    """Practice, 31 Dec: a request to repeat cut into the answer to words that were heard."""
+
+    def call(self, looking=0, ago=0.0, said=(("you", "x"), ("puffs", "y"))):
+        return types.SimpleNamespace(started=1.0, looking=looking, last=time.monotonic() - ago, said=[list(x) for x in said],
+                                     done=threading.Event())
+
+    def test_never_while_a_lookup_runs_or_just_after_its_answer(self):
+        with patch.object(live, "AGAIN_HOLD_S", 0.2):
+            self.assertTrue(live.answered_meanwhile(self.call(looking=1, ago=20)))
+            self.assertTrue(live.answered_meanwhile(self.call(ago=0.1, said=[("you", "x")])))
+            self.assertTrue(live.answered_meanwhile(self.call(ago=3)))
+
+    def test_still_asked_when_nothing_came_back(self):
+        self.assertFalse(live.answered_meanwhile(self.call(ago=8.2)))
+        self.assertFalse(live.answered_meanwhile(None))
+
+    def test_the_blank_waits_for_a_pause(self):
+        s, t0 = self.call(ago=0.9), time.monotonic()
+        self.assertTrue(live.answered_meanwhile(s))
+        self.assertGreater(time.monotonic() - t0, 0.4)
+        self.assertLess(time.monotonic() - t0, 2)
+
+
+class OneThoughtOfItsOwn(unittest.TestCase):
+    """31 Dec: no "anything else?", but a proactive idea of its own."""
+
+    def test_the_voice_brings_up_one_specific_thought(self):
+        for rule in ("on every turn, whatever it's about", "bringing up one specific thought of your own", "a "
+                     "quick command (pause, volume, skip)", "name the thing itself",
+                     "give one short reason", "with a real breath before its last thought", "one idea in each", "never name one from memory", "hand that to your backend first",
+                     "Never a generic \"anything else?\"",
+                     "when they say thanks or goodbye, or are settling for bed", "drop it if they pass",
+                     "never do, save, send, play or book it until they say yes", "comfort is the whole reply",
+                     "Hand over a wish or a plan too", "add none of your own", "never a guess at the answer"):
+            self.assertIn(rule, live.STYLE)
+        for gone in ("At most one small follow-up", "say a word or two at most", "add nothing to it"):
+            self.assertNotIn(gone, live.STYLE)
+        solo = live.solo_session()["instructions"]                       # calls with the Mac off: the short rule
+        self.assertIn(live.SOLO_THOUGHT, solo)
+        self.assertNotIn(live.VOICE_THOUGHT, solo)
+        self.assertLess(len(json.dumps(live.solo_session())), live.SOLO_MOST)   # else the keychain can't keep it
+
+    def test_the_backend_answers_a_wish_with_one_place_that_is_open(self):
+        for rule in ("may be a wish or a plan, not a question", "Normally end every answer", "never search, or wait, only to add a thought", "say so unprompted", "fit it into a real gap",
+                     "Never state a "
+                     "drive time or a time to leave that you weren't given",
+                     "build on that place: don't search again", "only if they pass on it or want something else",
+                     "None after a quick command", "find one real place by web search", "name the thing itself",
+                     "give one short reason", "at most 40 words in all, one idea in each", "never every event or time", "Give only a reason you have confirmed", "One suggestion, never a list",
+                     "or near home if that has no place", "holiday hours included", "if you can't confirm the hours",
+                     "never the home address, anyone's name or an event's details",
+                     "never when a child seems to be talking", "You only propose it"):
+            self.assertIn(rule, live.LOOKUP)
+
+    def test_the_talk_button_without_a_call_does_the_same(self):
+        import puffs_bridge
+        self.assertIn(puffs_bridge.THOUGHT_RULE, puffs_bridge.VOICE_STYLE)   # Claude, and GPT by text
+        self.assertNotIn("At most one small follow-up", puffs_bridge.VOICE_STYLE)
+
+    def test_what_is_noticed_ends_in_a_suggestion_and_checking_is_never_announced(self):
+        """Practice, 31 Dec: the last day was said as a plain item, after a line that only announced the lookup."""
+        import puffs_ahead
+        import puffs_notice
+        for rule in ("never as a plain calendar item", "always with your idea of something fitting to do about it",
+                     "then, as its own sentence, what's worth noticing; then your idea", "call calendar, only that and at once, never find_about"):
+            self.assertIn(rule, live.LOOKUP)
+        self.assertIn("leave out any idea that needs a place", puffs_ahead.STARTED)
+        self.assertIn("they haven't decided anything yet, so never talk as if they had", live.VOICE_WAIT)      # "Ooh, fun choice"
+        self.assertIn("a question isn't a choice they made", live.SOLO_WAIT)
+        self.assertIn("Never suggest an idea that needs a place without naming", live.LOOKUP)
+        self.assertIn("end your answer on it", puffs_notice.HEAD)
+        solo = live.solo_session()["instructions"]
+        for style in (live.STYLE, solo):
+            self.assertIn("in its order", style)
+            self.assertNotIn("let me find somewhere good", style)
+        self.assertIn("Never announce that you're checking", live.STYLE)
+        self.assertIn(live.SOLO_WAIT, solo)
+        self.assertNotIn(live.VOICE_WAIT, solo)
+
+    def test_the_demo_is_in_neither(self):
+        self.assertNotRegex((live.STYLE + live.LOOKUP).lower(), r"new year|last day of")
 
 
 if __name__ == "__main__":

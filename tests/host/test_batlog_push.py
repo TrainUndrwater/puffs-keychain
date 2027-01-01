@@ -146,7 +146,7 @@ class FirmwarePushes(unittest.TestCase):
         m = (FW / "main.c").read_text()
         self.assertIn('watch_post("/batlog", body, out, sizeof(out), 4000)', m)
         self.assertIn("xTaskCreatePinnedToCoreWithCaps(push_task,", m)   # never blocks the loop
-        self.assertIn("if (sync_connected() && batlog_push_due(s_push_n + s_batlog_n, BATLOG_PUSH_CAP, now_ms() - push_at, s_push_ok)) {", m)
+        self.assertIn("if (sync_connected() && mac_status_checks() && batlog_push_due(s_push_n + s_batlog_n, BATLOG_PUSH_CAP, now_ms() - push_at, s_push_ok)) {", m)
         self.assertIn('"batlog_push_logic.c"', (FW / "CMakeLists.txt").read_text())
 
 

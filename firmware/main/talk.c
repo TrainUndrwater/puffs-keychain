@@ -26,6 +26,7 @@
 #include "nav.h"
 #include "vnotes_app.h"
 #include "voices.h"
+#include "ai_choice_logic.h"
 #include "avatar.h"
 #include "storage.h"
 #include "wallclock.h"
@@ -304,6 +305,8 @@ static bool play_reply(esp_http_client_handle_t c)
                 if (tab) {
                     started = true;   // text counts as the answer when there is no audio
                     replied();
+                    const int ai = ai_said_switched(tab + 1);   // "switch to OpenAI", said to the Mac: Puffs' own choice moves with it
+                    if (ai >= 0) voices_ask_gpt(ai);
                     int ms = s_cut ? -1 : atoi(text);   // interrupted: all at once
                     nav_chat_say(tab + 1, ms);
                     // replies spoken on home (Settings > Voices): the words appear as they're said

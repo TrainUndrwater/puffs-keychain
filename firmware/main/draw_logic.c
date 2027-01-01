@@ -1,5 +1,6 @@
 // draw_logic.h: the drawing's decisions, no hardware (tests/host/test_drawing.py)
 #include "draw_logic.h"
+#include "month_logic.h"
 #include <ctype.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -499,6 +500,7 @@ const char *draw_fail_text(draw_outcome_t o)
 {
     if (o == DRAW_REFUSED) return "OpenAI won't draw that one.";
     if (o == DRAW_NOKEY) return "No OpenAI key yet. Turn your Mac on once, then tap to try again.";
+    if (o == DRAW_LIMIT) return MO_DRAW_FULL;
     return "Couldn't draw that, tap to try again";
 }
 

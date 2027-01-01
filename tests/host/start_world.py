@@ -49,7 +49,7 @@ def build(fw: pathlib.Path, d: pathlib.Path, silent=False) -> pathlib.Path:
     cut = lambda a, b: m[m.index(a):m.index(b, m.index(a))]  # noqa: E731
     kept = cut("#define GROUPS_PATH", "static void groups_take(") + cut("#define ASK_FIRST_PATH", "static void ask_first_take(")
     kept += "static void here_room(char *o, size_t n) { snprintf(o, n, \"%s\", sd_room()); }\n" + cut("static bool recent_uri_rooms(", "// the newest Recent entry's id")
-    head = '#include "shim.h"\nstatic int s_waits_n; static bool job_waits(void) { return s_waits_n; } void waits(int n) { s_waits_n = n; }\n' + ("#define JOINS 1\n" if "sd_join_step" in sd else "")
+    head = '#include "shim.h"\nstatic int s_waits_n; static bool job_waits(void) { return s_waits_n; } void waits(int n) { s_waits_n = n; }\n' + ("#define JOINS 1\n" if "sd_join_step" in sd else "") + ("#define FIRST_ROOM 1\n" if "sd_first_back" in sd else "")
     (d / "voice.c").write_text(head + '#include "music_part.h"\n#include "start_part.h"\n' + kept + cut("#define VOICE_WAIT_MS", "// ---- its card (music_ask_card.c)") + ("typedef enum { MUSIC_ON_NONE, MUSIC_ON_GOING, MUSIC_ON_AGAIN } music_on_t;\n" + cut("#define FAILED_KEPT_MS", "#else") + GO_ON if "s_careful" in m else "") + r"""
 #endif
 void setup(ask_later_t f) { s_cloud = f; s_mu = 1; s_voice_done = 2; s_voice_one = 3; s_d->nrec = 0; }
@@ -88,6 +88,21 @@ void recents(const char *l)                              // "title=uri|title=uri
     }
 }
 int known(const char *q) { wi_one_t e[WI_EACH]; return wi_known(&s_wi, sf_name(q, strlen(q)), e); }
+#ifdef FIRST_ROOM
+void start_on(const char *r) { sd_start_on(r); }
+void press_play(void) { s_in_worker = true; sd_join_stop(); sd_first_new(); first_quiet(); if (sd_act("play", NULL)) sd_first_plays(NULL); s_in_worker = false; s_step_at = 1; }   // the worker's J_ACT
+int tap(const char *id)                                  // a Recent card: tap_play, then its watching task
+{
+    static char buf[32 * 1024];
+    s_makes = pdPASS;
+    s_in_worker = true;
+    tap_play(id, atomic_load(&s_asked), buf);
+    s_in_worker = false;
+    s_step_at = 1;
+    if (s_tap_on) tap_task(NULL);
+    return s_play_res;
+}
+#endif
 int asks_for(const char *room, const char *q) { return start(room, q); }
 int in_talk(const char *room, const char *q, char *text, int n) { snprintf(text, n, "%s", ""); voice_any(room, q, text, n); return s_waits; }
 int plain_play(const char *room, char *text, int n) { return voice_ask("play", room, "", 0, text, n); }   // no music named: what is loaded there goes on
@@ -153,6 +168,14 @@ class World:
 
     def note(self, t):                              # after every change: what can be heard, and by whom
         self.hist.append((t, dict(self.lead), dict(self.num)))
+        if self.alone:
+            r = self.alone
+            if self.lead[r] != r or self.q[r]["state"] != "PLAYING":
+                self.heard = None
+            elif r not in self.since or self.q[r]["upd"] != self.began:   # it begins now, or something new does
+                self.began = self.q[r]["upd"]
+                self.heard = t if sum(c == r for c in self.lead.values()) == 1 else None
+        self.since = {c: self.since.get(c, t) for c in ROOMS if self.lead[c] == c and self.q[c]["state"] == "PLAYING"}
         heads = [c for c in ROOMS if self.lead[c] == c and self.q[c]["state"] == "PLAYING" and self.q[c]["new"]]
         if heads and self.plays_at is None and any(self.lead[w] in heads for w in self.want):
             self.plays_at = t
@@ -239,7 +262,8 @@ class World:
         if a == "GetZoneInfo":
             return {"SerialNumber": "x"}
         if a == "GetPositionInfo":
-            return {"TrackURI": "x-sonos-http:song.mp4", "Track": "1", "RelTime": "0:00:10"}
+            at = 10 + (int((self.now() - self.since.get(self.lead[r], 0)) / 1000) if self.first and q["state"] == "PLAYING" else 0)
+            return {"TrackURI": "x-sonos-http:song.mp4", "Track": "1", "RelTime": f"0:{at // 60:02}:{at % 60:02}"}
         if a == "GetMediaInfo":
             return {"CurrentURI": q["uri"] if self.lead[r] == r else "x-rincon:" + self.id(self.lead[r])}
         if a in ("GetVolume", "GetGroupVolume"):
@@ -341,6 +365,9 @@ class World:
         ctypes.memmove(title, n.encode() + b"\0", len(n) + 1)
         return int(bool(u))
 
+    first, since = "", {}                           # the room music starts on by itself (the setting), and since when each leader plays
+    alone, heard, began = "", None, None            # a speaker (31 Dec) that is heard only while it leads what it began with nobody else in its group; since when
+    how = None                                      # how it is asked for, if not by voice after a call: how(c)
     vol, turned, limits = {}, (), ""                # each room's, when a test looks at them: only then may one be set
     plain = False                                   # "play", no music named
     members_play = True                             # as the real ones (30 Dec): a group's members say PLAYING also while their leader is paused
@@ -398,7 +425,7 @@ class World:
                     self.went = after(self, lib) if after else None
                     if after:
                         self.log, self.orders = lib.sim_log().decode(), lib.orders()
-                    out = {k: getattr(self, k) for k in "plays_at all_at den_at sent_at end ended log orders searches calls hist lead off den_joined went frozen vol turned q".split()}
+                    out = {k: getattr(self, k) for k in "plays_at all_at den_at sent_at end ended log orders searches calls hist lead off den_joined went frozen vol turned q heard".split()}
                 except BaseException:              # noqa: BLE001
                     out = {"error": traceback.format_exc()}
                 with os.fdopen(wr, "wb") as f:
@@ -445,7 +472,11 @@ class World:
             c.had(self.before)                      # what Music last heard: it plays, or not
         self.meanwhile = sorted(meanwhile or [], key=lambda x: x[0])   # [(ms, what)]: what(c) then, from whoever looks next
         c.sp_caps_set(self.limits.encode())
-        if self.plain:
+        if self.first:
+            c.start_on(self.first.encode())
+        if self.how:
+            self.end = self.how(c)
+        elif self.plain:
             said = ctypes.create_string_buffer(600)
             c.plain_play(room.encode(), said, 600)
             self.end = said.value.decode()

@@ -114,7 +114,7 @@ class Presence(unittest.TestCase):
         self.assertIn("#define VCF_CLOCK_BASE 187", h)   # 1:13 PM 205 -> 195, 8 more
         self.assertIn("#define VCF_CLOCK_PCT  90", h)    # 3:35 PM: B, 10% shorter
         face = read("voicechat_face.c")
-        self.assertIn("VCF_CLOCK_PCT, s_ca, s_pmax);", face)
+        self.assertIn("VCF_CLOCK_PCT, s_cmem, s_pmax);", face)
         self.assertIn("VCF_CLOCK_BASE - (s_lh - CLOCK_FONT.base_line) * VCF_CLOCK_PCT / 100", face)
 
     def test_status_pill(self):
@@ -220,7 +220,7 @@ class OneHome(unittest.TestCase):
         self.assertIn("#define VC_BAND_H     56", h)   # the 50 px tallest bar (27 Dec)
         self.assertIn("#define VC_FOLD_IMG_H 52", h)
         face = read("voicechat_face.c")
-        self.assertIn("heap_caps_malloc((size_t)s_pmax * s_ch * 3, MALLOC_CAP_SPIRAM)", face)   # RGB565A8 at 90%, no font copy
+        self.assertIn("s_cmem = heap_caps_malloc(plane + (size_t)s_ch * sizeof(*s_grey), MALLOC_CAP_SPIRAM);", face)   # alpha at 90% and a grey a row (31 Dec)
 
 
 class ClockWeightAndTint(unittest.TestCase):
@@ -338,9 +338,8 @@ class PullDownNeverOpensMessages(unittest.TestCase):
         lm = w[w.index("static bool list_moving(void)"):][:200]
         for x in ("s_pulling", "gp_spring_running(&s_sw_y)", "s_pull_quiet_until"):
             self.assertIn(x, lm)
-        for done in ("static void pull_done_open(void *o)", "static void pull_done_close(void *o)"):
-            d = w[w.index(done):]
-            self.assertIn("s_pull_quiet_until = now_ms() + 250;", d[:d.index("\n}\n")])
+        d = w[w.index("static void pull_done_close(void *o)"):]
+        self.assertIn("s_pull_quiet_until = now_ms() + 250;", d[:d.index("\n}\n")])   # open, a tap counts at once (31 Dec: test_now_first_tap)
 
     def test_home_pull_down_is_now_only(self):
         nav = read("nav.c")
@@ -421,7 +420,7 @@ class AlertsCloseLiftsOnePicture(unittest.TestCase):
             self.assertIn("close_lift_end(%s);" % arg, d[:d.index("\n}\n")])
         st = w[w.index("static void sheet_begin(void)"):]
         self.assertLess(st.index("close_lift_begin();"), st.index("avatar_cover(false);"))
-        ic = w[w.index("void watch_idle_close(const char *why)"):]
+        ic = w[w.index("static void idle_close_run(void *u)"):]
         self.assertIn("close_lift_begin();", ic[:ic.index("\n}\n")])
 
 

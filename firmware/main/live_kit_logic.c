@@ -32,6 +32,40 @@ int kit_most_ms(int most_seconds)
 
 int live_mac_wait_ms(bool have_kit) { return have_kit ? LIVE_MAC_WAIT_MS : LIVE_CONNECT_MS; }
 bool live_try_mac(bool mac_known_off, bool have_kit) { return !(mac_known_off && have_kit); }
+bool live_own_way(bool own, bool have_kit, bool away) { return own && have_kit && !away; }
+bool live_own_back(bool own, bool sent, bool stopping, bool mac_off, int ms) { return own && !sent && !stopping && !mac_off && ms < LIVE_OWN_BACK_MS; }
+bool live_refused(int status) { return status >= 400 && status < 500 && status != 408 && status != 429; }
+size_t live_own_facts(char *out, size_t n, time_t now, const char *city)
+{
+    char at[64];
+    struct tm t;
+    out[0] = 0;
+    if (now < 1735689600 || !localtime_r(&now, &t) || !strftime(at, sizeof(at), "%A %d %B %Y, %H:%M", &t)) return 0;   // the clock isn't set yet
+    const bool home = city && *city && strlen(city) < 48 && !strpbrk(city, "\"<>\n");
+    const int k = snprintf(out, n, "As this talk began it was %s.%s%s%s", at, home ? " Home is in " : "", home ? city : "", home ? ": search near there unless they name another place." : "");
+    return k > 0 && (size_t)k < n ? (size_t)k : (out[0] = 0, 0);
+}
+void live_own_words(char *s)
+{
+    static const struct { const char *was, *now; } W[] = {                                      // (each one shorter than what it replaces)
+        { " Right now the Mac is off, so in this call you can't", " In this call you can't" },   // puffs_live.SOLO
+        { "say the Mac is off, so it'll have to wait until it's back on", "say you can't do that in this talk" },
+        { "The Mac can't be reached now, and ", "In this talk you can't reach " },              // LT_HINT, its two ends
+        { "camera videos need it.", "camera videos." },
+        { "say it has to wait until the Mac is back", "say you can't do that in this talk" },
+        { "itself, the Mac off: use", "itself: use" } };                                        // MC_HINT
+    for (size_t i = 0; s && i < sizeof(W) / sizeof(W[0]); i++) {
+        char *p = strstr(s, W[i].was);
+        if (!p) continue;
+        const size_t a = strlen(W[i].was), b = strlen(W[i].now);
+        memcpy(p, W[i].now, b);
+        memmove(p + b, p + a, strlen(p + a) + 1);
+    }
+}
+bool live_door_due(bool have_kit, bool on, bool kept, int age_s, int tried_s)
+{
+    return have_kit && on && (!kept || age_s < 0 || age_s >= LIVE_DOOR_S) && (tried_s < 0 || tried_s >= LIVE_DOOR_RETRY_S);
+}
 bool live_go_solo(mac_reach_t mac, bool have_kit, bool away) { return mac == MAC_UNREACHED && have_kit && !away; }
 
 live_end_t live_solo_check(int64_t now, int64_t began, int64_t heard, bool talking, int most_ms)

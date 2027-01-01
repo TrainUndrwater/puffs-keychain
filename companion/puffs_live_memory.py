@@ -338,6 +338,8 @@ class Finder:
         self.on = False
         self.asked = False               # something may be waiting on the keychain for the call's end
         self.goes_on = False             # it takes go_on
+        self.first = False               # it takes first (the room music starts in first)
+        self.remind = False              # it takes remind (its own reminders and timers)
         self.lock, self.waiting = threading.Lock(), {}
 
     def ask(self, query: str, room, tell, left=(), take=False) -> str:
@@ -367,7 +369,19 @@ class Finder:
         got = self._wait(lambda id_: tell(go_on=id_), self.GO_ON_S)
         return "" if got == "none" else got
 
-    def _wait(self, send, secs: float | None = None) -> str:
+    FIRST_S = 12
+
+    def first_room(self, do: str, room: str, tell) -> str:
+        """The room music starts in first is the keychain's own setting: it checks, keeps and answers. Nothing plays."""
+        return self._wait(lambda id_: tell(first={"id": id_, "do": do, "room": self.cut(room, 80)}), self.FIRST_S,
+                          "Puffs didn't say how it went: the setting may or may not have changed. Say that; asking which room it starts in tells.")
+
+    def reminder(self, do: str, when: str, text: str, tell) -> str:
+        """Reminders and timers live on the keychain: it reads the time, keeps them and answers. Nothing of them is kept or logged here."""
+        return self._wait(lambda id_: tell(remind={"id": id_, "do": do, "when": self.cut(when, 120), "text": self.cut(text, 160)}), self.FIRST_S,
+                          "Puffs didn't say how it went: it may or may not be set or cancelled. Say that; asking which ones there are tells.")
+
+    def _wait(self, send, secs: float | None = None, silent: str = "") -> str:
         id_, got = uuid.uuid4().hex[:12], {"done": threading.Event(), "text": ""}
         with self.lock:
             self.waiting[id_] = got
@@ -377,7 +391,7 @@ class Finder:
         finally:
             with self.lock:
                 self.waiting.pop(id_, None)
-        return got["text"] or "Puffs didn't say how it went. The music may or may not have started: don't say that it plays."
+        return got["text"] or silent or "Puffs didn't say how it went. The music may or may not have started: don't say that it plays."
 
     def drop(self, tell) -> bool:
         """They paused, or don't want it after all: what waits on the keychain for the call's end is let go (its pill on
@@ -460,12 +474,27 @@ class CallTools:
     SAY_IT = "One call is enough. Then always say what the result says; if nothing plays, say why."
     ONLY_RECENT = ("Not played, nothing changed: that isn't in their recent music, and with Find any music switched off that is all "
                    "that can be started by name. The switch is on Puffs, in Settings, AI. Say that; don't ask them to say it again.")
+    FIRST = {"name": "first_room", "description": "The setting for which room music always starts in first, kept on Puffs. set: 'always start music in the "
+             "den'. none: 'no fixed room'. which: 'which room does it start in'. It plays nothing and is nothing to remember; 'start music in the den' is music.",
+             "input_schema": {"type": "object", "properties": {"action": {"type": "string", "enum": ["set", "none", "which"]},
+                                                               "room": {"type": "string", "description": "set: the one room. none: the room they named, if any. Else empty"}},
+                              "required": ["action", "room"], "additionalProperties": False}}
+    # (firmware/main/remind_logic.h RL_TOOL_JSON, the same words)
+    REMIND = {"name": "reminder", "description": "Reminders and timers, kept on Puffs. Not repeating ones. when: their own words for it in English "
+              "('in 20 minutes', 'at 5', 'tomorrow 8 am'), never your guess of am or pm (bare 1-6 is pm, 12 noon); or YYYY-MM-DD HH:MM; empty if they gave none. "
+              "cancel: text or when tells which one.",
+              "input_schema": {"type": "object", "properties": {"action": {"type": "string", "enum": ["set", "timer", "list", "cancel", "cancel_all"]},
+                                                                "when": {"type": "string"},
+                                                                "text": {"type": "string", "description": "what about, a few words, else empty"}},
+                               "required": ["action", "when", "text"], "additionalProperties": False}}
     SHOWN = "It's on their screen. Say in a sentence or two that it's there; never read the list out."
 
     def __init__(self, tools, about: About, cfg: dict | None = None, tell=lambda **k: None, switch=None, finder=None):
         """switch: the main Claude/GPT switch. With GPT on, every press of talk is a call, so it has to be heard here."""
         self._tools, self._about, self._tell, self._switch = tools, about, tell, switch
         self._find = finder if finder is not None and finder.on else None   # this call's own answer to that
+        self._first = finder if finder is not None and finder.first else None
+        self._remind = finder if finder is not None and finder.remind else None
         self._private = (cfg or {}).get("voice_personal") is True and (cfg or {}).get("voice_private") is True
         self.note_about = about.eid      # the same words about another alert are another note
         self.note_kept = None            # the last video_note: True once it was really saved
@@ -487,7 +516,7 @@ class CallTools:
         if self._find:
             have = [self._any_music(d) if d["name"] == "music" else d for d in have]
         have = [{**d, "description": d["description"].replace(self.SPOKEN, self.SAY_IT)} if d["name"] == "music" else d for d in have]
-        have = have + ([self.CLAUDE] if self._switch else []) + [self.SHOW]
+        have = have + ([self.CLAUDE] if self._switch else []) + [self.SHOW] + ([self.FIRST] if self._first else []) + ([self.REMIND] if self._remind else [])
         return have + ([self.NOTE] if self._about.cameras else [])
 
     def _any_music(self, d: dict) -> dict:
@@ -601,6 +630,16 @@ class CallTools:
     def _act(self, name: str, args: dict) -> tuple[str, bool]:
         if isinstance(args, dict) and self._not_ours(name, args):
             return "That is about their mail, which live voice can't use yet. The talk button can, with Puffs on Mac + Anthropic.", True
+        if name == "first_room":
+            do, room = (args.get("action"), args.get("room")) if isinstance(args, dict) else (None, None)
+            if not self._first or do not in ("set", "none", "which"):
+                return "That isn't available in this call. Nothing changed.", True
+            return self._first.first_room(do, room if isinstance(room, str) else "", self._tell), False
+        if name == "reminder":
+            do, when, text = (args.get(k) for k in ("action", "when", "text")) if isinstance(args, dict) else (None, None, None)
+            if not self._remind or do not in ("set", "timer", "list", "cancel", "cancel_all"):
+                return "That isn't available in this call. Nothing was set.", True
+            return self._remind.reminder(do, when if isinstance(when, str) else "", text if isinstance(text, str) else "", self._tell), False
         if name == "draw" and self._drawn_again(args):
             getattr(self._tools, "log_activity", lambda *a: None)("Drawing not made: a repeat of the last one", "skipped")   # never the words
             repeat_said()

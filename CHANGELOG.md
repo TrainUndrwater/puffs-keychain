@@ -2,6 +2,36 @@
 
 Each GitHub release in plain words, newest first. The test build is always ahead of this list.
 
+## 1 Jan 2027 (v2027.01.01): reminders and timers, and more that works without the Mac
+
+- **Reminders and timers:** set them by voice in a live talk with OpenAI. The Puck keeps them itself, up to 20, over a restart and with the Mac off. They don't repeat, and between 9:30 PM and 7 AM one makes a sound only if you set it for then.
+- **Talks about your day:** shorter answers that notice a last or first day, and can suggest one place to go that was looked up ahead. The place's card now comes right after the words about it, and the map shows whole.
+- **Wi-Fi in a talk:** The Puck doesn't change access points during a talk. After a short drop it waits, keeps your words and connects again.
+- **Cameras:** the list of events, the mutes and the pause are kept on The Puck. An alert's clip loads in one go: one real alert played at 7.3 frames a second the first time through, where it used to be 1.8 to 3.2.
+- **Music:** a room can be set to always start first, for a speaker that stays silent when another one leads. It's saved on The Puck.
+- **The sleep clock:** brighter by day than by night, with levels of its own.
+- **One OpenAI limit:** what The Puck and the Mac spend counts toward the same $15 a month.
+- **Who answers:** the choice between Anthropic and OpenAI is The Puck's own setting, so it holds with the Mac off.
+- **Without the Mac, with Fastmail:** change a draft, answer an invite after a clear yes, and add to or change your lists and notes.
+- **Updates:** nothing installs or restarts during a talk.
+- **Memory:** more of it is free during a talk.
+- **Privacy:** the Mac's log no longer holds what was said or what's in your mail and calendar.
+- **For developers:** the harness also watches memory after a talk, lost Wi-Fi in a talk and cards in a talk.
+
+**Only tried in tests or practice so far:** connecting again after a Wi-Fi drop, changing drafts, answering invites, changing lists and notes, and the drive time on a place's card.
+
+**Off unless you turn it on:** running every talk straight from The Puck, and playing music by name straight from The Puck.
+
+**Known problems:**
+
+- Scrolling during a talk is slow: about 11 frames a second, against about 25 outside one.
+- A talk that runs without the Mac has no contacts, Gmail or web watches.
+- If OpenAI's answer to the start of a talk gets lost, The Puck can't hang up that talk at OpenAI. OpenAI's own time limit ends it.
+- A new Wi-Fi name or password needs a new build.
+- The Mac bridge's log has no size limit.
+
+Overall speed wasn't compared with v2026.12.31 this time.
+
 ## 31 Dec 2026 (v2026.12.31): volume on every speaker tile, quicker everywhere, a new guide
 
 - **Speakers:** each room's tile now fills with that room's volume and shows the percent. Slide on a tile to change it, or use the one bar on top to move every room together. The separate volume screen is gone. A room that joins music already playing comes in at the group's volume.

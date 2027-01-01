@@ -9,7 +9,9 @@ The answer stays open for the whole conversation, in frames of [type][length, 3 
   a watch to confirm, or "watch": "" once it was answered; or "draw": subject, a picture for the keychain to
   draw itself; or "find": {"id", "room", "query"}, music by name for the keychain to find and start (only when its
   call came with &find=1: its own switch is on), answered with POST /live/found. "s" is then "looking". "left" in it:
-  the rooms left out to ask about first, "Den|Loft"; "include": {"id", "yes"} is their answer to that question.)
+  the rooms left out to ask about first, "Den|Loft"; "include": {"id", "yes"} is their answer to that question;
+  "first": {"id", "do", "room"}, the setting for the room music starts in first, which is the keychain's (call with &first=1), answered the same way;
+  "remind": {"id", "do", "when", "text"}, a reminder or timer, which the keychain keeps (call with &remind=1), answered the same way.)
   'D' an email draft, whole, as Puffs' bubble in Messages (To:, Subject:, a blank line, the body; plain text)
   'T' a list for Messages (show_text): short Markdown, "## Heading", "- item", "1. step"; it stands in for that
   turn's spoken words in the bubble
@@ -33,10 +35,12 @@ import queue
 import threading
 import time
 
+import puffs_ahead
 import puffs_forecast
 import puffs_household
 import puffs_live
 import puffs_live_memory
+import puffs_notice
 
 BEAT_S = 1
 MOST_SDP = 16384
@@ -58,24 +62,45 @@ class Link:
         self.hello = lambda voice: b""       # a GPT voice saying hello (Settings)
         self.again = lambda voice, skip, text_only=False: b""   # a "say that again?" line (live calls)
         self.kit = lambda have="": (404, b"")          # the keychain's copy of the key, for calls while the Mac is off
-        self.used = lambda body: (404, b"")            # and what those calls used
+        self.place = lambda: (204, b"")                # the place ready for after a last or first day, for Puffs to keep
         self.can = {"video": False, "alerts": False}   # what a call may be about
         self.selftest = None                            # puffs_selftest, when the bridge has tools
         self.dictation = None                           # puffs_selftest_dictation, with it
         self.lock = threading.Lock()
         self.now = None
+        self.setting, self.over = 0, None    # calls being set up; when the last one ended (time.monotonic)
         self.finder = puffs_live_memory.Finder()       # music by name, done on the keychain
         self.pending_draw = None                        # (when, subject, animated, seq, change): asked as the last call closed
         self.draw_vs: set = set()                       # the /status answers that carried it (the keychain echoes one)
         self.drew = lambda subject, animated, late: None   # what the next call's carried talk says (memory)
         self._out = threading.Lock()                    # a drawing goes out on the line, or is kept: never neither
 
-    def call(self, offer: str, voice: str, send, about: str = "", find: bool = False,
-             go_on: bool = False) -> None:
+    def talk(self) -> dict:
+        """For the tools that restart things (tools/puffs_talk.py): is a talk open, and how long ago did the last one end."""
+        with self.lock:
+            s = self.now
+            on = self.setting > 0 or (s is not None and not s.done.is_set())   # (carried on by the keychain: till it ends)
+            return {"open": on, "ended_s": None if self.over is None else round(time.monotonic() - self.over, 1)}
+
+    def call(self, offer: str, voice: str, send, about: str = "", find: bool = False, go_on: bool = False,
+             first: bool = False, remind: bool = False) -> None:
+        with self.lock:
+            self.setting += 1
+        try:
+            self._call(offer, voice, send, about, find, go_on, first, remind)
+        finally:
+            with self.lock:
+                self.setting -= 1
+                self.over = time.monotonic()
+
+    def _call(self, offer: str, voice: str, send, about: str = "", find: bool = False,
+             go_on: bool = False, first: bool = False, remind: bool = False) -> None:
         """Runs one whole conversation; send(kind, payload) -> False once the keychain is gone."""
         offer, drawing = puffs_live_memory.drawing_of(offer)   # the drawing they pressed talk over
         self.finder.on = find                # each call says it anew
         self.finder.goes_on = go_on
+        self.finder.first = first
+        self.finder.remind = remind
         out: queue.Queue = queue.Queue()
         session, going = None, None
         line = [True]                       # the keychain still reads this call's frames
@@ -143,7 +168,12 @@ class Link:
             if session:
                 if not carried:
                     session.stop()
-                threading.Thread(target=self.after, args=(session,), daemon=True).start()
+                threading.Thread(target=self._after, args=(session,), daemon=True).start()
+
+    def _after(self, session) -> None:
+        self.after(session)                  # (one the keychain carried on: once that is over too)
+        with self.lock:
+            self.over = time.monotonic()
 
     def _keep_draw(self, more: dict, when: float | None = None) -> None:
         subject, animated = str(more.get("draw")), more.get("animated") is True
@@ -183,6 +213,9 @@ class Link:
         self.log("live voice: the drawing asked as the call closed went to the keychain on its check-in")
 
 
+AGAIN_BLANK = b"-1  \n"             # no line, no sound: the keychain shows and says nothing (voices_again_fetch)
+
+
 def start(cfg: dict, tools, weather, log=print, brain=None, cameras=None, watcher=None,
           log_exchange=lambda q, a: None, weather_ask=lambda q: False,
           device_text=lambda t: t) -> Link | None:
@@ -200,6 +233,8 @@ def start(cfg: dict, tools, weather, log=print, brain=None, cameras=None, watche
         if not key:
             raise puffs_live.LiveError("There's no live voice key on the Mac yet.")
         on = puffs_live_memory.About(cfg, about, brain, cameras, watcher)
+        if getattr(tools, "past", None):
+            tools.past.fetch()            # once a day; the call never waits for it
         if tools:
             tools.incognito = False       # the keychain never starts a call in Silent; the last ask may have been
         def tell(card=None, draft=None, text=None, **more):
@@ -210,13 +245,26 @@ def start(cfg: dict, tools, weather, log=print, brain=None, cameras=None, watche
             if text:                      # a list for their screen (show_text)
                 return on_state("looking", text=device_text(text))
             if card:                      # device_text: only letters the keychain can draw
-                more = {"card": {k: device_text(v) if isinstance(v, str) else v for k, v in card.items()}}
+                card = {k: device_text(v) if isinstance(v, str) else v for k, v in card.items()}
+                if card.get("place"):
+                    return place(card)    # after the words that say it
+                more = {"card": card}
             on_state("looking", **more)
         sky = puffs_live_memory.Weather(weather, weather_ask, lambda card: tell(card=card))
         mine = puffs_live_memory.CallTools(tools, on, cfg, tell, finder=link.finder,
                                            switch=getattr(brain, "switch", None)) if tools else None
-        lookup = puffs_live.lookup_for(cfg, key, sky.facts, mine)
+        ahead = puffs_ahead.Ahead(key, ledger, getattr(tools, "places", None), log=log) if mine and \
+            cfg.get("voice_personal") is True and cfg.get("voice_private") is True and cfg.get("voice_brain") != "claude" else None
+        lookup = puffs_live.lookup_for(cfg, key, sky.facts, mine, **({"ahead": ahead} if ahead else {}))
         s = puffs_live.DirectSession(key, ledger, sky.lookup(lookup), on_text, on_state, voice=puffs_live.voice(voice), log=log)
+        place = puffs_ahead.AfterWords(s, lambda c: on_state("looking", card=c), lambda t: on_state("looking", draft=t),
+                                       answer=lambda: getattr(ahead, "answer", ""))
+        if ahead:                        # a hang-up, or the keychain carrying the call on by itself, drops it
+            ahead.alive = lambda: not (s.ending or s.carried or s.done.is_set())
+            ahead.note = s.stats["lookups"].append
+            if getattr(tools, "past", None):
+                ahead.past = tools.past.get
+                ahead.ready = getattr(tools, "ready", None)
         s.earlier, s.about, s.on = puffs_live_memory.before(brain, cfg), on.text, on
         if mine and on.cameras is not None:
             s.unasked = mine.note_unasked
@@ -255,6 +303,18 @@ def start(cfg: dict, tools, weather, log=print, brain=None, cameras=None, watche
         except OSError as e:
             log(f"live voice: the call wasn't logged ({type(e).__name__})")
     log(f"live voice: on, about ${ledger.spent():.2f} of ${ledger.monthly_usd:.2f} used this month")
+    if tools and cfg.get("voice_personal") is True and cfg.get("voice_private") is True:
+        tools.past = puffs_notice.Past(log=log, ahead=getattr(tools, "_days_ahead", None))
+        if cfg.get("voice_brain") != "claude":   # the place for after a last or first day, before anyone asks
+            tools.ready = puffs_ahead.Ready(puffs_live.key, ledger, lambda: getattr(tools, "places", None), log=log)
+            tools.past.then = tools.ready.consider
+        tools.past.fetch()
+
+        def half_hourly():
+            while True:
+                time.sleep(1800)
+                tools.past.again()
+        threading.Thread(target=half_hourly, daemon=True, name="calendar-watch").start()
     link = Link(make, log, after)
     if tools is not None:
         link.drew = lambda subject, animated, late: puffs_live_memory.note_drawn(tools, subject, animated, late)
@@ -291,6 +351,9 @@ def start(cfg: dict, tools, weather, log=print, brain=None, cameras=None, watche
     def again(pick: str, skip: set[int], text_only: bool = False) -> bytes:
         """A say-again line for the keychain: its words, a newline, then its sound (16 kHz PCM; none when text_only).
         None made yet for this voice: b"", and they're made in the background (once per run of the bridge)."""
+        if puffs_live.answered_meanwhile(link.now):
+            log("live voice: a say-again line kept back: they were heard, and Puffs was answering")
+            return AGAIN_BLANK
         got = puffs_live.again_pick(pick, skip)
         if len(puffs_live.again_lines(pick)) < puffs_live.AGAIN_N and pick in puffs_live.VOICES and pick not in making:
             making.add(pick)
@@ -321,40 +384,9 @@ def start(cfg: dict, tools, weather, log=print, brain=None, cameras=None, watche
             return 204, b""
         return 200, json.dumps({"v": v, "key": key, "session": session, "place": place, "most_seconds": puffs_live.MAX_SECONDS}).encode()
     link.kit = kit
+    if getattr(tools, "ready", None):
+        link.place = tools.ready.handover
 
-    def used(body: bytes) -> tuple[int, bytes]:
-        """Calls made while the Mac was off, reported once it's back: their seconds go on this month's count and
-        one line each on the call log. {"calls": [{"id": "live_...", "at": unix seconds, "seconds": n, "end": "why"}]}"""
-        try:
-            calls = json.loads(body)["calls"]
-            assert isinstance(calls, list) and len(calls) <= 50
-        except (ValueError, KeyError, TypeError, AssertionError):
-            return 400, b"{}"
-        took = 0
-        for c in calls:
-            if not isinstance(c, dict) or not isinstance(c.get("seconds"), (int, float)) or not 0 <= c["seconds"] <= 3600:
-                continue
-            sid = puffs_live.slug(c.get("id"))
-            with seen_lock:
-                if not sid or sid in seen_solo:
-                    continue                 # a report sent again is counted once
-                seen_solo.add(sid)
-            secs = max(float(c["seconds"]), puffs_live.START_SECONDS)
-            usd = secs * puffs_live.USD_PER_SECOND
-            ledger.spend(usd)
-            took += 1
-            try:
-                puffs_live_memory.record({"id": sid, "model": puffs_live.MODEL, "mac": "off", "seconds": round(secs),
-                                          "usd_voice": round(usd, 4), "usd": round(usd, 4), "lookups": "by OpenAI, not counted",
-                                          "end": puffs_live.slug(str(c.get("end") or "").replace(" ", "_")) or "?"})
-            except OSError:
-                pass
-        if took:
-            log(f"live voice: {took} call(s) made while the Mac was off, now counted")
-        return 200, json.dumps({"counted": took}).encode()
-    seen_solo: set = set()
-    seen_lock = threading.Lock()
-    link.used = used
     video = cfg.get("voice_personal") is True and cfg.get("voice_cameras") is True
     link.can = {"video": video and cameras is not None, "alerts": video and cfg.get("voice_private") is True and watcher is not None}
     return link

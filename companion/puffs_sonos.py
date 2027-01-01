@@ -24,6 +24,7 @@ import html
 import concurrent.futures
 import difflib
 import json
+import os
 import re
 import socket
 import struct
@@ -515,6 +516,11 @@ BG_BLUR = 7   # box radius, 3 passes, at 156 px (11 Dec)
 
 # ------------------------------------------------------------------ the speakers
 
+def first_room_ok(name) -> bool:
+    """A room's name as Puffs can hold it (firmware first_logic.h)."""
+    return isinstance(name, str) and 0 < len(name.encode(errors="replace")) <= 46 and not re.search(r"[|\r\n]", name)
+
+
 class Sonos:
     def __init__(self, cfg: dict, log=print, http=http_default, discover=discover_default,
                  state_path: Path = STATE_PATH, clock=time.time, images=sips_bmp):
@@ -540,7 +546,9 @@ class Sonos:
         self.first_said = ""                 # their words with the request that left a room out
         self.offer = None                    # "Include the Den too?", asked and not answered yet (offer_rooms)
         self.last_error = ""
+        self.first_path = self.state_path.with_name("music_first_room.json")
         self._load()
+        self._first_load()
 
     # ---- saved state
     def _load(self):
@@ -875,6 +883,62 @@ class Sonos:
         """For Puffs, which keeps it for when the Mac is off: "Den|Loft"; None: not set, so nothing is sent."""
         got = self.ask_first()
         return None if got is None else "|".join(got)
+
+    # ---- the room music starts on by itself (31 Dec: some speakers play only when they start first and the others are added after).
+    # Asked for with others, and nothing goes on there: it leads with nobody else in its group, and they join as soon as it plays. The
+    # setting is Puffs' own (firmware first_room.h); what it last said (POST /music/first) is kept here over a restart. No log line has the name
+    def _first_load(self) -> None:
+        self.first_room, self.first_kept, self.first_noted = None, False, None   # the room, "" none, None: not known; noted: what was logged about it
+        try:
+            got = json.loads(self.first_path.read_text())["room"]
+            if got == "" or first_room_ok(got):
+                self.first_room, self.first_kept = got, True
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+
+    def first_take(self, body: bytes) -> bool:
+        """{"room": name or ""}, from Puffs. False: not that, or not kept (it asks again)."""
+        try:
+            room = json.loads(body)["room"]
+        except (ValueError, KeyError, TypeError):
+            return False
+        if room != "" and not first_room_ok(room):
+            return False
+        with self.lock:
+            if room == self.first_room and self.first_kept:
+                return True
+            self.first_room, self.first_kept, self.first_noted = room, False, None
+            tmp = self.first_path.with_name(self.first_path.name + ".tmp")
+            try:
+                self.first_path.parent.mkdir(parents=True, exist_ok=True)
+                with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+                    f.write(json.dumps({"room": room}))
+                os.replace(tmp, self.first_path)
+                self.first_kept = True
+            except OSError as e:
+                self.log(f"music: first room: from Puffs, not kept ({type(e).__name__})")
+                return False
+        self.log("music: first room: " + ("set on Puffs, kept" if room else "none any more"))
+        return True
+
+    def _first_note(self, what: str) -> None:
+        if self.first_noted != what:
+            self.first_noted = what
+            self.log("music: first room: " + what)
+
+    def is_first(self, name: str) -> bool:
+        """Puffs may have the name without what its screen can't draw (an emoji)."""
+        on, plain = self.first_room or "", lambda n: re.sub(r"[\W_]+", " ", n.lower()).strip()
+        return bool(on) and (name.lower() == on.lower() or (plain(name) == plain(on) != ""))
+
+    def first_of(self, want: list[dict]) -> dict | None:
+        if len(want) < 2 or self.testing():
+            return None
+        if self.first_room is None:
+            self._first_note("not known yet, Puffs hasn't said: started as without it")
+        elif self.first_room and self.zones and not any(self.is_first(z["name"]) for z in self.zones):
+            self._first_note("not among the rooms now: started as without it")
+        return next((z for z in want if self.is_first(z["name"])), None)
 
     def is_ask_first(self, name: str) -> bool:
         """Not known counts as yes: such a room is never brought along by itself."""
@@ -1649,11 +1713,17 @@ class Sonos:
         """Play (on the group's coordinator, as it is now). If the speaker has nothing loaded (UPnP 701; 11 Dec every Play said 500 after
         a replay emptied the queue): back to its queue if that has songs, else the newest Recent."""
         z = self.current(z)
+        formed = self.first_quiet(z)
+        z = formed["lead"] if formed else z
         try:
             self._avt(z, "Play", [("Speed", 1)])
+            if formed:
+                self.later(0.0, lambda: self.first_go(formed))
             return
         except SonosError as e:
             first = e
+            if formed:
+                self.first_back(formed)
         if self.queue_length(z) > 0:
             self.log("music: play: nothing was loaded; back to the queue")
             c = self.coordinator(z)
@@ -1665,6 +1735,12 @@ class Sonos:
             raise first
         self.log(f"music: play: nothing loaded and the queue is empty; playing \"{recent[0]['title']}\"")
         self.play_entry(recent[0], z)
+
+    def first_quiet(self, z: dict) -> dict | None:
+        """Play on what z's group has loaded: the room that starts by itself takes the lead there, alone (first_go lets the others in)."""
+        want = [m for m in self.zones if m["coord"] == z["coord"]]
+        formed = self.form_group(want, goes_on=True, by_itself=True) if self.first_of(want) else {}
+        return formed if "wait" in formed else None
 
     def loaded(self, c: dict, live: dict) -> bool:
         """Something a Play would continue: music (not a TV, not line-in), and a queue that has songs."""
@@ -1678,14 +1754,14 @@ class Sonos:
                 return False
         return True
 
-    def resume(self, room: str = "", formed: bool = False, heard: str | None = None) -> dict:
+    def resume(self, room: str = "", formed=False, heard: str | None = None) -> dict:
         """A bare "play some music" or "resume" (16 Dec: it started Spotify in the Bedroom when
         they only wanted Play on what the Spotify app had going). Play goes to the coordinator of the
         group that has something loaded, as that group is: the named room's group, else the one
         playing or that played last, else the selected room's. Nothing is queued, replaced or
         regrouped. Only when nothing is loaded anywhere does it fall back to play_group (the queue,
         then the newest Recent). now["resumed"] says which happened.
-        formed: that group was just made for this. heard: their own words (split_first)."""
+        formed: that group was just made for this (form_group's own answer: a first room may wait for the others). heard: their own words (split_first)."""
         self.topology(fresh=True)
         if room:
             z = self.zone(room)
@@ -1723,10 +1799,24 @@ class Sonos:
             c = self.coordinator(z)
         if not sel or z["uuid"] != sel["uuid"]:
             self.select(z["name"])   # the keychain follows it (its chip and controls); no regroup
-        self._avt(c, "Play", [("Speed", 1)])
-        self.sure_plays(c)
+        alone = formed if isinstance(formed, dict) and "wait" in formed else None if formed else self.first_quiet(c)
+        if alone:
+            z = c = alone["lead"]
+        try:
+            self._avt(c, "Play", [("Speed", 1)])
+        except SonosError:
+            if alone:
+                self.first_back(alone)
+            raise
+        if alone:
+            alone = self.first_go(alone)
+            z = c = alone["lead"]
+        else:
+            self.sure_plays(c)
         self.log(f"music: resume: Play on {rooms_label(self.group_of(c))}")
         now = self.now_playing(z)
+        if alone:
+            now["formed"] = alone
         now["resumed"], now["asks"] = True, asks
         return now
 
@@ -1901,9 +1991,7 @@ class Sonos:
         if not entry:
             raise SonosError("couldn't find that in your recent music")
         if want:
-            formed = self.form_group(want, apart, take)
-            self.play_entry(entry, formed["lead"])
-            self.sure_plays(formed["lead"])
+            formed = self.play_on(entry, want, apart, take)
             now = self.now_playing(formed["lead"])
             now["container"] = now.get("container") or entry["title"]
             now["formed"] = formed
@@ -1923,6 +2011,16 @@ class Sonos:
         if not room:
             z, asks = self.spare_here(z)
         self.select(z["name"])   # the keychain follows it: the chip, the controls and any error name this room
+        group = {m["uuid"] for m in self.zones if m["coord"] == z["coord"]}
+        if not room:
+            group |= {g.get("uuid") for g in entry.get("group") or [] if not self.is_ask_first(g.get("name", ""))}
+        want = [m for m in self.zones if m["uuid"] in group]
+        if self.first_of(want):
+            formed = self.play_on(entry, want, take=[z["name"]] if room and rid else (), wait=not rid)   # (a tap doesn't wait for the rest)
+            now = self.now_playing(formed["lead"])
+            now["container"] = now.get("container") or entry["title"]
+            now["asks"], now["formed"] = asks, formed
+            return entry, now
         if not room and len(entry.get("group") or []) > 1:   # every room it played on (11 Dec)
             self.regroup(z, entry["group"])
         self.play_entry(entry, z)
@@ -2131,13 +2229,15 @@ class Sonos:
             return (head and bool(self.plays_music(self.live.get(z["coord"], {}))), bool(z.get("wired")), head)
         return max(want, key=worth)   # (the first of equals)
 
-    def form_group(self, want: list[dict], apart=(), take=(), goes_on: bool = False) -> dict:
+    def form_group(self, want: list[dict], apart=(), take=(), goes_on: bool = False, by_itself: bool = False) -> dict:
         """One of the wanted rooms (pick_lead) leads, and nobody is with it who wasn't asked for: that is all the music waits for, by that
         speaker's own list. The others are asked to join and get a moment; who isn't in by then is asked again while it plays (join_later).
         (30 Dec: every speaker had to agree first, one missed an answer, and nothing was started.) Music playing apart in other rooms is
         left alone, and no volume is touched. goes_on: no new music was asked for; what plays in one of them goes on, and whoever joins it
         comes in at that group's volume (31 Dec), or gets its own back. apart: rooms to ask about first that couldn't be confirmed out: the leader is one they aren't
-        grouped with. take: rooms that play even off a TV (spare_tv); one whose TV is on leads only when no other can. {"lead", "left", "failed", "late"}."""
+        grouped with. take: rooms that play even off a TV (spare_tv); one whose TV is on leads only when no other can. {"lead", "left", "failed", "late"}.
+        by_itself: the caller starts it and then lets the others in (first_go): where first_of is one of them, only that room is made ready,
+        and "wait" has the others. Not by_itself, it leads all the same."""
         self.forming = getattr(self, "forming", 0) + 1
         self._levels_back()
         goes_on = goes_on and not self.testing()   # the silent test's sound is nobody's music
@@ -2147,7 +2247,17 @@ class Sonos:
             raise SonosError("none of those rooms are on right now")
         wu, t0 = {z["uuid"] for z in want}, self.clock()
         tvs = {z["uuid"] for z in want if z["name"] in take and z["coord"] == z["uuid"] and self.tv_on(z)}
-        if {m["uuid"] for m in zones.values() if m["coord"] == want[0]["coord"]} == wu and (len(want) == 1 or want[0]["coord"] not in tvs):   # exactly them already: nothing to do
+        first = self.first_of(want)
+        if first and (first["uuid"] in tvs or first["coord"] in {m["coord"] for m in zones.values() if m["name"] in apart}
+                      or (goes_on and self._any_plays({z["coord"] for z in want}, zones))):   # (what plays already goes on as it is)
+            first = None
+        if first and by_itself:
+            got = self._form_first(first, want, zones, goes_on)
+            if got:
+                return got
+            zones = {m["uuid"]: m for m in self.topology(fresh=True)}
+            want, first = [zones[z["uuid"]] for z in want if z["uuid"] in zones], None
+        if (not first or first["uuid"] == want[0]["coord"]) and {m["uuid"] for m in zones.values() if m["coord"] == want[0]["coord"]} == wu and (len(want) == 1 or want[0]["coord"] not in tvs):   # exactly them already: nothing to do
             lead = zones.get(want[0]["coord"], want[0])
             self.select(lead["name"])
             return {"lead": lead, "left": [], "failed": [], "late": []}
@@ -2164,7 +2274,7 @@ class Sonos:
             if not free:
                 break
             free = [m for m in free if m["uuid"] not in tvs] or free
-            z = self.pick_lead([m for m in free if m["coord"] not in beside] or free)
+            z = first if first and not tried else self.pick_lead([m for m in free if m["coord"] not in beside] or free)
             tried.add(z["uuid"])
             plays = goes_on and z["uuid"] == z["coord"] and self.plays_music(self.live.get(z["coord"], {}))
             if self._lead_ready(z, wu, apart, left):
@@ -2191,6 +2301,175 @@ class Sonos:
         if late:
             self.join_later(late, lead, wu, apart, take=take, plays=plays)
         return {"lead": self.zone(lead["name"]) or lead, "left": left, "failed": [], "late": [m["name"] for m in late]}
+
+    def _any_plays(self, coords: set, zones: dict) -> bool:
+        for c in coords:
+            try:
+                if c in zones and self._state(zones[c]) in ("PLAYING", "TRANSITIONING") and self.plays_music(self.poll(zones[c])):
+                    return True
+            except SonosError:
+                continue
+        return False
+
+    def _form_first(self, first: dict, want: list[dict], zones: dict, goes_on: bool) -> dict | None:
+        """first leads, alone. What its quiet group has loaded comes along where that is what goes on. None: it isn't ready."""
+        c, wu = zones.get(first["coord"], first), {z["uuid"] for z in want}
+        back = c if c["uuid"] != first["uuid"] else None
+        if back and goes_on:
+            try:
+                self.soap(c["ip"], "AVTransport", "DelegateGroupCoordinationTo",
+                          [("InstanceID", 0), ("NewCoordinator", first["uuid"]), ("RejoinGroup", 1)], timeout=6.0)
+            except SonosError:
+                pass                          # looked at next
+            if not self._leads(first, 5.0):
+                return None
+            back = None
+        with_it = [m for m in want if m["uuid"] != first["uuid"] and m["coord"] == first["coord"] and not back]
+        try:
+            played = bool(with_it) and self._state(first) in ("PLAYING", "TRANSITIONING")
+        except SonosError:
+            played = True
+        left: list = []
+        if not self._lead_ready(first, {first["uuid"]}, (), left):
+            return None
+        for m in with_it if played else ():   # never on with its own old queue
+            try:
+                self.soap(m["ip"], "AVTransport", "Pause", [("InstanceID", 0)])
+            except SonosError:
+                pass                          # refused when it stands still
+        self.zones_at = 0
+        self.topology(fresh=True)
+        self.select(first["name"])
+        lead = self.zone(first["name"]) or {**first, "coord": first["uuid"]}
+        self.log("music: first room: it starts by itself")
+        names = {m["name"] for m in want}
+        return {"lead": lead, "left": [n for n in left if n not in names], "failed": [], "late": [], "wu": wu, "with": with_it, "back": back,
+                "wait": [m for m in want if m["uuid"] != first["uuid"]]}
+
+    FIRST_S = 12.0                            # a direct start took a real one 5 s
+
+    def _first_plays(self, z: dict) -> bool:
+        """It plays, and its position moves. One more Play if it stands there with it loaded."""
+        was, still, on, pressed = "", 0, 0, False
+        for _ in range(int(self.FIRST_S / 0.4)):
+            try:
+                st = self._state(z)
+                pos = self.soap(z["ip"], "AVTransport", "GetPositionInfo", [("InstanceID", 0)]).get("RelTime") or "" if st == "PLAYING" else ""
+            except SonosError:
+                st = pos = ""
+            if st == "PLAYING":
+                on += 1
+                if (was and pos and pos != was) or on > 7:   # (a stream may tell no position)
+                    return True
+                was = was or pos
+            still = still + 1 if st in ("STOPPED", "PAUSED_PLAYBACK") else 0
+            if still == 3 and not pressed:
+                pressed, still = True, 0
+                try:
+                    self.soap(z["ip"], "AVTransport", "Play", [("InstanceID", 0), ("Speed", 1)])
+                except SonosError:
+                    pass
+            self.sleep(0.4)
+        return False
+
+    def first_go(self, formed: dict, again=None, sent: bool = True) -> dict:
+        """The order went to the first room (sent; False: it refused). It plays: the others join at once, each at its own volume. It doesn't: they
+        play without it, by again(lead) (None: what was loaded, with the lead handed on), and it is told to join them whenever it wakes, so it
+        never plays something else."""
+        lead, wait, mine = formed["lead"], formed.pop("wait"), self.forming
+        plays = sent and self._first_plays(lead)
+        if self.forming != mine:
+            return formed                     # something else was asked for
+        zones = {m["uuid"]: m for m in self.topology(fresh=True)}
+        wait = [zones.get(m["uuid"], m) for m in wait]
+        tv = [m["name"] for m in wait if m["coord"] == m["uuid"] and m["uuid"] not in {x["uuid"] for x in formed["with"]} and m["name"] not in formed.get("take", ()) and self.tv_on(m)]
+        go = [m for m in wait if m["name"] not in tv]
+        if not plays and again and go:
+            self.log("music: first room: it didn't start there, the others play")
+            got = self.form_group(go, formed.get("apart", ()), formed.get("take", ()))
+            again(got["lead"])
+            self.sure_plays(got["lead"])
+            self._late_first(lead, got["lead"])
+            return {**got, "left": formed["left"], "not_first": lead["name"], "tv": tv}
+        for m in go:
+            self._join_once(m, lead, formed["wu"])
+        late = go
+        for _ in range(6):
+            late = self._not_in(go, lead)
+            if not late:
+                break
+            self.sleep(0.25)
+        self.zones_at = 0
+        self.topology(fresh=True)
+        inn = [m for m in go if m not in late]
+        if not plays and not again and inn:   # what was loaded: another one leads it, if this one still speaks
+            self.log("music: first room: what was loaded didn't start there")
+            to = self.pick_lead(inn)
+            try:
+                self.soap(lead["ip"], "AVTransport", "DelegateGroupCoordinationTo",
+                          [("InstanceID", 0), ("NewCoordinator", to["uuid"]), ("RejoinGroup", 1)], timeout=6.0)
+                if self._leads(to, 5.0):
+                    self.soap(to["ip"], "AVTransport", "Play", [("InstanceID", 0), ("Speed", 1)])
+                    formed = {**formed, "not_first": lead["name"]}
+                    lead = {**to, "coord": to["uuid"]}
+                    self.zones_at = 0
+                    self.topology(fresh=True)
+                    self.select(to["name"])
+            except SonosError:
+                pass
+        self.log(f"music: first room: {'it plays' if plays else 'not heard playing'}, {len(inn)} of {len(go)} joined")
+        if late:
+            self.join_later(late, lead, formed["wu"], take=formed.get("take", ()))
+        return {**formed, "lead": self.zone(lead["name"]) or lead, "late": [m["name"] for m in late], "tv": tv}
+
+    def _late_first(self, z: dict, lead: dict, k: int = 0) -> None:
+        mine = self.forming
+
+        def again():
+            if self.forming != mine:
+                return
+            try:
+                self.soap(z["ip"], "AVTransport", "SetAVTransportURI", [("InstanceID", 0), ("CurrentURI", f"x-rincon:{lead['uuid']}"), ("CurrentURIMetaData", "")],
+                          timeout=1.0)
+            except SonosError:
+                pass
+            if self._not_in([z], lead) and k < 30:
+                self._late_first(z, lead, k + 1)
+        self.later(3.0 if k else 0.1, again)
+
+    def first_back(self, formed: dict) -> None:
+        """Nothing was started: the rooms are together again as they were."""
+        lead, back = formed["lead"], formed["back"]
+        for m, to in [(lead, back)] if back else [(m, lead) for m in formed["with"]]:
+            self._join_once({**m, "coord": m["uuid"]}, to, formed["wu"])
+        self.zones_at = 0
+
+    def play_on(self, entry: dict, want: list[dict], apart=(), take=(), wait: bool = True) -> dict:
+        """entry on these rooms: how they were formed. wait: the others and what became of it are waited for."""
+        formed = self.form_group(want, apart, take, by_itself=True)
+        if "wait" not in formed:
+            self.play_entry(entry, formed["lead"])
+            self.sure_plays(formed["lead"])
+            return formed
+        formed.update(apart=apart, take=take)
+        sent = True
+        try:
+            self.play_entry(entry, formed["lead"])
+        except SonosError as e:
+            sent = "didn't answer" in str(e)   # (it may still start; a no is a no)
+            if not sent and not getattr(e, "service", ""):
+                self.first_back(formed)
+                raise
+        def go():
+            try:
+                return self.first_go(formed, lambda lead: self.play_entry(entry, lead), sent)
+            except SonosError:
+                self.first_back(formed)
+                raise
+        if wait:
+            return go()
+        self.later(0.0, go)
+        return {k: v for k, v in formed.items() if k != "wait"}
 
     def _lead_ready(self, z: dict, wu: set, apart, left: list) -> bool:
         """z says that it leads, and only rooms of wu are with it. Who else is there leaves; else it leaves them."""
@@ -2235,7 +2514,7 @@ class Sonos:
 
     JOIN_LATER = (8.0, 8.0, 15.0, 30.0)       # not sooner: the keychain has its order out by then, and a join may change the group's number
 
-    def join_later(self, late: list[dict], lead: dict, wu: set, apart=(), k: int = 0, take=(), plays: bool = False) -> None:
+    def join_later(self, late: list[dict], lead: dict, wu: set, apart=(), k: int = 0, take=(), plays: bool = False, held: int = 0) -> None:
         """Asked again while the music goes on, a few times, until something else is asked for. No volume, unless it played already (plays)."""
         mine = self.forming
 
@@ -2248,6 +2527,9 @@ class Sonos:
                 if of and not any(m["uuid"] == lead["uuid"] == m["coord"] for m in of):
                     self._levels_back(mine)
                     return                    # it follows another one now: someone regrouped them
+                if held < 6 and self.is_first(lead["name"]) and self._state(lead) not in ("PLAYING", ""):   # it is to play first
+                    self.join_later(late, lead, wu, apart, k, take, plays, held + 1)
+                    return
                 for m in of:                  # one to ask about first never comes along
                     if m["coord"] == lead["uuid"] and m["name"] in apart:
                         self.soap(m["ip"], "AVTransport", "BecomeCoordinatorOfStandaloneGroup", [("InstanceID", 0)])
@@ -3007,6 +3289,9 @@ def group_said(res: dict, formed: dict | None) -> str:
     if gone:
         out.append(f"{and_list(gone)} didn't answer, so {'they were' if len(gone) > 1 else 'it was'} skipped.")
     late = (formed or {}).get("late") or []
+    if (formed or {}).get("not_first"):
+        out.append(f"It didn't start in {the_rooms([formed['not_first']])}, so the others play without it for now.")
+    res = {**res, "tv": [*(res.get("tv") or []), *((formed or {}).get("tv") or [])]}
     if late:
         out.append(f"{and_list(late)} {'haven' if len(late) > 1 else 'hasn'}'t joined yet, and {'are' if len(late) > 1 else 'is'} asked again.")
     if res.get("tv"):

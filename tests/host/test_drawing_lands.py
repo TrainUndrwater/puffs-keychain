@@ -101,7 +101,8 @@ class LandsInACallWhileWordsStream(unittest.TestCase):
         self.assertIn("lv_obj_update_layout(s_chat_list);", body(self.N, "static void chat_pads_bottom(void)"))
         self.assertLess(sn.index("chat_show_row(lv_obj_get_child(s_chat_list, nc - 1));"), sn.index("if (!ms ||"))
         self.assertIn("(voicechat_moving() && !live_busy())", sn)   # in a call the glide goes on
-        self.assertIn("if (s_live_call) ui_glide_go_newest(s_chat_list, ms, LIVE_FLOAT_PX);", sn)
+        self.assertIn("if (s_live_call && !s_card_held) ui_glide_go_newest(s_chat_list, ms, LIVE_FLOAT_PX);", sn)   # (a tall card held at its top glides as one, 31 Dec)
+        self.assertIn("else ui_glide_go(s_chat_list, ms);", sn)
 
     def test_no_touch_needed(self):
         for head in ("static bool card_make(", "bool nav_chat_drawing_bind(", "static void camcard_take(int k, media_pic_t *m)",
@@ -201,10 +202,16 @@ class RevealsByItself(unittest.TestCase):
         self.assertIn("free_all();", body(self.C, "static void leave(bool slide_away)"))
         self.assertIn("free_all();", body(self.C, "static void push_gone(void *o)"))   # a swipe up
         fa = body(self.C, "static void free_all(void)")
-        self.assertIn("bool revealed = s_reveal && s_root;", fa)
+        ask = "const bool revealed = s_reveal && s_by_hand && s_root;"
+        self.assertLess(fa.index(ask), fa.index("s_root = s_img"))   # asked while it is there (31 Dec: after it, never true)
+        for hand in ("static void tap_cb(lv_event_t *e)", "static void gesture_cb(lv_event_t *e)", "static void push_end(bool gone, float v)"):
+            self.assertIn("s_by_hand = ", body(self.C, hand))
+        self.assertEqual(self.C.count("s_by_hand = "), 4)   # those three and the end of it
         self.assertTrue(fa.rstrip().rstrip("}").rstrip().endswith("if (revealed) nav_chat_drawing_closed(s_id);   // a drawing's reveal closed: Messages at it, the newest (22 Dec)"))
         cl = body(self.N, "void nav_chat_drawing_closed(const char *id)")
-        self.assertIn("if (s_v[SHEET_CHAT] < 1.0f || s_panel) nav_chat_open_over();", cl)   # from home or an app
+        self.assertIn("const bool stay = s_panel || s_v[SHEET_CHAT] < 1.0f || live_busy() || talk_busy() || nav_sheets_moving();", cl)
+        self.assertIn("if (!stay && k >= 0", cl)   # an app, home, a talk, a move: left as they are
+        self.assertNotIn("nav_chat_open_over", cl)
         self.assertIn("chat_show_row(lv_obj_get_parent(lv_obj_get_parent(s_camcards[k].clip)));", cl)   # in view where it is
         for gone in ("camcard_to_bottom", "move_to_index", "reply_dots_end", "s_turn = ", "lv_obj_set_pos", "lv_obj_set_parent"):
             self.assertNotIn(gone, cl)   # never moved, never placed outside the list

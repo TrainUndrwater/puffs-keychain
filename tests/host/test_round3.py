@@ -191,12 +191,12 @@ class IdleHome(unittest.TestCase):
         opn = body(NAV, "static bool screens_open(void)", "\n")
         for s in ("s_panel", "s_v[SHEET_TRAY] > 0", "watch_active()"):   # Settings/Pals/apps, drawer, Watching/Alerts
             self.assertIn(s, opn)
-        tick = body(NAV, "static void screens_idle_tick(void)")
+        tick = body(NAV, "static bool screens_idle_tick(bool close)")
         self.assertIn("watch_idle_close(\"idle minute\");", tick)   # the Watching app; Alerts stays (20 Dec)
         self.assertIn("go(s_home, LV_SCR_LOAD_ANIM_NONE);", tick)
         self.assertIn("settle(SHEET_TRAY, false);", tick)
         self.assertIn("lv_display_get_inactive_time(NULL)", tick)   # any touch resets it
-        self.assertIn("screens_idle_tick();", body(NAV, "void nav_tick(void)"))
+        self.assertIn("screens_idle_tick(true);", body(NAV, "static void idle_close(void *u)"))
 
     def test_never_while_busy(self):
         b = body(NAV, "static bool screens_busy(void)")
@@ -206,7 +206,7 @@ class IdleHome(unittest.TestCase):
         self.assertIn("if (!open || screens_busy()) s_screens_busy_at = now;", NAV)
 
     def test_watching_swipes_itself_away(self):
-        c = body(WATCH, "void watch_idle_close(const char *why)")
+        c = body(WATCH, "static void idle_close_run(void *u)")
         self.assertIn("gp_spring(&s_sw_y, sw_apply, sw_done_close, 0, s_list_page == P_NOW ? -466 : 466, 0, 0.40f, 0.90f);", c)
 
 

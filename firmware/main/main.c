@@ -1,5 +1,6 @@
 // main.c: boot, the event loop, and the moods and conversations that tie the modules together.
 #include "mem_note.h"
+#include "cJSON.h"
 #include <ctype.h>
 #include <stdlib.h>
 // Puffs: a privacy-first keychain recorder with a round screen.
@@ -32,9 +33,14 @@
 #include "buttons.h"
 #include "hw_volume.h"
 #include "power.h"
+#include "remind.h"
 #include "power_why_logic.h"
 #include "wallclock.h"
 #include "rest_logic.h"
+#include "rest_level.h"
+#include "first_room.h"
+#include "live_allow.h"
+#include "cam_own.h"
 #include "voicechat_face.h"   // home's clock at rest
 #include "selftest.h"
 #include "storage.h"
@@ -55,12 +61,17 @@
 #include "mailcal.h"
 #include "mapbox.h"
 #include "mycal.h"
+#include "month_count.h"
+#include "ready_place.h"
 #include "mynotes.h"
 #include "nest.h"
 #include "test.h"
 #include "voices.h"
+#include "voice_clip.h"
 #include "watch.h"
 #include "use_log.h"
+#include "call_mem.h"
+#include "live_rtc.h"
 #include "sonos_test.h"
 #include "touch_note.h"
 #include "touch_sig.h"
@@ -220,7 +231,7 @@ static void stack_low(const char *was)
     const unsigned left = uxTaskGetStackHighWaterMark(NULL);
     if (left + 64 > told) return;
     told = left;
-    use_log("main stack: %u bytes left at the least, in %s", left, was);
+    use_log("main stack: %u bytes left at the least, in %s%s", left, was, left < 600 ? ": TOO LITTLE" : "");
 }
 #define STAGE(n) (stack_low((const char *)s_stage), s_stage = (n))
 // A real freeze (20 s with the loop stuck, 9 Dec: it froze in the Pals list on
@@ -370,16 +381,18 @@ static void ramp_stop(void) { if (s_ramp) { lv_timer_delete(s_ramp); s_ramp = NU
 #define PANEL_OF(pct) ((pct) * 255 / 100)   // (as the BSP turns the slider's percents)
 static void panel_level(int level) { if (level != s_panel) { s_panel = level; board_display_level(level); } }
 static void panel_pct(int pct) { panel_level(PANEL_OF(pct)); }
-static int rest_pct(void)   // the time's own level: day or night, worked out once a minute (rest_logic.h)
+static int rest_pct(void)   // the time's own level (rest_level.h): day or night, worked out once a minute (rest_logic.h)
 {
-    static int pct = REST_NIGHT_PCT, day = -1;
+    static bool light;
+    static int day = -1;
     static int64_t minute = -1;
     const int64_t now = time(NULL);
-    if (now / 60 == minute) return pct;
+    if (now / 60 == minute) return rest_level_pct(light);
     minute = now / 60;
     static wx_place_t at;
     const bool placed = live_kit_place(&at);
-    pct = rest_panel_pct(placed, at.lat, at.lon, now);
+    light = rest_by_day(placed, at.lat, at.lon, now);
+    const int pct = rest_level_pct(light);
     struct tm tm;
     const time_t n = (time_t)now;
     localtime_r(&n, &tm);
@@ -397,12 +410,32 @@ static int rest_pct(void)   // the time's own level: day or night, worked out on
     }
     return pct;
 }
-static void rest_level_tick(void)   // sunrise or sunset while the time shows: the other level, in one step
+static int s_glide_from, s_glide_to;
+static void glide_cb(lv_timer_t *t)
+{
+    (void)t;
+    const int64_t ms = now_ms() - s_ramp_at;
+    panel_level((int)(rest_fade_even(s_glide_from, s_glide_to, (float)ms / REST_GLIDE_MS) + .5f));
+    if (ms >= REST_GLIDE_MS) ramp_stop();
+}
+static void rest_level_tick(void)   // sunrise, sunset or a new level while the time shows: over to it. No wake, no touch
 {
     if (s_screen != SCREEN_DOZING || s_ramp || PANEL_OF(rest_pct()) == s_panel) return;
     pwrsleep_light(false);   // no panel command from a sleeping chip
     if (!screen_lock("level")) return;
-    panel_pct(rest_pct());
+    s_glide_from = s_panel;
+    s_glide_to = PANEL_OF(rest_pct());
+    s_ramp_at = now_ms();
+    s_ramp = lv_timer_create(glide_cb, REST_FADE_TICK_MS, NULL);   // (whatever comes next stops it: ramp_stop)
+    bsp_display_unlock();
+}
+static void rest_level_keep(void)   // a new level (or first room, first_room.h), written once nothing moves (a flash write holds up drawing); in any stage
+{
+    if ((!rest_level_saving() && !first_room_due()) || s_ramp || app_screen_fading() || (s_screen == SCREEN_AWAKE && !nav_still())) return;
+    pwrsleep_light(false);          // LVGL's task stands still in it; it stays out of it till that's done
+    if (!screen_lock("level kept")) return;
+    rest_level_save();
+    first_room_save();
     bsp_display_unlock();
 }
 static void ramp_cb(lv_timer_t *t)
@@ -547,6 +580,7 @@ static void rest_plugged(void)   // off on the charger (plugged in, an update's 
 static void rest_tick(void)   // each pass while off
 {
     rest_level_tick();
+    rest_level_keep();
     if (s_screen != SCREEN_OFF) return;
     if (!avatar_rest_stage() && !s_ramp) {   // started dark: nothing plays unseen, and the panel powers down as from the time
         if (!screen_lock("dark start")) return;
@@ -996,8 +1030,13 @@ void mem_mark(const char *what)
     s_mark_free = f;
 }
 
+// Every JSON tree in slow memory, its small parts too (31 Dec). malloc() keeps small blocks in internal RAM, and a part is 40 B:
+// a talk without the Mac holds its request, ~270 of them and their words (~18 KB), till it ends; internal RAM went to 7 KB (30 Dec)
+static void *json_malloc(size_t n) { return heap_caps_malloc_prefer(n, 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT); }
+
 void app_main(void)
 {
+    cJSON_InitHooks(&(cJSON_Hooks){ .malloc_fn = json_malloc, .free_fn = heap_caps_free });   // before any task that reads JSON
     ESP_LOGI(TAG, "Puffs firmware %s, milestone %d", PUFFS_FW_VERSION, MILESTONE);
     ESP_LOGI(TAG, "iram: stacks main %u B, swdraw %u B (haptic 10 KB, ota_write 6 KB unchanged); drawer edit state in %s",
              (unsigned)CONFIG_ESP_MAIN_TASK_STACK_SIZE, (unsigned)CONFIG_LV_DRAW_THREAD_STACK_SIZE, nav_de_in_psram() ? "PSRAM" : "internal RAM");
@@ -1016,6 +1055,10 @@ void app_main(void)
         nvs_flash_erase();
         nvs_flash_init();
     }
+    rest_level_load();
+    first_room_load();
+    live_allow_load();
+    voices_gpt_load();
 
     // Board basics. Failures are logged; the self-test shows them on screen.
     board_init();
@@ -1044,6 +1087,7 @@ void app_main(void)
     }
     wallclock_init();
     mem_mark("start");
+    call_mem_boot(true);   // who takes the 152 KB standing since boot in every map (31 Dec)
 
     // Same as bsp_display_start(), with the touch turned to match the screen
     // (board.c turns the panel). The touch reads 180 degrees from the panel,
@@ -1199,6 +1243,7 @@ void app_main(void)
     nav_init(lv_screen_active());   // swipe up: tray, swipe down: chat
     mem_mark("nav: status strip");   // (nav_init marks each of its pieces before this)
     watch_init();   // the "waiting on you" queue from the Mac
+    remind_init();
     mem_mark("alerts");
     music_init();   // Sonos, through the Mac (the Music app)
     mem_mark("music");
@@ -1216,7 +1261,8 @@ void app_main(void)
         bsp_display_brightness_set(nav_brightness());
     }
     bsp_display_unlock();
-    if (dark_boot) batlog("screen: an update's restart in the quiet hours, left dark");
+    if (dark_boot) batlog(rested ? "screen: an update's restart, left dark: it was resting" : "screen: an update's restart, left dark: quiet hours");
+    call_mem_boot(false);
     mem_note("after boot"); mem_map("after boot");   // the baseline the pool and Gallery are measured against (26 Dec)
     ESP_LOGI(TAG, "screen up: internal RAM free %u KB (largest block %u KB)",
              (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
@@ -1240,9 +1286,13 @@ void app_main(void)
 #endif
     if (MILESTONE >= 5) mac_status_start();
     if (MILESTONE >= 5) sonos_find_init();   // any music by name (off until switched on)
+#if CONFIG_PUFFS_LIVE_VOICE
+    if (MILESTONE >= 5) month_init();         // before the task that keeps it (31 Dec)
+#endif
     if (MILESTONE >= 5) { live_kit_init(); live_kit_start(); }   // GPT calls with the Mac off (21 Dec)
 #if CONFIG_PUFFS_LIVE_VOICE
     if (MILESTONE >= 5) mycal_init();         // long events for Now and the calendar card, read without the Mac (30 Dec)
+    if (MILESTONE >= 5) ready_init();         // a place ready before anyone asks, the Mac off (31 Dec)
     if (MILESTONE >= 5) mapbox_init();        // the calendar card\'s map and drive time, from Mapbox (30 Dec)
     if (MILESTONE >= 5) mailcal_init();       // Fastmail with the Mac off (29 Dec)
     if (MILESTONE >= 5) house_notes_init();   // the camera notes (22 Dec)
@@ -1361,15 +1411,21 @@ void app_main(void)
         sonos_find_tick();
         music_later_tick();
 #if CONFIG_PUFFS_LIVE_VOICE
+        live_rtc_ready_tick();
+        live_door_tick();
         house_notes_tick();
         home_drawing_tick();   // moving drawings, made ready for the switcher and home
         mailcal_tick();
         mycal_tick();
+        ready_tick();
         mapbox_tick();
         mynotes_tick();
         nest_tick();
 #endif
         voices_gpt_tick();
+        if (live_allow_saving() && !live_busy() && !talk_busy() && !s_ramp && !app_screen_fading() && (s_screen != SCREEN_AWAKE || nav_still())) live_allow_save();
+        if (cam_own_saving() && !live_busy() && !talk_busy() && !s_ramp && !app_screen_fading() && (s_screen != SCREEN_AWAKE || nav_still())) cam_own_save();
+        voice_clip_tick();
         STAGE("events");
         static app_event_t deferred[4];
         static int n_deferred;
@@ -1809,9 +1865,16 @@ void app_main(void)
                     s_cam_from = from;
                 }
                 break;
+            case EV_REMIND:        // (woken above) ...and it rests again as after a camera alert
+                if (!woke_screen) break;
+                batlog("wake: reminder");
+                if (CONFIG_PUFFS_SCREEN_TIMEOUT_SEC * 1000 > CAM_ALERT_MS + 3000)
+                    s_last_activity = now_ms() - CONFIG_PUFFS_SCREEN_TIMEOUT_SEC * 1000 + CAM_ALERT_MS + 3000;
+                break;
             case EV_CHAT_TAP: {   // No / Yes under an alert in Messages: the word is your turn (11 Dec)
                 char tid[24], word[24];
                 if (!nav_chat_take_tap(tid, sizeof(tid), word, sizeof(word))) break;
+                if (remind_tap(tid, word)) break;      // Puffs' own reminder
                 if (live_chat_tap(tid, word)) break;   // in a live call
                 if (!strcmp(word, "Ask") || !strcmp(word, "Tell Puffs")) {   // Ask (or a camera card's Tell Puffs) under an alert: the mic opens, as a press would (11 Dec)
                     ESP_LOGI(TAG, "Ask on %s: listening", tid);
@@ -2136,6 +2199,7 @@ void app_main(void)
                     }
                 }
                 { char u[160]; while (use_log_take(u, sizeof(u))) batlog(u); }   // real-use fps (use_log.h)
+                call_mem_poll(batlog);   // the last talk's order of takes and frees (heap_rec.h)
                 {   // the SD card each minute: the face's reads and the recordings count (23 Dec restart loop: a slow card
                     // and 3,766 old clips in the inbox, and none of it reached the Mac's logs)
                     static int64_t card_at;
@@ -2169,7 +2233,8 @@ void app_main(void)
                     bool st_now = screen_pass_running();
                     if (st_was && !st_now) push_at = -BATLOG_PUSH_EVERY_MS;
                     st_was = st_now;
-                    if (sync_connected() && batlog_push_due(s_push_n + s_batlog_n, BATLOG_PUSH_CAP, now_ms() - push_at, s_push_ok)) {
+                    // (after a check-in: the Mac knows by then who counts the drawings in these lines, month_logic.h)
+                    if (sync_connected() && mac_status_checks() && batlog_push_due(s_push_n + s_batlog_n, BATLOG_PUSH_CAP, now_ms() - push_at, s_push_ok)) {
                         push_at = now_ms();
                         batlog_flush();
                         batlog_push();
@@ -2755,6 +2820,7 @@ void app_main(void)
         cam_alert_tick();
         STAGE("draw");
         draw_tick();
+        remind_tick();
         STAGE("music");
         music_tick();
         STAGE("screen");
@@ -2822,7 +2888,7 @@ void app_main(void)
         // a touch, a button, an alert or any event brings everything back before the loop acts on it
         // Never while the time shows (31 Dec; it did since 30 Dec): asleep, only the touch line tells of a tap, and one that also
         // jolted the motion sensor was taken for a movement and lost
-        bool light = s_dot_light && sync_connected() && now_ms() >= light_hold && !cam_alert_waiting() && !sonos_test_on() &&   // (the silent test looks at each mute four times a second)
+        bool light = s_dot_light && sync_connected() && now_ms() >= light_hold && !rest_level_saving() && !first_room_due() && !cam_alert_waiting() && !sonos_test_on() &&   // (the silent test looks at each mute four times a second)
                      dot_nap_ok(s_screen == SCREEN_OFF, on_battery, dot_since ? now_ms() - dot_since : 0, false, ota_pulling(), dot_idle,
                                 strcmp(ble_state_name(), "off") == 0, (int)lv_display_get_inactive_time(NULL));
         if (light != pwrsleep_light_on()) pwrsleep_light(light);

@@ -14,6 +14,7 @@
 #include "live.h"   // live_busy: a call keeps its memory
 #include "draw.h"   // draw_busy: so does a drawing on its way
 #include "talk.h"
+#include "call_mem.h"
 #include "camplay.h"
 #include "home_drawing.h"
 #include "home_drawing_logic.h"   // hd_id: which drawing home is
@@ -627,7 +628,7 @@ static void anim_start(void)
     if (side < CAM_ALERT_PX) camplay_cap_next(side);
     else { camplay_adopt(s_full); s_full_lent = true; }   // the still in its block is the first of the pair: no third picture
     mem_map("drawing starts");   // what holds PSRAM as it starts (26 Dec)
-    camplay_start(s_vimg, clip, CAMPLAY_FULL, &s_fdsc, 0);
+    camplay_start(s_vimg, clip, CAMPLAY_FULL, &s_fdsc);
     s_playing = camplay_playing(s_vimg);
     if (!s_playing && s_full_lent) {   // not started: the still is ours again, or (taken and given back) gone
         s_full_lent = false;
@@ -2019,6 +2020,7 @@ static bool early_next(void)   // the worker: one more; false: no finger waits f
 static void worker(void *arg)
 {
     (void)arg;
+    call_mem_watch(CALL_MEM_GALLERY, true);
 again:;
     lock();
     bool indexed = s_indexed;
@@ -2162,6 +2164,7 @@ again:;
     if (!more) s_task = NULL;
     bsp_display_unlock();
     if (more) goto again;
+    call_mem_watch(CALL_MEM_GALLERY, false);
     vTaskDeleteWithCaps(NULL);
 }
 

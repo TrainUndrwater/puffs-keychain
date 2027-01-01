@@ -334,8 +334,8 @@ def home_handler(Handler, guard: Guard, plain_token="home", on_ok=None, on_clock
 AWAY_GET = ("/status", "/partial", "/voices", "/watch", "/watch/say", "/place/map",
             "/music", "/music/recents", "/music/rooms", "/music/art", "/music/limits",
             "/camera", "/camera/clip", "/camera/frame", "/camera/app", "/camera/pending")
-AWAY_POST = ("/ask", "/voice", "/model", "/batlog", "/household", "/live/call", "/live/hello", "/live/kit/used",
-             "/camera/mute", "/camera/pause", "/camera/settings", "/music/act", "/music/play", "/music/room")
+AWAY_POST = ("/ask", "/voice", "/model", "/batlog", "/household", "/live/call", "/live/hello",
+             "/camera/mute", "/camera/pause", "/camera/settings", "/camera/mutes", "/music/act", "/music/play", "/music/room", "/music/first")
 AWAY_POST_UNDER = ("/watch/",)
 
 

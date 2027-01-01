@@ -15,7 +15,7 @@ from pathlib import Path
 MAC_LOG = Path("~/Library/Logs/puffs-bridge.log").expanduser()
 MAC_LINE = re.compile(r"\bvnote-mac (id=.*)")
 MAC_WAIT_S = 15 * 60
-REPEATS_FROM = dt.datetime(2026, 12, 26, 15, 0)      # the first note was written four times; fixed at 2:58 PM that day
+REPEATS_FROM = dt.datetime(2026, 12, 26, 15, 0)      # the first note was written four times; fixed that afternoon
 SUMMARY_WORDS = 60                 # shorter notes get none, on purpose
 QUIET_DB, HEARD_DB = -60, -40      # below the first the mic heard nothing; above the second somebody was near it
 

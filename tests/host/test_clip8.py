@@ -28,7 +28,7 @@ STUBS = {
 #define MALLOC_CAP_SPIRAM 1
 #define MALLOC_CAP_INTERNAL 2
 #define MALLOC_CAP_DMA 4
-#define heap_caps_malloc(n, c) malloc(n)
+static inline void *heap_caps_malloc(size_t n, int c) { if ((c & 2) && getenv("NOINT")) abort(); return malloc(n); }
 #define heap_caps_calloc(a, n, c) calloc(a, n)
 #define heap_caps_aligned_alloc(a, n, c) aligned_alloc(a, ((n) + (a) - 1) / (a) * (a))
 #define heap_caps_free(p) free(p)
@@ -172,6 +172,11 @@ class Maker(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertTrue((self.t / "k.2.565").read_bytes() == self.want[2])
 
+    def test_making_holds_no_internal_ram(self):   # 31 Dec: held beside the card driver's own buffer, 16 KB at once
+        p = subprocess.run([str(self.t / "m"), "stream", str(self.t / "big.gif"), str(self.t / "n")], capture_output=True, text=True, env={"NOINT": "1"})
+        self.assertNotEqual(p.returncode, 0)   # (the player's, reading, does: the stop is there and works)
+        self.assertEqual((self.t / "n" / "done").read_text().split()[1:], ["3", "200", "464"])   # every frame was made before it
+
     def test_the_352_px_picture(self):
         self.go("stream", self.t / "big.gif", "h")
         import array
@@ -306,9 +311,9 @@ class Wired(unittest.TestCase):
         self.assertIn("if (!s.idx) s.n = i;", self.C)
         self.assertIn("pf_free(); clip8_read_free(); }", self.C)   # its buffers go with the clip
         self.assertIn("if (talk) clip8_read_free();", self.C)      # held still for a talk: its card buffer is the talk's
-        k = read("clip8.c")   # a talk that begins part way gets the 8 KB back at the next frame, reading or writing
+        k = read("clip8.c")   # a talk that begins part way gets the 8 KB back at the next frame it reads
         self.assertIn("*cap == BUF_BYTES && !calm_iram_take_ok(calm_call_live(live_mem_state()))", k)
-        self.assertEqual(k.count("buf_fit(&"), 2)
+        self.assertEqual(k.count("buf_fit(&"), 1)
         self.assertIn("*idx = got == 4 && n > 0 && side == CLIP8_SIDE;", self.C)   # older drawings: their JPEGs, as before
         self.assertIsNotNone(re.search(r"#define CAM_ALERT_PX\s+464\b", read("cam_alert_logic.h")))   # the frames' own size
 

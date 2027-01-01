@@ -75,6 +75,7 @@ void nav_talk_home_log(void);             // the turn is over: one battery.log l
 void nav_chat_heard(const char *you);
 void nav_chat_say(const char *sentence, int ms);
 void nav_chat_flush(void);   // every word of the answer so far, now
+void nav_chat_live_saved(const char *you, const char *claude);   // a talk's turn into the history: its rows are up already
 void nav_chat_end(const char *you, const char *claude);
 // Puffs' answer is the weather card (frame 'F'): it takes the place of the reply bubble
 void nav_chat_weather(const char *json);
@@ -84,6 +85,7 @@ void nav_chat_card_now(const char *json);   // Now's weather or calendar cell wa
 // your words replace it. lost: its words can't come (the line is down), one line in its place
 void nav_chat_live_wave(void);
 bool nav_chat_live_waiting(void);
+void nav_chat_grew(void);                    // your bubble took its size: still above the bar
 bool nav_chat_live_turn_none(void);          // your next words would start a row of their own
 unsigned nav_chat_live_old_fills(void);      // words put in an earlier turn's waiting bubble, since last asked
 void nav_chat_live_wave_lost(const char *line);
@@ -124,6 +126,7 @@ bool nav_sheet_busy(void);                // any task: a sheet moves or holds it
 bool nav_chat_ready_for_voice(void);      // Messages is open and quiet: hands-free may listen
 void nav_chat_handsfree(bool armed);      // shows the mic badge while it waits for you
 bool nav_chat_open(void);
+void nav_talk_give(void);        // display lock held: a talk short of room gets most of Faces' small pictures; back after it
 // Messages' gradient bands (PUFFS_PURPLE_*): Alerts, the drawer and Voice notes draw the same ones. Held only while a
 // view of them shows (27 Dec, chat_bands_logic.h): take them first at an open; a tick frees them once none shows
 ui_backdrop_t *nav_chat_bands(void);
@@ -190,6 +193,7 @@ void nav_chat_media_drop_all(void);   // any task: every card's pixels go (decod
 int nav_chat_bubble_r(void);          // a text bubble's corner radius (the media bubble's too)
 bool nav_chat_drawing_look(char *want, size_t n);
 bool nav_chat_alert3(const char *id, const char *text, const char *no, const char *yes, const char *ask);
+void nav_chat_reminders_gone(bool (*up)(const char *id));   // those put away elsewhere: their answers go from Messages
 void nav_chat_watch_pills_gone(void);   // a watch answered by voice: its Cancel / Watch it row goes
 bool nav_chat_take_tap(char *id, size_t idn, char *word, size_t wn);
 void nav_chat_tap_inject(const char *id, const char *word);   // as if that pill was tapped (Tell Puffs: "Ask")
@@ -213,6 +217,7 @@ bool nav_take_swipe_hush(void);          // a swipe up asked to stop it
 #define NAV_TAIL_OUT 13   // how far a bubble's tail sticks out past its side
 const lv_image_dsc_t *nav_tail(uint32_t rgb, int radius, bool left);   // iMessage tail, shared
 // Music (music.c): open it on Now playing (the chat's card, a wake while music plays, /api/show "music")
+void nav_on_screen_task(void (*fn)(void *), void *arg);   // done on return; what draws a whole screen, from the main loop: never on its small stack
 void nav_open_music(void);
 void nav_open_music_locked(void);         // the same, display lock already held (home's Sonos button)
 bool nav_music_open(void);

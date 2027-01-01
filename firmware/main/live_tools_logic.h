@@ -5,7 +5,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-typedef enum { LT_NONE, LT_WEATHER, LT_MUSIC, LT_DRAW, LT_MAC_ONLY, LT_TEXT, LT_PLACE, LT_VNOTE, LT_FASTMAIL, LT_NOTES, LT_MEMORY, LT_CAMNOTE } lt_kind_t;   // LT_FASTMAIL: mailcal_logic.h's own names, never from lt_kind. LT_NOTES, LT_MEMORY: mynotes.h. LT_CAMNOTE: house_notes.h
+typedef enum { LT_NONE, LT_WEATHER, LT_MUSIC, LT_DRAW, LT_MAC_ONLY, LT_TEXT, LT_PLACE, LT_VNOTE, LT_FASTMAIL, LT_NOTES, LT_MEMORY, LT_CAMNOTE, LT_FIRST, LT_REMIND, LT_ADD, LT_EDIT, LT_CLAUDE, LT_ALERT } lt_kind_t;   // LT_FASTMAIL: mailcal_logic.h's own names, never from lt_kind. LT_NOTES, LT_MEMORY, LT_ADD, LT_EDIT: mynotes.h. LT_CAMNOTE: house_notes.h. LT_FIRST: first_room.h. LT_REMIND: remind.h
 lt_kind_t lt_kind(const char *name);   // a function tool's name: LT_WEATHER, LT_MUSIC, LT_TEXT, LT_PLACE, LT_VNOTE or LT_NONE
 
 #define LT_CALL_ID_MAX 64
@@ -13,7 +13,7 @@ lt_kind_t lt_kind(const char *name);   // a function tool's name: LT_WEATHER, LT
 #define LT_OUT_MAX     (2 * LT_TEXT_MAX + 256)
 #define LT_LONG_MAX    2600        // ...of a tool that reads something out (lt_long): mail, the calendar
 #define LT_LONG_OUT_MAX (2 * LT_LONG_MAX + 256)
-#define lt_long(kind)  ((kind) == LT_FASTMAIL || (kind) == LT_NOTES || (kind) == LT_MEMORY)
+#define lt_long(kind)  ((kind) == LT_FASTMAIL || (kind) == LT_NOTES || (kind) == LT_MEMORY || (kind) == LT_REMIND || (kind) == LT_ADD || (kind) == LT_EDIT)
 // {"type":"response.item.create", ...function_call_output}. text: any words, escaped here. false: a call_id we won't echo
 bool lt_output(char *out, size_t n, const char *call_id, const char *text);
 
@@ -31,8 +31,11 @@ int lt_yes(const char *words);
 // {"type":"session.commentary.append", "delegation_id", "content"}: a lookup's answer, as the Mac sends it
 bool lt_commentary(char *out, size_t n, const char *delegation_id, const char *text);
 #define LT_NO_MAC_TEXT \
-    "The Mac isn't reachable right now, so reminders, mail, the calendar, notes, lists and the cameras have to wait until it's " \
+    "The Mac isn't reachable right now, so mail, the calendar, notes, lists and the cameras have to wait until it's " \
     "back. Say that in a few words. Puffs still has the weather, the Sonos speakers and drawing, moving pictures too."
+// reminders and timers are nowhere, not on the Mac either: never a promise for when it's back (31 Dec)
+bool lt_reminder(const char *words);   // asks for one, or for the ones there are
+#define LT_REMIND_RULE "Puffs sets reminders and timers itself: call reminder, and say one is set or cancelled only if its result says so. "
 #define LT_NO_LOOKUP_TEXT \
     "The Mac isn't reachable right now, so that can't be looked up. Say that in a few words. Puffs still has the " \
     "weather, the Sonos speakers and drawing, moving pictures too."
@@ -67,8 +70,8 @@ bool lt_commentary(char *out, size_t n, const char *delegation_id, const char *t
 
 // The Mac lost mid-call: the rest of the call uses these (session.update, live.c)
 #define LT_CARRY_HINT \
-    "The Mac isn't reachable now, so reminders, notes, lists, mail, the calendar and the cameras have to wait until it's back; " \
-    "say so in a few words if they ask. Puffs itself has the weather, the Sonos speakers and drawing, moving pictures too: call weather, " \
+    "The Mac isn't reachable now, so notes, lists, mail, the calendar and the cameras have to wait until it's back; " \
+    "say so in a few words if they ask. " LT_REMIND_RULE "Puffs itself has the weather, the Sonos speakers and drawing, moving pictures too: call weather, " \
     "music and draw, and say only what their results say."
 // a list for their screen (22 Dec: a recipe's ingredients and steps): the voice can't carry it, so the
 // list goes to Messages as Puffs' message for that turn (nav_chat_live_text) and GPT says a short version
@@ -91,7 +94,7 @@ bool lt_commentary(char *out, size_t n, const char *delegation_id, const char *t
     "\"hours\":{\"type\":\"string\",\"description\":\"opening hours in a few words, else empty\"}," \
     "\"chips\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"0 to 2 very short tags\"}}," \
     "\"required\":[\"name\",\"address\",\"hours\",\"chips\"],\"additionalProperties\":false},\"strict\":true}"
-#define LT_PLACE_SHOWN "The place card is on their screen. Say one or two short sentences about it; don't read out the address."
+#define LT_PLACE_SHOWN "Its card comes up under your answer. Name the place in it, with your one reason; don't read out the address."
 
 // a voice note: Puffs' own recorder, so it works with the Mac off too (vnotes_app.c vnotes_app_ask)
 #define LT_VNOTE_JSON \
@@ -101,12 +104,31 @@ bool lt_commentary(char *out, size_t n, const char *delegation_id, const char *t
     "\"additionalProperties\":false},\"strict\":true}"
 #define LT_VNOTE_SAID "Recording starts as soon as you stop talking. Say exactly: Recording. I'll write it up when you stop. Nothing more."
 
+// Only with every talk Puffs' own way (live_kit.h live_own_on): what until then only the Mac's tools did in a talk
+#define LT_CLAUDE_TOOL "use_claude"
+#define LT_CLAUDE_JSON \
+    "{\"type\":\"function\",\"name\":\"" LT_CLAUDE_TOOL "\",\"description\":\"Switch Puffs from OpenAI (GPT) to Anthropic (Claude), for " \
+    "everything, from the next time they press talk. Only when they ask to switch to Anthropic or Claude, or to stop using OpenAI or " \
+    "GPT.\",\"parameters\":{\"type\":\"object\",\"properties\":{},\"required\":[],\"additionalProperties\":false},\"strict\":true}"
+#define LT_CLAUDE_SAID "Done: Claude answers from the next time they press talk."
+#define LT_ALERT_TOOL "alert_done"
+#define LT_ALERT_JSON \
+    "{\"type\":\"function\",\"name\":\"" LT_ALERT_TOOL "\",\"description\":\"Take the alert this talk is about off their waiting list: " \
+    "only when they say no to it, or that it's handled.\",\"parameters\":{\"type\":\"object\",\"properties\":{},\"required\":[]," \
+    "\"additionalProperties\":false},\"strict\":true}"
+#define LT_ALERT_SAID "Done: that alert is off their list. Say so in a few words."
+#define LT_ALERT_NOT  "Nothing was changed: no alert to take off the list now."
+
 #define LT_HINT \
-    "Reminders, notes, lists, mail, the calendar, contacts and camera videos need the Mac, which can't be reached now. Only if they " \
+    "The Mac can't be reached now, and notes, lists, mail, the calendar, contacts and camera videos need it. Only if they " \
     "ask for one of those, name it and say it has to wait until the Mac is back; never say it was saved, added, set or sent. " \
-    "Puffs itself has the weather and the Sonos speakers: call weather and music for those, and say " \
+    LT_REMIND_RULE "Puffs itself has the weather and the Sonos speakers: call weather and music for those, and say " \
     "only what their results say. Never say something played or changed unless the result says so. Use a short list " \
     "only when the answer is naturally a list or steps (a recipe: ingredients, then numbered steps; directions; a " \
     "checklist): then call show_text with it, and say in a sentence or two that it's on their screen; never read the list " \
     "out. For ordinary back-and-forth, answer in plain sentences and don't call it. When you name a specific place " \
-    "someone could go to, call show_place with its name and address."
+    "someone could go to, call show_place with its name and address. " \
+    "Your answer is said aloud: 40 words at most. Normally end it with one specific thought of your own: the thing by name and " \
+    "one short reason you confirmed; none after a quick command, thanks or goodnight, or when they're sad. A place is always a " \
+    "real one you were given or found by web search (a town or ZIP code only, never an address, a name or an event), right for " \
+    "who is going and open then; with none, leave going out until they ask. If they go with a place you named, don't search again."

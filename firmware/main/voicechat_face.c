@@ -47,9 +47,12 @@ static const char *TAG = "vchat";
 #define CLOCK_BOT_COL 0x9E9EA8
 
 static lv_obj_t *s_face, *s_clock, *s_pal;
-// the clock's picture: RGB565A8, s_cw x s_ch, rewritten once a minute in s_cmem (made once, at build,
-// for the widest time); s_cbuf is set while there is a picture to draw
-static uint8_t *s_cbuf, *s_cmem, *s_ca;
+// the clock's picture: its alpha only, s_cw x s_ch, and one grey a row (31 Dec: a colour plane held the same grey all along
+// each row, 101 KB), rewritten once a minute in s_cmem (made once, at build, for the widest time); s_cbuf is set while
+// there is a picture to draw
+static uint8_t *s_cbuf, *s_cmem;
+static uint16_t *s_grey;       // s_ch of them, after the alpha
+static lv_image_dsc_t s_cpic;  // the alpha for LVGL, which reads it after the draw callback: only clock_bake writes it
 #define CLOCK_Y (VCF_CLOCK_BASE - (s_lh - CLOCK_FONT.base_line) * VCF_CLOCK_PCT / 100)   // its picture's top on home
 static int s_ink0, s_ink1, s_cgen;   // the ink's rows in it; counts its makings
 static int s_cw, s_ch, s_cmax, s_pmax, s_lh;   // s_ch: the picture's height (the line at VCF_CLOCK_PCT); s_lh: the font's line
@@ -106,16 +109,17 @@ static bool clock_mem(void)
     s_cmax = 4 * wide + s_glyphs[10].adv + 4 * CLOCK_LS + 4;
     s_lh = lv_font_get_line_height(&CLOCK_FONT);
     s_ch = s_lh * VCF_CLOCK_PCT / 100;
-    // the picture at its size: RGB565A8, at most s_cmax * VCF_CLOCK_PCT % wide (memory audit 19 Dec:
-    // 236 -> ~147 KB; the font is drawn straight at this size, no font-size copy)
+    // the picture at its size, at most s_cmax * VCF_CLOCK_PCT % wide (the font is drawn straight at this size, no
+    // font-size copy), then its rows' greys
     s_pmax = s_cmax * VCF_CLOCK_PCT / 100 + 1;
-    s_cmem = heap_caps_malloc((size_t)s_pmax * s_ch * 3, MALLOC_CAP_SPIRAM);
+    const size_t plane = ((size_t)s_pmax * s_ch + 1) & ~(size_t)1;
+    s_cmem = heap_caps_malloc(plane + (size_t)s_ch * sizeof(*s_grey), MALLOC_CAP_SPIRAM);
     if (!s_cmem) {
         ESP_LOGW(TAG, "no room for the clock's picture (tried again in 5 s)");
         use_log("vface: no room for the clock's picture");
         return false;
     }
-    s_ca = s_cmem;   // the digits' alpha as drawn (stride s_pmax), in the colour plane's room until packed
+    s_grey = (uint16_t *)(void *)(s_cmem + plane);
     return true;
 }
 
@@ -126,7 +130,7 @@ static void clock_box(void)   // where it's drawn: its own picture, or over a dr
     lv_obj_set_size(s_clock, s_cw, s_ch);
     lv_obj_set_pos(s_clock, (466 - s_cw) / 2, CLOCK_Y);
 }
-// The clock's picture for s_ctext: the digits' alpha, then the grey gradient over their ink. False
+// The clock's picture for s_ctext: the digits' alpha, then each row's grey, the gradient over their ink. False
 // only if its memory was never made (tried again on the next tick).
 static bool clock_bake(void)
 {
@@ -135,24 +139,20 @@ static bool clock_bake(void)
     if (!*s_ctext) { s_cw = 0; lv_obj_set_size(s_clock, 1, 1); return true; }
     if (!clock_mem()) return false;
     int w = vc_clock_render_scaled(s_ctext, s_glyphs, CLOCK_FONT_BITMAP, CLOCK_LS, s_lh, CLOCK_FONT.base_line,
-                                   VCF_CLOCK_PCT, s_ca, s_pmax);   // 180 px digits at VCF_CLOCK_PCT %
+                                   VCF_CLOCK_PCT, s_cmem, s_pmax);   // 180 px digits at VCF_CLOCK_PCT %
     if (w <= 0) return false;
     int h = s_ch;
-    uint16_t *rgb = (uint16_t *)s_cmem;
-    uint8_t *a = s_cmem + (size_t)w * h * 2;   // RGB565A8 at width w: the colour plane, then the alpha
-    // packed to width w after the colour plane; every time is over half the widest, so w * h * 2 >=
-    // s_pmax * h: what is read is never written over (test_clock_scaled_fits_in_place)
-    if (w * 2 < s_pmax) return false;
-    for (int y = 0; y < h; y++) memcpy(a + (size_t)y * w, s_ca + (size_t)y * s_pmax, (size_t)w);
+    uint8_t *a = s_cmem;   // drawn at stride s_pmax, packed to width w where it is: a row only ever moves towards the start
+    for (int y = 1; y < h; y++) memmove(a + (size_t)y * w, a + (size_t)y * s_pmax, (size_t)w);
     int y0 = h, y1 = -1;   // the ink's rows: the gradient runs over the digits, not the font's line
     for (int y = 0; y < h; y++)
         for (int x = 0; x < w; x++)
             if (a[y * w + x]) { if (y < y0) y0 = y; y1 = y; break; }
-    for (int y = 0; y < h; y++) {
-        uint16_t c = grey_at(y, y0, y1);
-        for (int x = 0; x < w; x++) rgb[y * w + x] = c;
-    }
+    for (int y = 0; y < h; y++) s_grey[y] = grey_at(y, y0, y1);
     s_cw = w;
+    s_cpic = (lv_image_dsc_t){ .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_A8, .w = (uint32_t)w,
+                                           .h = (uint32_t)h, .stride = (uint32_t)w },
+                               .data_size = (uint32_t)(w * h), .data = a };
     s_ink0 = y0;
     s_ink1 = y1;
     s_cgen++;
@@ -184,16 +184,23 @@ static int pal_top_at(int x, int y_max)
     return 466;
 }
 
-static void clock_plain(lv_layer_t *layer, const lv_area_t *at)   // the picture as it is
+// The picture as it is: once for each grey, clipped to its rows (some 20 in all, a few in a strip). The grey is widened as
+// LVGL widens an RGB565 picture's, so an ARGB layer gets the very same pixels
+static void clock_plain(lv_layer_t *layer, const lv_area_t *at)
 {
-    static lv_image_dsc_t d;
-    d = (lv_image_dsc_t){ .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565A8, .w = (uint32_t)s_cw,
-                                      .h = (uint32_t)s_ch, .stride = (uint32_t)s_cw * 2 },
-                          .data_size = (uint32_t)(s_cw * s_ch * 3), .data = s_cbuf };
     lv_draw_image_dsc_t id;
     lv_draw_image_dsc_init(&id);
-    id.src = &d;
-    lv_draw_image(layer, &id, at);
+    id.src = &s_cpic;
+    const lv_area_t clip = layer->_clip_area;
+    for (int y = 0, end; y < s_ch; y = end) {
+        const uint16_t c = s_grey[y];
+        for (end = y + 1; end < s_ch && s_grey[end] == c;) end++;
+        const lv_area_t rows = { at->x1, at->y1 + y, at->x2, at->y1 + end - 1 };
+        if (!lv_area_intersect(&layer->_clip_area, &clip, &rows)) continue;
+        id.recolor = lv_color_make((uint8_t)((c >> 11) * 2106 >> 8), (uint8_t)((c >> 5 & 63) * 1037 >> 8), (uint8_t)((c & 31) * 2106 >> 8));
+        lv_draw_image(layer, &id, at);
+    }
+    layer->_clip_area = clip;
 }
 
 // The rest screen's clock (rest_logic.h): home's own picture, whole (no face in front of it), on the rest cover. Nothing
@@ -302,8 +309,7 @@ static void clock_draw_cb(lv_event_t *e)
         return;
     }
     uint32_t stride = layer->draw_buf->header.stride;
-    const uint16_t *rgb = (const uint16_t *)s_cbuf;
-    const uint8_t *al = s_cbuf + (size_t)s_cw * s_ch * 2;
+    const uint8_t *al = s_cbuf;
     for (int32_t x = c.x1; x <= c.x2; x++) {
         int top = pal_top_at(x, c.y2);
         int y2 = c.y2 < top - 1 ? c.y2 : top - 1;
@@ -312,7 +318,7 @@ static void clock_draw_cb(lv_event_t *e)
             int t = al[i];
             if (!t) continue;
             uint16_t *dp = (uint16_t *)(layer->draw_buf->data + (size_t)(y - layer->buf_area.y1) * stride) + (x - layer->buf_area.x1);
-            uint16_t s = rgb[i], dd = *dp;
+            uint16_t s = s_grey[y - box->coords.y1], dd = *dp;
             if (t >= 255) { *dp = s; continue; }
             int r = (((s >> 11) & 31) * t + ((dd >> 11) & 31) * (255 - t)) / 255;
             int g = (((s >> 5) & 63) * t + ((dd >> 5) & 63) * (255 - t)) / 255;
@@ -322,7 +328,7 @@ static void clock_draw_cb(lv_event_t *e)
         for (int32_t y = y2 < c.y1 ? c.y1 : y2 + 1; s_dim && y <= c.y2; y++) {   // on the way to rest: what the face hides comes through
             const int i = (y - box->coords.y1) * s_cw + (x - box->coords.x1);
             uint16_t *dp = (uint16_t *)(layer->draw_buf->data + (size_t)(y - layer->buf_area.y1) * stride) + (x - layer->buf_area.x1);
-            if (al[i]) *dp = rest_fade_through(*dp, rgb[i], al[i], s_dim);
+            if (al[i]) *dp = rest_fade_through(*dp, s_grey[y - box->coords.y1], al[i], s_dim);
         }
     }
 }
@@ -574,7 +580,7 @@ void vcface_set_look(const vcf_look_t *l) { look_set(l, false); }
 void vcface_set_look_later(const vcf_look_t *l) { look_set(l, true); }
 void vcface_clock(hp_clock_t *c, const vcf_look_t *l)
 {
-    *c = (hp_clock_t){ .a = s_cbuf ? s_cbuf + (size_t)s_cw * s_ch * 2 : NULL, .w = s_cw, .h = s_ch, .x = (466 - s_cw) / 2,
+    *c = (hp_clock_t){ .a = s_cbuf, .w = s_cw, .h = s_ch, .x = (466 - s_cw) / 2,
                        .y = CLOCK_Y, .y0 = s_ink0, .y1 = s_ink1, .top = l->clock_top, .bot = l->clock_bot };
     if (!l->over || !c->a) return;
     if (s_shade_gen != s_cgen) { hp_shade_make(c, s_shade, s_shade_tmp); s_shade_gen = s_cgen; }   // once a minute

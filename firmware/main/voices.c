@@ -15,9 +15,17 @@
 #include "audio.h"
 #include "talk.h"
 #include "nvs.h"
+#include "nav.h"
 #include "live.h"
 #include "live_app.h"
+#include "live_kit.h"
+#include "mac_status.h"
+#include "ai_choice_logic.h"
 #include "live_logic.h"   // LIVE_AGAIN_MAX_MS
+#include "voice_clip.h"
+#include "mac_status.h"
+#include "use_log.h"
+#include "esp_random.h"
 #include <stdlib.h>
 #include "sdkconfig.h"
 
@@ -144,73 +152,71 @@ static void pick_task(void *arg)
 }
 #endif
 
-// The main switch, Mac + Claude or GPT (21 Dec). The Mac holds it: it runs mail,
-// watches and cameras by it too. Here is only what the Mac last said, kept over a restart for before the first check-in
-static volatile int s_gpt = -1, s_gpt_want = -1;   // want: asked for, the Mac hasn't answered
-static volatile bool s_moved, s_mac_has_it;       // moved: a GPT picked here before the Mac had the switch was handed over (once)
+// The main switch, Mac + Anthropic or OpenAI: Puffs' own setting (31 Dec, ai_choice_logic.h), so it works with the Mac off. The Mac
+// runs mail, watches and cameras by it too: told when a check-in of its says otherwise (POST /model), never the other way round
+#if CONFIG_PUFFS_LIVE_VOICE && CONFIG_PUFFS_MILESTONE >= 5
+static ai_choice_t s_ai = { .mac = -1 };
+static portMUX_TYPE s_ai_mux = portMUX_INITIALIZER_UNLOCKED;
 static volatile unsigned s_gpt_rev;
-#if CONFIG_PUFFS_LIVE_VOICE
-static void model_ask(bool on);
-#endif
-static char s_gpt_say[120];
-bool voices_gpt(void)
-{
-#if CONFIG_PUFFS_LIVE_VOICE
-    if (s_gpt < 0) {
-        nvs_handle_t n;
-        uint8_t v = 0;
-        if (nvs_open("puffs", NVS_READONLY, &n) == ESP_OK) { nvs_get_u8(n, "gptvoice", &v); nvs_close(n); }
-        s_gpt = v == 1;
-    }
-    return s_gpt == 1;
-#else
-    return false;
-#endif
-}
+static volatile ai_say_t s_ai_say;
+static const char *const AI_SAY[] = {
+    [AI_SAY_NONE] = "",
+    [AI_SAY_NOT_SAVED] = "Couldn't save that on Puffs yet. Trying again.",
+    [AI_SAY_NO_WIFI] = "Set here. It's used once Wi-Fi is back.",
+    [AI_SAY_CLAUDE_NO_MAC] = "Set here. Anthropic answers through your Mac, which isn't answering now.",
+    [AI_SAY_GPT_NO_MAC] = "Set here. OpenAI still answers when you talk. The rest waits for your Mac.",
+    [AI_SAY_GPT_NO_KEY] = "Set here. Puffs has no OpenAI key yet: it gets one from your Mac.",
+    [AI_SAY_REFUSED] = "Set here, but your Mac couldn't switch. Its part stays as it was.",
+};
+static int64_t ai_ms(void) { return esp_timer_get_time() / 1000; }
+bool voices_gpt(void) { return s_ai.gpt; }
 unsigned voices_gpt_rev(void) { return s_gpt_rev; }
-const char *voices_gpt_say(void) { return s_gpt_want == 1 ? "Switching to OpenAI" : s_gpt_want == 0 ? "Switching to Mac + Anthropic" : s_gpt_say; }
-void voices_gpt_from_mac(bool on)      // any task, so nothing is saved here (voices_gpt_tick does)
+const char *voices_gpt_say(void) { return AI_SAY[s_ai_say]; }
+void voices_gpt_load(void)
 {
-    s_mac_has_it = true;
-    if (!s_moved || s_gpt_want >= 0 || s_gpt == on) return;   // being changed here: the Mac's answer to that decides
-    s_gpt = on;
-    s_gpt_say[0] = 0;
-    s_gpt_rev++;
-}
-void voices_gpt_tick(void)             // the main task: a task with its stack in PSRAM can't write flash
-{
-#if CONFIG_PUFFS_LIVE_VOICE
-    static int saved = -1;
-    static bool read, kept;            // is the hand-over done, and is that saved
-    nvs_handle_t m;
-    if (!read) {
-        uint8_t v = 0;
-        if (nvs_open("puffs", NVS_READONLY, &m) == ESP_OK) { nvs_get_u8(m, "gptmoved", &v); nvs_close(m); }
-        read = true;
-        kept = v == 1;
-        s_moved = kept || !voices_gpt();   // nothing picked here: nothing to hand over
-    }
-    if (!s_moved && s_mac_has_it) {        // each check-in until the Mac has answered
-        s_mac_has_it = false;
-        model_ask(true);
-    }
-    if (s_moved && !kept) {
-        if (nvs_open("puffs", NVS_READWRITE, &m) == ESP_OK) { nvs_set_u8(m, "gptmoved", 1); nvs_commit(m); nvs_close(m); }
-        kept = true;
-    }
-    int now = voices_gpt();
-    if (now == saved) return;
     nvs_handle_t n;
-    uint8_t v = 0;
-    if (nvs_open("puffs", NVS_READWRITE, &n) == ESP_OK) {
+    uint8_t v = 0, own = 0;
+    if (nvs_open("puffs", NVS_READONLY, &n) == ESP_OK) {
         nvs_get_u8(n, "gptvoice", &v);
-        if (v != now) { nvs_set_u8(n, "gptvoice", now); nvs_commit(n); }
+        nvs_get_u8(n, "gptmoved", &own);
         nvs_close(n);
     }
-    saved = now;
-#endif
+    portENTER_CRITICAL(&s_ai_mux);
+    ai_load(&s_ai, v, own);
+    portEXIT_CRITICAL(&s_ai_mux);
 }
-#if CONFIG_PUFFS_LIVE_VOICE && CONFIG_PUFFS_MILESTONE >= 5
+void voices_gpt_from_mac(bool on)      // any task, so nothing is saved here (voices_gpt_tick does)
+{
+    portENTER_CRITICAL(&s_ai_mux);
+    const bool was = s_ai.gpt;
+    ai_mac_said(&s_ai, on);
+    if (s_ai.gpt != was) s_gpt_rev++;
+    portEXIT_CRITICAL(&s_ai_mux);
+}
+void voices_ask_gpt(bool on)           // any task, as above
+{
+    portENTER_CRITICAL(&s_ai_mux);
+    const bool moved = ai_pick(&s_ai, on);
+    if (moved) s_gpt_rev++;
+    portEXIT_CRITICAL(&s_ai_mux);
+    if (moved) ESP_LOGI(TAG, "main switch: %s, picked on Puffs", on ? "GPT" : "Claude");
+}
+static volatile int s_pick_id;         // the Mac app's last pick taken (this boot)
+void voices_gpt_picked(int id, const char *use)
+{
+    const bool gpt = !strcmp(use, "gpt");
+    if (id == s_pick_id || (!gpt && strcmp(use, "claude"))) return;   // offered until this id is back there: a change made here since stays
+    voices_ask_gpt(gpt);
+    s_pick_id = id;
+    storage_event("main switch: %s, picked in the Mac's app", gpt ? "GPT" : "Claude");
+}
+void voices_gpt_report(char *url, size_t n)
+{
+    const size_t k = strlen(url);
+    if (!s_ai.own) return;             // nothing decided here yet
+    int m = snprintf(url + k, n - k, "%cai=%s", strchr(url, '?') ? '&' : '?', voices_gpt() ? "gpt" : "claude");
+    if (s_pick_id && m > 0 && k + m < n) snprintf(url + k + m, n - k - m, "&pick=%d", s_pick_id);
+}
 static void model_task(void *arg)
 {
     bool want = arg != NULL;
@@ -224,32 +230,65 @@ static void model_task(void *arg)
     if (c) esp_http_client_cleanup(c);
     sync_http_done(&seal);
     cJSON *j = got > 0 ? cJSON_Parse(buf) : NULL;
-    const char *now = cJSON_GetStringValue(cJSON_GetObjectItem(j, "now")), *say = cJSON_GetStringValue(cJSON_GetObjectItem(j, "say"));
-    bool ok = now && !strcmp(now, want ? "gpt" : "claude");
-    if (ok) s_gpt = want;
-    else snprintf(s_gpt_say, sizeof(s_gpt_say), "%s", now && say ? say : "Your Mac didn't answer, so nothing changed.");
-    ESP_LOGI(TAG, "main switch: %s %s", want ? "GPT" : "Claude", ok ? "on" : "not set");
+    const char *now = cJSON_GetStringValue(cJSON_GetObjectItem(j, "now"));
+    portENTER_CRITICAL(&s_ai_mux);
+    ai_ask_done(&s_ai, want, now, ai_ms());
+    const bool refused = s_ai.refused;
+    portEXIT_CRITICAL(&s_ai_mux);
+    ESP_LOGI(TAG, "main switch: %s, the Mac %s", want ? "GPT" : "Claude", !now ? "didn't answer" : refused ? "refused" : "has it");
     cJSON_Delete(j);
     heap_caps_free(buf);
-    if (now) s_moved = true;           // the Mac has answered, yes or no: from here on it decides
-    s_gpt_want = -1;
-    s_gpt_rev++;
     vTaskDeleteWithCaps(NULL);
 }
-static void model_ask(bool on)
+static void ai_save(void)
 {
-    if (s_gpt_want >= 0) return;
-    s_gpt_say[0] = 0;
-    s_gpt_want = on;
-    s_gpt_rev++;
-    if (xTaskCreatePinnedToCoreWithCaps(model_task, "model", 6144, on ? (void *)1 : NULL, 4, NULL, 0, MALLOC_CAP_SPIRAM) != pdPASS) s_gpt_want = -1;
+    const bool gpt = s_ai.gpt, again = s_ai.save_failed;
+    nvs_handle_t n;
+    esp_err_t e = nvs_open("puffs", NVS_READWRITE, &n);
+    if (e == ESP_OK) {
+        e = nvs_set_u8(n, "gptvoice", gpt);
+        if (e == ESP_OK) e = nvs_set_u8(n, "gptmoved", AI_KEPT_OWN);   // last: without it the value is only the Mac's
+        if (e == ESP_OK) e = nvs_commit(n);
+        nvs_close(n);
+    }
+    portENTER_CRITICAL(&s_ai_mux);
+    ai_save_done(&s_ai, gpt, e == ESP_OK, ai_ms());
+    portEXIT_CRITICAL(&s_ai_mux);
+    if (e != ESP_OK && !again) storage_event("main switch: not kept (%d), tried again every %d s", (int)e, AI_SAVE_AGAIN_MS / 1000);
+    else if (e == ESP_OK) storage_event("main switch: %s kept on Puffs", gpt ? "GPT" : "Claude");
 }
-void voices_ask_gpt(bool on) { if (on != voices_gpt()) model_ask(on); }
+void voices_gpt_tick(void)             // the main task: a task with its stack in PSRAM can't write flash
+{
+    if (!talk_busy() && !live_busy()) {   // neither a flash write nor a request while a talk starts or runs
+        if (ai_save_due(&s_ai, ai_ms()) && nav_still()) ai_save();   // (a flash write holds up drawing)
+        if (sync_connected() && !mac_known_offline()) {
+            portENTER_CRITICAL(&s_ai_mux);
+            const bool ask = ai_ask_due(&s_ai, ai_ms()), gpt = s_ai.gpt;
+            if (ask) s_ai.asking = true;
+            portEXIT_CRITICAL(&s_ai_mux);
+            if (ask && xTaskCreatePinnedToCoreWithCaps(model_task, "model", 6144, gpt ? (void *)1 : NULL, 4, NULL, 0, MALLOC_CAP_SPIRAM) != pdPASS) {
+                portENTER_CRITICAL(&s_ai_mux);
+                ai_ask_done(&s_ai, gpt, NULL, ai_ms());
+                portEXIT_CRITICAL(&s_ai_mux);
+            }
+        }
+    }
+    const ai_say_t say = ai_say(&s_ai, sync_connected(), mac_online(), live_kit_have());
+    if (say != s_ai_say) { s_ai_say = say; s_gpt_rev++; }
+}
 #else
+bool voices_gpt(void) { return false; }
+unsigned voices_gpt_rev(void) { return 0; }
+const char *voices_gpt_say(void) { return ""; }
+void voices_gpt_load(void) {}
+void voices_gpt_from_mac(bool on) { (void)on; }
 void voices_ask_gpt(bool on) { (void)on; }
+void voices_gpt_picked(int id, const char *use) { (void)id; (void)use; }
+void voices_gpt_report(char *url, size_t n) { (void)url; (void)n; }
+void voices_gpt_tick(void) {}
 #endif
 
-// A GPT voice's hello (owner's mock-up, 21 Dec: a tap plays a short sample). The Mac keeps each one after
+// A GPT voice's hello (21 Dec: a tap plays a short sample). The Mac keeps each one after
 // its first time, which is a short paid call: so one request at a time, and never again while one waits
 static volatile int s_hello = -1, s_hello_phase;
 int voices_hello_pending(void) { return s_hello; }
@@ -261,20 +300,27 @@ static void hello_task(void *arg)
     const int cap = 16000 * 2 * 8;
     char *clip = heap_caps_malloc(cap, MALLOC_CAP_SPIRAM);
     for (;;) {
+        const char *id = live_voice_id();
         char path[48];
         int64_t t0 = esp_timer_get_time();
-        snprintf(path, sizeof(path), "/live/hello?voice=%s", live_voice_id());
+        snprintf(path, sizeof(path), "/live/hello?voice=%s", id);
+        char words[4];
+        int16_t *card = NULL;              // from the card once it's there (31 Dec): the Mac isn't asked
+        int got = clip ? voice_clip_load(id, VC_HELLO, words, sizeof(words), &card) * 2 : 0, k;
+        const bool mine = card != NULL;
+        if (mine) memcpy(clip, card, got);
+        heap_caps_free(card);
         sync_seal_t *seal = NULL;
-        esp_http_client_handle_t c = client(path, HTTP_METHOD_POST, &seal);
+        esp_http_client_handle_t c = mine ? NULL : client(path, HTTP_METHOD_POST, &seal);
         if (c) esp_http_client_set_timeout_ms(c, 35000);   // the first time, the Mac has it made
-        int got = 0, k;
         if (c && clip && esp_http_client_open(c, 0) == ESP_OK && esp_http_client_fetch_headers(c) >= 0 &&
             esp_http_client_get_status_code(c) == 200)
             while (got < cap && (k = sync_http_read(c, seal, clip + got, cap - got)) > 0) got += k;
+        const bool whole = c && got && sync_http_complete(seal);
         if (c) esp_http_client_cleanup(c);
         sync_http_done(&seal);
         bool free_to_play = !talk_busy() && !live_busy() && !audio_incognito();
-        storage_event("hello: %s, %d ms of sound after %d ms, %s", live_voice_name(s_hello), got / 32, (int)((esp_timer_get_time() - t0) / 1000),
+        storage_event("hello: %s, %d ms of sound%s after %d ms, %s", live_voice_name(s_hello), got / 32, mine ? " from the card" : "", (int)((esp_timer_get_time() - t0) / 1000),
                       got < 2 ? "nothing came" : s_hello_next >= 0 ? "another was tapped" : free_to_play ? "playing" : "not played: a call or Silent");
         if (got < 2) {
             snprintf(s_fail, sizeof(s_fail), "Couldn't play %s", live_voice_name(s_hello));
@@ -285,6 +331,7 @@ static void hello_task(void *arg)
             audio_play((const int16_t *)clip, got / 2);
             audio_speaker_sample(false);
         }
+        if (whole) voice_clip_keep(id, VC_HELLO, "", (const int16_t *)clip, got / 2);
         int next = s_hello_next;
         s_hello_next = -1;
         if (next < 0 || !free_to_play) break;
@@ -297,21 +344,22 @@ static void hello_task(void *arg)
 }
 // A say-again line from the Mac (/live/again): its number and words, and its sound unless text_only (16 kHz PCM in
 // PSRAM, *pcm, the caller frees). Samples, 0 for words alone, -1 when none came (no Mac, none made, no memory)
-int voices_again_fetch(const char *skip, bool text_only, char *words, int wcap, int *num, int16_t **pcm)
+static int again_from_mac(const char *voice, const char *skip, bool text_only, char *words, int wcap, int *num, int16_t **pcm, bool *whole)
 {
-    *pcm = NULL; *num = -1; words[0] = 0;
+    *pcm = NULL; *num = -1; words[0] = 0; *whole = false;
     if (!sync_connected()) return -1;
     const int cap = 16000 * 2 * LIVE_AGAIN_MAX_MS / 1000 + 256;
     char *buf = heap_caps_malloc(cap, MALLOC_CAP_SPIRAM);
     if (!buf) return -1;
     char path[96];
-    snprintf(path, sizeof(path), "/live/again?voice=%s&skip=%s%s", live_voice_id(), skip, text_only ? "&text=1" : "");
+    snprintf(path, sizeof(path), "/live/again?voice=%s&skip=%s%s", voice, skip, text_only ? "&text=1" : "");
     sync_seal_t *seal = NULL;
     esp_http_client_handle_t c = client(path, HTTP_METHOD_POST, &seal);
     int got = 0, k;
     if (c && esp_http_client_open(c, 0) == ESP_OK && esp_http_client_fetch_headers(c) >= 0 &&
         esp_http_client_get_status_code(c) == 200)
         while (got < cap && (k = sync_http_read(c, seal, buf + got, cap - got)) > 0) got += k;
+    *whole = c && got && sync_http_complete(seal);
     if (c) esp_http_client_cleanup(c);
     sync_http_done(&seal);
     char *nl = got > 2 ? memchr(buf, '\n', got < 300 ? got : 300) : NULL;
@@ -325,6 +373,54 @@ int voices_again_fetch(const char *skip, bool text_only, char *words, int wcap, 
     memmove(buf, nl + 1, bytes);       // (aligned for int16 again)
     *pcm = (int16_t *)buf;
     return bytes / 2;
+}
+// The same from the card or the Mac. The Mac only while it may have a line the card doesn't: a new one costs a short paid
+// call there and a request may start that, so nothing is asked ahead; the card fills as lines are needed (31 Dec)
+static struct { char voice[16], words[VC_WORDS]; int num, n; } s_fresh;   // the line just come, not on the card yet (one "again" task at a time)
+static char s_no_more[16];                // this voice: the Mac had nothing the card doesn't, this boot
+int voices_again_fetch(const char *skip, bool text_only, char *words, int wcap, int *num, int16_t **pcm)
+{
+    const char *voice = live_voice_id();
+    int last = -1, before = -1, i;
+    sscanf(skip, "%d,%d", &last, &before);
+    *pcm = NULL; *num = -1; words[0] = 0; s_fresh.n = 0;
+    uint32_t have = voice_clip_mask(voice);
+    if (!have || (!text_only && have != VC_ALL && strcmp(s_no_more, voice) && mac_online() && !sync_away())) {
+        char more[64];
+        bool whole;
+        int k = snprintf(more, sizeof(more), "%s", skip);
+        for (i = 0; i < VC_LINES; i++) if (have >> i & 1) k += snprintf(more + k, sizeof(more) - k, ",%d", i);
+        int n = again_from_mac(voice, more, text_only, words, wcap, num, pcm, &whole);
+        const bool there = n > 0 && *num >= 0 && *num < VC_LINES && (have >> *num & 1);
+        if (n > 0 && !there && whole) {
+            snprintf(s_fresh.voice, sizeof(s_fresh.voice), "%s", voice);
+            snprintf(s_fresh.words, sizeof(s_fresh.words), "%s", words);
+            s_fresh.num = *num < VC_LINES ? *num : -1;
+            s_fresh.n = n;
+        }
+        if (!there && (n >= 0 || !have)) return n;   // (0 with a blank: the Mac holds it back)
+        if (there) snprintf(s_no_more, sizeof(s_no_more), "%s", voice);
+        heap_caps_free(*pcm);
+        *pcm = NULL;
+    }
+    const int kept = __builtin_popcount(have);
+    while ((i = voice_clip_choose(have, last, before, esp_random())) >= 0) {
+        int n = voice_clip_load(voice, i, words, wcap, text_only ? NULL : pcm);
+        if (n > 0) {
+            use_log("say-again line %d from the card (%d there)", i, kept);
+            *num = i;
+            return text_only ? 0 : n;
+        }
+        have &= ~(1u << i);
+    }
+    *num = -1;
+    words[0] = 0;
+    return -1;
+}
+void voices_again_done(const int16_t *pcm)
+{
+    if (pcm && s_fresh.n) voice_clip_keep(s_fresh.voice, s_fresh.num, s_fresh.words, pcm, s_fresh.n);
+    s_fresh.n = 0;
 }
 
 void voices_gpt_hello(int i)
@@ -344,6 +440,7 @@ void voices_gpt_hello(int i)
 void voices_gpt_hello(int i) { (void)i; }
 int voices_again_fetch(const char *skip, bool text_only, char *words, int wcap, int *num, int16_t **pcm)
 { (void)skip; (void)text_only; (void)wcap; words[0] = 0; *num = -1; *pcm = NULL; return -1; }
+void voices_again_done(const int16_t *pcm) { (void)pcm; }
 #endif
 
 void voices_refresh(void)

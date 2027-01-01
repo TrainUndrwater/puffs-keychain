@@ -14,6 +14,8 @@ FONTS = ("inter_semibold_26.c", "inter_semibold_24.c", "inter_semibold_20.c", "i
 def program():
     a = APP.index("static char s_ask[")
     helpers = APP[APP.index("static lv_obj_t *label("):APP.index("static void set_dsc(")]
+    refill = APP[APP.index("static void refill("):]
+    helpers += "static void fill(int k);\n" + refill[:refill.index("\n}\n") + 3]
     return '''#include "lvgl.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -27,6 +29,7 @@ def program():
 #define PG_NOTES 0
 LV_FONT_DECLARE(inter_semibold_26) LV_FONT_DECLARE(inter_semibold_20)
 static lv_obj_t *s_page[1];
+static void ui_sheet_title(lv_obj_t *o) {}   // its fade: test_sheet_title.py
 static bool s_open = true;
 static house_t s_h;
 static int house_notes_copy(house_t *o) { *o = s_h; return o->n; }

@@ -26,6 +26,8 @@ bool lt_forecast_card(char *out, size_t n);
 // left: the rooms the Mac left out to ask about first ("Den|Loft"), or NULL
 void live_tools_find(const char *id, const char *room, const char *query, const char *left, bool take);   // take: even off a TV that is on
 void live_tools_include(const char *id, bool yes, bool own, const char *said);   // the answer to that question ('L' "include"), answered to the Mac too. own: the Mac found it in their words; else said: those
+void live_tools_first(const char *id, const char *action, const char *room);   // the room music starts in first, asked through the Mac ('L' "first"): set here, answered to the Mac
+void live_tools_remind(const char *id, const char *action, const char *when, const char *what);   // a reminder or timer asked for through the Mac ('L' "remind"): kept here, answered to the Mac
 void live_tools_go_on(const char *id);   // "play" with no music named, heard by the Mac's GPT ('L' "go_on"): music_ask_go_on, answered to the Mac ("none": neither)
 bool live_tools_busy(void);         // asked for and not yet handed over
 // the next result's event, yours to free (heap_caps_free); NULL: none ready. more: a function's output, so GPT is told

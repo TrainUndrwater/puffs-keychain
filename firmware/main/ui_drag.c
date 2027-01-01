@@ -235,8 +235,39 @@ static void st_cb(lv_event_t *e)
     s_st_mode = 0;
 }
 
+// The title's own opacity (no layer: LVGL hands it down to the label). Asked for by place, so it is right after a scroll, a page put in
+// the list's place or a new layout alike
+#define SHEET_TITLE LV_OBJ_FLAG_USER_2
+#define TITLE_HALF  11   // the middle of its line to the top of its capitals
+#define TITLE_FADE  14   // px over which it goes; at rest it is clear of that
+void ui_sheet_title(lv_obj_t *o) { lv_obj_add_flag(o, SHEET_TITLE); }
+static lv_obj_t *title_in(lv_obj_t *o, int deep)
+{
+    for (int i = 0, seen = 0; i < (int)lv_obj_get_child_count(o) && seen < 3; i++) {
+        lv_obj_t *c = lv_obj_get_child(o, i);
+        if (lv_obj_has_flag(c, LV_OBJ_FLAG_HIDDEN)) continue;
+        seen++;
+        if (lv_obj_has_flag(c, SHEET_TITLE)) return c;
+        lv_obj_t *t = deep ? title_in(c, deep - 1) : NULL;
+        if (t) return t;
+    }
+    return NULL;
+}
+static void title_cb(lv_event_t *e)
+{
+    lv_obj_t *t = title_in(lv_event_get_current_target(e), 1);
+    if (!t) return;
+    lv_area_t a;
+    lv_obj_get_coords(t, &a);
+    const int over = (a.y1 + a.y2) / 2 - TITLE_HALF - (UI_SHEET_GRAB_Y + UI_SHEET_GRAB_H + 2);
+    const lv_opa_t v = over <= 0 ? LV_OPA_TRANSP : over >= TITLE_FADE ? LV_OPA_COVER : over * LV_OPA_COVER / TITLE_FADE;
+    if (lv_obj_get_style_opa(t, 0) != v) lv_obj_set_style_opa(t, v, 0);
+}
+
 void ui_scroll_rubber(lv_obj_t *list)
 {
+    lv_obj_add_event_cb(list, title_cb, LV_EVENT_SCROLL, NULL);
+    lv_obj_add_event_cb(list, title_cb, LV_EVENT_LAYOUT_CHANGED, NULL);
     lv_obj_add_flag(list, LV_OBJ_FLAG_SCROLL_ELASTIC);
     lv_obj_add_event_cb(list, rb_cb, LV_EVENT_SCROLL, NULL);
     lv_obj_add_event_cb(list, rb_cb, LV_EVENT_SCROLL_BEGIN, NULL);

@@ -53,6 +53,7 @@ typedef enum {
     EV_CHAT_TAP,         // a No / Yes pill under a Puffs message was tapped (nav_chat_take_tap)
     EV_CAMERA_WAKE,      // a camera alert while plugged in: wake the screen for it (cam_alert.c)
     EV_HW_VOL,          // Messages' buttons as volume (hw_volume.h): arg HWVOL_EV_UP / DOWN / DONE / UNDO
+    EV_REMIND,          // a reminder went off: wake the screen for it (remind.c)
 } app_event_type_t;
 
 typedef enum { REC_NOTE = 0, REC_AMBIENT = 1 } rec_kind_t;

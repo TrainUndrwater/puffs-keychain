@@ -21,8 +21,12 @@
 #include "motion.h"
 #include "wake_touch_logic.h"
 #include "power.h"
+#include "remind.h"
+#include "remind_logic.h"
 #include "sprites.h"
 #include "use_log.h"
+#include "wallclock.h"
+#include <time.h>
 
 static const char *TAG = "sleep";
 
@@ -36,6 +40,7 @@ static const char *TAG = "sleep";
 #endif
 
 RTC_DATA_ATTR static uint32_t s_sleeps;   // survives deep sleep, for the log
+RTC_DATA_ATTR static int64_t s_due;       // the next reminder (remind_next), 0: none. Kept through the looks for USB power
 
 static void arm_and_sleep(void)
 {
@@ -47,7 +52,8 @@ static void arm_and_sleep(void)
     rtc_gpio_pulldown_en(PIN_IMU);
     esp_sleep_enable_ext1_wakeup_io(low_pins, ESP_EXT1_WAKEUP_ANY_LOW);
     esp_sleep_enable_ext0_wakeup(PIN_IMU, 1);
-    if (USB_CHECK_MIN > 0) esp_sleep_enable_timer_wakeup((uint64_t)USB_CHECK_MIN * 60 * 1000000ULL);
+    const int64_t s = rl_deep_s(s_due, time(NULL), USB_CHECK_MIN * 60);   // or just before the next reminder
+    if (s > 0) esp_sleep_enable_timer_wakeup((uint64_t)s * 1000000ULL);
     s_sleeps++;
     esp_deep_sleep_start();
 }
@@ -67,8 +73,11 @@ wake_reason_t pwrsleep_boot(void)
     rtc_gpio_deinit(PIN_IMU);
     if (why == WAKE_TIMER) {
         power_status_t p = power_read();
-        if (p.ok && !p.usb) arm_and_sleep();   // still on battery: back to sleep
-        ESP_LOGI(TAG, "USB power arrived while asleep: staying up");
+        // the chip's own clock drifts in hours of deep sleep: near the time, the clock chip's is read
+        if (s_due && s_due - time(NULL) < 30 * 60) wallclock_init();
+        const bool up = rl_deep_up(s_due, time(NULL));
+        if (p.ok && !p.usb && !up) arm_and_sleep();   // still on battery: back to sleep
+        ESP_LOGI(TAG, "%s: staying up", up ? "a reminder is due" : "USB power arrived while asleep");
     } else if (why != WAKE_POWER_ON) {
         ESP_LOGI(TAG, "woke from deep sleep #%lu (%s)", (unsigned long)s_sleeps,
                  why == WAKE_MOTION ? "motion" : "button or tap");
@@ -252,5 +261,6 @@ void pwrsleep_now(void)
     board_display_sleep();       // panel off and into its own sleep mode
     motion_prepare_sleep();      // wake on a real pick-up, not every sway
     vTaskDelay(pdMS_TO_TICKS(50));
+    s_due = remind_next();
     arm_and_sleep();
 }

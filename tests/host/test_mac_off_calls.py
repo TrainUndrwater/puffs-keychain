@@ -43,6 +43,7 @@ int main(void) {
     assert(live_mac_wait_ms(false) == LIVE_CONNECT_MS);          /* no kit: as before */
     assert(live_try_mac(false, true) && live_try_mac(true, false) && live_try_mac(false, false));
     assert(!live_try_mac(true, true));                           /* known off, kit kept: straight to OpenAI */
+    assert(live_own_way(true, true, false) && !live_own_way(false, true, false) && !live_own_way(true, false, false) && !live_own_way(true, true, true));
     assert(live_go_solo(MAC_UNREACHED, true, false));
     assert(!live_go_solo(MAC_ANSWERED, true, false));            /* it answered: it may have a paid session open */
     assert(!live_go_solo(MAC_UNREACHED, false, false));          /* no kit */
@@ -128,7 +129,7 @@ class NoKeyInLogs(unittest.TestCase):
         self.assertIn("if (key) memset((char *)key, 0, strlen(key));", lk)   # cJSON's copy zeroed before it's freed
         self.assertIn("memset(body, 0, BODY_MAX + 1);", lk)
         lv = read("live.c")
-        self.assertIn("memset(bearer, 0, KIT_KEY_MAX + 8);", lv)               # the header line, zeroed at once
+        self.assertIn("memset(b, 0, KIT_KEY_MAX + 8);", lv)               # the header line, zeroed at once
         self.assertIn("if (key) memset(key, 0, KIT_KEY_MAX + 1);", lv)
 
 
@@ -148,25 +149,50 @@ class Hooks(unittest.TestCase):
         self.assertIn("MALLOC_CAP_SPIRAM", body(lk, "void live_kit_start(void)"))
         # flash is written only on the main task (a PSRAM stack can't)
         tick = body(lk, "void live_kit_tick(void)")
-        self.assertEqual(lk.count("nvs_set_"), tick.count("nvs_set_"))
+        own = body(lk, "static void own_save(void)")
+        self.assertEqual(lk.count("nvs_set_"), tick.count("nvs_set_") + own.count("nvs_set_"))
         self.assertEqual(lk.count("nvs_erase_key"), tick.count("nvs_erase_key"))
         m = read("main.c")
         self.assertIn("live_chat_tick();\n        live_kit_tick();", m)
         self.assertIn("live_kit_init(); live_kit_start();", m)
         self.assertIn("live_kit_nudge();   // after a call through the Mac", read("live.c"))
 
-    def test_no_usage_goes_back_to_the_mac(self):   # owner: no need for the Mac
+    def test_no_talk_goes_back_to_the_mac(self):   # (31 Dec: the month's sum of money alone, mac_status.c, test_month_count.py)
         for f in ("live_kit.c", "live.c", "live_kit_logic.c", "live_kit_logic.h"):
             self.assertNotIn("/live/kit/used", read(f), f)
             self.assertNotIn("kit_used", read(f), f)
 
     def test_fallback_in_run_call(self):
         rc = body(read("live.c"), "static bool run_link(char *sdp, int64_t began)")
-        self.assertIn("if (!live_try_mac(mac_known_offline(), kit) && live_go_solo(MAC_UNREACHED, kit, sync_away())) {", rc)
+        self.assertIn("if ((own || s_again_at || !live_try_mac(mac_known_offline(), kit)) && live_go_solo(MAC_UNREACHED, kit, sync_away())) {", rc)
+        self.assertLess(rc.index("if ((own || "), rc.index("sync_bridge_url_call("))    # its own way: the Mac isn't even looked for
         self.assertIn(".timeout_ms = kit ? bridge_open_ms(way, live_mac_wait_ms(kit), (int)(now_ms() - m0)) : live_mac_wait_ms(kit)", rc)
         self.assertIn("if (len < 0 && seal && live_go_solo(MAC_UNREACHED, kit, sync_away())) {", rc)
         self.assertLess(rc.index("live_go_solo(MAC_UNREACHED"), rc.index("status == 404"))
         self.assertIn("esp_http_client_set_timeout_ms(c, LIVE_CONNECT_MS);", rc)   # the Mac has it: as before
+
+    def test_the_request_is_gone_before_the_talk(self):   # 31 Dec: its ~270 pieces of fast memory stayed to the end (7 KB left)
+        solo = body(read("live.c"), "static bool run_solo(const char *offer, int64_t began)")
+        run, out = solo.split("again = carry_on(sid, key, began, 0,")
+        shut = run.index("cJSON_Delete(req);")
+        self.assertLess(run.index("body = cJSON_PrintUnformatted(req);"), shut)
+        self.assertLess(shut, run.index("openai_client_as(OPENAI_SESSIONS"))             # before the handshake, which needs it
+        sent = run.index("cJSON_free(body);")
+        self.assertLess(run.index("esp_http_client_write(c, body + sent"), sent)
+        self.assertLess(sent, run.index("esp_http_client_fetch_headers(c)"))
+        used = run.index("live_rtc_answer(answer)")
+        for gone, left in (("cJSON_Delete(res);", "answer|id|res"), ("heap_caps_free(got);", "got"), ("heap_caps_free(sess);", "sess")):
+            self.assertLess(used, run.index(gone))
+        for after, name in ((run[shut:], "req"), (run[shut:], "s"), (run[sent:], "body"), (run[used + 25:], "answer|id")):   # nothing reads them later
+            left = re.sub(r"cJSON_(Delete|free)\((req|body)\);|\b(req|body) = NULL;|//[^\n]*|\"[^\"\n]*\"", "", after)
+            left = re.sub(r"why\(answer \?", "", left)
+            self.assertIsNone(re.search(rf"\b({name})\b", left), name)
+        for p in ("body", "req", "res"):                                                # and once only
+            self.assertIn(f"{p} = NULL;", run)
+        self.assertIn("got = sess = NULL;", run)
+        carried = read("live.c").split('s_tools_ev = carry_tools(s);')[1].split("return again;")[0]
+        self.assertLess(carried.index("heap_caps_free(sess);"), carried.index("carry_on(s_sid"))
+        self.assertEqual(carried.count("heap_caps_free(sess);"), 1)
 
     def test_the_request_is_the_macs(self):
         lv = read("live.c")
@@ -178,7 +204,7 @@ class Hooks(unittest.TestCase):
         self.assertIn('cJSON_AddStringToObject(output, "voice", s_voice);', solo)
         self.assertIn('cJSON_GetObjectItem(cJSON_GetObjectItem(res, "session"), "id")', solo)
         self.assertIn('cJSON_GetObjectItem(cJSON_GetObjectItem(res, "transport"), "sdp")', solo)
-        cl = body(lv, "static esp_http_client_handle_t openai_client(")
+        cl = body(lv, "static esp_http_client_handle_t openai_client_as(")
         self.assertIn(".crt_bundle_attach = esp_crt_bundle_attach", cl)
         self.assertIn(".disable_auto_redirect = true", cl)
         self.assertIn('OPENAI_SESSIONS "/%s/hangup"', lv)
@@ -190,8 +216,8 @@ class Hooks(unittest.TestCase):
                         end.index("if (!atomic_load(&s_closed) && can_hang_up) hang_up(sid, key);"))
         self.assertIn('live_rtc_send("{\\"type\\":\\"session.close\\"}")', end)
         self.assertIn("LIVE_SOLO_CLOSE_MS", end)
-        self.assertLess(solo.index("if (atomic_load(&s_stop)) goto out;"), solo.index("openai_client(OPENAI_SESSIONS"))
-        self.assertIn("live_solo_check(now_ms(), began, heard, talk_at != 0, most_ms)", end)
+        self.assertLess(solo.index("if (atomic_load(&s_stop)) goto out;"), solo.index("openai_client_as(OPENAI_SESSIONS"))
+        self.assertIn("live_solo_check(now_ms(), talk_at || !s_again_at ? began : s_again_at, heard, talk_at != 0, most_ms)", end)
 
     def test_stop_stays_instant(self):
         stop = body(read("live.c"), "void live_stop(void)")

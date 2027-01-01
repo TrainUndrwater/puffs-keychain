@@ -14,5 +14,6 @@ void nest_init(void);                    // boot: what NVS has
 void nest_start(void);                   // its task
 void nest_tick(void);                    // the main task: flash is written only here
 bool nest_light(int64_t unheard_ms);     // main.c: the green dot by day may keep Wi-Fi on for this (nest_light_ok)
+bool nest_hearing(void);                 // any task: Puffs hears Google itself now
 void nest_make_room(void);               // a call is starting: a live view in progress gives its memory back first
 #endif

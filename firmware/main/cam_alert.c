@@ -146,6 +146,7 @@ void cam_alert_picture(const char *id, const char *title, uint16_t *px, int side
 static char s_reveal_id[24];
 static int64_t s_reveal_at;
 static bool s_reveal;   // the drawing on screen is its own reveal: it stays till a tap or a swipe, then Messages at it
+static bool s_by_hand;  // ...closed by a finger on it (never by sleep, a talk press or another picture)
 void cam_alert_reveal(const char *id, const char *title, uint16_t *px, int side)
 {
     int64_t now = now_ms();
@@ -299,6 +300,8 @@ static void clip_never(void)
 }
 static void free_all(void)   // display lock held
 {
+    const bool revealed = s_reveal && s_by_hand && s_root;   // (asked before the player goes)
+    s_reveal = s_by_hand = false;
     clip_never();
     gp_spring_stop(&s_y);
     s_y = 0;
@@ -309,8 +312,6 @@ static void free_all(void)   // display lock held
     s_root = s_img = s_shade = s_wait_txt = s_wait_sub = s_where = s_line = s_hint = s_ring = s_words = NULL;
     s_clip_wait = false;
     s_drag = false;
-    bool revealed = s_reveal && s_root;
-    s_reveal = false;
     if (s_px) {
         lv_image_cache_drop(&s_dsc);
         // in a talk Messages wants the room at once (30 Dec: 424 KB kept here, 122 free, largest 28, as it asked for the two
@@ -509,6 +510,7 @@ static void push_end(bool gone, float v)
     bool ours = s_drag && s_root && !s_leaving;
     s_drag = false;
     if (!ours) return;
+    s_by_hand = gone;
     if (gone) leave_begin();   // the frame you saw goes up; home (or the app) is under it
     gp_spring(&s_y, root_y, gone ? push_gone : NULL, s_y, gone ? -466 : 0, v, UI_SHEET_RESPONSE, UI_SHEET_DAMPING);
 }
@@ -519,6 +521,7 @@ static void tap_cb(lv_event_t *e)
     (void)e;
     if (s_leaving || s_opening || s_drag || !was_tap()) return;
     ui_micro_tap();   // the whole screen is the button: the tap hook skips it (20 Dec)
+    s_by_hand = true;
     leave(false);   // the player is the one view (19 Dec): a tap closes it, back where you were
 }
 
@@ -625,7 +628,7 @@ static void gesture_cb(lv_event_t *e)
     (void)e;
     if (s_drag) return;   // pushed up: ui_sheet_pull has it
     lv_dir_t d = lv_indev_get_gesture_dir(lv_indev_active());
-    if (d == LV_DIR_BOTTOM) leave(false);   // dismissed: the card stays in the stack
+    if (d == LV_DIR_BOTTOM) { s_by_hand = true; leave(false); }   // dismissed: the card stays in the stack
 }
 
 static lv_obj_t *text(lv_obj_t *p, const lv_font_t *f, uint32_t col, const char *t)
@@ -1098,8 +1101,9 @@ void cam_alert_tick(void)
         if (s_clip_wait && now_ms() >= s_clip_retry_at && (camplay_cached(clip) || now_ms() - s_still_at > 8000)   // on the card (or it never will be: from the Mac)
             && camplay_pal_ready(s_player_mode, sprites_active(), sprites_frames_released(), (long long)(now_ms() - s_pm.on_at))) {
             s_clip_wait = false;
-            // one you opened loops until you close it (19 Dec); a live one plays once
-            camplay_start(s_img, clip, CAMPLAY_FULL, s_px ? &s_dsc : NULL, s_opened ? 0 : 1);
+            // round and round while it is on the glass, a live one's too: behind its download first, then smooth from the card.
+            // (A live one stood on its last frame for 16 of its 30 s, 31 Dec: it looked stuck)
+            camplay_start(s_img, clip, CAMPLAY_FULL, s_px ? &s_dsc : NULL);
             if (camplay_playing(s_img)) {
                 if (!s_still_only) camplay_set_ring(s_ring);   // (an animated drawing: no ring, as its still had none)
                 lv_obj_add_flag(s_shade, LV_OBJ_FLAG_HIDDEN);   // a clip after all: "No picture this time" goes (the square with it)

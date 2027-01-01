@@ -9,7 +9,7 @@
 void house_notes_init(void);                      // boot, before a call can start
 void house_notes_tick(void);                      // the main loop: reads the file once, starts the short task when there's work
 void house_notes_clip(const char *where, const char *line);   // just before a call about a clip ("Add context"): its camera and what it showed
-void house_notes_call_begin(const char *about);   // about: a camera video's id, or ""
+void house_notes_call_begin(const char *about);   // about: a camera video's id, another alert's, or ""
 void house_notes_heard(bool them, const char *words);   // live.c words(), its lock held: copies only
 void house_notes_call_end(bool keep);              // keep false: mail or the calendar was read, so nothing said stays
 bool house_notes_about(void);                     // this call is about a camera video

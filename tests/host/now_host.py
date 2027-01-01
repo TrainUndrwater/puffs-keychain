@@ -43,7 +43,7 @@ bool music_again_line(char *id, size_t in, char *t, size_t tn, char *w, size_t w
 bool music_now_press(bool pause) { SENT = pause; RES = 0; return !KEEP; } int music_now_result(void) { return RES; }
 bool music_again_play(const char *id) { AGAIN++; RES = 0; return !REFUSE; } int music_again_result(void) { return RES; } bool music_again_trying(void) { return false; } void music_again_why(char *o, size_t n) { *o = 0; }
 void ui_status_battery_now(int *p, bool *c) { *p = 68; *c = false; }
-static bool sheet_drag; bool watch_list_moving(void) { return sheet_drag || now_scroll_moving(); }
+static bool sheet_drag; bool watch_pull_land(void) { return false; } bool watch_list_moving(void) { return sheet_drag || now_scroll_moving(); }
 lv_obj_t *weather_icon_white(lv_obj_t *p, const char *k) { lv_obj_t *o = lv_obj_create(p); lv_obj_remove_style_all(o); lv_obj_set_size(o, 50, 50); lv_obj_set_style_radius(o, 25, 0); lv_obj_set_style_bg_color(o, lv_color_white(), 0); lv_obj_set_style_bg_opa(o, 200, 0); lv_obj_remove_flag(o, LV_OBJ_FLAG_CLICKABLE); return o; }
 lv_obj_t *watch_now_tile(lv_obj_t *p, const now_alert_t *a) { return weather_icon_white(p, ""); }
 static uint16_t fb[466 * 466]; static uint32_t buf[466 * 466 / 2]; static int DRAWN;

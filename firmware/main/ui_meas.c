@@ -20,6 +20,12 @@ static int64_t s_t0, s_r0;
 static int s_frames, s_max, s_first = -1;
 static int64_t s_seen;      // the last picture's end; a finger that then holds still moves it along (nothing to draw)
 static int s_gap;           // ms, the longest wait between two pictures (29 Dec): a stop an average hides
+// Time with nothing to draw isn't speed (31 Dec: "0.3 fps" was a screen asleep for six minutes). Counted only where it is sure:
+// the touch's reads kept coming (so LVGL had its turn) for STILL_RUN_US and nothing was asked for, or ASLEEP_US and more with
+// no ask at all. Said in the line, so a stop is never hidden
+#define STILL_RUN_US 150000
+#define ASLEEP_US    2000000
+static int64_t s_still_us, s_run_us;
 static int64_t s_w0, s_wait_us, s_render_us;   // time LVGL stood waiting for the panel's SPI, and all render time
 
 // Render ms vs flush ms (19 Dec, the Alerts pull: is it drawing, e.g. reading a big PSRAM picture, or the
@@ -41,9 +47,18 @@ static core_load_t s_load;  // who had the cores as it began (core_load.h)
 static bool s_loads;        // it is to be said: in a talk, or a Messages scroll
 static bool s_idle;         // the running one is an idle measurement (ui_meas_begin_idle)
 static bool s_asked;         // something is to be drawn since the last picture
+static void still_ends(void)   // something is asked for, or the measurement is over
+{
+    if (s_asked) return;
+    int64_t quiet = esp_timer_get_time() - s_seen;
+    if (s_run_us >= STILL_RUN_US) s_still_us += s_run_us;
+    if (quiet >= ASLEEP_US) s_still_us += quiet;
+    s_run_us = 0;
+}
 static void inv_cb(lv_event_t *e)
 {
     const lv_area_t *a = lv_event_get_param(e);
+    still_ends();
     s_asked = true;
     if (s_name && a) s_inv_px += (int64_t)lv_area_get_width(a) * lv_area_get_height(a);
 }
@@ -109,15 +124,20 @@ static void render_cb(lv_event_t *e)
 }
 
 #define STILL_US 60000      // a slow finger gives the same point twice; longer than this it holds still
+static void still_read(int64_t now)   // a read with nothing to draw; one that came late isn't counted: something had LVGL's core
+{
+    if (!s_asked && now - s_seen < STILL_US) s_run_us += now - s_seen;
+    s_seen = now;
+}
 #define STILL_PX 2          // a resting finger's point trembles this much, and a sheet moves by twos: nothing to draw
 void ui_meas_finger(bool down, int x, int y)   // ui_fps.c, each read of the touch (the LVGL task): none come while it's stuck
 {
     static int lx, ly;
     static int64_t since;
     int64_t now = esp_timer_get_time();
-    if (!down && !s_asked) s_seen = now;   // nothing to draw is no stop (31 Dec: a new cover's fade waited for its first colour that shows, 211-371 ms)
+    if (!down && !s_asked) still_read(now);   // nothing to draw is no stop (31 Dec: a new cover's fade waited for its first colour that shows, 211-371 ms)
     if (!down || x - lx > STILL_PX || lx - x > STILL_PX || y - ly > STILL_PX || ly - y > STILL_PX) { lx = x; ly = y; since = now; return; }
-    if (now - since > STILL_US) s_seen = now;
+    if (now - since > STILL_US) still_read(now);
 }
 
 void ui_meas_begin(const char *name)
@@ -138,7 +158,8 @@ void ui_meas_begin(const char *name)
     s_name = name;
     s_looks = true;
     s_idle = false;
-    s_t0 = esp_timer_get_time();
+    s_t0 = s_seen = esp_timer_get_time();
+    s_still_us = s_run_us = 0;
     s_frames = s_max = s_gap = 0;
     s_wait_us = s_render_us = 0;
     s_inv_px = 0;
@@ -165,12 +186,20 @@ void ui_meas_end(const char *name)
     s_looks = false;
     int ms = (int)((esp_timer_get_time() - s_t0) / 1000);
     if (ms < 60) return;
+    still_ends();
+    const int still = (int)(s_still_us / 1000), moved = ms - still > 1 ? ms - still : 1;
+    char quiet[32] = "";
+    if (still) snprintf(quiet, sizeof(quiet), ", still %d ms", still);
+    if (s_frames < 3) {   // no speed in one or two pictures
+        use_log("%s: %d pictures in %d ms, too few to count, gap %d ms%s%s", name, s_frames, ms, s_gap, quiet, s_who);
+        return;
+    }
     int wait = (int)(s_wait_us / 1000), render = (int)(s_render_us / 1000);
-    use_log("%s: %.1f fps, %d kpx/fr (%d frames in %d ms, max %d ms, first %d ms; render %d ms: draw %d, flush wait %d), gap %d ms%s", name,
-            s_frames * 1000.0f / ms, s_frames ? (int)(s_inv_px / s_frames / 1000) : 0, s_frames, ms, s_max, s_first, render, render - wait, wait, s_gap, s_who);
+    use_log("%s: %.1f fps, %d kpx/fr (%d frames in %d ms, max %d ms, first %d ms; render %d ms: draw %d, flush wait %d), gap %d ms%s%s", name,
+            s_frames * 1000.0f / moved, s_frames ? (int)(s_inv_px / s_frames / 1000) : 0, s_frames, ms, s_max, s_first, render, render - wait, wait, s_gap, quiet, s_who);
     if (s_tear.frames)   // only a tear meter build has these (board.c)
         use_log("tear: %s%s%s %u frames, %.1f fps, %d%% at risk, %d%% waited, us/row %d, rows %d", name, s_tag[0] ? " " : "", s_tag,
-                (unsigned)s_tear.frames, s_tear.frames * 1000.0f / ms, tear_pct(s_tear.risk, s_tear.judged),
+                (unsigned)s_tear.frames, s_tear.frames * 1000.0f / moved, tear_pct(s_tear.risk, s_tear.judged),
                 tear_pct(s_tear.waited, s_tear.frames), tear_us_row(&s_tear), tear_rows(&s_tear));
     if (s_loads) {
         core_load_t now;

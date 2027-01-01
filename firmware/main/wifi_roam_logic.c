@@ -170,6 +170,15 @@ int roam_pick2(const int8_t *s1, const int8_t *s2, int n, int cur, int cur_avg, 
 {
     return pick2(s1, s2, n, cur, cur_avg, still, still ? ROAM_STILL_BETTER_DB : 0);
 }
+bool roam_rest_move_ok(int64_t moved_at, int64_t now_ms) { return !moved_at || now_ms - moved_at >= ROAM_REST_GAP_MS; }
+int roam_moves_hour(int64_t ring[ROAM_MOVES_N], int64_t now_ms)
+{
+    int n = 0, old = 0;
+    for (int i = 1; i < ROAM_MOVES_N; i++) if (ring[i] < ring[old]) old = i;
+    ring[old] = now_ms;
+    for (int i = 0; i < ROAM_MOVES_N; i++) n += ring[i] && now_ms - ring[i] < 3600000;
+    return n;
+}
 int roam_moving_bar(int64_t moved_at, int64_t now_ms)
 {
     return moved_at && now_ms - moved_at < ROAM_LOCK_MS ? ROAM_LOCK_BETTER_DB : ROAM_MOVING_BETTER_DB;
@@ -184,7 +193,6 @@ bool roam_hold(int64_t *since, bool in_hand, int rssi, int64_t now_ms)
     if (!*since) *since = now_ms;
     return now_ms - *since < ROAM_HOLD_WEAK_MS;
 }
-bool roam_moving_full_ok(int64_t full_at, int64_t now_ms) { return !full_at || now_ms - full_at >= ROAM_MOVING_FULL_MS; }
 
 int roam_look_text(char *out, int n, const char *kind, int rssi, int avg, const char *mode, int scans, int scan_ms,
                    int total_ms, const char *result)
@@ -199,8 +207,8 @@ const char *roam_look_name(int kind)
     switch (kind) {
     case LOOK_MOVING: return "moving";
     case LOOK_AFTER_MOVING: return "after moving";
-    case ROAM_LOOK_CALL: return "before call";
     case ROAM_LOOK_UNHEARD: return "after 0-word call";
+    case ROAM_LOOK_TALK: return "in a talk";
     default: return "weak";
     }
 }
@@ -212,16 +220,6 @@ bool roam_note_due(int64_t *last_ms, int64_t now_ms)
     return true;
 }
 
-int roam_heard_best(const roam_heard_t *h, int n, int cur, int cur_rssi, int64_t now_ms)
-{
-    int best = -1;
-    for (int i = 0; i < n; i++) {
-        if (i == cur || !h[i].at || !h[i].ch || now_ms - h[i].at > ROAM_HEARD_MS) continue;
-        if (best < 0 || h[i].rssi > h[best].rssi) best = i;
-    }
-    return best >= 0 && h[best].rssi >= cur_rssi + ROAM_BETTER_DB ? best : -1;
-}
-
 uint16_t roam_heard_channels(const roam_heard_t *h, int n)
 {
     uint16_t m = 0;
@@ -230,30 +228,13 @@ uint16_t roam_heard_channels(const roam_heard_t *h, int n)
     return m;
 }
 
-roam_call_plan_t roam_call_plan(int rssi, int64_t now_ms, int64_t last_look, uint16_t channels)
-{
-    if (rssi == 0 || rssi >= ROAM_CALL_WEAK_RSSI) return CALL_GO;
-    if (last_look && now_ms - last_look < ROAM_CALL_FRESH_MS) return CALL_USE_LAST;
-    return channels ? CALL_LOOK_KNOWN : CALL_USE_LAST;   // no channel known: only what was heard (if anything)
-}
-
-bool roam_call_switch_ok(int look_ms, int channel)
-{
-    return channel > 0 && look_ms + ROAM_CALL_JOIN_MS <= ROAM_CALL_COST_MS;
-}
-
-roam_call_wait_t roam_call_wait(int64_t waited_ms, bool connected)
-{
-    if (connected) return CW_UP;
-    return waited_ms >= ROAM_CALL_WAIT_MS ? CW_FAILED : CW_WAIT;
-}
-
 call_link_t roam_call_link(bool wifi_up, int rssi, int64_t rx_age_ms, bool talking, unsigned utt, int quiet_ms,
                            unsigned your_turns)
 {
+    if (!talking) return LINK_OK;   // not up yet: run_call's own wait decides (31 Dec: ended 1201 ms in, Wi-Fi was back at 4044)
     if (!wifi_up) return LINK_DROPPED;
     bool weak = rssi == 0 || rssi < ROAM_CALL_WEAK_RSSI;
-    if (!talking || !weak) return LINK_OK;
+    if (!weak) return LINK_OK;
     if (rx_age_ms >= CALL_RX_LOST_MS) return LINK_DROPPED;
     if (utt && !your_turns && quiet_ms >= CALL_UNHEARD_MS) return LINK_UNHEARD;
     return LINK_OK;
@@ -350,15 +331,18 @@ int roam_boot_text(char *out, int n, int ms, const char *net, char ap, int rssi,
 }
 
 
-bool roam_full_wanted(const int8_t *s, int n, int cur_avg, int kind, int64_t now_ms, int64_t last_full_ms)
+bool roam_full_wanted(const int8_t *s, int n, int cur_avg, int kind)
 {
-    if (kind != LOOK_MOVING && kind != LOOK_AFTER_MOVING && kind != ROAM_LOOK_BOOT) return false;
+    if (kind != LOOK_AFTER_MOVING && kind != ROAM_LOOK_BOOT) return false;
     int best = cur_avg;
     for (int i = 0; i < n; i++)
         if (s[i] && (!best || s[i] > best)) best = s[i];
-    if (best && best >= ROAM_FULL_WEAK_RSSI) return false;   // strong: the quick looks are enough
-    if (kind == LOOK_MOVING && last_full_ms && now_ms - last_full_ms < ROAM_FULL_MOVING_GAP_MS) return false;
-    return true;
+    return !best || best < ROAM_FULL_WEAK_RSSI;   // strong: the quick looks are enough
+}
+
+bool roam_same_address(bool home, uint32_t mine, uint32_t offered, uint32_t lost_ms, uint32_t now_ms)
+{
+    return home && mine && mine == offered && now_ms - lost_ms < ROAM_SAME_ADDR_MS;
 }
 
 void roam_merge_best(int8_t *out, const int8_t *a, const int8_t *b, int n)

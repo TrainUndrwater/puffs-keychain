@@ -127,6 +127,7 @@ class Wired(unittest.TestCase):
         ready = [False]
         brain.switch = ms.ModelSwitch(t.cfg, brain, {"openai": lambda: ready[0]}, Path(t.tmp.name) / "b.json", log=lambda *_: None)
         t.srv.RequestHandlerClass = puffs_bridge.make_handler(t.cfg, brain)
+        brain.switch.on_puffs.old = True        # a Puffs that doesn't say its choice: the bridge alone switches, as before
 
         def req(method, path, token=t.cfg["token"]):
             c = http.client.HTTPConnection("127.0.0.1", t.srv.server_port, timeout=8)
@@ -145,6 +146,74 @@ class Wired(unittest.TestCase):
         self.assertEqual(json.loads(req("POST", "/model?use=gpt")[1])["now"], "gpt")
         self.assertEqual(json.loads(req("GET", "/status")[1])["model"], "gpt")
         self.assertEqual(json.loads(req("GET", "/health")[1])["model"], {"now": "gpt", "gpt_ready": True})
+
+    def test_runs_on_goes_to_puffs_and_shows_what_puffs_has(self):
+        from tests.test_bridge import BridgeTest
+        import http.client
+        t = BridgeTest("test_ask")
+        t.setUp()
+        self.addCleanup(t.tearDown)
+        t.cfg["brain"] = "api"
+        brain = puffs_bridge.Brain(t.cfg)
+        ready = [True]
+        sw = brain.switch = ms.ModelSwitch(t.cfg, brain, {"openai": lambda: ready[0]}, Path(t.tmp.name) / "b.json", log=lambda *_: None)
+        now = [1000.0]
+        sw.on_puffs.clock = lambda: now[0]
+        plain = puffs_bridge.make_handler(t.cfg, brain)
+
+        class Both(plain):                       # "X-Test-Puffs": as a signed request of Puffs' own
+            def _authorized(self):
+                self._session = object() if self.headers.get("X-Test-Puffs") else None
+                return super()._authorized()
+        t.srv.RequestHandlerClass = Both
+
+        def req(method, path, puffs=False):
+            c = http.client.HTTPConnection("127.0.0.1", t.srv.server_port, timeout=8)
+            c.request(method, path, body=b"" if method == "POST" else None,
+                      headers={"X-Puffs-Token": t.cfg["token"], **({"X-Test-Puffs": "1"} if puffs else {})})
+            got = json.loads(c.getresponse().read())
+            c.close()
+            return got
+        shown = lambda: {k: v for k, v in req("GET", "/health")["model"].items() if k != "gpt_ready"}
+        away = {"now": "claude", "off": True, "note": "Puffs can't be reached right now."}
+        self.assertEqual(shown(), away)                                       # not heard since the bridge started
+        got = req("POST", "/model?use=gpt")
+        self.assertEqual((got["now"], got["say"]), ("claude", "Puffs can't be reached right now, so nothing changed."))
+        self.assertNotIn("pick", req("GET", "/status?ai=claude", True))        # Puffs checks in: nothing was kept for it
+        self.assertEqual(shown(), {"now": "claude"})
+        with patch.object(puffs_bridge.puffs_ble, "nudge") as nudge:
+            self.assertEqual({k: v for k, v in req("POST", "/model?use=gpt").items() if k in ("now", "say", "sending")},
+                             {"now": "gpt", "say": "", "sending": "gpt"})
+            nudge.assert_called_once_with("check")
+        self.assertEqual(shown(), {"now": "claude", "sending": "gpt", "note": "Sending to Puffs\u2026"})   # until Puffs says so
+        self.assertEqual(t.cfg.get("provider", "claude"), "claude")           # the bridge waits for Puffs too
+        req("GET", "/status")                                                 # one of the Mac's own tools: not Puffs
+        pick = req("GET", "/status?ai=claude", True)["pick"]
+        self.assertEqual(pick["use"], "gpt")
+        self.assertEqual(req("GET", "/status?ai=claude", True)["pick"], pick)  # the answer was lost: the same one again
+        self.assertEqual(req("POST", "/model?use=gpt", True)["now"], "gpt")   # Puffs took it, and hands it over
+        self.assertNotIn("pick", req("GET", f"/status?ai=gpt&pick={pick['id']}", True))
+        self.assertEqual(shown(), {"now": "gpt"})
+        req("POST", "/model?use=claude")                                      # taken, but changed on Puffs since: that stays
+        pick2 = req("GET", "/status?ai=gpt", True)["pick"]
+        self.assertGreater(pick2["id"], pick["id"])
+        self.assertNotIn("pick", req("GET", f"/status?ai=gpt&pick={pick2['id']}", True))
+        self.assertEqual(shown(), {"now": "gpt"})
+        req("POST", "/model?use=claude")                                      # Puffs goes away with one on its way
+        now[0] += ms.REACH_S + 1
+        self.assertEqual(shown(), {**away, "now": "gpt"})
+        self.assertNotIn("pick", req("GET", "/status?ai=gpt", True))          # back later: an old pick isn't sprung on it
+        self.assertEqual(shown(), {"now": "gpt", "note": "Puffs didn't answer, so nothing changed."})
+        now[0] += 61
+        self.assertEqual(shown(), {"now": "gpt"})
+        req("POST", "/model?use=claude", True)
+        ready[0] = False
+        self.assertIn("isn't set up", req("POST", "/model?use=gpt")["say"])
+        self.assertIsNone(sw.on_puffs.offer())
+        ready[0] = True
+        req("GET", "/status?wait=0&v=ab", True)                               # an older Puffs: as before
+        self.assertEqual(req("POST", "/model?use=gpt")["now"], "gpt")
+        self.assertEqual((t.cfg["provider"], shown()), ("gpt", {"now": "gpt"}))
 
     def test_started_with_the_bridge_and_shown_in_health(self):
         text = (Path(puffs_bridge.__file__)).read_text()

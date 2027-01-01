@@ -32,7 +32,7 @@ class AlwaysCloses(unittest.TestCase):
 
     def test_the_close_ends_the_connection_after_its_tasks(self):
         c = body(R, "void live_rtc_close(void)")
-        self.assertLess(c.index("while (atomic_load(&s_tasks) > 0)"), c.index("esp_peer_close(s_peer)"))
+        self.assertLess(c.index("while (atomic_load(&s_tasks) > (stays ? 1 : 0))"), c.index("esp_peer_close(s_peer)"))
 
     def test_a_restart_for_an_update_hangs_up_first(self):
         i = M.index("if (ota_restart_wanted() && !audio_note_active()) {")

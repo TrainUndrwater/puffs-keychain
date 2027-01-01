@@ -114,7 +114,18 @@ bool place_parse(const char *json, place_t *p)
 #define DOT " \xC2\xB7 "   // U+00B7, in Inter 21's Latin-1 range
 void place_sub_line(char *out, size_t n, const place_t *p)
 {
-    snprintf(out, n, "%s%s%s", p->addr, p->addr[0] && p->drive[0] ? DOT : "", p->drive);
+    place_sub_words(out, n, p->addr, p->drive);
+}
+void place_sub_words(char *out, size_t n, const char *addr, const char *drive)
+{
+    snprintf(out, n, "%s%s%s", addr, addr[0] && drive[0] ? DOT : "", drive);
+}
+void place_drive_words(char *out, size_t n, int min)
+{
+    if (min <= 0) snprintf(out, n, "%s", "");
+    else if (min < 60) snprintf(out, n, "%d min drive", min);
+    else if (min % 60) snprintf(out, n, "%d hr %d min drive", min / 60, min % 60);
+    else snprintf(out, n, "%d hr drive", min / 60);
 }
 
 void place_title(char *out, size_t n, const place_t *p)

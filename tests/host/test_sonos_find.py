@@ -364,6 +364,7 @@ static bool new_or_press(void) { s_mark_is.ok = direct_state(NULL); snprintf(s_m
 static int sd_join_step(void) { return -1; }
 static void sd_with_lead(int *in, int *all) { *in = 1; *all = 2; }
 static bool try_other(void) { return false; }
+static bool sd_first_waits(void) { return false; } static int first_left(void) { return 1; } static void first_joins(void) {}   // (test_start_on.py)
 static int s_misses;
 static void wish_plays(void) {}
 static void sd_miss_clear(void) {}
@@ -440,7 +441,7 @@ int run(int from, int kind, char *out, char *log) { char b[8]; s_ms = 0; s_quiet
     def test_without_a_room_it_is_the_one_picked_in_music(self):
         m = read("music.c")
         play = m[m.index("static void voice_play("):m.index("// ---- any music by name")]
-        self.assertIn("sd_play(s_play_uri, s_play_meta, where, NULL)", play)
+        self.assertIn("play_first(where)", play)
         self.assertNotIn("s_play_room", play)
 
     def test_nothing_private_in_the_log(self):

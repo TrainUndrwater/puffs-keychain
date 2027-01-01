@@ -22,6 +22,12 @@ class Cost(unittest.TestCase):
         self.assertEqual(puffs_bridge.drawing_usd(LINES), 0.0)            # pushed again: not counted twice
         self.assertEqual(puffs_bridge.DRAW_USD_ANIMATED, 0.0323)         # the measured fox test
 
+    def test_a_search_of_its_own_once(self):
+        line = "2026-12-31 16:00:00 +90s place ahead: looked up here, ready, status 200, 1 tries, 1 today, $0.043, 21000 ms, internal RAM 60 KB, PSRAM 900 KB, $0.21 this month\n"
+        self.assertAlmostEqual(puffs_bridge.lookup_usd(line), 0.043)
+        self.assertEqual(puffs_bridge.lookup_usd(line), 0.0)
+        self.assertEqual(puffs_bridge.lookup_usd(line.replace("looked up here", "from the Mac")), 0.0)      # the Mac counted that one itself
+
     def test_the_push_counts_it(self):
         src = (Path(__file__).resolve().parents[1] / "puffs_bridge.py").read_text()
         b = src[src.index('if self.path == "/batlog":'):]
@@ -29,6 +35,7 @@ class Cost(unittest.TestCase):
         self.assertIn("usd = drawing_usd(lines)", b)
         self.assertIn("lines = body.decode(", b)
         self.assertIn("DRAW_LEDGER.spend(usd)", b)
+        self.assertIn("usd = lookup_usd(lines)", b)
         self.assertIn("DRAW_LEDGER = puffs_live.ledger(cfg, log)", src)
 
 

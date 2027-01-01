@@ -257,7 +257,7 @@ class Doing(unittest.TestCase):
 
     def test_none_of_it_before_personal_is_on(self):
         t = self.call(voice_personal=False)
-        self.assertEqual({d["name"] for d in t.defs}, set(puffs_live.OPEN_TOOLS) - {"use_claude"})
+        self.assertEqual({d["name"] for d in t.defs}, set(puffs_live.OPEN_TOOLS) - {"use_claude", "first_room"})   # (offered only to a Puffs that takes it)
 
 
 class Call(Base):
@@ -271,6 +271,7 @@ class Call(Base):
                          [("user", "input_text"), ("assistant", "output_text"), ("developer", "input_text"),
                           ("developer", "input_text")])   # the earlier talk is done (EARLIER_DONE), then what it's about
         self.assertEqual(got[2]["content"][0]["text"], puffs_live.EARLIER_DONE)
+        s.started -= 10                      # ten seconds in, by this Mac's clock
         for who, a, b in (("input", 0, 500), ("output", 1300, 4000), ("input", 3000, 3600), ("output", 4200, 5000)):
             self.ai.send({"type": f"session.{who}_transcript.delta", "delta": "words", "start_ms": a, "end_ms": b})
         self.ai.send({"type": "session.delegation.created", "delegation": {"id": "d1"}})
@@ -281,6 +282,8 @@ class Call(Base):
         self.assertTrue(s.done.wait(5))
         n = s.numbers()
         self.assertEqual((n["replies"], n["reply_ms_most"], n["interruptions"], n["seconds"]), (2, 800, 1, 12))
+        self.assertEqual(n["first_word_ms"], 0)
+        self.assertTrue(9500 <= n["wait_ms_most"] < 11500, n)      # by the clock, not along the sound
         self.assertEqual((n["lookups"][0]["ok"], n["lookups"][0]["usd"]), (True, 0.02))
         self.assertNotIn("words", json.dumps(n))
         self.assertEqual(len(s.said), 4)

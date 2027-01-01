@@ -4,6 +4,7 @@
 #include "ui_press.h"
 #include "gesture_physics.h"
 #include "ui_carousel.h"
+#include "src/core/lv_obj_event_private.h"   // lv_hit_test_info_t
 #include "nav.h"
 
 static ui_pager_t *s_held;   // the one with the finger, or NULL
@@ -118,6 +119,13 @@ static void tick(lv_timer_t *t)
     strip_apply(pg, (int32_t)ui_carousel_follow(pg->off0 + ui_drag_move(&pg->g, p.x), pg->n, UI_PAGER_W));   // 1:1, ends stretch
 }
 
+static void page_hit(lv_event_t *e)   // downwards only: not over the page beside it
+{
+    lv_hit_test_info_t *h = lv_event_get_hit_test_info(e);
+    lv_area_t a;
+    lv_obj_get_coords(lv_event_get_current_target(e), &a);
+    if (h->point->x < a.x1 || h->point->x > a.x2 || h->point->y < a.y1) h->res = false;
+}
 void ui_pager_create(ui_pager_t *pg, lv_obj_t *parent, int n, void (*changed)(int page))
 {
     *pg = (ui_pager_t){ .n = LV_MIN(n, UI_PAGER_MAX), .changed = changed, .tick = pg->tick };
@@ -128,7 +136,10 @@ void ui_pager_create(ui_pager_t *pg, lv_obj_t *parent, int n, void (*changed)(in
     for (int i = 0; i < pg->n; i++) {   // each page is its own list: up and down scrolls it, with the shared stretch
         lv_obj_t *o = lv_obj_create(pg->strip);
         lv_obj_remove_style_all(o);
-        lv_obj_set_size(o, UI_PAGER_W, 466);
+        lv_obj_set_size(o, UI_PAGER_W, UI_DOTS_FOOT);   // nothing of it under the dots, so nothing there is drawn again as it scrolls...
+        lv_obj_set_ext_click_area(o, 466 - UI_DOTS_FOOT);   // ...and a finger there is still its own
+        lv_obj_add_flag(o, LV_OBJ_FLAG_ADV_HITTEST);
+        lv_obj_add_event_cb(o, page_hit, LV_EVENT_HIT_TEST, NULL);
         lv_obj_set_pos(o, UI_PAGER_W * i, 0);
         lv_obj_set_scroll_dir(o, LV_DIR_VER);
         lv_obj_set_scrollbar_mode(o, LV_SCROLLBAR_MODE_OFF);
@@ -136,6 +147,17 @@ void ui_pager_create(ui_pager_t *pg, lv_obj_t *parent, int n, void (*changed)(in
         ui_scroll_rubber(o);
         pg->page[i] = o;
     }
+    lv_obj_t *f = lv_obj_create(parent);   // the last rows of them fade to black
+    lv_obj_remove_style_all(f);
+    lv_obj_set_pos(f, 0, UI_DOTS_FADE);
+    lv_obj_set_size(f, UI_PAGER_W, UI_DOTS_FOOT - UI_DOTS_FADE);
+    lv_obj_set_style_bg_color(f, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(f, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_grad_color(f, lv_color_black(), 0);
+    lv_obj_set_style_bg_grad_dir(f, LV_GRAD_DIR_VER, 0);
+    lv_obj_set_style_bg_main_opa(f, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_bg_grad_opa(f, LV_OPA_COVER, 0);
+    lv_obj_remove_flag(f, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);   // the page under it has the finger
     pg->dots = ui_dots_create(parent, pg->n);
     if (!pg->tick) pg->tick = ui_touch_tick_create(tick, pg);   // 10 ms while a finger is down
 }

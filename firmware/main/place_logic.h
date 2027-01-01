@@ -7,6 +7,7 @@
 //    "chips":["Landmark"],"map":"p0123456789"}
 // "map" only when the Mac drew one (Apple Maps): Puffs fetches its two JPEGs from the bridge (GET /place/map?id=&s=card
 // or full). Mac off: no "map", no "drive": the card is the name, the address and the chips (no strip).
+// In a talk Puffs ran itself both come later, from Mapbox, once the talk is over (31 Dec; mapbox.c): they are never in the JSON.
 //
 // The look (the coordinator's spec, 22 Dec): a white Puffs bubble with its tail, MEDIA_BUBBLE_W wide; on top the map
 // strip, PLACE_MAP_W x PLACE_MAP_H, its top corners the bubble's (baked into an alpha plane: no clip_corner), the pin
@@ -49,6 +50,8 @@ bool place_json_str(const char *json, const char *key, char *out, size_t n);
 int place_json_strs(const char *json, const char *key, char *out, size_t each, int most);   // an array of strings; the empty ones left out
 // The address line: "400 Cedar St, Sampton · 12 min drive" (the middle dot is in Inter 21), or either alone
 void place_sub_line(char *out, size_t n, const place_t *p);
+void place_sub_words(char *out, size_t n, const char *addr, const char *drive);
+void place_drive_words(char *out, size_t n, int min);   // "12 min drive", "1 hr 5 min drive", as the Mac writes it (puffs_place.py drive_words). "": not known
 // The full screen's pill: "Sample Tower · 400 Cedar St, Sampton"
 void place_title(char *out, size_t n, const place_t *p);
 // Puffs' own show_place (a call with the Mac off): the card's JSON from the model's arguments, no map, no drive time.

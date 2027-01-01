@@ -293,7 +293,7 @@ class Logs(unittest.TestCase):
         one = body(d, "static void draw_one(uint32_t seq)")
         self.assertLess(one.index("status = ask(seq, s_key, body_n"), one.index("memset(s_key, 0, sizeof(s_key));"))
         self.assertIn("live_openai_post(ed ? DRAW_EDIT_URL : DRAW_URL, key, DRAW_READ_MS)", d)   # the calls' own client: bundle, no redirects
-        self.assertIn("return openai_client(url, key, timeout_ms);", read("live.c"))
+        self.assertIn("return month_ok(MO_ASK) ? openai_client(url, key, timeout_ms) : NULL;", read("live.c"))
 
 
 class Hooks(unittest.TestCase):
@@ -308,7 +308,7 @@ class Hooks(unittest.TestCase):
         self.assertIn("cam_alert_tick();\n        STAGE(\"draw\");\n        draw_tick();", m)
         solo = body(read("live.c"), "static bool carry_on(const char *sid, const char *key, int64_t began, int64_t talk_at, int most_ms, bool carry, const char *end)")   # (run_solo's loop)
         self.assertIn("if (draw_busy()) heard = now_ms();", solo)   # a call's quiet minute waits for the picture
-        self.assertLess(solo.index("if (draw_busy()) heard = now_ms();"), solo.index("live_solo_check(now_ms(), began, heard"))
+        self.assertLess(solo.index("if (draw_busy()) heard = now_ms();"), solo.index("live_solo_check(now_ms(), talk_at || !s_again_at ? began : s_again_at, heard"))
 
     def test_triggers(self):
         lv = read("live.c")
@@ -333,7 +333,7 @@ class Hooks(unittest.TestCase):
         c = read("cam_alert.c")
         self.assertIn("s_clip_wait = !s_still_only || s_clip_id[0];", c)   # a drawing has no clip, unless it's animated (test_drawing_anim)
         self.assertIn("lv_obj_add_flag(s_hint, LV_OBJ_FLAG_HIDDEN);", c)   # no x now (21 Dec)
-        self.assertIn("if (d == LV_DIR_BOTTOM) leave(false);", c)   # a swipe down closes it
+        self.assertIn("if (d == LV_DIR_BOTTOM) { s_by_hand = true; leave(false); }", c)   # a swipe down closes it
         self.assertIn("cam_alert_picture(id, subject, px, side);", read("draw.c"))
 
 

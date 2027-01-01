@@ -62,10 +62,17 @@ extern int http;
 #define storage_ready() card
 #define mailcal_read_private() private_read
 #define mailcal_had_strangers() strangers
+#define mailcal_strangers() ((void)(strangers = true))
+#define heap_caps_realloc(p, n, c) realloc(p, n)
+#define watch_cam_known(id) false
+static inline bool watch_about_words(const char *id, char *out, size_t n)
+{ const char *s = !strcmp(id, "w1") ? "Lee wrote: is Friday OK?" : !strcmp(id, "c9") ? "Porch: a parcel" : ""; snprintf(out, n, "%s", s); return *s; }
 #define live_on_puffs() on_puffs
 #define live_show_line(s) ((void)snprintf(line_shown, sizeof(line_shown), "%s", s))
 #define live_kit_key(b, n) (strcpy(b, "k"), true)
-#define live_openai_post(u, k, t) ((void *)1)
+extern bool full; extern int counted;
+#define live_openai_post(u, k, t) (full ? NULL : (void *)1)
+#define month_asked(sent, st, j, n, in, out) ((void)(counted += (sent) && (st) == 200 && (n) == (int)strlen(j) && (n) > 0 && (in) > 0 && (out) == 500))
 #define esp_http_client_open(c, n) ESP_OK
 #define esp_http_client_fetch_headers(c) 0
 #define esp_http_client_get_status_code(c) http
@@ -90,7 +97,7 @@ MAIN = r'''
 #include "house_notes.h"
 char last_log[200], line_shown[100], asked[20000];
 int64_t clock_us = 1;
-bool no_key, card = true, private_read, strangers, on_puffs = true;
+bool full; int counted; bool no_key, card = true, private_read, strangers, on_puffs = true;
 int http = 0, sent;
 static const char *ANS = "{\"output\":[{\"content\":[{\"text\":\"{\\\"changes\\\":[{\\\"do\\\":\\\"add\\\",\\\"n\\\":0,\\\"line\\\":\\\"Kim: by the shed\\\"}]}\"}]}]}";
 int esp_http_client_read(void *c, char *b, int n) { (void)c; int k = (int)strlen(ANS) - sent; if (k > n) k = n; memcpy(b, ANS + sent, k); sent += k; return k; }
@@ -119,7 +126,7 @@ int main(int argc, char **argv) {
     if (step == 2) {                      /* a restart: what waited is asked, and its words go once it's in the list */
         http = 200; later(61); tick();
         assert(house_notes_copy(&h) == 1 && !strcmp(h.t[0], "Kim: by the shed"));
-        assert(!*said()); return 0;
+        assert(!*said() && counted == 1); return 0;                              /* its cost, once */
     }
     house_notes_clip("Yard", "a person"); house_notes_call_begin("c1");
     if (step == 1) {
@@ -129,6 +136,7 @@ int main(int argc, char **argv) {
         house_notes_tool("That's Kim by the shed", t, sizeof(t));
         assert(!strcmp(t, HOUSE_SAVED) && !strcmp(line_shown, "Saved for next time"));
         house_notes_call_end(true); http = 0;
+        full = true; tick(); assert(!*asked && !counted && strstr(said(), "Kim")); full = false; later(61);   /* the month's limit: as out of reach, the words wait */
         for (int i = 0; i < 20; i++) { tick(); later(3600); }                     /* OpenAI out of reach for hours */
         assert(strstr(said(), "That's Kim by the shed"));
         house_notes_call_begin("c2"); house_notes_heard(true, "That's Alex"); house_notes_call_end(true); tick();
@@ -154,6 +162,17 @@ int main(int argc, char **argv) {
         on_puffs = false; house_notes_heard(true, "That's Kim"); house_notes_heard(false, "Ok"); tick(); assert(!*said());
         house_notes_call_begin(""); assert(!house_notes_about());
         house_notes_tool("That's Kim", t, sizeof(t)); assert(!strncmp(t, "Nothing was saved", 17));
+    } else if (step == 8) {               /* Ask on another alert: its words for GPT, none of the talk a camera note (31 Dec) */
+        house_notes_call_begin("w1"); assert(!house_notes_about());
+        char *g = house_notes_for_call();
+        assert(g && strstr(g, "Lee wrote: is Friday OK?") && !strstr(g, "camera clip") && strangers); free(g);
+        house_notes_heard(true, "remember the camera, is it Kim"); house_notes_heard(false, "Yes"); tick(); assert(!*said());
+        house_notes_call_end(true); tick(); assert(!*said() && !*asked);
+        strangers = false;
+        house_notes_call_begin("w2"); assert(!house_notes_about() && !house_notes_for_call() && !strangers);   /* gone from the list */
+        house_notes_call_begin("c9"); assert(house_notes_about());                     /* a talk press over a video */
+        g = house_notes_for_call(); assert(g && strstr(g, "What it showed: Porch: a parcel") && !strstr(g, "Lee") && !strangers); free(g);
+        house_notes_call_begin(""); assert(!house_notes_for_call());
     }
     return 0;
 }
@@ -201,8 +220,8 @@ class Card(unittest.TestCase):
             (d / "main.c").write_text(MAIN)
             subprocess.run(["cc", *SAN, f"-I{d}", f"-I{CJSON.parent}", "main.c", "house_notes.c", "house_notes_logic.c", str(CJSON), "-lm", "-o", "t"], cwd=d, check=True)
             env = {"ASAN_OPTIONS": "detect_leaks=0"}
-            for step in (1, 2, 1, 7, 3, 4, 5, 6):
-                if step in (3, 4, 5, 6):
+            for step in (1, 2, 1, 7, 3, 4, 5, 6, 8):
+                if step in (3, 4, 5, 6, 8):
                     shutil.rmtree(d / "card")
                 r = subprocess.run(["./t", str(step)], cwd=d, env=env, capture_output=True, text=True)
                 self.assertEqual(r.returncode, 0, (step, r.stderr[-1500:]))

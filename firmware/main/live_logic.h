@@ -67,6 +67,10 @@ int live_gaps_line(const live_ring_t *q, char *out, size_t n);      // "12.3 s 2
 // delay is made up in your pauses, whose quiet isn't sent, so soon it is live. One task only
 #define LIVE_EARLY_CAP   65536      // 4 s of speech (pauses take no room)
 #define LIVE_EARLY_QUIET 3200       // 200 ms of a pause is kept: words don't run together
+#define LIVE_EARLY_PRE   3200       // 200 ms ahead of the first word is kept: its soft start
+#define LIVE_EARLY_SURE  1280       // 80 ms of voice is a word, less is a click or the start chime's tail
+#define LIVE_EARLY_BREAK 1600       // 100 ms without any ends what wasn't one yet
+#define LIVE_EARLY_HUSH  4800       // 300 ms of quiet goes ahead of the kept words: OpenAI hears them begin (31 Dec: a first sentence lost)
 #define LIVE_EARLY_MOST  (16000 * 30)   // still behind 30 s after the call came up: the rest is dropped (10 s lost 1.3 s of words, 21 Dec)
 typedef struct {
     int16_t *buf;                   // LIVE_EARLY_CAP samples (PSRAM)
@@ -76,7 +80,13 @@ typedef struct {
     uint32_t most, lost;            // the most that waited; dropped, no room
     float floor_db;                 // the room's own level, followed
     bool heard;                     // floor_db is set
+    // until your first word: the start chime and the room aren't kept, only the last LIVE_EARLY_PRE
+    bool chime;                     // set by the caller: the start chime plays now, so voice alone isn't yours yet
+    bool spoke;                     // your first word came
+    uint32_t run, run_voice, run_quiet;   // what may be it: its length, the voice in it, the quiet at its end
+    uint32_t before, hush, at_up;   // left out before it; quiet sent ahead; how much waited as the call came up (samples)
 } live_early_t;
+int live_early_ms(const live_early_t *e);   // your words kept and not yet sent
 size_t live_early(live_early_t *e, const int16_t *x, size_t n, bool up, int16_t *out);   // out: up to n samples to send now
 // A longer one while connecting (27 Dec: a 4.2 s connect lost 84 ms of the first words): LIVE_EARLY_BIG_CAP
 // (8 s), taken at the press only when PSRAM has it to spare, let go once it has all gone out; else the kept 4 s one
@@ -140,14 +150,14 @@ typedef enum { LW_NONE, LW_SHOW, LW_MISSED } live_wave_act_t;
 live_wave_act_t live_wave_step(live_wave_t *w, long long now, bool turn_words, int voiced_ms, int quiet_ms, unsigned utt);
 // The voice message got no words in LIVE_WAVE_MISSED_MS. GPT-Live won't
 // speak unprompted, so the voice said its "say that again?" lines once on the Mac
-// (puffs_live.again_make) and one is played: at random, never the last two (the Mac picks, skipping LIVE_AGAIN_SKIP).
-// At most once since your last transcribed words, never over a reply, after the turn was answered, or while a lookup
-// or drawing works on it; a late transcript first cancels it. GPT is told it was said (a thinking note).
+// (puffs_live.again_make) and one is played: at random, never the last two (LIVE_AGAIN_SKIP).
+// Each one the Mac hands over stays on the card (voice_clip.h), and is played from there.
+// At most once since your last transcribed words. A lookup or Puffs' answer ends the wait for good, and lets go a line on
+// its way; so does a late transcript. GPT is told it was said (a thinking note), if it was heard to its end.
 #define LIVE_AGAIN_SKIP 2
 #define LIVE_AGAIN_MAX_MS 4000          // the longest line kept (128 KB of PSRAM while it plays)
 #define LIVE_AGAIN_TEXT "Sorry, that didn't come through. Say it again?"   // only if the voice has none: shown, not said
 #define LIVE_LOST_LINE "Lost the connection. Try again?"
-bool live_repeat_due(bool puffs_replying, bool answered, bool tool_pending, bool asked_since_words);
 
 // ---- Stop means "I'm done"
 // A Stop sends instead of hanging up while your words are unanswered: a turn of yours past Puffs' answers, or an

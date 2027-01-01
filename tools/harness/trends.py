@@ -58,7 +58,8 @@ def rows(evs):
             if t["wifi"]:
                 r["wifi"].append(t["rssi"])
     got = list(logwatch.timings(evs))
-    got += [("gallery video" if drawing else "camera video", fps, e) for drawing, _, fps, e in logwatch.clips(evs)]
+    got += [("gallery video" if drawing else "camera video", fps, e) for drawing, frames, fps, e in logwatch.clips(evs)
+            if drawing or not logwatch.first_play(evs, e, frames)]
     for name, fps, e in got:
         row(e)["fps"].setdefault(name, []).append(fps)
     out = []

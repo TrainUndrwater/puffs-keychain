@@ -19,6 +19,9 @@ CANT = re.compile(r"ModuleNotFoundError: No module named '(?!tests|companion)[^'
                   r"|command not found|Library not loaded")
 
 
+LIMITS = {"test_silent": 400}        # seconds, for the files that need more than --limit: this one plays out whole days of made-up starts
+
+
 def history(repo, d):
     """Lets the copy look up the project's older commits, read only (28 Dec: test_ota_tool_safe asks which came first)."""
     p = subprocess.run(["git", "-C", str(repo), "rev-parse", "--path-format=absolute", "--git-common-dir"], capture_output=True, text=True)
@@ -72,6 +75,7 @@ def run_one(kind, tree, name, py, limit):
           [py, "-m", "unittest", "tests." + name]
     env = {k: os.environ[k] for k in ("PATH", "HOME", "TMPDIR", "LANG") if k in os.environ}
     env["PYTHONDONTWRITEBYTECODE"] = "1"
+    limit = max(limit, LIMITS.get(name, 0))
     t = time.time()
     try:
         p = subprocess.run(cmd, cwd=tree if kind == "host" else tree / "companion", env=env, text=True, errors="replace",
@@ -91,7 +95,7 @@ def main(argv=None):
     a.add_argument("--work", required=True, help="scratch folder for the copies and the notes")
     a.add_argument("--python", default=sys.executable)
     a.add_argument("--mac-python", default="", help="the bridge's own Python (its tests need its packages)")
-    a.add_argument("--limit", type=int, default=150, help="seconds for one file")
+    a.add_argument("--limit", type=int, default=150, help="seconds for one file (LIMITS names those that get more)")
     a.add_argument("--budget", type=int, default=0, help="stop starting new files after this many seconds")
     a.add_argument("--jobs", type=int, default=4)
     a.add_argument("--again", nargs="*", default=[])

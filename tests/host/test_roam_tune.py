@@ -139,6 +139,23 @@ class RoamTune(unittest.TestCase):
         self.assertEqual(L.roam_moving_look(ctypes.byref(m), False, 600 * S, -64, 700 * S, True, False), AFTER)
         self.assertEqual(L.roam_moving_look(ctypes.byref(Mv()), False, 600 * S, -49, 631 * S, True, False), NONE)
 
+    def test_at_rest_never_back_and_forth(self):
+        """31 Dec: 5 dB is enough at rest, so a move there comes 10 minutes after the last at the soonest"""
+        ok, hour = self.L.roam_rest_move_ok, self.L.roam_moves_hour
+        ok.argtypes, ok.restype = [ctypes.c_int64, ctypes.c_int64], ctypes.c_bool
+        hour.argtypes = [ctypes.POINTER(ctypes.c_int64), ctypes.c_int64]
+        self.assertTrue(ok(0, 5 * S))
+        ring, moved, count = (ctypes.c_int64 * 24)(), 0, 0
+        for t in range(1000 * S, 1000 * S + 7200 * S, 120 * S):      # a look every 2 min, the other one always better
+            if ok(moved, t):
+                moved, count = t, hour(ring, t)
+        self.assertEqual(count, 6)
+        self.assertFalse(ok(1000 * S, 1599 * S))
+        s = (FW / "sync.c").read_text()
+        self.assertIn("!roam_rest_move_ok(s_moved_at, now)", s)
+        self.assertIn("s_moved_at = now;", s[s.index("move_to(int best, int rssi)\n{"):])
+        self.assertIn("!mv && s_look_kind != LOOK_AFTER_MOVING && !roam_rest_move_ok", s)     # carried, and just put down: as before
+
     def test_look_line(self):
         buf = ctypes.create_string_buffer(200)
         self.L.roam_look_text(buf, 200, b"after moving", -64, -64, b"channel-only", 2, 290, 310, b"moved AP A\xe2\x86\x92B")
@@ -155,15 +172,16 @@ class RoamTune(unittest.TestCase):
         self.assertIn("int avg = roam_avg_add(&s_avg, ap.rssi);", tick)
         self.assertIn("bool after_busy = live_busy() || talk_busy() || audio_note_active() || sonos_find_busy();", tick)
         done = s[s.index("if (s_roam_scanning) {   // the weak-signal look"):]
-        done = done[:done.index("esp_wifi_disconnect();   // DISCONNECTED reconnects, to that one")]
+        done = done[:done.index("move_to(best, cur.rssi);")]
         self.assertIn("s_home_chans = roam_chans_learn(s_home_chans, heard_ch, full);", done)
         self.assertIn("if (s_look_stage == 0 && !full && !k) {", done)   # full only when the quick one heard none
-        self.assertIn("bool again = still ? k > 0 : (mv ? roam_pick_moving(s_scan1, s_scan1, ap_n(), ci, cur.rssi, moved_at, now) : roam_pick2(s_scan1, s_scan1, ap_n(), ci, avg, false)) >= 0;", done)
-        self.assertIn("int best = mv ? roam_pick_moving(s_scan1, s_scan2, ap_n(), ci, cur.rssi, moved_at, now) : roam_pick2(s_scan1, s_scan2, ap_n(), ci, avg, still);", done)
+        self.assertIn("bool again = still ? k > 0 : (mv ? roam_pick_moving(s_scan1, s_scan1, ap_n(), ci, cur.rssi, s_moved_at, now) : roam_pick2(s_scan1, s_scan1, ap_n(), ci, avg, false)) >= 0;", done)
+        self.assertIn("int best = mv ? roam_pick_moving(s_scan1, s_scan2, ap_n(), ci, cur.rssi, s_moved_at, now) : roam_pick2(s_scan1, s_scan2, ap_n(), ci, avg, still);", done)
         self.assertNotIn("roam_pick(r,", done)
         self.assertNotIn("MACSTR", done)
-        pre = s[s.index("bool sync_before_call(void)"):s.index("static void home_scan_tick")]
-        self.assertIn("int best = roam_pick2(p1, p2, ap_n(), ci, avg, false);", pre)
+        self.assertIn("const bool still = !mv;", done)   # the routine look as after a stop: two scans averaged, 5 dB
+        self.assertEqual(self.pick([-75, -67], [-76, -69], 0, -76, True), 1)     # 31 Dec: B 8 dB better, then 7
+        self.assertEqual(self.pick([-75, -67], [-76, -69], 0, -76, False), -1)
         got = s[s.index("IP_EVENT_STA_GOT_IP"):]
         self.assertIn("roam_avg_add(&s_avg, 0);", got[:3000])
         self.assertIn("bool sonos_find_busy(void)", (FW / "sonos_find.h").read_text())

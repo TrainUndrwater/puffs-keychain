@@ -1,12 +1,15 @@
 """The harness's own tests: known bad days must be found, and silence must never read as fine.
     python3 -m unittest discover -s tools/harness -p "test_*.py" """
+import contextlib
 import datetime as dt
+import io
 import json
 import os
 import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -66,6 +69,28 @@ class Logs(unittest.TestCase):
         self.assertEqual(len(hits("mail: read 401, 300 ms", "mail: calendar, 1 of 2 answered, 5 events", "mail: picture, upload 0",
                                   "mail: picture 200, not taken, 80 KB, 900 ms", "camera notes: asked after the call, 0, 0 changed, in 9000 ms")[1]), 5)
 
+    def test_memory_comes_back_after_a_talk(self):
+        def hits(piece, free, talk="live end: gaps 0, lost 0 ms, cut-ins 0, hung up", stage="time"):
+            rest = [tick(f"10:{m:02d}:00", 60 * m).replace("psram 1004 pblk 416", f"psram {free} pblk {piece}").replace("stage dot", "stage " + stage) for m in range(3, 20)]
+            r = only("talk_memory", DAY + f"10:02:00 +125s {talk}", *rest)
+            return sum(r.seen.values()), len(r.hits)
+        self.assertEqual(hits(256, 1342), (17, 1))
+        self.assertEqual(hits(928, 1411), (17, 0))
+        self.assertEqual(hits(256, 700), (17, 0))                     # not much free at all is another bug
+        self.assertEqual(hits(256, 1342, stage="awake"), (0, 0))
+        self.assertEqual(hits(256, 1342, talk="settings"), (0, 0))    # no talk yet: untested
+
+    def test_wifi_stays_put_in_a_talk(self):
+        def hits(up, text):
+            r = only("talk_wifi", DAY + f"10:03:00 +{up}s {text}", DAY + "10:05:00 +300s live call: from talk, offer 133 mac 173 answer 675 up 2232 sound 1552 ms, lasted 100 s")
+            return sum(r.seen.values()), len(r.hits)
+        move = "wifi: look (weak) at -79 dBm (avg -79), channel-only, 2 scans 302 ms, 305 ms, result: moved AP B→A"
+        self.assertEqual(hits(250, move), (1, 1))
+        self.assertEqual(hits(250, "wifi: moving from AP B (-79 dBm) to AP A (-70 dBm, channel 6), 1 in the last hour"), (1, 1))
+        self.assertEqual(hits(250, move.replace("moved AP B→A", "stayed AP B")), (1, 0))
+        self.assertEqual(hits(150, move), (1, 0))                     # before the talk
+        self.assertEqual(hits(308, move), (1, 0))                     # and after it
+
     def test_cleared_alerts_reach_the_mac(self):
         def hits(*lines):
             return [h[2] for h in only("alerts_clear", *[DAY + f"10:0{i + 1}:00 +{60 * i + 65}s alerts clear: {x}" for i, x in enumerate(lines)], DAY + "10:09:00 +545s settings").hits]
@@ -87,6 +112,16 @@ class Logs(unittest.TestCase):
         self.assertEqual([h[2] for h in face([7932, 11900, 11900, 11900]).hits], ["bramble moves at 10.0 fps, and was made for 15.0"])
         self.assertIn("94% of its size", face([], size=94).hits[0][2])
         self.assertIn("without its own settings", face([], end="profile: (automatic)").hits[0][2])
+
+    def test_a_loop_the_screen_was_dark_in_is_not_slow(self):
+        """31 Dec: the loop's time went on while Puffs rested, and read as 1 fps."""
+        on = DAY + "10:01:00 +65s face bramble: art 313x337 in its 456x380 frame, shown at 100% from y 128, profile: width=313"
+        loop = DAY + "10:%02d:00 +%ds pal: bramble idle loop %d ms (target 7933), 119 frames, card read 8 ms a frame"
+        def hits(ms):
+            rest = [x for i in range(5) for x in (DAY + f"10:{9 + 5 * i:02d}:55 +{595 + 300 * i}s wake", loop % (10 + 5 * i, 600 + 300 * i, ms))]
+            return only("face_speed", on, *rest).hits
+        self.assertEqual(hits(282000), [])
+        self.assertEqual(len(hits(2900)), 0)           # too fast to be slow, and not dark either
 
     def test_a_buzz_that_runs_long(self):
         """26 Dec: a very long, odd vibration: the small buzz for each word."""
@@ -134,6 +169,9 @@ class Logs(unittest.TestCase):
         self.assertEqual(len(only("gallery_still", still).hits), 1)
         self.assertEqual((len(only("gallery_still", *moves).hits), sum(only("gallery_still", *moves).seen.values())), (0, 1))
         self.assertEqual(len(only("gallery_still", *never).hits), 1)          # 26 Dec: said it played, showed nothing
+        back = DAY + "21:36:30 +23878s arena: back after {} ms (Gallery picture; still lent, holders 2)"
+        self.assertEqual(len(only("gallery_still", *never, back.format(738)).hits), 0)       # 30 Dec: closed before its first picture could come
+        self.assertEqual(len(only("gallery_still", *never, back.format(8000)).hits), 1)
         self.assertEqual(only("camera_clip", *never).seen, {})                # and it isn't a camera video
 
     def test_a_hole_in_the_log(self):
@@ -198,11 +236,43 @@ class Logs(unittest.TestCase):
                  DAY + "11:59:12 +724s camera clip: 50 frames shown, 2.6 fps, the first 131 ms after its start")
         self.assertEqual((len(r.hits), sum(r.seen.values())), (0, 1))
 
+    def test_only_a_video_that_was_already_loaded_counts_for_speed(self):
+        opened = DAY + "09:46:44 +2715s camera player open: 23.1 fps (7 frames in 302 ms), still 464 px (decoded at full size)"
+        saved = "camera clip saved: 25 frames in 13641 ms, the first 684 ms, {} there already"
+        shown = DAY + "09:47:13 +2744s camera clip: {} frames shown, {} fps, the first 256 ms after its start"
+
+        def hits(*lines):
+            r = only("camera_clip", *lines)
+            return len(r.hits), sum(r.seen.values()), list(r.numbers.values())
+        self.assertEqual(hits(opened, DAY + "09:46:57 +2727s " + saved.format(0), shown.format(50, 2.7)), (0, 1, []))
+        self.assertEqual(hits(opened, shown.format(50, 2.7)), (0, 1, []))       # its "saved" line went missing
+        self.assertEqual(hits(opened, shown.format(19, 0.7), DAY + "09:47:20 +2751s " + saved.format(19)), (0, 1, []))
+        self.assertEqual(hits(opened, shown.format(25, 5.6)), (0, 1, ["typical 5.6 fps over 1 plays"]))
+        self.assertEqual(hits(opened, shown.format(25, 2.1))[0], 1)
+        # an earlier video's loading says nothing about this one
+        self.assertEqual(hits(DAY + "09:46:06 +2676s " + saved.format(0), opened, shown.format(25, 2.1))[0], 1)
+
     def test_a_clip_that_found_room_a_moment_later_did_play(self):
         no = DAY + "14:04:46 +8258s camera clip: no room, the still stays (PSRAM free 608 KB, largest 118 KB)"
         end = DAY + "14:05:11 +8284s pal: coming back (camera player closed)"
-        self.assertEqual(len(only("camera_clip", no, end).hits), 1)
-        self.assertEqual(len(only("camera_clip", no, DAY + "14:04:46 +8258s camera clip: playing at 352 px", end).hits), 0)
+        opened = DAY + "14:04:44 +8256s camera player open: 9.0 fps (5 frames in 551 ms), still 352 px (352 fallback)"
+        self.assertEqual(len(only("camera_clip", opened, no, end).hits), 1)
+        self.assertEqual(len(only("camera_clip", opened, no, DAY + "14:04:46 +8258s camera clip: playing at 352 px", end).hits), 0)
+
+    def test_a_gallery_drawing_with_no_room_is_not_a_camera_video(self):
+        """31 Dec: our own screen pass opened a drawing in Gallery, and it was told as a camera video that never started."""
+        alert = DAY + "14:04:40 +8252s camera alert abc: waking the screen, 0 ms after word of it"
+        no = DAY + "14:04:46 +8258s camera clip: no room, the still stays (PSRAM free 482 KB, largest 168 KB)"
+        gave_up = DAY + "14:04:50 +8262s camera clip: gave up after 6 tries, the still stays (PSRAM largest 172 KB)"
+        end = DAY + "14:05:11 +8284s pal: coming back (camera player closed)"
+        drawing = [DAY + "14:04:45 +8257s gallery: the screen pass opens drawing 99999998 (animated; thumbnail ready)", no,
+                   DAY + "14:04:46 +8258s gallery: drawing 99999998 stays still (no room to play)"]
+        for before in ([], [alert]):                      # also right after a camera alert
+            r = only("camera_clip", *before, *drawing, end)
+            self.assertEqual((r.hits, r.seen), ([], {}))
+        self.assertEqual(len(only("gallery_still", *drawing, end).hits), 1)
+        self.assertEqual(len(only("camera_clip", *drawing, alert, no, end).hits), 1)
+        self.assertEqual(len(only("camera_clip", alert, gave_up, end).hits), 1)      # its "no room" lines went missing
 
 
 class Judge(unittest.TestCase):
@@ -270,7 +340,44 @@ class Issues(unittest.TestCase):
         self.assertEqual((back["status"], back["came_back"]), ("new", 1))
 
 
+    def test_another_crash_that_reads_the_same_is_new(self):
+        """31 Dec: a second, different crash in the web server was taken for the one already sent."""
+        def crash(t, pc, bt):
+            return [DAY + f"{t} +0s boot (wake reason 0) build aaaaaaa", DAY + f"{t} +0s reset reason panic (4); last crash in task httpd at 0x{pc} {pc} 40386e45",
+                    DAY + f"{t} +0s crash detail: cause 0 vaddr 0x00000000 bt {bt}"]
+        first, place = crash("10:10:00", "421893b4", "420e0f09 42062212"), crash("10:30:00", "42189999", "420e0f09 42062212")
+        again, abort, other = crash("10:20:00", "421893b4", "420e0f09 42062212"), crash("10:40:00", "40387199", "4037e033 4037e057 421dac56"), \
+            crash("10:50:00", "40387199", "4037e033 4037e057 42101010")      # an abort stops at the same address every time
+        with tempfile.TemporaryDirectory() as d:
+            f, lines, minute = Path(d) / "issues.json", [BOOT], iter(range(60))
+
+            def run(*more):
+                lines.extend(more)
+                res = harness.report(d, lines, "m", {}, None, dt.datetime(2026, 12, 25, 12, next(minute)))
+                got = next(i for i in res["issues"] if i["id"] == "crash")
+                self.assertNotIn("421893b4", json.dumps(res))                # no addresses on the page
+                f.write_text(json.dumps(issues.mark_sent(issues.load(d), ["crash"], "now")))
+                return got["status"], issues.ELSEWHERE in got["saw"]
+            self.assertEqual(run(*first), ("new", False))
+            self.assertEqual(run(), ("sent", False))
+            self.assertEqual(run(*again), ("sent", False))
+            for more in (place, abort, other):
+                self.assertEqual(run(*more), ("new", True))
+            self.assertEqual(run(), ("sent", False))
+            log = issues.load(d)                                             # a log from before marks were kept: nothing opens again
+            del log["crash"]["marks"]
+            issues.save(d, log)
+            self.assertEqual(run(), ("sent", False))
+            self.assertEqual(run(*crash("11:10:00", "42155555", "1 2")), ("new", True))
+
+
 class Tests(unittest.TestCase):
+    def test_a_file_that_needs_longer_gets_it(self):
+        with unittest.mock.patch.object(unit_tests.subprocess, "run", side_effect=subprocess.TimeoutExpired("x", 1)) as ran:
+            for name, secs in (("test_silent", 400), ("test_other", 150)):
+                self.assertIn(f"after {secs} s", unit_tests.run_one("host", Path("."), name, "python3", 150)[0]["why"])
+                self.assertEqual(ran.call_args.kwargs["timeout"], secs)
+
     def test_the_copy_knows_the_older_commits(self):
         """28 Dec: test_ota_tool_safe failed only in the harness's copy, which had no history."""
         def git(d, *c):
@@ -480,7 +587,7 @@ class VoiceNotes(unittest.TestCase):
             self.assertIn(words, self.note(mac=mac))
 
     def test_a_finished_note_is_left_alone(self):
-        """26 Dec: the first real note was done again at 2:28, 2:39 and 2:49."""
+        """26 Dec: the first real note was done again three times."""
         self.assertIn("3 more times", self.note(mac=(self.GOOD,) * 4))
 
     def test_a_mac_that_was_asleep_is_not_blamed(self):
@@ -528,6 +635,16 @@ class Reader(unittest.TestCase):
             self.assertEqual(puffs_run.log_lines(now=self.NOW, places=(log,)), [old, a, b])
         self.assertIsNone(puffs_run.log_lines(places=(log,)))
 
+    def test_a_day_that_cannot_be_read_is_left_out_and_named(self):
+        said = io.StringIO()
+        with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(said):
+            f = Path(d) / "puffs-battery-2026-12-29.log"
+            f.write_text("a\n")
+            self.assertEqual(puffs_run._read(f), ["a"])
+            with unittest.mock.patch.object(Path, "read_text", side_effect=OSError(35, "Resource deadlock avoided")):
+                self.assertIsNone(puffs_run._read(f))
+        self.assertIn("puffs-battery-2026-12-29.log (Resource deadlock avoided)", said.getvalue())
+
     def test_a_late_line_goes_back_to_its_own_start(self):
         """29 Dec: drawing 21 of one start was filed behind the next start's drawing 21: "opened twice"."""
         first = ["2026-12-25 18:00:00 +0s boot (wake reason 0) build aaaaaaa", DAY + "10:01:00 +60s drawing 21: revealed in the call, 464 px #t"]
@@ -548,6 +665,12 @@ class Reader(unittest.TestCase):
         self.assertEqual(puffs_run.in_order([day, [*dark, b, c]]), day)              # from two files: once for each start
         self.assertEqual(puffs_run.in_order([[*dark, a, *dark, b, DAY + "10:05:00 +300s late", c]]), [*dark, a, DAY + "10:05:00 +300s late", *dark, b, c])
         self.assertEqual(puffs_run.in_order([day + dark, day + dark]), day + dark)   # the clock hasn't come yet
+        # 30 Dec: a start's first lines, still UTC, filed again hours later and in two pieces: not a start of tomorrow
+        utc = ["2026-12-26 01:00:00 +0s boot (wake reason 0) build bbbbbbb", "2026-12-26 01:00:00 +0s settings memory: 340 of 756 entries free"]
+        mine, later = [DAY + "17:00:09 +7s ota: new", DAY + "17:05:00 +300s x"], [DAY + "18:30:09 +7s y", DAY + "18:35:00 +300s z"]
+        got = puffs_run.in_order([[*utc, *mine, "2026-12-26 02:30:00 +0s boot (wake reason 0) build ccccccc", *later, utc[1], *later[1:], utc[0], *later]])
+        self.assertEqual(got[:4], [*utc, *mine])
+        self.assertEqual((len(got), got[-1]), (7, later[1]))
         self.assertEqual(puffs_run.in_order([[*dark, a, *dark, *dark, b]]), [*dark, a, *dark, *dark, b])      # one that died before it came
 
     def test_the_version_is_the_newest_starts(self):

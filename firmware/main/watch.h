@@ -63,10 +63,17 @@ void watch_pull_move(int dy);
 void watch_pull_end(bool open, float v);   // the Alerts list, as the badge or pill tap opens it (LVGL task)
 void watch_hush(void);   // a video you opened: Puffs stops talking at once (an answer, or an alert's words)
 void watch_open_camera(const char *id, const char *line, const char *where);   // the camera player (any task)
+bool watch_done_practice(int s);   // "donetest N"
+bool watch_cam_practice(int n);    // "camlist 1": a made-up alert of Puffs' own as with "Full screen alerts" off; 0: gone again
+bool watch_done_said(const char *id);   // any task: they said so in a talk about that alert. false: none there, or a screen pass runs
 bool watch_test_player(void);   // the screen pass: the newest cached camera clip in the player, marking nothing
 int watch_request(const char *path, bool post, char *out, int cap, int timeout_ms);   // one bridge request (any task but LVGL's): bytes read, -1 on failure
 // the same GET, and the HTTP status (0: no answer at all): a 404 is "no such frame", 0 is "try again"
 int watch_request_st(const char *path, char *out, int cap, int timeout_ms, int *status);
+// a clip's frames from `first` on, in one answer: each(ctx, i, total, jpeg, n) as each is in (total 0: an older Mac, this one
+// only); false ends it. status as above. buf holds one frame at a time
+typedef bool (*watch_frame_fn)(void *ctx, int i, int total, char *jpg, int n);
+void watch_request_frames(const char *path, int first, char *buf, int cap, int timeout_ms, int *status, watch_frame_fn each, void *ctx);
 int watch_post(const char *path, const char *body, char *out, int cap, int timeout_ms);
 int watch_post_bin(const char *path, const void *body, int len, char *out, int cap, int timeout_ms);   // a binary body (a screenshot's rows)   // the same, POSTing a body
 void watch_night(bool on);   // resting in quiet hours: this module asks the Mac nothing by itself, and a camera event waits for morning
@@ -75,7 +82,11 @@ bool watch_is_night(void);
 void watch_cam_local(const char *id, const char *where, const char *line, int64_t at, bool pop);
 void watch_cam_local_more(const char *id, const char *line, bool pic);   // line NULL: the same words
 void watch_cam_local_drop(const char *id);
+void watch_reminder(const char *id, const char *title, const char *line, int64_t at);   // remind.c: one that went off
+bool watch_reminder_up(const char *id);
+void watch_reminders_job(void);    // remind_job, on the worker
 bool watch_cam_known(const char *id);
+bool watch_about_words(const char *id, char *out, size_t n);   // any task: what that alert or camera video says, as shown here. false: not known (now)
 void watch_camera_seen(const char *id);   // mac_status: the check-in named a camera event (plays it if new)
 
 // the camera alert's still (CAM_STILL_PX squared RGB565 in PSRAM, caller frees), or NULL

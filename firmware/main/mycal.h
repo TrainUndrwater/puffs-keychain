@@ -5,6 +5,7 @@
 #include <stdbool.h>
 #include <string.h>
 #include "event_logic.h"
+#include "notice_logic.h"
 #include "sdkconfig.h"
 
 #if CONFIG_PUFFS_LIVE_VOICE
@@ -14,6 +15,7 @@ int  mycal_long(now_event_t *ev, int most);                       // the ones th
 bool mycal_more(const now_event_t *e, event_more_t *out);         // the place and notes of one of them
 bool mycal_ask(const now_event_t *e, char *out, size_t n);        // what its map is asked with (mycal_logic.h); false: nothing
 bool mycal_on(void);                                              // a look is on its way
+bool mycal_days(nt_days_t *d);                                    // two weeks each way, for a last or a first day (notice_logic.h); false: not read yet
 #else
 static inline void mycal_init(void) {}
 static inline void mycal_tick(void) {}

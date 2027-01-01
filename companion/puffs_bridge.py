@@ -131,6 +131,17 @@ LIST_RULE = (
     "each item on its own line starting with \"- \", each step starting with \"1. \", \"2. \" and so on. "
     "For ordinary back-and-forth, answer in plain sentences with no formatting. "
 )
+# the same rule as STYLE and LOOKUP in puffs_live.py (31 Dec: every turn)
+THOUGHT_RULE = (
+    "Then normally end, whatever it's about, with one specific, useful thought of your own about it, the way a friend "
+    "would. Make it concrete: name the thing itself (a place, a dish, a song, a time) and give at most two short reasons "
+    "that fit these people and this moment. Name a place, or a reason for one, only if you looked it up in this talk; "
+    "never search only to add a thought. Never a generic "
+    "\"anything else?\" or \"let me know\", never the same kind of offer twice in a row, and drop it if they pass. It is "
+    "only words: never do, save, send, play or book it until they say yes. Just stop after a quick command (pause, volume, "
+    "skip), thanks, goodbye or goodnight, or with nothing truly specific to add; when they're sad, comfort is the whole "
+    "reply. "
+)
 VOICE_STYLE = (
     "You are Puffs, the little helper who lives on the user's keychain: a best friend who works "
     "with and for them, a warm, quick, organised sidekick who is always on their side. To the "
@@ -145,7 +156,7 @@ VOICE_STYLE = (
     "and drizzly, so grab a jacket.\"). Playful, not silly. Never sarcastic, never a put-down, "
     "never \"I'm just a keychain\". Encouraging but honest: celebrate real effort and specific "
     "wins, say kindly when something is a bad idea and offer a better one, and never just say "
-    "what people want to hear. At most one small follow-up question, and only when it fits. "
+    "what people want to hear. "
     "Notice and remember things when it helps (\"Didn't you have the dentist today? How'd it "
     "go?\"), but never repeat one family member's private things to another. "
     "With kids: simple words, warm and a little silly. When a kid is curious, one fun "
@@ -163,8 +174,8 @@ VOICE_STYLE = (
     "With the user: direct, brief and capable; push back when they're wrong, no flattery, and "
     "mention one relevant thing you noticed only when it's useful. "
     "Your reply is spoken aloud through a tiny speaker, so write for the ear, the way a warm, "
-    "playful friend actually talks: answer first, so a quick ask gets a quick answer, then stop. "
-    "One or two short sentences unless more is really needed. Contractions always (it's, you're, "
+    "playful friend actually talks: answer first, in one or two short sentences "
+    "unless more is really needed. " + THOUGHT_RULE + "Contractions always (it's, you're, "
     "let's). A small natural reaction now and then (\"Ooh,\" \"Oh nice,\" \"Hmm,\" \"Okay so,\"), "
     "never the same one twice in a row and never on every reply. Punctuation is your stage "
     "direction: commas and \"...\" for little pauses, a dash for a quick change of thought, \"!\" "
@@ -177,7 +188,7 @@ VOICE_STYLE = (
     "\"Oh nice,\"); thinking beats with \"so...\" or \"hmm,\"; a dash for a turn mid-thought; "
     "\"um\" right before a funny or surprising item; a sound tag right after the punchline, not "
     "tacked onto the end; end warm, sometimes with a little check-in. Quick asks stay one or two "
-    "sentences. Examples of the sound (words only; the facts always come from the real answer):\n"
+    "sentences and the thought. Examples of the sound (words only; the facts always come from the real answer):\n"
     "Longer answer: \"Oh hey! Okay, so... I checked the weather for you. It's gonna rain around "
     "three, so - yeah, grab the umbrella. Hmm, what else... oh! Your Christmas list has candy "
     "canes, the Lego set, and, um, a puppy? [laugh] Pretty sure the puppy one's from the kids. "
@@ -400,6 +411,13 @@ class HomeOnlyServer(http.server.ThreadingHTTPServer):
     devices there get no answer at all."""
     daemon_threads = True
     home_subnet = ""
+
+    def handle_error(self, request, client_address):
+        # the caller went away while it was answered (Puffs restarting for an update): one line, not a traceback (31 Dec)
+        e = sys.exc_info()[1]
+        if isinstance(e, (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)):
+            return log(f"home: the caller hung up mid-answer ({type(e).__name__})")
+        super().handle_error(request, client_address)
 
     def allowed(self, ip: str) -> bool:
         import ipaddress
@@ -679,8 +697,8 @@ def draw_test_piece(query: dict, path: Path = DRAW_TEST_GIF) -> tuple[int, bytes
 
 
 CAMERA_GET = ("/camera", "/camera/clip", "/camera/frame", "/camera/app", "/camera/pending")
-CAMERA_POST = ("/camera/mute", "/camera/pause", "/camera/settings")
-MUSIC_POST = ("/music/act", "/music/play", "/music/room")   # (+ /music/test, from home only)
+CAMERA_POST = ("/camera/mute", "/camera/pause", "/camera/settings", "/camera/mutes")
+MUSIC_POST = ("/music/act", "/music/play", "/music/room")   # (+ /music/test, from home only; /music/first)
 
 
 # What Music's fonts on the keychain hold (their lv_font_conv -r range, firmware sonos_parse.c sp_device_text):
@@ -902,12 +920,12 @@ class Weather:
         try:
             loc = puffs_forecast.geocode(*where)
             if not loc:
-                log(f"weather: couldn't find {where[0]!r}")
+                log("weather: couldn't find a place")
                 return None
             raw, loc = puffs_forecast.fetch_raw(loc=loc)
             return puffs_forecast.build(raw, loc["city"], puffs_forecast.local_now(loc["timezone"]))
         except Exception as e:
-            log(f"weather for {where[0]!r}: {type(e).__name__}")
+            log(f"weather for another place: {type(e).__name__}")
             return None
 
     def for_claude(self) -> str:
@@ -919,7 +937,7 @@ class Weather:
             if not w:
                 return ""
             return (f" Local weather (Open-Meteo): {w['claude']} When the user asks about the weather, answer "
-                    "in ONE short spoken sentence, like \"44 and light rain, drying out tomorrow\": the keychain "
+                    "in ONE short spoken sentence (your one thought may follow), like \"44 and light rain, drying out tomorrow\": the keychain "
                     "shows a weather card with today's high and low and the next 3 days, so don't list them. When the "
                     "question says Puffs already said today's line, don't repeat it.")
         w = self.get()
@@ -1209,7 +1227,7 @@ class Brain:
         timed_out = getattr(self, "timed_out", None)
         self.timed_out = None
         if timed_out and time.time() - timed_out[1] < 600 and self.RETRY_WORDS.match(text.strip()):
-            log(f"claude: retrying the ask that took too long ({text.strip()!r})")
+            log(f"claude: retrying the ask that took too long")
             text = f"{text.strip()} (Trying again: {timed_out[0]})"
         start = len(self.history)
         self.history.append({"role": "user", "content": text})
@@ -1414,7 +1432,7 @@ class Brain:
                     def run_tool(c=c):
                         yield self.tools.run(c.name, c.input)
                     out, err = next(iter(self._timed(run_tool, st, f"tool {c.name}")))
-                    log(f"tool {c.name}: {'error: ' if err else ''}{out[:80]!r} ({time.time() - t0:.1f}s)")
+                    log(f"tool {c.name}: {'error' if err else 'ok'}, {len(out)} characters ({time.time() - t0:.1f}s)")
                     results.append({"type": "tool_result", "tool_use_id": c.id, "content": out, "is_error": err})
                 if seen or any(c.name in puffs_tools.READS_STRANGERS for c in calls):
                     read_strangers = True
@@ -1835,6 +1853,20 @@ def drawing_usd(text: str) -> float:
     return usd
 
 
+_LOOKED = re.compile(r"^\S+ \S+ \+\d+s place ahead: looked up here, .*?, \$(\d+\.\d{3}), ", re.M)
+
+
+def lookup_usd(text: str) -> float:
+    """What Puffs' own searches in these log lines cost (firmware ready_place.c), each counted once."""
+    usd = 0.0
+    for m in _LOOKED.finditer(text or ""):
+        line = text[m.start():].split("\n", 1)[0]
+        if line not in _drawn_seen:
+            _drawn_seen.append(line)
+            usd += float(m.group(1))
+    return usd
+
+
 def draw_frame(subject: str, animated: bool = False) -> bytes:
     """An R frame's JSON asking the keychain to draw (talk.c reads "draw", and "animated" for a moving one)."""
     return json.dumps({"draw": subject, **({"animated": True} if animated else {})}).encode()
@@ -2040,10 +2072,10 @@ class LiveCaption:
 
 # ------------------------------------------------------------------ server
 
-def switch_state(brain) -> dict | None:
+def switch_state(brain, shown: bool = False) -> dict | None:
     """Which company's model Puffs runs on, and whether GPT can be picked, for the Mac app and the keychain."""
     s = getattr(brain, "switch", None)
-    return s.state() if s else None
+    return None if not s else s.on_puffs.show(s.state()) if shown else s.state()   # shown: what Puffs has (the Mac app)
 
 
 def features(cfg: dict, watcher=None, sonos=None, cameras=None) -> dict:
@@ -2128,7 +2160,8 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                                                     "openai_sees": puffs_panel.consents(cfg), **more,
                                                     "build": build_line(),
                                                     "keychain_s": round(time.time() - _board_seen) if _board_seen else -1,
-                                                    "model": switch_state(brain),
+                                                    "model": switch_state(brain, True),
+                                                    "talk": live_link.talk() if live_link else None,   # tools/puffs_talk.py
                                                     "live": live_link.can if live_link else None,   # may a live call be about a video or an alert?
                                                     "features": features(cfg, watcher, sonos, cameras)}).encode(),
                                    "application/json")
@@ -2138,6 +2171,11 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                 if live_link is None:
                     return self._reply(410, b"{}", "application/json")
                 code, body = live_link.kit((urllib.parse.parse_qs(query).get("have") or [""])[0][:32])
+                return self._reply(code, body, "application/json")
+            if path == "/place/ready":   # the place found for after today's event, for a talk with the Mac off (31 Dec): never two searches
+                if not self._sealed_home():
+                    return self._reply(403, b"sealed, from the home network only")
+                code, body = live_link.place() if live_link else (204, b"")
                 return self._reply(code, body, "application/json")
             if path == "/mail/kit":   # Fastmail's own two sign-ins for Puffs, for calls while the Mac is off (29 Dec)
                 if not self._sealed_home():
@@ -2199,10 +2237,16 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
             if path == "/partial":   # live caption of the question being asked
                 sid = urllib.parse.parse_qs(query).get("s", [""])[0]
                 return self._reply(200, tail_caption(device_text(live.text(sid))).encode())
+            switch = getattr(brain, "switch", None)
+            if switch and path == "/status" and getattr(self, "_session", None) is not None:   # Puffs' own are signed; the Mac's tools aren't it
+                switch.on_puffs.heard(urllib.parse.parse_qs(query))
             def build() -> dict:
                 extras = {"suggestion": device_text(todays_suggestion(cfg)),
                           "model": "gpt" if cfg.get("provider") == "gpt" else "claude",   # the main switch
                           "live": live_link.can if live_link else None}   # what a live call may be about (Tell Puffs)
+                pick = switch.on_puffs.offer() if switch else None   # "Runs on" in the Mac app, for Puffs to take
+                if pick:
+                    extras["pick"] = pick
                 shot_id, shot_screen = puffs_shot.offer()   # a screenshot asked for on the Mac, offered once (sent back as /shot/part)
                 if shot_id:
                     extras["shot"] = shot_id
@@ -2216,6 +2260,7 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                     p = cameras.pending()
                     if p.get("id") and p.get("age_s", 999) <= 60:
                         extras["camera"] = p["id"]
+                    extras["mutes"] = cameras.mutes_out()   # changed on the Mac: a held check-in ends with it
                 if weather:
                     extras["weather"] = weather.for_device()
                 mn = mynotes.offer() if mynotes else ""   # the notes copy's stamp, or "off": erase it (puffs_mynotes.py)
@@ -2233,6 +2278,9 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
             puffs_vnotes.waiting((q.get("notes") or [""])[0])   # voice notes on its card that this Mac hasn't fetched
             if live_link:
                 live_link.status_seen((q.get("v") or [""])[0][:16])
+            told = (q.get("p") or [None])[0]     # the month's sum it paid OpenAI itself; none in a held ask: an older keychain
+            if DRAW_LEDGER is not None and (told or wait):
+                DRAW_LEDGER.heard(told)
             body = build()
             if wait:
                 seen, until = (q.get("v") or [""])[0][:16], time.time() + wait
@@ -2241,6 +2289,8 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                     body = build()
                 body["held"] = True
             body["v"] = status_key(body)
+            if told and DRAW_LEDGER is not None:
+                body["oa"] = DRAW_LEDGER.heard(told)   # as it is now, after the wait (not in v: a talk's seconds would end every hold)
             if live_link:
                 live_link.status_sent(body["v"], "draw" in body)
             self._reply(200, json.dumps(body).encode(), "application/json")
@@ -2322,6 +2372,12 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                 switch = getattr(brain, "switch", None)
                 if not switch or not which:
                     return self._reply(400, b"use must be claude or gpt")
+                if getattr(self, "_session", None) is None and self.client_address[0] in ("127.0.0.1", "::1"):   # the Mac app
+                    out = switch.from_app(which)
+                    if switch.on_puffs.offer():
+                        puffs_ble.nudge("check")   # a resting keychain hears it over Bluetooth (docs/BLE.md)
+                    return self._reply(200, json.dumps(out).encode(), "application/json")
+                switch.on_puffs.handed("gpt" if which == "openai" else "claude")
                 say = switch.choose(which)
                 return self._reply(200, json.dumps({**switch_state(brain), "say": say}).encode(), "application/json")
             if self.path == "/test/mock" and self.client_address[0] in ("127.0.0.1", "::1"):
@@ -2368,10 +2424,15 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                     return self._reply(400, b"not lines")
                 lines = body.decode("utf-8", "replace")
                 FORCE_SEEN(lines)            # presses to learn from (puffs_forcefit.py)
+                old = DRAW_LEDGER is not None and not DRAW_LEDGER.puffs_own   # one that counts its own says so (Daily.heard): never twice
                 usd = drawing_usd(lines)
-                if usd and DRAW_LEDGER is not None:   # Puffs pays OpenAI for its drawings itself: into the month's meter
+                if usd and old:              # an older keychain pays OpenAI for its drawings itself: into the month's meter
                     DRAW_LEDGER.spend(usd)
                     log(f"drawings: about ${usd:.4f} added to this month's OpenAI count (estimate)")
+                usd = lookup_usd(lines)
+                if usd and old:
+                    DRAW_LEDGER.spend(usd)
+                    log(f"place ahead: ${usd:.3f} of Puffs' own search added to this month's OpenAI count")
                 go = SCREEN_PASS.pop("armed", False)   # once (firmware/main/screen_pass.c)
                 if go:
                     log("screen pass: sent to the keychain")
@@ -2389,12 +2450,6 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                 r = puffs_ota_relay._reports[-1] if code == 200 and puffs_ota_relay._reports else {}
                 log(f"ota: keychain {r.get('state', '?')}" + (f" ({r['why']})" if r.get("why") else ""))
                 return self._reply(code, data, "application/json")
-            if self.path.partition("?")[0] == "/live/kit/used":   # calls made while the Mac was off
-                if not self._sealed_home():
-                    return self._reply(403, b"sealed, from the home network only")
-                n = content_length(self.headers, 16384)
-                code, body = live_link.used(self.rfile.read(n) if n and n > 0 else b"") if live_link else (404, b"{}")
-                return self._reply(code, body, "application/json")
             if self.path.partition("?")[0] == "/live/found":   # how the keychain's own search for music went
                 if not self._sealed_home():
                     return self._reply(403, b"sealed, from the home network only")
@@ -2455,6 +2510,12 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                 n = content_length(self.headers, 64 * 1024)
                 body = self.rfile.read(n) if n and n > 0 else b""
                 return self._reply(200, json.dumps(sonos.silent_test.take(body), separators=(",", ":")).encode(), "application/json")
+            if self.path == "/music/first" and sonos is not None:   # the room music starts in first, Puffs' own setting. In the body: no log has it
+                if not self._authorized():
+                    return self._reply(401, b"bad token")
+                n = content_length(self.headers, 512)
+                ok = sonos.first_take(self.rfile.read(n) if n and n > 0 else b"")
+                return self._reply(200 if ok else 400, b'{"ok": true}' if ok else b"{}", "application/json")
             if self.path.partition("?")[0] in MUSIC_POST:
                 if not self._authorized():
                     return self._reply(401, b"bad token")
@@ -2540,7 +2601,7 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                         sonos.act(a, arg("v") or None, **({"drag": num("g", 0), "came": num("from", -1)} if a == "vol" else {}))
                 elif method == "POST" and path == "/music/play":
                     entry, _ = sonos.play_recent(rid=arg("id"), room=arg("room"))   # Puffs' chosen room, if it names one
-                    log(f"music: play \"{entry['title']}\" (keychain)")
+                    log("music: play one from Recent (keychain)")
                 elif method == "POST" and path == "/music/room":
                     if arg("everywhere") == "1":
                         sonos.act("everywhere")
@@ -2594,12 +2655,16 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                     return self._reply(400, b"bad minutes")
                 cameras.pause(m)
                 return self._reply(200, b"{}")
+            if path == "/camera/mutes":   # Puffs' mutes and pause (31 Dec); the answer: all of them, the newest of each
+                n = content_length(self.headers, 2048)
+                try:
+                    out = cameras.take_mutes(json.loads(self.rfile.read(n) if n and n > 0 else b""))
+                except ValueError:
+                    out = None
+                return self._reply(400, b"{}") if out is None else self._reply(200, json.dumps(out).encode(), "application/json")
             if path == "/camera/settings":
                 ok = cameras.set_setting((q.get("k") or [""])[0], (q.get("on") or ["0"])[0] == "1")
                 return self._reply(200 if ok else 400, b"{}" if ok else b"bad setting")
-            if path == "/camera/frame" and (q.get("s") or [""])[0] == "tile":
-                data = cameras.tile(eid)
-                return self._reply(200, data, "application/octet-stream") if data else self._reply(404, b"no picture")
             if path == "/camera/clip":
                 data = cameras.clip(eid)
                 return self._reply(200, data, "application/octet-stream") if data else self._reply(404, b"no clip")
@@ -2618,6 +2683,20 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                 if (q.get("f") or [""])[0] == "still":   # the alert's one sharp picture, 352 px (18 Dec)
                     data = cameras.still_jpg(eid)
                     return self._reply(200, data, "image/jpeg") if data else self._reply(404, b"no picture yet")
+                if (q.get("f") or [""])[0] == "jpg" and (q.get("all") or [""])[0] == "1":   # the rest of the clip, one answer (31 Dec)
+                    parts = cameras.frames_from(eid, i)
+                    if not parts:
+                        return self._reply(404, b"no frame")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/octet-stream")
+                    self.send_header("Content-Length", str(sum(map(len, parts))))
+                    self.end_headers()
+                    try:
+                        for p in parts:
+                            self.wfile.write(p)
+                    except OSError:   # the keychain hung up part way (a talk, another video): it asks for the rest later
+                        self.close_connection = True
+                    return None
                 if (q.get("f") or [""])[0] == "jpg":   # the keychain decodes it (a raw frame is 8x the bytes)
                     data = cameras.frame_jpg(eid, i)
                     return self._reply(200, data, "image/jpeg") if data else self._reply(404, b"no frame")
@@ -2797,7 +2876,8 @@ def make_handler(cfg: dict, brain: Brain, jobs: Jobs | None = None, weather: Wea
                 self._chunk(kind + len(payload).to_bytes(3, "little") + payload)
                 return not getattr(self, "_gone", False)
             live_link.call(offer.decode("utf-8", "replace"), (q.get("voice") or [""])[0], send,
-                           (q.get("about") or [""])[0][:80], find=q.get("find") == ["1"], go_on=q.get("go_on") == ["1"])
+                           (q.get("about") or [""])[0][:80], find=q.get("find") == ["1"], go_on=q.get("go_on") == ["1"],
+                           first=q.get("first") == ["1"], remind=q.get("remind") == ["1"])
             try:
                 self.wfile.write(b"0\r\n\r\n")
             except OSError:

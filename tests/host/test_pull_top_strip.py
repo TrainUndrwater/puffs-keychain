@@ -34,7 +34,7 @@ class TopStrip(unittest.TestCase):
         d = d[:d.index("case LV_EVENT_PRESSING:")]
         self.assertIn("drag_pull_is_app(p.y, PD_TOP_BAND,", d)
         t = NAV[NAV.index("static void pull_down_tick(lv_timer_t *t)"):]
-        self.assertIn("drag_pull_is_app(s_pd.p0.y, s_pd.chat ? 0 : PD_TOP_BAND, true,", t[:t.index("s_pd.mode = 2;")])
+        self.assertIn("drag_pull_is_app(s_pd.p0.y, s_pd.chat ? CHAT_PAD_TOP_MIN : PD_TOP_BAND, true,", t[:t.index("s_pd.mode = 2;")])
         self.assertIn("#define PD_TOP_BAND APPS_CLIP", NAV)
 
     def test_the_feel_pad_keeps_its_drags(self):

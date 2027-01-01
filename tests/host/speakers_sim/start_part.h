@@ -98,6 +98,9 @@ static void worker_turn(void)              // what the worker does when nobody a
     s_in_worker = true;
     if (s_wish_turn) s_wish_turn();
     if (s_step_at && sim_now() >= s_step_at) { int ms = sd_join_step(); s_step_at = ms < 0 ? 0 : sim_now() + ms; }
+#ifdef FIRST_ROOM
+    else if (!s_step_at) sd_first_back();
+#endif
     s_in_worker = false;
 #endif
 }
@@ -130,7 +133,8 @@ static int sim_queue(void) { s_job = true; return 1; }
 #define xQueueSendToFront(q, j, t) ((void)(j), sim_queue())
 #define uxQueueMessagesWaiting(q) 0
 #define vTaskDelay(ms) pass(ms)
-#define xTaskCreateWithCaps(...) 0
+static int s_makes;                        // pdPASS while a test runs the tap's own task itself
+#define xTaskCreateWithCaps(...) s_makes
 #define vTaskDeleteWithCaps(x) ((void)0)
 #define uxTaskGetStackHighWaterMark(x) 3000
 static bool post_job(int k, const char *a, const char *v) { (void)k; (void)a; (void)v; return true; }

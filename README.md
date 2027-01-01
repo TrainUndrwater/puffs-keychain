@@ -184,6 +184,8 @@ The Puck runs on Mac + Anthropic (Claude through your Mac) or on OpenAI (GPT): o
 
 * **Just ask:** Press the top button, or tap the mic on home, and it answers out loud. Press again to send. Talk turn by turn, or press while it talks to cut in.
 * **Learns as you use it:** Tell it once and it remembers.
+* **Reminders and timers (live with OpenAI):** "Remind me at 5 to call the plumber" or "set a timer for 20 minutes". The Puck keeps them itself, up to 20, over a restart and with your Mac off. They don't repeat. Between 9:30 PM and 7 AM one only makes a sound if you set it for then.
+* **Notices your day:** Ask about your day and it can point out a last or first day of something, and suggest one place to go with its card.
 * **Takes notes:** "Take a note" starts a voice note; ask about your notes any time. See [Notes](#notes).
 * **Draws for you:** Ask for a picture and it lands in Messages and Gallery.
 * **Writes your emails:** In your style, saved as a draft. Edit it by voice, then send it yourself. The one thing The Puck sends by itself is a picture you ask for, to you or to people on your own list.
@@ -195,7 +197,7 @@ The Puck runs on Mac + Anthropic (Claude through your Mac) or on OpenAI (GPT): o
 * **Voice notes:** The recording is turned into text on your Mac, and only that text goes to Anthropic (Claude) to write the title, summary and to-dos, whichever provider you picked. If you ask about a note in chat while OpenAI is on, that note's text goes to OpenAI.
 * **What the model sees:** Your notes, mail, calendar and camera clips are kept on your Mac. What a question needs from them goes to the provider you chose, Anthropic or OpenAI. So do pictures from a camera clip, to say what happened, after your Mac's own face check. OpenAI gets pictures only if you allow it.
 * **Talks to your Mac:** The Puck talks to your Mac over home Wi-Fi, with signed requests. During an OpenAI call it also talks to OpenAI directly.
-* **With your Mac off (optional):** With OpenAI on, The Puck can read your Fastmail mail and calendar itself, save drafts and email a drawing. You make two sign-ins just for it (`tools/puffs_fastmail.py setup`). Its own software never deletes mail and only sends drawings, to you or people on your list, ten a day. **Those sign-ins are kept in The Puck's memory without encryption,** so if it's lost or stolen, remove both at Fastmail.
+* **With your Mac off (optional):** With OpenAI on, The Puck can read your Fastmail mail and calendar itself, save drafts and email a drawing. It can also change a draft, answer an invite after you say yes, and change your lists and notes. Those newer ones have only been tried in tests so far. You make two sign-ins just for it (`tools/puffs_fastmail.py setup`). Its own software never deletes mail and only sends drawings, to you or people on your list, ten a day. **Those sign-ins are kept in The Puck's memory without encryption,** so if it's lost or stolen, remove both at Fastmail.
 * **Locked down on the Mac:** The bridge and the voices run in a macOS sandbox, limited to one folder. Sign-ins live in the macOS Keychain. Every Python package is pinned and hash-checked.
 * **Nothing secret in the repo:** Wi-Fi details and keys live in files git ignores, and a secret scan runs before every push.
 
@@ -604,7 +606,7 @@ Say which step you stopped at, and why the ones above it don't work. If you can'
 * **Anthropic or OpenAI, one tap:** Pick what The Puck runs on, and turn cameras and away access on or off. Pause cameras for an hour without a restart.
 * **The Mac bridge:** Speech to text with whisper.cpp, answers from Claude, voices made on your Mac, plus mail, calendar, Sonos and cameras when you ask. With OpenAI on, it sets up each live call and answers GPT's lookups; your API key stays on the Mac. More: [companion/README.md](companion/README.md).
 * **Away from home:** Reach your Mac from your phone's hotspot, with signed, sealed requests. Off until you set it up: [AWAY.md](docs/AWAY.md).
-* **A monthly budget:** Anthropic and OpenAI each have their own estimated limit, $15 a month each unless you change it, and The Puck stops using one when it reaches its limit.
+* **A monthly budget:** Anthropic and OpenAI each have their own estimated limit, $15 a month each unless you change it, and The Puck stops using one when it reaches its limit. What The Puck spends at OpenAI with your Mac off counts toward the same OpenAI limit.
 
 ## Syncing and flashing: Wi-Fi or USB
 
@@ -732,6 +734,7 @@ Everything above is The Puck as shipped (`firmware/config/shipped.cfg`). These a
 * **Wake word ("Hey Muse", or our own "Hey Puffs"):** Off. It needs internal memory that now goes to smoother drawing. `./flash.sh 6` builds it in: [BUILDING.md](docs/BUILDING.md#hey-muse-milestone-6-experimental).
 * **Bluetooth LE nudges from the Mac:** Parked on its own branch. Light Wi-Fi while resting made it unneeded for now: [BLE.md](docs/BLE.md).
 * **Away from home:** Built in, but off until you set it up: [AWAY.md](docs/AWAY.md).
+* **Every talk straight from The Puck:** Off. With OpenAI on, a live talk can run without your Mac even while the Mac is on. It hasn't been proven in everyday use, and such a talk has no contacts, Gmail or web watches.
 
 What changed and when is in [CHANGELOG.md](CHANGELOG.md), not here.
 

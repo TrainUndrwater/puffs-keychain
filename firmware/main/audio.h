@@ -112,4 +112,5 @@ void audio_speaker_on(bool on);
 bool audio_speaker_quiet(int tail_ms);   // the voice is done with the speaker, tail_ms ago or more
 void audio_speaker_sample(bool on);   // a Settings voice sample: held, without the echo canceller
 void audio_play(const int16_t *samples, size_t n);
+uint32_t audio_ran_empty(int *ms_each);   // buffers the speaker played with nothing new in them since the last ask (a talk's stutter, live.c)
 void audio_play_raw(const int16_t *samples, size_t n);   // test hooks only: no voice gain

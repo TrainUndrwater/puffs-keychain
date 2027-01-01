@@ -7,6 +7,7 @@
 #include <string.h>
 #include <unistd.h>
 #include "bsp/esp-bsp.h"
+#include "call_mem.h"
 #include "cam_alert.h"
 #include "camplay.h"
 #include "draw.h"
@@ -461,6 +462,7 @@ static void family_count(const char *when)
 #define GT_CALL_MS 240000
 #define GT_SHOW_MS 90000
 static int64_t s_from_ms;
+static bool s_look;                     // "gtalk -1": one still drawing under a made-up request, left standing for a picture of it
 static bool owner_here(void) { return owner_last_ms(NULL) > s_from_ms || atomic_load(&s_practice) == false; }
 static bool step(int ms)                // waits; false: the owner is here
 {
@@ -511,8 +513,11 @@ static bool one_round(bool moving, const char **why)
             nav_talk_practice(true);    // the bar over it; the first made-up words 1.2 s in open Messages
             ok = step(6500) && nav_chat_open();
             if (!ok) *why = "Messages didn't open";
-            while (ok && made < GT_CHANGES && one_change()) made++;
-            if (ok && made == GT_CHANGES) mail_read_only();
+            const int n = s_look ? 1 : GT_CHANGES;
+            if (ok && s_look) nav_show("chatseed -1");
+            while (ok && made < n && one_change()) made++;
+            if (ok && made == n && s_look) { nav_show("chatfit"); step(9000); nav_show("chatseed 0"); }
+            else if (ok && made == n) mail_read_only();
             else if (ok) *why = "a change didn't land";
             live_stop_by("the practice");
         }
@@ -532,11 +537,14 @@ static void practice_task(void *arg)
     int rounds = (int)(intptr_t)arg, went = 0;
     const char *why = "";
     use_log_keep("gtalk practice starts");   // (tools/harness/gallery_talk.py: its waits, bars and sent pictures from here)
+    call_mem_watch(CALL_MEM_PRACTICE, true);   // from its first byte
     family_count("before");
     if (!draw_practice(true)) why = "no sample drawing (the Mac hands it over)";
     else if (!gallery_sample(true)) why = "its drawings aren't in the Gallery";
     else if (!rounds) step(GT_SHOW_MS);  // "gtalk 0": only the samples in the Gallery, for a look at it with none of the owner's
-    for (int r = 0; r < 2 * rounds && !*why; r++) {
+    s_look = rounds < 0;
+    const int all = s_look ? 1 : 2 * rounds;
+    for (int r = 0; r < all && !*why; r++) {
         if (!step(3000)) { why = "the owner is here"; break; }   // settled on home: the largest piece as it is at rest
         unsigned from = ps_block_kb();
         went += one_round(r & 1, &why);
@@ -545,14 +553,15 @@ static void practice_task(void *arg)
     }
     draw_practice(false);               // (its drawings and files, then the Gallery's two)
     gallery_sample(false);
+    call_mem_watch(CALL_MEM_PRACTICE, false);
     family_count("after");
-    use_log_keep("gtalk practice: %d of %d rounds whole%s%s", went, 2 * rounds, *why ? "; stopped: " : "", why);
+    use_log_keep("gtalk practice: %d of %d rounds whole%s%s", went, all, *why ? "; stopped: " : "", why);
     atomic_store(&s_practice, false);
     vTaskDeleteWithCaps(NULL);
 }
 bool gallery_talk_practice(int rounds)
 {
-    if (rounds < 0 || rounds > 5 || live_busy() || talk_busy() || draw_busy() || atomic_exchange(&s_practice, true)) return false;
+    if (rounds < -1 || rounds > 5 || live_busy() || talk_busy() || draw_busy() || atomic_exchange(&s_practice, true)) return false;
     s_from_ms = owner_last_ms(NULL);
     if (xTaskCreateWithCaps(practice_task, "gtalk", 12288, (void *)(intptr_t)rounds, 3, NULL, MALLOC_CAP_SPIRAM) == pdPASS) return true;
     atomic_store(&s_practice, false);

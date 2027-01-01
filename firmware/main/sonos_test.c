@@ -1879,6 +1879,7 @@ bool sonos_test_begin(const char *msg, char *why, size_t n)
             value(msg, "only", v, sizeof(v));
             S->only = atoi(v);
             if (!*S->id || strspn(S->id, "0123456789abcdefghijklmnopqrstuvwxyz-") != strlen(S->id) || !*S->rooms || !*S->names || !*S->query || S->head > 5000) no = "the message isn't whole";
+            if (!no && sd_first_of(S->names)) no = "a room there starts by itself, and the test doesn't know that way yet";
             s_head = S->head;
             s_late = S->late;
             snprintf(s_lead_want, sizeof(s_lead_want), "%s", S->lead);

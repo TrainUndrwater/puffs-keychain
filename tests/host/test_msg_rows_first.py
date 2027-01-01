@@ -24,7 +24,7 @@ def decl(start):   # its whole line
     return NAV[i:NAV.index("\n", i) + 1]
 
 
-CHAT_EX_T = decl("typedef struct { time_t t; char *you, *claude, *card; long at; } chat_ex_t;")
+CHAT_EX_T = decl("typedef struct { time_t t; char *you, *claude, *card;")
 S_CF = "#define EXT_RAM_BSS_ATTR\n" + NAV[NAV.index("static EXT_RAM_BSS_ATTR chat_ex_t s_cf_ex[CHAT_MAX];"):NAV.index("} s_cf;") + len("} s_cf;")] + "\n"
 
 

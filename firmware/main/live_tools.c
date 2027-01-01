@@ -30,12 +30,18 @@
 #include "mynotes.h"
 #include "mynotes_logic.h"
 #include "remember_logic.h"
+#include "notes_add_logic.h"
+#include "first_room.h"
+#include "first_logic.h"
+#include "remind.h"
+#include "remind_logic.h"
 #include "music.h"
 #include "sonos_find.h"
 #include "sonos_parse.h"
 #include "use_log.h"
 #include "watch.h"
 #include "vnotes_app.h"
+#include "voices.h"
 #include "sonos_rooms_logic.h"
 
 #define ASKS     4                 // waiting at once; more than GPT sends
@@ -50,7 +56,7 @@ typedef struct {
     bool deleg;                    // a lookup meant for the Mac (the Mac lost mid-call): answered as commentary
     bool mac;                      // asked by the Mac in a call through it: the words go back to the Mac
     bool lookup;                   // LT_MAC_ONLY for a lookup none of Puffs' tools fits
-    char *args;                    // LT_FASTMAIL: as GPT sent them (a: which tool). LT_NOTES: what to look for. LT_MEMORY: what to remember or forget. The task's to free once taken
+    char *args;                    // LT_REMIND: what about, or all they said (deleg). LT_FASTMAIL: as GPT sent them (a: which tool). LT_NOTES: what to look for. LT_ADD: what to add, a line each (b: to what). LT_EDIT: the line, then the new one (a: what, b: in what, c: the code). LT_MEMORY: what to remember or forget. The task's to free once taken
     char *out;                     // its event, once answered
 } ask_t;
 static EXT_RAM_BSS_ATTR ask_t s_ask[ASKS];
@@ -102,7 +108,10 @@ bool live_tools_ask(const char *name, const char *call_id, const char *args)
 {
     lt_kind_t kind = mailcal_ready() && mc_is_tool(name) ? LT_FASTMAIL : mynotes_ready() && name && !strcmp(name, "notes") ? LT_NOTES :
                      mynotes_ready() && name && !strcmp(name, "memory") ? LT_MEMORY :
-                     house_notes_about() && name && !strcmp(name, HOUSE_TOOL) ? LT_CAMNOTE : lt_kind(name);
+                     mynotes_ready() && name && !strcmp(name, MN_EDIT_TOOL) ? LT_EDIT :
+                     house_notes_about() && name && !strcmp(name, HOUSE_TOOL) ? LT_CAMNOTE : name && !strcmp(name, FR_TOOL) ? LT_FIRST :
+                     name && !strcmp(name, RL_TOOL) ? LT_REMIND : live_own_on() && name && !strcmp(name, LT_CLAUDE_TOOL) ? LT_CLAUDE :
+                     live_own_on() && name && !strcmp(name, LT_ALERT_TOOL) ? LT_ALERT : lt_kind(name);
     if (kind == LT_NONE || !call_id || strlen(call_id) > LT_CALL_ID_MAX) return false;
     ask_t a = { .kind = kind };
     strlcpy(a.id, call_id, sizeof(a.id));
@@ -115,9 +124,34 @@ bool live_tools_ask(const char *name, const char *call_id, const char *args)
     cJSON *j = args ? cJSON_Parse(args) : NULL;
     const char *s;
     if (kind == LT_NOTES) {
-        a.args = kept((s = cJSON_GetStringValue(cJSON_GetObjectItem(j, "query"))) ? s : "");
+        cJSON *add = cJSON_GetObjectItem(j, "add"), *one;
+        size_t room = 1;
+        cJSON_ArrayForEach(one, add) room += (s = cJSON_GetStringValue(one)) ? strlen(s) + 1 : 0;
+        const char *to = cJSON_GetStringValue(cJSON_GetObjectItem(j, "to")), *ask = cJSON_GetStringValue(cJSON_GetObjectItem(j, "query"));
+        if (room > 1 || (to && *to && !(ask && *ask))) {
+            a.kind = LT_ADD;
+            strlcpy(a.b, to ? to : "", sizeof(a.b));
+            if ((a.args = heap_caps_malloc(room, MALLOC_CAP_SPIRAM))) {
+                a.args[0] = 0;
+                cJSON_ArrayForEach(one, add) if ((s = cJSON_GetStringValue(one))) { strlcat(a.args, s, room); strlcat(a.args, "\n", room); }
+            }
+        } else a.args = kept(ask ? ask : "");
+    } else if (kind == LT_EDIT) {
+        const char *line = cJSON_GetStringValue(cJSON_GetObjectItem(j, "line")), *now = cJSON_GetStringValue(cJSON_GetObjectItem(j, "new"));
+        if ((s = cJSON_GetStringValue(cJSON_GetObjectItem(j, "action")))) strlcpy(a.a, s, sizeof(a.a));
+        if ((s = cJSON_GetStringValue(cJSON_GetObjectItem(j, "to")))) strlcpy(a.b, s, sizeof(a.b));
+        if ((s = cJSON_GetStringValue(cJSON_GetObjectItem(j, "code")))) strlcpy(a.c, s, sizeof(a.c));
+        const size_t ln = line ? strlen(line) : 0, room = ln + (now ? strlen(now) : 0) + 2;
+        if ((a.args = heap_caps_malloc(room, MALLOC_CAP_SPIRAM))) {
+            snprintf(a.args, room, "%s\n%s", line ? line : "", now ? now : "");
+            for (size_t i = 0; a.args[i]; i++) if (i != ln && (unsigned char)a.args[i] < ' ') a.args[i] = ' ';
+        }
     } else if (kind == LT_MEMORY) {
         if ((s = cJSON_GetStringValue(cJSON_GetObjectItem(j, "action")))) strlcpy(a.a, s, sizeof(a.a));
+        a.args = kept((s = cJSON_GetStringValue(cJSON_GetObjectItem(j, "text"))) ? s : "");
+    } else if (kind == LT_REMIND) {
+        if ((s = cJSON_GetStringValue(cJSON_GetObjectItem(j, "action")))) strlcpy(a.a, s, sizeof(a.a));
+        if ((s = cJSON_GetStringValue(cJSON_GetObjectItem(j, "when")))) strlcpy(a.b, s, sizeof(a.b));
         a.args = kept((s = cJSON_GetStringValue(cJSON_GetObjectItem(j, "text"))) ? s : "");
     } else if (kind == LT_CAMNOTE) {
         a.args = kept((s = cJSON_GetStringValue(cJSON_GetObjectItem(j, "words"))) ? s : "");
@@ -127,7 +161,7 @@ bool live_tools_ask(const char *name, const char *call_id, const char *args)
         vnotes_app_ask();   // starts once the answer's been said
     } else if (kind == LT_TEXT) {   // the list goes to Messages now; the task only answers "it's on their screen"
         if ((s = cJSON_GetStringValue(cJSON_GetObjectItem(j, "markdown"))) && *s) live_show_text(s);
-    } else if (kind == LT_PLACE) {   // the place card, Mac off: no map, no drive time (place_logic.h); the task answers
+    } else if (kind == LT_PLACE) {   // the place card, Mac off: its map and drive time come after the talk (mapbox.c); the task answers
         const char *chips[PLACE_CHIPS] = { 0 };
         cJSON *cs = cJSON_GetObjectItem(j, "chips");
         int nc = 0;
@@ -137,7 +171,7 @@ bool live_tools_ask(const char *name, const char *call_id, const char *args)
         if (card && place_card_json(card, PLACE_CARD_JSON_MAX, cJSON_GetStringValue(cJSON_GetObjectItem(j, "name")),
                                     cJSON_GetStringValue(cJSON_GetObjectItem(j, "address")),
                                     cJSON_GetStringValue(cJSON_GetObjectItem(j, "hours")), chips, nc))
-            live_show_card(card);
+            live_place_after(card, false);   // once its name has been said
         heap_caps_free(card);
     } else {
         if ((s = cJSON_GetStringValue(cJSON_GetObjectItem(j, "action")))) strlcpy(a.a, s, sizeof(a.a));
@@ -179,8 +213,27 @@ bool live_tools_delegate(const char *delegation_id, const char *words, bool draw
         r.b[0] = r.c[0] = 0;
     }
     char keep[RM_TEXT_MAX + 1], op = !draw && mynotes_ready() ? rm_route(words, keep, sizeof(keep)) : 0;   // "remember that..." before a word in it picks a tool
-    if (op) { a.kind = LT_MEMORY; strlcpy(r.a, op == 'R' ? "remember" : "forget", sizeof(r.a)); a.args = kept(keep); }
-    else if ((a.kind == LT_NONE || a.kind == LT_MAC_ONLY) && house_notes_about() && house_told(words)) {   // about the video they just watched
+    na_ask_t *put = !draw && mynotes_ready() ? heap_caps_malloc(sizeof(*put), MALLOC_CAP_SPIRAM) : NULL;   // "add milk to the shopping list"
+    const char add = put ? na_route(words, put) : 0;
+    const bool none = a.kind == LT_NONE, adds = add == 'x' || (add && (*put->to || none));
+    heap_caps_free(put);
+    char room[sizeof(r.b)], first = draw ? 0 : fr_route(words, room, sizeof(room));   // "always start music in...": no music, nothing to remember
+    if (!draw && remind_asks(words)) {       // before a word in it picks a tool: "remind me at 5 to play..."
+        a.kind = LT_REMIND;
+        a.args = kept(words);
+        r.a[0] = r.b[0] = r.c[0] = 0;
+    } else if (first) {
+        a.kind = LT_FIRST;
+        strlcpy(r.a, first == 's' ? "set" : first == 'n' ? "none" : "which", sizeof(r.a));
+        strlcpy(r.b, room, sizeof(r.b));
+        r.c[0] = 0;
+    } else if (op) { a.kind = LT_MEMORY; strlcpy(r.a, op == 'R' ? "remember" : "forget", sizeof(r.a)); a.args = kept(keep); }
+    else if (adds || (!draw && (none || a.kind == LT_MAC_ONLY) && mynotes_ready() && mynotes_add_answers(words))) {
+        a.kind = LT_ADD;
+        strlcpy(r.a, adds ? "words" : "more", sizeof(r.a));
+        r.b[0] = r.c[0] = 0;
+        a.args = kept(words);
+    } else if ((a.kind == LT_NONE || a.kind == LT_MAC_ONLY) && house_notes_about() && house_told(words)) {   // about the video they just watched
         a.kind = LT_CAMNOTE;
         a.args = kept(words);
     }
@@ -201,7 +254,7 @@ bool live_tools_delegate(const char *delegation_id, const char *words, bool draw
     queue(&a);
     use_log("live tools: a lookup for the Mac, answered on Puffs (%s)", a.kind == LT_WEATHER ? "weather" : a.kind == LT_MUSIC ?
             "music" : a.kind == LT_DRAW ? "draw" : a.kind == LT_VNOTE ? "voice note" : a.kind == LT_FASTMAIL ? "mail or calendar" : a.kind == LT_NOTES ? "notes" :
-            a.kind == LT_CAMNOTE ? "a camera note" : a.kind == LT_MEMORY ? "remember or forget" : a.lookup ? "can't look up" : "needs the Mac");   // never the words
+            a.kind == LT_CAMNOTE ? "a camera note" : a.kind == LT_MEMORY ? "remember or forget" : a.kind == LT_ADD ? "a list or a note" : a.kind == LT_FIRST ? "the first room" : a.kind == LT_REMIND ? "a reminder" : a.lookup ? "can't look up" : "needs the Mac");   // never the words
     return true;
 }
 
@@ -213,6 +266,29 @@ void live_tools_include(const char *id, bool yes, bool own, const char *said)
     strlcpy(a.a, yes ? "include" : "leave_out", sizeof(a.a));
     a.v = own;
     if (said && *said) a.args = kept(said);      // (no memory: nobody heard them, and it stays out)
+    queue(&a);
+    live_tools_tick();
+}
+
+void live_tools_first(const char *id, const char *action, const char *room)
+{
+    if (!id || !action || strlen(id) > LT_CALL_ID_MAX) return;
+    ask_t a = { .kind = LT_FIRST, .mac = true };
+    strlcpy(a.id, id, sizeof(a.id));
+    strlcpy(a.a, action, sizeof(a.a));
+    strlcpy(a.b, room ? room : "", sizeof(a.b));
+    queue(&a);
+    live_tools_tick();
+}
+
+void live_tools_remind(const char *id, const char *action, const char *when, const char *what)
+{
+    if (!id || !action || strlen(id) > LT_CALL_ID_MAX) return;
+    ask_t a = { .kind = LT_REMIND, .mac = true };
+    strlcpy(a.id, id, sizeof(a.id));
+    strlcpy(a.a, action, sizeof(a.a));
+    strlcpy(a.b, when ? when : "", sizeof(a.b));
+    a.args = kept(what ? what : "");
     queue(&a);
     live_tools_tick();
 }
@@ -247,7 +323,7 @@ static void tell_mac(const char *id, const char *text)   // POST /live/found: it
     cJSON_AddStringToObject(b, "text", text);
     char *body = cJSON_PrintUnformatted(b), got[64];
     cJSON_Delete(b);
-    if (!body || watch_post("/live/found", body, got, sizeof(got), 4000) <= 0) use_log("live tools: the Mac didn't take the music's answer");
+    if (!body || watch_post("/live/found", body, got, sizeof(got), 4000) <= 0) use_log("live tools: the Mac didn't take the answer");
     cJSON_free(body);
 }
 
@@ -452,7 +528,20 @@ static void tools_task(void *arg)
             heap_caps_free(a.args);
         }
         else if (a.kind == LT_MEMORY) { mynotes_memory(a.a, a.args, text, sizeof(text)); heap_caps_free(a.args); }
+        else if (a.kind == LT_ADD) { mynotes_add(a.a, a.b, a.args ? a.args : "", text, sizeof(text)); heap_caps_free(a.args); }
+        else if (a.kind == LT_EDIT) {
+            char *now = a.args ? strchr(a.args, '\n') : NULL;
+            if (now) *now++ = 0;
+            mynotes_edit(a.a, a.b, now ? a.args : "", now ? now : "", a.c, text, sizeof(text));
+            heap_caps_free(a.args);
+        }
         else if (a.kind == LT_CAMNOTE) { house_notes_tool(a.args, text, sizeof(text)); heap_caps_free(a.args); }
+        else if (a.kind == LT_FIRST) first_room_tool(a.a, a.b, text, sizeof(text));
+        else if (a.kind == LT_REMIND) {
+            if (a.deleg) remind_words(a.args ? a.args : "", text, sizeof(text));
+            else remind_tool(a.a, a.b, a.args, text, sizeof(text));
+            heap_caps_free(a.args);
+        }
         else if (a.kind == LT_WEATHER) weather(a.b, text, sizeof(text));
         else if (a.kind == LT_MUSIC) {
             static EXT_RAM_BSS_ATTR char said[512];
@@ -466,6 +555,8 @@ static void tools_task(void *arg)
             else if (!on && strcmp(a.a, "go_on")) music_voice(a.a, a.b, a.c, a.v, text, sizeof(text));
             heap_caps_free(a.args);
         }
+        else if (a.kind == LT_CLAUDE) { voices_ask_gpt(false); strlcpy(text, LT_CLAUDE_SAID, sizeof(text)); }
+        else if (a.kind == LT_ALERT) strlcpy(text, watch_done_said(live_about_alert()) ? LT_ALERT_SAID : LT_ALERT_NOT, sizeof(text));
         else if (a.kind == LT_TEXT) strlcpy(text, LT_SHOWN, sizeof(text));
         else if (a.kind == LT_VNOTE) strlcpy(text, LT_VNOTE_SAID, sizeof(text));
         else if (a.kind == LT_PLACE) strlcpy(text, LT_PLACE_SHOWN, sizeof(text));

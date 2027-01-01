@@ -114,6 +114,16 @@ class LinkTest(unittest.TestCase):
         self.assertEqual(json.loads(got[-1][1]), {"s": "ended", "why": "It went quiet, so I stopped."})
         self.assertIsNone(self.link.now)
 
+    def test_the_bridge_knows_its_open_talk(self):
+        self.assertEqual(self.link.talk(), {"open": False, "ended_s": None})
+        _, got, done, _ = self.call()
+        until(lambda: len(got) >= 2)
+        self.assertTrue(self.link.talk()["open"])
+        Talker.made[0].stop()
+        self.assertTrue(done.wait(5))
+        until(lambda: not self.link.talk()["open"])
+        self.assertLess(self.link.talk()["ended_s"], 5)
+
     def test_a_drawing_asked_as_the_call_closed_goes_out_with_the_next_call(self):
         """asked to draw, hung up while it was looked up; the draw went out on a closed line, never
         drawn, and the next call was told it had been sent to their screen."""
@@ -275,24 +285,12 @@ class MacOff(unittest.TestCase):
         self.assertEqual(one.kit("old")[0], 200)
         self.assertEqual(self.start(key=None).kit(got["v"]), (410, b"{}"))       # no key on the Mac: forget the copy
 
-    def test_calls_made_while_the_mac_was_off_are_counted_once(self):
-        one = self.start()
-        body = json.dumps({"calls": [{"id": "live_a1", "seconds": 60, "end": "hung up"},
-                                     {"id": "live_b2", "seconds": 5}, {"id": "bad id!", "seconds": 9},
-                                     {"id": "live_c3", "seconds": -1}]}).encode()
-        self.assertEqual(one.used(body), (200, b'{"counted": 2}'))
-        self.assertEqual(one.used(body), (200, b'{"counted": 0}'))             # sent again: not counted twice
-        self.assertEqual([round(x, 4) for x in self.spent], [round(60 * puffs_live.USD_PER_SECOND, 4),
-                                                             round(15 * puffs_live.USD_PER_SECOND, 4)])   # at least the start
-        self.assertEqual([(x["id"], x["mac"], x["end"]) for x in self.lines], [("live_a1", "off", "hung_up"), ("live_b2", "off", "?")])
-        self.assertEqual(one.used(b"nonsense")[0], 400)
-
 
 class KitRoute(unittest.TestCase):
     setUp, serve = LinkTest.setUp, LinkTest.serve
 
     def test_never_with_the_plain_token_or_from_this_mac(self):
-        for method, path in (("GET", "/live/kit"), ("POST", "/live/kit/used")):
+        for method, path in (("GET", "/live/kit"),):
             c = http.client.HTTPConnection("127.0.0.1", self.srv.server_port, timeout=10)
             c.request(method, path, body=b"{}" if method == "POST" else None, headers={"X-Puffs-Token": TOKEN})
             r = c.getresponse()

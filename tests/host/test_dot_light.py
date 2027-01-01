@@ -68,8 +68,8 @@ class DotLight(unittest.TestCase):
         self.assertNotIn("SCREEN_DOZING", t)
         self.assertIn("!sonos_test_on() &&", t)                      # awake while the silent test watches the mutes
         self.assertEqual(re.findall(r"pwrsleep_light\(true\)", m), [])
-        off = m[m.index("static void rest_level_tick(void)"):][:400]
-        self.assertLess(off.index("pwrsleep_light(false);"), off.index("panel_pct("))
+        off = m[m.index("static void rest_level_tick(void)"):][:700]
+        self.assertLess(off.index("pwrsleep_light(false);"), off.index("lv_timer_create(glide_cb"))
 
     def test_a_jolt_alone_does_not_bring_it_all_up(self):
         s = src("pwrsleep.c")

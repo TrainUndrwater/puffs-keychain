@@ -28,3 +28,17 @@ int call_mem_line(const call_mem_t *e, int n, char *out, size_t on)
     }
     return said;
 }
+
+bool call_mem_big(const call_mem_t *e, const unsigned pc[][CALL_MEM_PC], int n, int k, char *out, size_t on)
+{
+    for (int i = 0; i < n; i++) {
+        int over = 0;                    // how many go before it: bigger, or as big and earlier in the list
+        if (!e[i].p) continue;
+        for (int j = 0; j < n; j++) over += e[j].p && (e[j].size > e[i].size || (e[j].size == e[i].size && j < i));
+        if (over != k) continue;
+        int w = snprintf(out, on, "%u.%uK %.11s", e[i].size / 1024, e[i].size % 1024 * 10 / 1024, e[i].who);
+        for (int c = 0; c < CALL_MEM_PC && pc[i][c] && w > 0 && (size_t)w + 10 < on; c++) w += snprintf(out + w, on - (size_t)w, " %x", pc[i][c]);
+        return true;
+    }
+    return false;
+}

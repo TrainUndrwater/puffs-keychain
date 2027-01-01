@@ -1,4 +1,4 @@
-"""Glance weather card (owner picked it 19 Dec): the old card was ~810 px tall
+"""Glance weather card (19 Dec): the old card was ~810 px tall
 (1.7 screens) and ~165 objects, too big for ui_cache, so it redrew every frame while the chat
 scrolled. Glance: "City · condition", big icon + temperature + today's high/low, one opaque
 panel with the next 3 days. No hours, paging, captions, bars, gradient or see-through panel."""

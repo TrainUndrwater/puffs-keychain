@@ -4,6 +4,8 @@
 answered on the Mac, with no model call and no restart. The choice is kept in
 ~/.config/puffs/brain.json (the bridge can't write config.json, on purpose) and survives a
 restart. With no choice saved, it's Claude. The Mac app and the keychain use the same switch (POST /model).
+Puffs holds the choice (31 Dec): it posts its own whenever /status says otherwise, so a change made only here, or an
+old brain.json after a restart, lasts until its next check-in. The Mac app's picker goes to Puffs (OnPuffs).
 
 It switches everything that goes through puffs_llm: talking, mail sorting, watches and Tell Puffs.
 Camera pictures stay with Claude (puffs_llm says why), and so do the summaries of recordings (puffs_sync runs
@@ -16,6 +18,7 @@ import json
 import os
 import re
 import threading
+import time
 from pathlib import Path
 
 import puffs_llm
@@ -54,6 +57,76 @@ def wanted(text: str) -> str | None:
     return "which" if _WHICH.fullmatch(said) else None
 
 
+REACH_S = 6 * 60    # not heard from for longer: can't be reached. With Wi-Fi on Puffs checks in every minute; a rest without it is up every 5
+
+
+class OnPuffs:
+    """The choice as Puffs holds it, for the Mac app's "Runs on" (31 Dec). Puffs says it in each check-in (/status?ai=gpt);
+    a pick in the app goes to it in the check-in's answer ("pick"), and Puffs echoes that pick's number (&pick=) once it
+    has it. A Puffs from before says nothing: the app then switches the bridge alone, as before."""
+
+    def __init__(self, clock=time.time):
+        self.clock, self.lock = clock, threading.Lock()
+        self.now, self.at, self.old = None, 0.0, False   # what it said last, when; it checks in without saying it
+        self._pick, self._id, self._missed = None, 0, 0.0   # (number, which, when) on its way; when one wasn't taken
+
+    def heard(self, q: dict) -> None:
+        """A signed check-in's query."""
+        ai, got = (q.get("ai") or [""])[0], (q.get("pick") or [""])[0]
+        with self.lock:
+            if ai in ("claude", "gpt"):
+                self.now, self.at, self.old = ai, self.clock(), False
+                if self._pick and (got == str(self._pick[0]) or ai == self._pick[1]):
+                    self._pick = None
+            elif "v" in q or not self.now:   # (its short look whether the Mac is there has no ai: no news)
+                self.now, self.old, self._pick = None, True, None
+
+    def handed(self, which: str) -> None:
+        """Puffs' own POST /model."""
+        with self.lock:
+            if self.now:
+                self.now, self.at = which, self.clock()
+
+    def _look(self) -> None:
+        if self._pick and self.clock() - self._pick[2] > REACH_S:
+            self._pick, self._missed = None, self.clock()
+
+    def reachable(self) -> bool:
+        return self.at > 0 and self.clock() - self.at <= REACH_S
+
+    def send(self, which: str) -> bool:
+        """The app's pick, for Puffs. False: it can't be reached, nothing is sent."""
+        with self.lock:
+            self._look()
+            if not self.reachable():
+                return False
+            self._missed = 0.0
+            if self._pick or which != self.now:
+                self._id = max(self._id + 1, int(self.clock() * 10) & 0x3FFFFFFF)
+                self._pick = (self._id, which, self.clock())
+            return True
+
+    def offer(self) -> dict | None:
+        with self.lock:
+            self._look()
+            return {"id": self._pick[0], "use": self._pick[1]} if self._pick else None
+
+    def show(self, state: dict) -> dict:
+        """The switch's state() with what Puffs has, for /health. off: the picker is greyed out."""
+        with self.lock:
+            self._look()
+            if self.old or state["now"] == "other":
+                return state
+            out = {**state, "now": self.now or state["now"]}
+            if not self.reachable():
+                out.update(off=True, note="Puffs can't be reached right now.")
+            elif self._pick:
+                out.update(sending=self._pick[1], note="Sending to Puffs\u2026")
+            elif self._missed and self.clock() - self._missed < 60:
+                out["note"] = "Puffs didn't answer, so nothing changed."
+            return out
+
+
 class ModelSwitch:
     def __init__(self, cfg: dict, brain, ready: dict | None = None, path: Path | str | None = CHOICE_FILE, log=print,
                  allowed=None):
@@ -62,6 +135,7 @@ class ModelSwitch:
         self.cfg, self.brain, self.ready, self.log = cfg, brain, ready or {}, log
         self.path = Path(path).expanduser() if path else None
         self.lock = threading.Lock()
+        self.on_puffs = OnPuffs()
         saved = self._saved()
         # a "claude-code" or "command" bridge keeps its own brain
         if cfg.get("brain") == "api" and saved == "openai" and allowed is not None and not allowed():
@@ -78,6 +152,18 @@ class ModelSwitch:
 
     def state(self) -> dict:
         return {"now": PROVIDER.get(self.current, "other"), "gpt_ready": self._is_ready("openai")}
+
+    def from_app(self, which: str) -> dict:
+        """A pick in the Mac app: Puffs' to take (it hands it back here by itself). The answer to the app: "now" is what was
+        asked when it's on its way, so an app that knows no "sending" shows no error."""
+        p = self.on_puffs
+        if p.old or self.cfg.get("brain", "api") != "api" or not self._is_ready(which):
+            say = self.choose(which)
+            return {**self.state(), "say": say}
+        if not p.send(PROVIDER[which]):
+            return {**p.show(self.state()), "say": "Puffs can't be reached right now, so nothing changed."}
+        self.log(f"model: {NAMES[which]} picked in the Mac app, for Puffs to take")
+        return {**p.show(self.state()), "now": PROVIDER[which], "say": ""}
 
     def _saved(self) -> str | None:
         try:

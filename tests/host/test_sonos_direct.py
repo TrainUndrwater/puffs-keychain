@@ -430,7 +430,7 @@ class Rules(unittest.TestCase):
         self.assertIn("direct_state(buf)", w)
         self.assertIn("recents_from_card(buf)", w)        # the list from the card with the Mac off
         self.assertIn("s_d->rec_never = true", w)          # nothing anywhere: "Needs your Mac"
-        self.assertIn("sd_play(s_play_uri, s_play_meta, here, NULL)", self.MU)   # a Recent entry plays without the Mac, in the chosen room
+        self.assertIn("sd_play(s_play_uri, s_play_meta, where, NULL)", self.MU)   # a Recent entry plays without the Mac, in the chosen room
         self.assertIn("sd_play(s_play_uri, s_play_meta, s_play_room, s_play_group)", self.MU)   # no room known: where it played
         self.assertIn("Needs your Mac", self.MU)
         self.assertIn("sd_any_playing()", w)               # the wake check, direct

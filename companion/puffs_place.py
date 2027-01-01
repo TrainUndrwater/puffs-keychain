@@ -129,8 +129,10 @@ def coords(v) -> tuple[float, float] | None:
         return None
 
 
-def map_id(name: str, address: str) -> str:
-    return "p" + hashlib.sha1(f"{name}\n{address}\n{time.time()}".encode()).hexdigest()[:10]
+def map_id(picture: bytes) -> str:
+    """The same picture has the same id, over restarts too: the keychain holds one map, and swaps for good between two ids on
+    screen (31 Dec: one place's map flashed)."""
+    return "p" + hashlib.sha1(picture).hexdigest()[:10]
 
 
 class Places:
@@ -144,6 +146,7 @@ class Places:
         self._home_for = None                          # which address those were for
         self._lock = threading.Lock()
         self._mem = collections.OrderedDict()          # id -> {"card": bytes, "full": bytes}
+        self._ready = None                             # (name, Event, [result]): one place's card made beforehand, unseen
 
     # ---- the map maker
     def _open_app(self, ask: dict) -> dict | None:
@@ -194,6 +197,16 @@ class Places:
             out.append(data if data[:2] == b"\xff\xd8" else b"")
         return out + [b""] * (len(SIZES) - len(out))
 
+    def _known(self, picture: bytes) -> str:
+        """The id the newest card with this very picture has, if it is kept."""
+        try:
+            for p in sorted(self.cache.glob("p*-card.jpg"), key=lambda p: p.stat().st_mtime, reverse=True):
+                if p.stat().st_size == len(picture) and ID_RE.match(p.name[:-9]) and p.read_bytes() == picture:
+                    return p.name[:-9]
+        except OSError:
+            pass
+        return ""
+
     def _keep(self, pid: str, maps: list[bytes]) -> None:
         with self._lock:
             self._mem[pid] = {"card": maps[0], "full": maps[1]}
@@ -229,7 +242,26 @@ class Places:
             return None
 
     # ---- the tool
+    def prepare(self, args: dict) -> dict | None:
+        """The card and map show() will be asked for, made now and shown to nobody (puffs_ahead.py). The card."""
+        ready = self._ready = (plain(args.get("name"), 80).lower(), threading.Event(), [])
+        try:
+            ready[2].append(self._make(args))
+        except Exception as e:           # noqa: BLE001 - show() makes it then
+            self.log(f"place: not made ahead ({type(e).__name__})")
+        finally:
+            ready[1].set()
+        return ready[2][0][0] if ready[2] else None
+
     def show(self, args: dict) -> tuple[dict | None, str, bool]:
+        ready = self._ready
+        if ready and isinstance(args, dict) and plain(args.get("name"), 80).lower() == ready[0]:
+            ready[1].wait(WAIT_S + 3)
+            if ready[2] and ready[2][0][0]:
+                return ready[2][0]
+        return self._make(args)
+
+    def _make(self, args: dict) -> tuple[dict | None, str, bool]:
         """(card, words for the brain, is_error). The card has no "map" when the Mac couldn't make one."""
         if not isinstance(args, dict):
             return None, "The place was missing.", True
@@ -259,13 +291,13 @@ class Places:
         if home and isinstance(got.get("home_lat"), float) and isinstance(got.get("home_lon"), float):
             self._home, self._home_for = (got["home_lat"], got["home_lon"]), home
         maps = self._read_maps(got.get("_files") or [])
-        pid = map_id(name, address) if maps[0] else ""
+        pid = self._known(maps[0]) or map_id(maps[0]) if maps[0] else ""
         if pid:
             self._keep(pid, maps)
         drive = got.get("drive_min") if home else None
         c = card(got.get("name") or name, got.get("address") or address, drive, hours or "", chips, pid,
                  got.get("category") or "")
-        self.log(f"place card: {c['name'][:40]}, map {len(maps[0]) // 1024} KB + full {len(maps[1]) // 1024} KB"
+        self.log(f"place card: map {len(maps[0]) // 1024} KB + full {len(maps[1]) // 1024} KB"
                  f"{', drive time' if 'drive' in c else ''}, {time.time() - t0:.1f}s")
         return c, SHOWN.format(drive=f", with a {c['drive']} from home" if "drive" in c else ""), False
 

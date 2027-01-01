@@ -50,9 +50,9 @@ int main(int argc, char **argv) {
     assert(!mn_wants("add milk to my list") && !mn_wants("play the blacklist soundtrack") && !mn_wants("any email in my notes") && !mn_wants(NULL));
     /* the wording, before and after mail's own */
     char a[] = LT_NO_MAC_TEXT, b[] = LT_CARRY_HINT, c[] = "you can't reach their notes, lists, mail, calendar, contacts or", d[] = "so notes, lists and the cameras have to wait";
-    char h[] = LT_HINT; mn_unsay(h); assert(!strncmp(h, "Reminders, mail, the calendar, contacts and", 43));
+    char h[] = LT_HINT; mn_unsay(h); assert(strstr(h, "and mail, the calendar, contacts and camera videos need it"));
     mn_unsay(a); mn_unsay(b); mn_unsay(c); mn_unsay(d);
-    assert(strstr(a, "so reminders, mail, the calendar and the cameras have") && strstr(b, "so reminders, mail, the calendar and the cameras have"));
+    assert(strstr(a, "so mail, the calendar and the cameras have") && strstr(b, "so mail, the calendar and the cameras have"));
     assert(!strcmp(c, "you can't reach their mail, calendar, contacts or") && !strcmp(d, "so the cameras have to wait"));
     char age[32];
     mn_age(age, 32, 0); assert(!strcmp(age, "unknown")); mn_age(age, 32, 600); assert(!strcmp(age, "under two hours"));

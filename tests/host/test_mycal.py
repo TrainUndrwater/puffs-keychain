@@ -82,7 +82,7 @@ class Logic(unittest.TestCase):
         time.tzset()
         so = pathlib.Path(tempfile.mkdtemp()) / "m.so"
         subprocess.run(["cc", "-shared", "-fPIC", "-g", "-O1", "-Wall", "-Wextra", "-Werror", "-fsanitize=undefined", "-fno-sanitize-recover=undefined", f"-I{d}", "-o",
-                        str(so), str(FW / "mycal_logic.c"), str(FW / "mailcal_logic.c"), str(d / "cJSON.c")], check=True)
+                        str(so), str(FW / "mycal_logic.c"), str(FW / "mailcal_logic.c"), str(FW / "notice_logic.c"), str(d / "cJSON.c")], check=True)
         cls.l = C.CDLL(str(so))
         cls.l.mcl_where.restype = cls.l.mcl_due.restype = cls.l.mcl_wanted.restype = C.c_bool
         cls.l.mcl_due.argtypes = [C.c_int64] * 3 + [C.c_bool]

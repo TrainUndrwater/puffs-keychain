@@ -73,9 +73,27 @@ static bool live_busy(void) { return calls && in() >= calls; }
 static bool silent(void) { return in() >= from && in() < deaf; }
 static void use_log(const char *f, ...) { size_t k = strlen(logs); va_list a; va_start(a, f); vsnprintf(logs + k, sizeof(logs) - k, f, a); va_end(a); strcat(logs, "\n"); }
 static void sd_ask_again(void) {} static void sd_miss_clear(void) {} static const char *sd_miss(void) { return "no answer"; }
-static bool sd_ready(void) { return !gone; } static const char *sd_room(void) { return "Den"; } static bool sd_select(const char *r) { (void)r; return true; }
-static bool recent_uri_rooms(const char *id) { return !strcmp(id, "r1"); } static bool recent_quiet(void) { return true; }
+static bool sd_ready(void) { return !gone; } static const char *sd_room(void) { return "Den"; } static bool recent_uri_rooms(const char *id) { return !strcmp(id, "r1"); } static bool recent_quiet(void) { return true; }
 static void here_room(char *o, size_t n) { snprintf(o, n, "Den"); }
+// No room that starts by itself here (test_start_on.py has one)
+static char s_want[8], s_apart_now[8], s_take[8];
+static bool s_unsure, s_gather;
+static const char *sd_first_name(void) { return ""; }
+static bool sd_first_here(char *n, size_t l, bool f) { (void)n; (void)l; (void)f; return false; }
+static bool sd_first_of(const char *n) { (void)n; return false; }
+static bool sd_first_waits(void) { return false; }
+static bool sd_first_late(void) { return false; }
+static bool sd_select(const char *r) { (void)r; return true; }
+static void sd_first_plays(const char *pos) { (void)pos; }
+static void first_joins(void) {}
+typedef int sd_form_t;
+static int sd_form(const char *a, const char *b, const char *c, bool d, bool e, char *t, size_t n) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)t; (void)n; abort(); }
+enum { SD_FORMED };
+static void sd_first_new(void) {}
+static void sd_first_back(void) {}
+static void sd_join_stop(void) {}
+static void head_start(void) {}
+#define play_first(where) sd_play(s_play_uri, s_play_meta, where, NULL)
 static sd_lead_t sd_lead_better(const char *l) { (void)l; return lost ? SD_LEAD_LOST : SD_LEAD_KEPT; }
 static void sd_lead_failed(const char *l) { (void)l; }
 #define SD_HOLDS 2

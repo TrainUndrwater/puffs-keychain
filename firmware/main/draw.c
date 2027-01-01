@@ -13,6 +13,7 @@
 // the drawing" (22 Dec: 45 tries in 22 s, the card loading for good). The full-screen picture is the camera
 // player's own buffer (taken as a camera still's is, freed by the player when it closes). The task's stack
 // is in PSRAM; nothing here is in internal RAM but a few words. The key is never logged; the subject at most 40 chars.
+#include "call_mem.h"
 #include "bigbuf.h"
 #include "draw.h"
 #include "gallery.h"
@@ -44,6 +45,7 @@
 #include "live.h"
 #include "live_kit.h"
 #include "live_kit_logic.h"
+#include "month_count.h"
 #include "nav.h"
 #include "talk.h"
 #include "esp_wifi.h"
@@ -505,6 +507,7 @@ static void paid(bool anim)
 {
     if (s_use.done) use_log("drawing paid: %s change, text %ld image %ld out %ld", anim ? "moving" : "still", s_use.text_in, s_use.image_in, s_use.out);
     else use_log("drawing paid: %s change, not read", anim ? "moving" : "still");
+    month_spend(s_use.done ? MO_CHANGE_OF(s_use.text_in, s_use.image_in, s_use.out) : MO_CHANGE);
 }
 static bool s_tail_anim;
 static void tail_read(void)
@@ -910,6 +913,7 @@ words:;
     else if (body_n < 0) o = DRAW_FAIL;
     else if (!live_kit_key(s_key, sizeof(s_key))) o = DRAW_NOKEY;   // the Mac hasn't handed over its key yet
     else if (!sync_connected()) o = DRAW_FAIL;
+    else if (!month_ok(MO_DRAW)) { o = DRAW_LIMIT; s_why = ", the month's limit"; }
     else
         for (int attempt = 0; attempt < 2 && !cancelled(seq); attempt++) {
             bool unsent, got;
@@ -922,6 +926,7 @@ words:;
             if (!live_busy() && !talk_busy()) esp_wifi_set_ps(WIFI_PS_MIN_MODEM);   // (a call or ask keeps its own)
             atomic_store(&s_now, 0);
             o = draw_outcome(status, unsent, got, attempt, s_chunk);
+            if (o == DRAW_OK && !ed) month_spend(MO_DRAW);   // its picture came (a change: paid)
             if (ed) {   // the picture itself couldn't be changed: from its words instead, once, unless it may be paid for already
                 if (!s_tail && (status == 200 || (status == 0 && !unsent))) paid(anim);
                 if (o == DRAW_RETRY && !cancelled(seq)) { vTaskDelay(pdMS_TO_TICKS(1500)); continue; }
@@ -1166,7 +1171,9 @@ static void draw_task(void *arg)
         uint32_t seq;
         atomic_store(&s_drawing, true);   // before the job is taken: draw_busy never blinks off between them
         if ((seq = atomic_exchange(&s_job_draw, 0))) {
+            call_mem_draw(true);
             draw_one(seq);
+            call_mem_draw(false);
             atomic_store(&s_drawing, false);
             tail_read();
             continue;
@@ -1378,7 +1385,9 @@ bool draw_practice(bool on)
     snprintf(gif, sizeof(gif), "%s/" DRAW_ANIM_GIF, dir);
     mkdir(PRACDIR, 0775);
     draw_anim_t a;
+    call_mem_draw(true);
     bool ok = test_gif() && draw_anim_convert(ANIM_GIF, dir, other, &a, NULL, NULL) && rename(ANIM_GIF, gif) == 0 && file_copy(other, still);
+    call_mem_draw(false);
     unlink(ANIM_GIF);
     if (!ok) { heap_caps_free(keep); keep = NULL; return false; }
     portENTER_CRITICAL(&s_mux);

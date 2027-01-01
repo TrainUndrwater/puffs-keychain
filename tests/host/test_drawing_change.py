@@ -31,6 +31,7 @@ STUBS = {
     "lwip/sockets.h": "#include <sys/socket.h>\n",
     "bigbuf.h": "#include <stddef.h>\n#include <stdbool.h>\n",
     "cam_alert.h": "", "camplay.h": '#include "draw_logic.h"\n', "live.h": "#include <stdbool.h>\n", "live_kit.h": "", "nav.h": '#include "cam_alert_logic.h"\n',
+    "month_count.h": '#include "month_logic.h"\nbool month_ok(int need); void month_spend(int usd);\n',
     "talk.h": "", "ui_status.h": "", "storage.h": '#define STORAGE_ROOT "sd"\n', "sync.h": "", "watch.h": "",
     "gallery.h": "#include <stdint.h>\n#include <stdbool.h>\n#include <stddef.h>\n", "use_log.h": "",
     "gallery_logic.h": "#define GALLERY_SAMPLE_MOVING 99999998\n#define GALLERY_SAMPLE_STILL 99999999\n",
@@ -48,6 +49,7 @@ PROG = r'''
 #include "cam_alert_logic.h"
 #include "draw_logic.h"
 #include "gallery_talk_logic.h"
+#include "month_logic.h"
 #ifdef __linux__
 size_t strlcpy(char *, const char *, size_t); size_t strlcat(char *, const char *, size_t);
 #endif
@@ -56,6 +58,7 @@ static int64_t esp_timer_get_time(void) { return T; }
 void enter(void) { assert(!depth); depth++; } void leave(void) { assert(depth == 1); depth--; }
 static void vTaskDelay(int ms) { T += (ms > 0 ? ms : 1) * 1000LL; }
 static int biggest, short_of; void *room(size_t n) { if ((int)n > biggest) biggest = (int)n; return short_of && (int)n == short_of ? NULL : malloc(n); }
+void call_mem_watch(int who, bool on) { (void)who; (void)on; }
 static void use_log(const char *f, ...) { assert(!depth); va_list a; va_start(a, f); printf("log "); vprintf(f, a); va_end(a); puts(""); }
 static int uxTaskGetStackHighWaterMark(void *p) { return 5000; }
 static void vTaskDeleteWithCaps(void *p) {}
@@ -76,6 +79,7 @@ static void gallery_mark_anim(uint32_t id) { G[id].anim = true; }
 static uint32_t gallery_call_drawing(void) { return about; } static void gallery_call_becomes(uint32_t id) { about = id; printf("this %u\n", (unsigned)id); }
 static void gallery_seen(uint32_t id, bool o) { if (about) about = id; }
 static bool storage_ready(void) { return card; }
+static int spent, room_left = MO_CAP; bool month_ok(int need) { return spent + need <= room_left; } void month_spend(int usd) { spent += usd; }
 // ---- the screen
 static bool nav_chat_open(void) { return true; } static void nav_chat_note(const char *t, bool l) { printf("note %s\n", t); }
 static bool nav_chat_drawing(const char *id, const char *s, const char *w) { return true; }
@@ -174,6 +178,7 @@ int main(int c, char **v)
     if (!strcmp(w, "memory")) { short_of = DRAW_EDIT_RAW; ask_("give it a hat", false); run(); }
     if (!strcmp(w, "nowifi")) { wifi = false; ask_("give it a hat", false); run(); }
     if (!strcmp(w, "none")) { about = 0; ask_("give it a hat", false); run(); }
+    if (!strcmp(w, "full")) { room_left = MO_DRAW - 1; ask_("give it a hat", false); run(); }
     if (!strcmp(w, "tap")) { draw_open_gallery(1); run(); }
     if (!strcmp(w, "practice")) { for (int i = 0; i < 5; i++) { bool r = draw_test_change(); printf("reply %d\n", r); run(); } }
     if (!strcmp(w, "aside") || !strcmp(w, "stopped")) {
@@ -186,7 +191,7 @@ int main(int c, char **v)
         ask_("make it real", false); run();
     }
     if (!strcmp(w, "nosample")) { sample = false; int m1 = draw_practice(true), m2 = draw_practice(false); printf("made %d off %d\n", m1, m2); }
-    printf("biggest %d gallery %d\n", biggest, GN);
+    printf("biggest %d gallery %d\nspent %d\n", biggest, GN, spent);
     end(w);
     return 0;
 }
@@ -358,6 +363,18 @@ class Whole(unittest.TestCase):
         o = self.go("none")
         self.assertIn("post generations", o)
         self.assertNotIn("post edits", o)
+
+    def test_what_it_costs_is_on_puffs_own_count(self):   # 31 Dec: month_logic.h, once each, as the bridge has it from the log
+        for w, usd in (("still", 100 * 5 + 1000 * 8 + 824 * 30), ("none", 32300), ("deleted", 32300), ("lost", 45000), ("refused", 0),
+                       ("nowifi", 0), ("practice", 0), ("kept", 33220), ("kepttap", 33220)):
+            self.assertIn(f"\nspent {usd}\n", self.go(w), w)
+
+    def test_the_months_limit(self):
+        o = self.go("full")
+        self.assertNotIn("post ", o)
+        self.assertIn("This month's drawing limit is used up.", o)                # its own bubble says so
+        self.assertRegex(o, r"told .* 0 0\n")                                     # and the voice hears there's no drawing
+        self.assertIn("\nspent 0\n", o)
 
     def test_a_tap_opens_it(self):
         self.assertIn("open mine1", self.go("tap"))

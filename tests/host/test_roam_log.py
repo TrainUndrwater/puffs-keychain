@@ -49,13 +49,13 @@ class HeldNote(unittest.TestCase):
         self.assertLess(tick.index("roam_should_look("), tick.index("roam_held_note(&s_roam, avg, now, idle, settled, &held_note)"))
         self.assertIn('use_log("wifi: weak (%d dBm) but %s, no look", ap.rssi, !idle ? "busy" : "settling");', tick)
         self.assertIn('use_log("wifi: weak at AP %c (%d dBm), %d heard, none %d dB better", a, cur.rssi, k, bar);', s)
-        self.assertIn('use_log("wifi: moving from AP %c (%d dBm) to AP %c (%d dBm, channel %d)"', s)
+        self.assertIn('use_log("wifi: moving from AP %c (%d dBm) to AP %c (%d dBm, channel %d), %d in the last hour"', s)
         ev = s[s.index("if (s_roam_scanning) {   // the weak-signal look"):][:2500]
         self.assertNotIn("MACSTR", ev)   # labels only, no addresses
         for call in ev.split("use_log(")[1:]:
             self.assertNotIn("ssid", call.split(";")[0])   # no network name or BSSID in the battery.log lines
-        for line in ("wifi: moving from AP %c (%d dBm) to AP %c (%d dBm, channel %d)",):
-            self.assertLess(len(line % ("A", -90, "B", -60, 11)), 112)
+        for line in ("wifi: moving from AP %c (%d dBm) to AP %c (%d dBm, channel %d), %d in the last hour",):
+            self.assertLess(len(line % ("A", -90, "B", -60, 11, 6)), 112)
 
 
 if __name__ == "__main__":

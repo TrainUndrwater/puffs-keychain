@@ -1,7 +1,7 @@
 // GPT calls while the Mac is off (21 Dec). Puffs keeps the Mac's "kit" (its OpenAI key and the
 // call's settings, from the Mac's GET /live/kit, sealed and at home only) in NVS, fetched at boot once the Mac
-// answers, every hour, and after each call through the Mac. 410 erases it; no answer keeps it. Nothing about the calls
-// made with it goes back to the Mac. The key is never logged.
+// answers, every hour, and after each call through the Mac. 410 erases it; no answer keeps it. Of the calls
+// made with it only the month's sum of money goes back to the Mac (31 Dec, month_logic.h). The key is never logged.
 #pragma once
 #include <stdbool.h>
 #include <stddef.h>
@@ -15,6 +15,8 @@ void live_kit_start(void);   // the fetch task (stack in PSRAM, so it never writ
 void live_kit_tick(void);    // the main task: saves or erases what changed
 void live_kit_nudge(void);   // fetch soon (after a call through the Mac)
 bool live_kit_have(void);
+bool live_own_on(void);          // every talk Puffs' own way, the Mac on or not. Off unless switched on: /api/show "ownway 1", "ownway 0"
+void live_own_set(bool on);      // any task
 // For one call: the key and the settings into the caller's buffers (PSRAM; zero them after). false: none
 bool live_kit_take(char *key, size_t kn, char *session, size_t sn, int *most_ms);
 // The key alone (a drawing, draw.c): into the caller's PSRAM buffer, zeroed by the caller after. false: none

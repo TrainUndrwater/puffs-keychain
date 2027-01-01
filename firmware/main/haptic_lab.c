@@ -219,6 +219,7 @@ static void title(lv_obj_t *pg, const char *t)
 {
     lv_obj_t *h = row(pg, 64);
     lv_obj_set_style_margin_top(h, 12, 0);   // clear of the status strip (17 Dec)
+    ui_sheet_title(h);
     ui_back_button(h, &inter_bold_28, 0xF2F2F2, t, back_cb, NULL, NULL);   // chevron and title: one target (ui_press, shared)
 }
 

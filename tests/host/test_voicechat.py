@@ -514,8 +514,7 @@ class Logic(unittest.TestCase):
         for h in range(1, 13):
             for m in range(60):
                 self.assertLessEqual(self.lib.vc_clock_width(f"{h}:{m:02d}".encode(), g, -2), cmax)
-        # test_clock_scaled_fits_in_place: at 90% (B), drawn straight from the font into the
-        # picture's own colour plane, then packed: every time is over half the widest, so it fits in place
+        # at 90% (B), drawn straight from the font at the widest time's stride, then packed in place
         self.lib.vc_clock_render_scaled.argtypes = [ctypes.c_char_p, ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int, ctypes.c_int,
                                                     ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_int]
         pmax, ch = cmax * 90 // 100 + 1, lh * 90 // 100
@@ -525,7 +524,7 @@ class Logic(unittest.TestCase):
                 t = f"{h}:{m:02d}".encode()
                 w = self.lib.vc_clock_render_scaled(t, g, bm, -2, lh, base, 90, small, pmax)
                 self.assertGreater(w, 0)
-                self.assertGreaterEqual(w * 2, pmax, t)
+                self.assertLessEqual(w, pmax, t)
         w = self.lib.vc_clock_render_scaled(b"10:08", g, bm, -2, lh, base, 90, small, pmax)
         ink = [y for y in range(ch) if any(small[y * pmax + x] for x in range(w))]
         self.assertGreater(len(ink), 125)                                 # ~135 px digits

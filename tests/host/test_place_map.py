@@ -34,7 +34,8 @@ STUB = r"""
 #define heap_caps_calloc(a, b, c) calloc(a, b)
 #define heap_caps_malloc(a, c) malloc(a)
 #define heap_caps_free free
-#define heap_caps_get_free_size(c) ((size_t)1 << 22)
+extern int g_tight, g_asks;                                 // fast memory is short once so many were asked for
+#define heap_caps_get_free_size(c) ((c) == MALLOC_CAP_INTERNAL && g_tight && g_asks >= g_tight ? (size_t)39 << 10 : (size_t)1 << 22)
 #define heap_caps_get_largest_free_block(c) ((size_t)1 << 22)
 typedef int *SemaphoreHandle_t;
 extern int g_mu; extern int64_t g_ms, g_now; extern bool g_talk; extern char g_log[8192];
@@ -88,6 +89,9 @@ typedef int sync_seal_t;
 #define nav_sheet_busy() false
 #define nav_still() true
 #define app_idle_ms() ((int64_t)60000)
+extern bool g_lit;                                          // on the battery with the screen on
+#define app_screen_dark() (!g_lit)
+#define app_on_battery() g_lit
 #define storage_ready() true
 #define CHORE_STILL_MS 20000
 #define chore_begin_after(x) true
@@ -100,6 +104,8 @@ static inline int mycal_long(now_event_t *e, int n) { memset(e, 0, sizeof(*e)); 
 #define now_event(e, n, t) ((n) - 1)
 static inline bool mycal_ask(const now_event_t *e, char *o, size_t n) { (void)e; snprintf(o, n, "7 Sample Rd, Rivertown"); return true; }
 void use_log(const char *f, ...);
+extern bool g_test;
+#define use_log_testing() g_test
 size_t cpy(char *d, const char *s, size_t n);
 #undef strlcpy
 #define strlcpy cpy
@@ -107,8 +113,8 @@ size_t cpy(char *d, const char *s, size_t n);
 """
 MAIN = r"""
 #include "stub.h"
-int g_mu; int64_t g_ms, g_now = 1800000000; bool g_talk, g_event; char g_log[8192], g_urls[16384], g_kit[1100];
-int g_asks, g_status = 200, g_at, g_talk_at = -1; static char s_body[2048]; static size_t s_len; char g_found[2048];
+int g_mu; int64_t g_ms, g_now = 1800000000; bool g_talk, g_event, g_lit, g_test; char g_log[8192], g_urls[16384], g_kit[1100];
+int g_tight, g_asks, g_status = 200, g_at, g_talk_at = -1; static char s_body[2048]; static size_t s_len; char g_found[2048];
 void use_log(const char *f, ...) { va_list a; va_start(a, f); size_t k = strlen(g_log); vsnprintf(g_log + k, sizeof g_log - k, f, a); va_end(a); }
 size_t cpy(char *d, const char *s, size_t n) { snprintf(d, n, "%s", s); return 0; }
 int nvs_get_str(int h, const char *k, char *v, size_t *n) { (void)h; (void)k; snprintf(v, *n, "%s", g_kit); return !g_kit[0]; }
@@ -211,7 +217,7 @@ class Asked(unittest.TestCase):
         self.assertNotIn("Cafe", u)
         self.assertTrue(all(x.startswith("https://api.mapbox.com/") for x in u.split()))
         log = self.v("g_log", C.c_char * 8192).value.decode()
-        self.assertIn("map: by address, here", log)
+        self.assertIn("map: a card, by address, here", log)
         self.assertNotRegex(log, r"Pike|Rivertown|Cafe|89\.6|39\.8|pk\.")
         self.go(p, s=600)
         self.assertEqual(self.asks, 3)
@@ -224,6 +230,89 @@ class Asked(unittest.TestCase):
         self.v("g_ms", C.c_int64).value += 10000
         self.go()
         self.assertEqual(self.asks, 0)
+
+    def test_the_ready_places_map_and_drive_before_any_card(self):
+        p = self.place("The Made-Up Cafe", "85 Pike St, Rivertown")
+        self.v("g_found", C.c_char * 2048).value = json.dumps({**json.loads(found()), "code": "Ok", "routes": [{"duration": 720}]}).encode()
+        ahead = lambda: self.l.mapbox_ahead(p[0], p[1], C.c_int64(1800030000))  # noqa: E731
+        self.v("g_lit", C.c_bool).value = True
+        self.assertEqual(ahead(), 0)
+        self.go()
+        self.assertEqual(self.asks, 0)                                 # in use on the battery: later
+        self.v("g_lit", C.c_bool).value = False
+        self.go()
+        self.assertEqual((self.asks, ahead(), self.l.mapbox_has(p[0])), (4, 12, True))                     # home, the place, the picture, the drive
+        self.v("g_now", C.c_int64).value = 1800029000                  # near the time: a card's drive would be asked again, this one's never
+        self.go(s=3600)
+        self.assertEqual(self.asks, 4)
+        self.assertTrue(self.here(p))                                  # the talk's card has it at once, and asks nothing
+        self.go(p)
+        self.assertEqual(self.asks, 4)
+
+    WAY = json.dumps({**json.loads(found()), "code": "Ok", "routes": [{"duration": 720}]}).encode()
+
+    def talked(self, name="The Made-Up Cafe", addr="85 Pike St, Rivertown", way=WAY, **more):   # a talk Puffs ran showed its card
+        self.v("g_found", C.c_char * 2048).value = way
+        self.l.mapbox_talk_place(json.dumps({"place": 1, "name": name, "addr": addr, **more}).encode())
+        return self.place(name, addr)
+
+    def drive(self, p):
+        return self.l.mapbox_drive(p[0])
+
+    def test_a_talks_place_has_its_drive_once(self):   # 31 Dec: in Puffs' own talks the card had the map only
+        self.v("g_talk", C.c_bool).value = True
+        p = self.talked()
+        self.go(p)
+        self.assertEqual((self.asks, self.drive(p)), (0, 0))                                               # never in the talk; its line is kept
+        self.v("g_talk", C.c_bool).value = False
+        self.go(p)
+        self.assertEqual((self.asks, self.here(p), self.drive(p)), (4, True, 12))                          # home, the place, the picture, the drive
+        u = self.v("g_urls", C.c_char * 16384).value.decode().split()
+        self.assertEqual([x.split("?")[1].split("&")[0] for x in u if "/directions/" in x], ["overview=false"])   # from now: no time in it
+        self.assertTrue(all(x.startswith("https://api.mapbox.com/") and "Cafe" not in x for x in u))
+        self.assertNotRegex(self.v("g_log", C.c_char * 8192).value.decode(), r"Pike|Rivertown|Cafe|89\.6|39\.8|pk\.")
+        self.talked()                                                  # the same place again soon: nothing asked; later: the drive alone
+        self.go(p, s=600)
+        self.assertEqual((self.asks, self.drive(p)), (4, 12))
+        self.go(s=900)
+        self.talked()
+        self.assertEqual(self.drive(p), 0)
+        for _ in range(4):                                             # (the map is on the card already: only mapbox_drive says it is seen)
+            self.v("g_ms", C.c_int64).value += 5000
+            self.drive(p)
+            self.l.mapbox_tick()
+        self.assertEqual((self.asks, self.drive(p)), (5, 12))
+
+    def test_no_drive(self):
+        for no, (way, tight, asks) in enumerate(((found(), 0, 4), (self.WAY, 3, 3), (found("low"), 0, 2))):   # no way there; fast memory short after the picture; not surely that place
+            self.boot()
+            self.v("g_tight").value = tight
+            p = self.talked(addr=f"{20 + no} Pike St, Rivertown", way=way)
+            self.go(p, s=10)
+            self.v("g_tight").value = 0
+            self.go(p, s=3600)
+            self.assertEqual((self.asks, self.drive(p)), (asks, -1))
+        self.boot()
+        self.v("g_talk_at").value = 4                                  # cut short in the drive's own answer: it was asked, so never again
+        p = self.talked()
+        self.go(p, s=5)
+        self.v("g_talk", C.c_bool).value = False
+        self.go(p, s=900)
+        self.assertEqual((self.asks, self.here(p), self.drive(p)), (4, True, -1))
+        self.boot()
+        p = self.place("The Made-Up Cafe", "85 Pike St, Rivertown")    # an older card, or the Mac's: its map alone
+        self.assertEqual(self.drive(p), -1)
+        self.assertEqual(self.drive(self.talked(drive="9 min drive")), -1)
+        self.boot(kit=False)
+        self.assertEqual(self.drive(self.talked()), -1)
+
+    def test_the_days_limit_holds_for_drives(self):
+        self.v("g_found", C.c_char * 2048).value = self.WAY
+        ps = []
+        for i in range(1, 40):
+            ps.append(self.talked("X", f"{i} Pike St, Rivertown"))
+            self.go(ps[-1], s=5)
+        self.assertEqual((self.asks, self.drive(ps[-1])), (60, -1))
 
     def test_a_talk_cuts_it_short(self):
         p = self.place("The Made-Up Cafe", "85 Pike St, Rivertown")
@@ -239,6 +328,10 @@ class Asked(unittest.TestCase):
         self.v("g_found", C.c_char * 2048).value = found("low")
         self.go(p, s=900)
         self.assertEqual((self.asks, self.here(p)), (2, False))        # once, never again
+        self.boot()
+        self.go(p, s=900)
+        self.assertEqual(self.asks, 0)                                 # not after a restart either, that day
+        (self.d / "puffs" / "maptoday").unlink()
         self.boot()
         self.v("g_status").value = 500
         self.go(p, s=3600)
@@ -278,6 +371,53 @@ class Asked(unittest.TestCase):
         self.assertEqual((k.value, C.string_at(b, 4)), (400, b"\x89PNG"))
         self.assertFalse(self.l.mapbox_png(ps[0][0], C.byref(k)))
 
+    def test_a_restart_asks_nothing_again(self):   # 31 Dec: 43 of the day's 60 were what was known before each of 25 installs
+        self.v("g_event", C.c_bool).value = True
+        self.v("g_found", C.c_char * 2048).value = self.WAY
+        self.go()
+        self.assertEqual(self.asks, 4)                                 # home, the place, the picture, the drive
+        kept = (self.d / "puffs" / "maptoday").read_bytes()
+        self.assertNotRegex(kept, rb"Sample|Rivertown|Made|Springfield")
+        for _ in range(3):
+            now = self.v("g_now", C.c_int64).value
+            self.boot()
+            self.v("g_now", C.c_int64).value = now
+            self.v("g_event", C.c_bool).value = True
+            self.v("g_found", C.c_char * 2048).value = self.WAY
+            self.go()
+            self.assertEqual(self.asks, 0)
+        self.v("g_now", C.c_int64).value = 1800009000                  # near its time: home's place once more, and the drive
+        self.go()
+        self.assertEqual(self.asks, 2)
+        self.boot()                                                    # the next day it is all forgotten
+        self.v("g_now", C.c_int64).value = 1800000000 + 90000
+        self.go(self.place("X", "9 Pike St, Rivertown"))
+        self.assertEqual(self.asks, 3)
+
+    def test_some_are_left_for_a_card_on_the_glass(self):
+        self.v("g_found", C.c_char * 2048).value = self.WAY
+        for i in range(1, 40):                                         # one place after another made ready, seen by nobody
+            p = self.place("X", f"{i} Pike St, Rivertown")
+            self.l.mapbox_ahead(p[0], p[1], C.c_int64(1800030000))
+            self.go(s=10)
+        self.assertEqual(self.asks, 45)
+        self.v("g_event", C.c_bool).value = True                       # Now's event has no map yet: it gets one, its drive not
+        self.go(s=60)
+        self.assertEqual(self.asks, 48)
+        p = self.talked("X", "99 Pike St, Rivertown")
+        self.go(p)
+        self.assertTrue(self.here(p))
+        self.assertEqual(self.drive(p), 12)
+
+    def test_a_remote_test_never_asks(self):
+        p = self.place("The Made-Up Cafe", "85 Pike St, Rivertown")
+        self.v("g_test", C.c_bool).value = True
+        self.go(p, s=300)
+        self.assertEqual(self.asks, 0)
+        self.v("g_test", C.c_bool).value = False
+        self.go(p)
+        self.assertEqual(self.asks, 3)
+
     def test_sixty_a_day(self):
         for i in range(1, 90):
             self.go(self.place("X", f"{i} Pike St, Rivertown"), s=5)
@@ -302,6 +442,9 @@ void lv_image_cache_drop(const void *);
 static bool g_here, g_still; static int g_kicks, g_asked;
 static bool mapbox_place(const char *id, const char *ask) { g_asked++; return g_here; }
 static bool mapbox_has(const char *id) { return g_here; }
+static int g_drive = -1;
+static int mapbox_drive(const char *id) { return g_drive; }
+#define use_log(...) ((void)0)
 static bool watch_now_up(void) { return false; }
 #define nav_still() g_still
 #define nav_chat_moving() false
@@ -350,6 +493,30 @@ int main(int c, char **v)
     lv_obj_delete(o); o = place_card_create(r, v[1], 23); put("again", find_card(o), below);
     lv_obj_delete(o); g_here = g_still = false; o = place_card_create(r, v[2], 23); lv_obj_update_layout(list); look_cb(NULL); put("mac", find_card(o), below);
     lv_obj_delete(o); o = place_card_create(r, v[3], 23); lv_obj_update_layout(list); look_cb(NULL); put("none", find_card(o), below);
+    // two with different maps in view, 5 s of looks, each answered as the task does
+    lv_obj_delete(o); s_pic_id[0] = 0; s_job_map[0] = 0; g_kicks = 0; g_still = true;
+    static char two[600]; snprintf(two, sizeof two, "%s", v[2]); *(strstr(two, "p0123456789") + 1) = '9';
+    o = place_card_create(r, v[2], 23); lv_obj_t *n = place_card_create(row(list, 0), two, 23); lv_obj_set_x(n, 50);
+    lv_obj_update_layout(list); lv_obj_scroll_to_y(list, 10000, LV_ANIM_OFF); lv_obj_update_layout(list);
+    const int seen = lv_obj_is_visible(o) + lv_obj_is_visible(n);
+    for (int i = 0; i < 50; i++) { look_cb(NULL); if (s_job_map[0]) { unbind_all(true); s_top = calloc(1, place_top_bytes(23)); s_body = calloc(1, place_body_bytes(23)); s_pic_r = 23; strcpy(s_pic_id, s_job_map); s_job_map[0] = 0; bind_pic(); } }
+    printf("two seen %d kicks %d newest %d older %d\n", seen, g_kicks, lv_image_get_src(find_card(n)->top) != NULL, lv_image_get_src(find_card(o)->top) != NULL);
+    // the drive, into the room kept for it: an address with room beside it, one without, none
+    lv_obj_delete(o); lv_obj_delete(n); s_pic_id[0] = 0; g_here = true;
+    for (int i = 4; i < c; i++) {
+        int h[5], y[5]; lv_obj_t *sub; const int mins[] = { 0, 0, 12 };
+        g_drive = -1; o = place_card_create(r, v[i], 23); lv_obj_update_layout(list); h[0] = lv_obj_get_height(o); lv_obj_delete(o);
+        g_still = true; g_drive = 0; o = place_card_create(r, v[i], 23); k = find_card(o); sub = k->sub;
+        for (int j = 1; j < 4; j++) { g_still = j != 1; g_drive = mins[j - 1]; look_cb(NULL); lv_obj_update_layout(list); lv_obj_scroll_to_y(list, 10000, LV_ANIM_OFF); h[j] = lv_obj_get_height(o); y[j] = y_of(below); }
+        printf("drive%d %d %d %d %d same %d kept %d | %s\n", i, h[0], h[1], h[2], h[3], y[1] == y[2] && y[2] == y[3], k->sub != NULL, lv_label_get_text(sub));
+        lv_obj_delete(o); g_drive = 0; o = place_card_create(r, v[i], 23); k = find_card(o); sub = k->sub; lv_obj_update_layout(list);
+        g_still = false; g_drive = 1439; look_cb(NULL); const int wait = k->sub != NULL;       // a finger moves: later
+        g_still = true; look_cb(NULL); lv_obj_update_layout(list);
+        printf("long%d %d %d wait %d | %s\n", i, h[1], (int)lv_obj_get_height(o), wait, lv_label_get_text(sub));
+        lv_obj_delete(o); g_drive = 0; o = place_card_create(r, v[i], 23); k = find_card(o); g_drive = -1; look_cb(NULL); lv_obj_update_layout(list);
+        printf("none%d %d %d kept %d\n", i, h[1], (int)lv_obj_get_height(o), k->sub != NULL);
+        lv_obj_delete(o);
+    }
     return 0;
 }
 """
@@ -365,7 +532,17 @@ class Card(unittest.TestCase):
             + part("static void delete_cb(", "// ---- the calendar card")).replace("static EXT_RAM_BSS_ATTR", "static") + SHOW
         base = {"place": 1, "name": "The Made-Up Cafe", "addr": "85 Pike St, Rivertown"}
         out = H.run(src, FW / "event_logic.c", FW / "place_logic.c", FW / "maps_logic.c", *(FW / f"inter_{f}.c" for f in ("semibold_24", "regular_21", "semibold_17", "regular_15")),
-                    args=[json.dumps(base), json.dumps(dict(base, map="p0123456789")), json.dumps(dict(base, name="Community Center", addr=""))])
+                    args=[json.dumps(base), json.dumps(dict(base, map="p0123456789")), json.dumps(dict(base, name="Community Center", addr="")),
+                          *(json.dumps(dict(base, name="Lakeview Made-Up Pool", addr=a, hours="Open till 9 PM")) for a in ("85 Pike St", "1285 Made Up Street, Rivertown", ""))])
+        ln = {x.split()[0]: x.split(" ", 1)[1] for x in out.splitlines() if re.match(r"(drive|long|none)\d", x)}
+        for i, addr, more in ((4, "85 Pike St", 0), (5, "1285 Made Up Street, Rivertown", 1), (6, "", 1)):
+            h = [int(x) for x in ln[f"drive{i}"].split()[:4]]
+            self.assertEqual(len(set(h[1:])), 1, out)                  # as high before the drive as with it
+            self.assertEqual(h[1] > h[0], bool(more), out)             # a line is kept only where the drive needs one
+            self.assertTrue(ln[f"drive{i}"].endswith("same 1 kept 0 | " + (addr + " \u00b7 " if addr else "") + "12 min drive"), out)
+            a, b, _, w = ln[f"long{i}"].split("|")[0].split()
+            self.assertEqual((a, w), (b, "1"), out)
+            self.assertEqual(ln[f"none{i}"].split()[0], ln[f"none{i}"].split()[1], out)
         g = {x.split()[0]: dict(zip(x.split()[1::2], x.split()[2::2])) for x in out.splitlines()}
         at = lambda n, *k: tuple(int(g[n][i]) for i in k)  # noqa: E731
         for n in ("new", "waits", "here", "finger"):                   # words only, at their own place, till it is here and nothing moves
@@ -379,6 +556,7 @@ class Card(unittest.TestCase):
         self.assertEqual(at("again", "strip", "high"), (1, at("still", "high")[0]), out)    # kept: there from the start
         self.assertEqual((at("mac", "strip", "asked"), g["mac"]["job"]), ((1, 0), "p0123456789"), out)   # the Mac's at once, and nothing asked for
         self.assertEqual(at("none", "strip", "asked"), (0, 0), out)
+        self.assertEqual(at("two", "seen", "kicks", "newest", "older"), (2, 1, 1, 0), out)   # 31 Dec: 16 fetches a minute, both flashing
 
 
 FULL = r"""

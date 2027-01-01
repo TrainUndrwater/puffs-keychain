@@ -92,10 +92,12 @@ static int s_tries, s_ms_answer, s_ms_task, s_cpu_mhz, s_ps_was, s_ms_up;
 static int64_t s_t0;
 static char s_sid[201];
 static struct { uint32_t n; int16_t *buf; } s_early = { 16000, 0 };
+#define live_early_ms(e) ((int)((e)->n / 16))
 static int t_opens, t_hangs, t_case, t_saw_down, t_hung_stopped;
 static int64_t now_ms(void) { return 100; }
 static void why(const char *w) { (void)w; }
-static bool sync_before_call(void) { return true; }
+static void sync_talk_first(void) {}
+static bool sync_moving(void) { return false; }
 static bool sync_connected(void) { return true; }
 static bool sync_enabled(void) { return true; }
 #define LIVE_JOIN_WAIT_MS 8000
@@ -106,6 +108,13 @@ static void esp_wifi_get_ps(wifi_ps_type_t *p) { *p = 0; }
 static void esp_wifi_set_ps(int p) { (void)p; }
 static bool draw_busy(void) { return false; }
 static void use_log_keep(const char *f, ...) { (void)f; }
+static void talk_link_begin(bool p) { (void)p; }
+static void talk_link_end(void) {}
+static int64_t s_again_at;
+static int s_ms_open, s_ms_offer, s_ms_mac;
+static void live_rtc_mic_end(void) {}
+static char s_old_sid[201];
+static void old_hang_up(void) {}
 static void let_go(void) { atomic_store(&s_stop, true); }
 static void unlinked_hang_up(void) { t_hung_stopped = atomic_load(&s_stop); t_hangs++; s_sid[0] = 0; }
 static bool run_link(char *sdp, int64_t began)
@@ -119,13 +128,22 @@ static bool run_link(char *sdp, int64_t began)
     case 0: atomic_store(&s_up, true); return false;                           // up at once
     case 1: if (t_opens == 1) { atomic_store(&s_down, true); return true; } atomic_store(&s_up, true); return false;
     case 2: if (t_opens == 1) return true; return false;                       // the second fails too
+    case 4: case 5: case 6:   // up, a drop, the link dead: once more inside the talk
+        if (t_opens == 1) {
+            s_ms_up = 900; s_sid[0] = 0; s_again_at = 100; atomic_store(&s_up, false); atomic_store(&s_down, true);
+            if (t_case == 6) { strcpy(s_sid, "first"); atomic_store(&s_stop, true); }   // stopped just then
+            return true;
+        }
+        s_ms_up = 9999; s_ms_answer = 9000; s_sid[0] = 0;
+        if (t_case == 4) atomic_store(&s_up, true);
+        return false;
     default: atomic_store(&s_stop, true); return true;                         // hung up as the first was closed
     }
 }
 """
 MAIN = r"""
 int main(int c, char **v) { (void)c; t_case = v[1][0] - '0'; run_call(0);
-  printf("%d %d %d %d %u\n", t_opens, t_hangs, t_saw_down, t_hung_stopped, s_early.n); return 0; }
+  printf("%d %d %d %d %u %d %d\n", t_opens, t_hangs, t_saw_down, t_hung_stopped, s_early.n, s_ms_up, (int)s_again_at); return 0; }
 """
 
 
@@ -145,15 +163,26 @@ class Loop(unittest.TestCase):
         self.assertEqual(self.go(0)[:2], [1, 0])
 
     def test_second_comes_up_with_a_clean_slate_and_the_words(self):
-        opens, hangs, saw, _, kept = self.go(1)
+        opens, hangs, saw, _, kept = self.go(1)[:5]
         self.assertEqual((opens, hangs, saw, kept), (2, 0, 0, 16000))
 
     def test_second_fails_screen_first_then_its_session_ended(self):
-        opens, hangs, saw, stopped, _ = self.go(2)
+        opens, hangs, saw, stopped = self.go(2)[:4]
         self.assertEqual((opens, hangs, saw, stopped), (2, 1, 0, 1))
 
     def test_hung_up_no_second_and_the_first_ended(self):
         self.assertEqual(self.go(3)[:2], [1, 1])
+
+
+    def test_inside_a_talk(self):
+        """a clean slate, no third, and the log keeps the press's own times"""
+        for case in (4, 5):
+            r = self.go(case)
+            self.assertEqual((r[0], r[1], r[2], r[5], r[6]), (2, 0, 0, 900, 0), case)
+
+    def test_stopped_before_the_new_link(self):
+        r = self.go(6)
+        self.assertEqual((r[0], r[1], r[5], r[6]), (1, 1, 900, 0))   # none is opened, the old session is hung up
 
 
 class Wired(unittest.TestCase):
@@ -164,9 +193,10 @@ class Wired(unittest.TestCase):
     def test_never_two_at_once(self):
         """the first link's tasks, codecs and buffers go back before the second is opened"""
         self.assertLess(self.link.index("live_rtc_close();"), self.link.rindex("return again;"))
-        self.assertEqual(self.lv.count("live_rtc_open("), 1)
+        self.assertEqual(self.link.count("live_rtc_open("), 1)
+        self.assertEqual(self.lv.count("live_rtc_open("), 2)   # (the other: callsim's own)
         c = body(read("live_rtc.c"), "void live_rtc_close(void)")
-        for need in ("atomic_load(&s_tasks) > 0", "esp_peer_close(s_peer)", "esp_opus_enc_close(s_enc)", "esp_opus_dec_close(s_dec)"):
+        for need in ("atomic_load(&s_tasks) > (stays ? 1 : 0)", "esp_peer_close(s_peer)", "if (!stays) mic_gone();", "esp_opus_dec_close(s_dec)"):
             self.assertIn(need, c)
         self.assertNotIn("malloc", body(self.lv, "static void run_call(char *sdp)\n"))
 
@@ -178,7 +208,7 @@ class Wired(unittest.TestCase):
         for no in ("s_early.", "s_early_big", "s_state", "s_mic_run"):
             self.assertNotIn("atomic_store(&" + no, run)
         self.assertNotIn("s_early =", run)
-        self.assertLess(self.link.index("link_step()"), self.link.index('why("The connection to OpenAI dropped.");'))
+        self.assertLess(self.link.index("link_step()"), self.link.index('"The connection to OpenAI dropped.");'))
         w = body(read("live_chat.c"), "static void wave_tick(void)")   # "say that again?" waits for the link
         self.assertLess(w.index("live_state() == LIVE_CONNECTING) s_wv.at = now;"), w.index("live_wave_step("))
 

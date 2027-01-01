@@ -213,22 +213,46 @@ static bool early_voiced(live_early_t *e, float db)
     return v;
 }
 
+static void early_drop(live_early_t *e, uint32_t k) { e->r = (e->r + k) % e->cap; e->n -= k; }
+static void early_first(live_early_t *e, bool v, size_t n)   // the piece just kept: is it your first word, and what before it can go?
+{
+    if (v) { e->run += n; e->run_voice += n; e->run_quiet = 0; }
+    else if (e->run) { e->run += n; e->run_quiet += n; }
+    if (e->run_quiet > LIVE_EARLY_BREAK) e->run = e->run_voice = e->run_quiet = 0;
+    const uint32_t keep = e->run + LIVE_EARLY_PRE;
+    if (e->n > keep) { e->before += e->n - keep; early_drop(e, e->n - keep); }
+    if (!e->chime && v && e->run_voice >= LIVE_EARLY_SURE) e->spoke = true;
+}
+int live_early_ms(const live_early_t *e) { return e->spoke ? (int)(e->n / 16) : 0; }
+
 size_t live_early(live_early_t *e, const int16_t *x, size_t n, bool up, int16_t *out)
 {
     bool v = early_voiced(e, early_db(x, n));
     e->quiet = v ? 0 : e->quiet + n;
     if (up && !e->n) { memcpy(out, x, n * sizeof(int16_t)); return n; }   // live
     if (!e->buf || n > e->cap) return 0;
-    if (e->quiet <= LIVE_EARLY_QUIET) {        // speech, or a short pause in it
+    if (!e->spoke || e->quiet <= LIVE_EARLY_QUIET) {   // speech, or a short pause in it
         if (e->n + n > e->cap) {               // full: the oldest goes
             uint32_t k = e->n + n - e->cap;
-            e->r = (e->r + k) % e->cap; e->n -= k; e->lost += k;
+            early_drop(e, k); e->lost += e->spoke ? k : 0;
         }
         for (size_t i = 0; i < n; i++) e->buf[(e->r + e->n + i) % e->cap] = x[i];
         e->n += n;
-        if (e->n > e->most) e->most = e->n;
+        if (!e->spoke) early_first(e, v, n);
+        if (e->spoke && e->n > e->most) e->most = e->n;
     }
     if (!up) return 0;
+    if (!e->spoke) {                           // up before your first word: nothing to make up, live from here
+        if (!e->run) { e->before += e->n - n; e->n = 0; memcpy(out, x, n * sizeof(int16_t)); return n; }
+        e->spoke = true;                       // (or in the middle of what may be it: kept)
+    }
+    if (!e->behind) e->at_up = e->n;
+    if (e->hush < LIVE_EARLY_HUSH && e->n + LIVE_EARLY_HUSH <= e->cap) {   // (no room for what comes meanwhile: words first)
+        memset(out, 0, n * sizeof(int16_t));
+        e->hush += n;
+        e->behind += n;
+        return n;
+    }
     size_t k = e->n < n ? e->n : n;
     for (size_t i = 0; i < k; i++) out[i] = e->buf[(e->r + i) % e->cap];
     e->r = (e->r + k) % e->cap;
@@ -268,11 +292,6 @@ live_wave_act_t live_wave_step(live_wave_t *w, long long now, bool turn_words, i
     }
     if (w->st == 1 && now - w->at >= LIVE_WAVE_MISSED_MS) { w->st = 2; return LW_MISSED; }
     return LW_NONE;
-}
-
-bool live_repeat_due(bool puffs_replying, bool answered, bool tool_pending, bool asked_since_words)
-{
-    return !puffs_replying && !answered && !tool_pending && !asked_since_words;
 }
 
 bool live_stop_fresh(int voiced_ms, long long quiet_ms, long long since_puffs_ms, int kept_ms)

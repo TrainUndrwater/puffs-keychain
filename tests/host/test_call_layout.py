@@ -30,7 +30,7 @@ void ui_frost_motion(void) {}
 void ui_meas_begin(const char *n) {} void ui_meas_end(const char *n) {}
 static uint8_t fb[466 * 466 * 2];
 static void flush(lv_display_t *d, const lv_area_t *a, uint8_t *p) { lv_display_flush_ready(d); }
-static lv_obj_t *s_chat_list, *s_faint; static bool s_live_call;
+static lv_obj_t *s_chat_list, *s_faint, *s_talk_card, *s_card_row; static bool s_live_call, s_card_held;
 """ + "\n".join(define(d) for d in ("CHAT_LIST_H", "CHAT_PAD_TOP_MIN", "CHAT_GAP_GROUP", "LIVE_LIST_H", "LIVE_FLOAT_PX", "LIVE_UNDER")) + """
 static int CHAT_PAD_BOTTOM_MIN_(void) { return s_live_call ? LIVE_UNDER + (s_faint ? 0 : LIVE_FLOAT_PX) : 78; }
 #define CHAT_PAD_BOTTOM_MIN CHAT_PAD_BOTTOM_MIN_()

@@ -36,7 +36,7 @@ class Whole(unittest.TestCase):
         src.write_text((FW / "sonos_find.c").read_text())
         cls.so = d / "whole.so"
         subprocess.run(["cc", "-shared", "-fPIC", "-g", "-O1", "-Wall", "-Wextra", "-Werror", "-I", str(d), "-I", str(HERE / "sonos_sim"), "-I", str(FW), "-o",
-                        str(cls.so), str(src), str(FW / "sonos_find_logic.c"), str(FW / "music_logic.c"), str(HERE / "sonos_sim/sim.c"), "-lm"],
+                        str(cls.so), str(src), str(FW / "sonos_find_logic.c"), str(FW / "music_logic.c"), str(FW / "month_logic.c"), str(HERE / "sonos_sim/sim.c"), "-lm"],
                        check=True)
 
     @classmethod
@@ -91,6 +91,28 @@ class Whole(unittest.TestCase):
         self.assertEqual(go["input"][1:-1], answer()["output"])          # the first answer goes back whole
         self.assertEqual(go["input"][-1]["approval_request_id"], "mcpr_0")
         self.assertEqual(self.c.sim_keep(), b"a1\nclient\nturned")       # the new sign-in is in flash
+
+    def test_each_ask_is_on_the_months_count_once(self):   # 31 Dec: month_logic.h, gpt-6-luna's prices
+        use = lambda i, o: {"usage": {"input_tokens": i, "input_tokens_details": {"cached_tokens": 1000}, "output_tokens": o}}  # noqa: E731
+        first, second = 9000 / 10 + 10 + 50, 11000 / 10 + 10 + 5
+        for a, b, usd in ((use(10000, 100), use(12000, 10), first + second), (use(10000, 100), {}, first + 1700), ({}, {}, 3400)):
+            self.setUp()
+            self.boot()
+            self.step(TOKEN, PASS)
+            self.step(OPENAI, dict(answer(), **a))
+            self.step(OPENAI, dict(RAN, **b))
+            self.assertEqual(self.find(), STARTED)
+            self.assertEqual((self.c.sim_asks(), self.c.sim_usd()), (2, usd))   # not Sonos' own pass
+        self.setUp()
+        self.boot()
+        self.step(TOKEN, PASS)
+        self.step(OPENAI, {"error": {}}, status=429)
+        self.assertEqual((self.find(), self.c.sim_asks()), (FAILED, 0))         # refused: nothing to pay
+        self.setUp()
+        self.boot()
+        self.step(TOKEN, PASS)
+        self.c.sim_full(1)
+        self.assertEqual((self.find(), self.c.sim_asks(), self.c.sim_nseen()), (FAILED, 0, 1))   # the month's limit: OpenAI isn't asked
 
     def test_the_last_look_comes_with_nothing_started_and_can_stop_it(self):
         for ok, want, asked in ((False, DROPPED, 2), (True, STARTED, 3)):

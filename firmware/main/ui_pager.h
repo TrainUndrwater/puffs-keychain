@@ -11,6 +11,8 @@
 #define UI_DOT_W     7      // the other pages: small, 40 %
 #define UI_DOT_LONG  18     // the one you're on: long, solid
 #define UI_DOTS_Y    428
+#define UI_DOTS_FADE 410    // the pages fade to black from here...
+#define UI_DOTS_FOOT 424    // ...to here, where they end: the dots have black under them (31 Dec: they lay on a row's words)
 
 typedef struct {
     int n, cur;

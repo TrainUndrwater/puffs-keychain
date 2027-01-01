@@ -468,7 +468,7 @@ class Watcher:
                 self.state["drafts"].append({"id": it["id"], "title": it["title"], "to_name": it["to_name"],
                                              "ts": time.time()})
                 self._save()
-            log(f"draft saved for {it['title']!r}")
+            log("draft saved")
         return {"id": it["id"], "to": it["to_name"], "subject": it["subject"], "body": it["body"]}
 
     def revise(self, iid: str, said: str) -> dict:
@@ -489,7 +489,7 @@ class Watcher:
         for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(a=ow, b=nw).get_opcodes():
             if tag in ("replace", "insert"):
                 changed += range(j1, j2)
-        log(f"draft changed for {it['title']!r} ({len(changed)} words)")
+        log(f"draft changed ({len(changed)} words)")
         return {"id": iid, "to": it["to_name"], "subject": it["subject"], "body": body, "changed": changed[:200]}
 
     def understand(self, iid: str, said: str, in_draft: bool) -> dict:
@@ -567,7 +567,7 @@ class Watcher:
                 try:
                     self._tools().mail.get(it["draft_account"]).delete(it["draft_id"])
                     self.state["drafts"] = [d for d in self.state["drafts"] if d["id"] != iid]
-                    log(f"unused draft removed for {it['title']!r}")
+                    log("unused draft removed")
                 except Exception as e:
                     log(f"couldn't remove the draft: {e.__class__.__name__}")
             # it stays out of the queue: its key is in "seen"
@@ -630,7 +630,7 @@ class Watcher:
                  "plan": _short(plan or f"I'll keep an eye on {title or what}. Watch it?", 160)}
             self.state["watches"].append(w)
             self._save()
-        log(f"watch proposed: {w['title']!r} ({source}, {every})")
+        log(f"watch proposed ({source}, {every})")
         return w
 
     def confirm(self, wid: str, every: str = "") -> bool:
@@ -642,7 +642,7 @@ class Watcher:
                 w["every"] = every
             w["status"] = "active"
             self._save()
-        log(f"watching: {w['title']!r}")
+        log("watching one more")
         self._wake.set()   # a first look now
         return True
 
@@ -736,7 +736,7 @@ class Watcher:
                 "added": time.time(),   # when it began to wait: Clear all goes by this
                 "watch": "camera", "camera": eid, "clip": clip, "camera_where": where})
             self._save()
-        log(f"camera alert: {where}: {line}")
+        log("camera alert: sent")
 
     def remove_camera_alert(self, eid: str) -> None:
         """An alert sent early (Google's words) that turned out to be skipped (family, muted, nothing)."""
@@ -755,7 +755,7 @@ class Watcher:
                 "title": _short(title, 40), "question": _short(sub, 160), "to_name": "", "to_addr": "", "subject": "",
                 "context": "", "account": "", "ts": time.time(), "watch": "notice"})
             self._save()
-        log(f"notice: {source}: {title}")
+        log(f"notice: {source}")
 
     def _add_hit(self, w: dict, key: str, title: str, question: str, source: str, context: str,
                  to_name: str = "", to_addr: str = "", subject: str = "", account: str = "", action: str = "") -> None:
@@ -771,7 +771,7 @@ class Watcher:
         if w.get("once"):
             w["status"] = "done"
             self.state["watches"] = [x for x in self.state["watches"] if x is not w]
-        log(f"watch hit: {w['title']!r} -> {title!r}")
+        log("watch hit: one")
 
     def _expire(self) -> None:
         today = dt.date.today().isoformat()
@@ -817,7 +817,7 @@ class Watcher:
             try:
                 res = self._web_check(w)
             except Exception as e:
-                log(f"web watch {w['title']!r} failed: {e.__class__.__name__}: {e}")
+                log(f"a web watch failed: {e.__class__.__name__}")
                 continue
             with self.lock:
                 w["last_run"] = time.time()
@@ -833,7 +833,7 @@ class Watcher:
                                       json.dumps({"watch": w["what"], "found": res.get("latest")}),
                                       action=res.get("action") or "")
                 self._save()
-            log(f"web watch {w['title']!r}: {w.get('latest')!r}{' (hit)' if res.get('hit') else ''}")
+            log(f"web watch looked{' (hit)' if res.get('hit') else ''}")
 
     def _web_check(self, w: dict) -> dict:
         import puffs_llm

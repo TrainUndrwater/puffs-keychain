@@ -20,6 +20,7 @@ bool watch_newest_alert(now_alert_t *a);
 #define NOW_EVENTS 8
 void now_seed_event(int which, const char *map);   // /api/show "eventcard": a made-up event's card, in Messages at once or at the made-up cell's tap
 lv_obj_t *watch_now_tile(lv_obj_t *parent, const now_alert_t *a);                         // 48 px: its icon on its colour
+bool watch_pull_land(void);          // opening and all but there: it's there now (LVGL task). A touch on it is then a touch at rest
 bool watch_list_moving(void);        // the sheet is being pulled or settles: a touch then is no tap
 void now_ready(void);                // the watch task, now and then on a quiet home: words asked for and pictures made before the next pull
 bool watch_home_quiet(void);         // home, or Now at rest over it, and no finger on it

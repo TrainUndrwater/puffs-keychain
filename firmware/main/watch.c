@@ -9,11 +9,13 @@
 #include "ota.h"         // ota_room_wait: an install lets go of its buffers first
 #include "bigbuf.h"
 #include "ui_shot.h"   // the pull's picture in bands
+#include "ui_slide.h"  // UI_SLIDE_FLOOR_KB
 #include "psram_top.h"   // psram_malloc_if_room (27 Dec)
 #include "bigbuf_logic.h"   // BB_SIZE: a still in one frame block
 #include "mem_note.h"
 #include "ui_status.h"
 #include "cam_alert.h"
+#include "cam_own.h"
 #include "cam_alert_logic.h"
 #include "camplay.h"
 #include "perf.h"
@@ -59,10 +61,14 @@
 #include "avatar.h"
 #include "misc/cache/instance/lv_image_cache.h"   // lv_image_cache_drop
 #include "nav.h"
+#include "remind.h"
 #include "gesture_physics.h"
 #include "app.h"
 #include "pwrsleep.h"
 #include "sync.h"
+#include "again.h"
+#include "again_logic.h"
+#include "mac_status.h"
 #include "talk.h"
 #include "live.h"
 #include "voicechat.h"
@@ -71,6 +77,7 @@
 #include "sdkconfig.h"
 #include "core/lv_refr_private.h"          // the pull's one picture (pull_pic_take): lv_snapshot's own way, for three objects
 #include "display/lv_display_private.h"
+#include "indev/lv_indev_private.h"        // (pull_press_cb: one touch, begun again)
 
 static const char *TAG = "watch";
 
@@ -140,10 +147,11 @@ static esp_http_client_handle_t client(const char *path, esp_http_client_method_
 
 // one request; body optional (head + body2 are sent back to back). Returns bytes read, -1 on failure.
 // status (if not NULL): the HTTP status, 0 when nothing came back at all (no route, timeout)
-static int request_st(const char *path, esp_http_client_method_t m, const void *head, int hlen,
-                      const void *body2, int blen, char *out, int cap, int timeout, int *status)
+static int request_once(const char *path, esp_http_client_method_t m, const void *head, int hlen,
+                        const void *body2, int blen, char *out, int cap, int timeout, int *status, bool *left)
 {
-    if (status) *status = 0;
+    *status = 0;
+    *left = false;
     sync_seal_t *seal = NULL;
     if (hlen < 0) hlen = 0;
     if (blen < 0) blen = 0;
@@ -152,8 +160,9 @@ static int request_st(const char *path, esp_http_client_method_t m, const void *
     int got = -1;
     // away from home the body goes out sealed (a little longer), and the answer is opened
     if (esp_http_client_open(c, sync_http_len(seal, hlen) + sync_http_len(seal, blen)) == ESP_OK) {
+        *left = true;
         bool ok = sync_http_write(c, seal, head, hlen, blen == 0) && sync_http_write(c, seal, body2, blen, true);
-        if (ok && esp_http_client_fetch_headers(c) >= 0 && status) *status = esp_http_client_get_status_code(c);
+        if (ok && esp_http_client_fetch_headers(c) >= 0) *status = esp_http_client_get_status_code(c);
         if (ok && esp_http_client_get_status_code(c) == 200) {
             got = 0;
             int k;
@@ -164,6 +173,22 @@ static int request_st(const char *path, esp_http_client_method_t m, const void *
     }
     esp_http_client_cleanup(c);
     sync_http_done(&seal);
+    return got;
+}
+static bool job_waits(void);
+static int request_st(const char *path, esp_http_client_method_t m, const void *head, int hlen,
+                      const void *body2, int blen, char *out, int cap, int timeout, int *status)
+{
+    const int64_t t0 = now_ms();
+    int st;
+    bool left;
+    int got = request_once(path, m, head, hlen, body2, blen, out, cap, timeout, &st, &left);
+    if (got < 0 && again_due(m == HTTP_METHOD_POST, path, t0, left, st, job_waits)) {   // lost in a Wi-Fi drop: once more, if it may be (again.h)
+        const bool was = left;
+        got = request_once(path, m, head, hlen, body2, blen, out, cap, timeout, &st, &left);
+        again_said(m == HTTP_METHOD_POST, path, t0, was, got >= 0);
+    }
+    if (status) *status = st;
     return got;
 }
 static int request(const char *path, esp_http_client_method_t m, const void *head, int hlen,
@@ -195,7 +220,7 @@ static bool may_mark(const char *id, const char *why)
 
 // Camera alerts Puffs made itself while the Mac is off (nest.c, 22 Dec): kept here, the newest per camera, and merged
 // into every list the Mac sends. The ids are the Mac's own for the same event, so its item replaces ours.
-#define LOCAL_N 4
+#define LOCAL_N 8               // (4 till 31 Dec: Puffs' reminders are here too)
 static EXT_RAM_BSS_ATTR witem_t s_local[LOCAL_N];   // s_mu; a slot with no id is free
 static int local_find(const char *id)               // s_mu held
 {
@@ -224,6 +249,7 @@ static void cams_put(const witem_t *w)              // s_mu held: its words, or 
     strlcpy(c->where, two && *w->question && strcmp(w->question, w->title) ? w->question : w->source, sizeof(c->where));
     c->at = w->at;
     c->age = w->age;
+    cam_own_seen(w->id, w->source, c->line, w->at, w >= s_local && w < s_local + LOCAL_N);   // the Cameras app's list, on the card
 }
 static bool cams_words(const char *id, char *line, size_t ln, char *where, size_t wn)   // s_mu held
 {
@@ -279,8 +305,9 @@ static void local_drop(const char *id)              // answered, opened, swiped 
     xSemaphoreTake(s_mu, portMAX_DELAY);
     int k = local_find(id), i = item_find(id);
     if (k >= 0) s_local[k].id[0] = 0;
-    if (k >= 0 && i >= 0) { item_cut(i); s_d.fresh = true; }
+    if (k >= 0) { if (i >= 0) item_cut(i); s_d.fresh = true; }
     xSemaphoreGive(s_mu);
+    if (k >= 0 && remind_id(id)) remind_cards_changed();
 }
 
 // ---- Clear all (alerts_clear_logic.h): at the tap the alerts are set aside here, for the Undo; the Mac hears nothing
@@ -318,6 +345,7 @@ static void ac_end(const char *why, bool undo)   // the Undo's tap, or its time 
     if (!was) { xSemaphoreGive(s_mu); return; }
     ackeep_t *k = s_ac_keep;
     s_ac_keep = NULL;
+    for (int i = 0; i < LOCAL_N && k && !undo; i++) if (remind_id(k->local[i].id)) remind_cards_changed();
     if (aclear_end(&s_ac, undo) && k) {
         // one of its own that came meanwhile stays: it is that camera's newest (local_put)
         for (int i = 0; i < LOCAL_N; i++) {
@@ -326,7 +354,7 @@ static void ac_end(const char *why, bool undo)   // the Undo's tap, or its time 
             bool newer = false;
             for (int j = 0; j < LOCAL_N; j++) {
                 if (!*s_local[j].id) { if (to < 0) to = j; }
-                else if (!strcmp(s_local[j].source, k->local[i].source)) newer = true;
+                else if (!strcmp(s_local[j].source, k->local[i].source)) newer = !remind_id(k->local[i].id);
             }
             if (!newer && to >= 0) { s_local[to] = k->local[i]; continue; }
             for (int j = 0; j < k->n; j++)
@@ -386,6 +414,24 @@ static void ac_save(void)   // main task (watch_tick): flash can't be written fr
     s_ac_nvs = want;
 }
 
+// "Done" and "no" on an alert: kept till the Mac has them (again_logic.h). One lost in a drop brought the alert back. Not over a restart
+static EXT_RAM_BSS_ATTR marks_t s_marks;   // the worker's alone
+static void marks_send(char *buf, int cap)
+{
+    const mark_t *d = marks_due(&s_marks, now_ms());
+    if (!d) return;
+    const mark_t m = *d;
+    char path[64];
+    int st = 0;
+    snprintf(path, sizeof(path), "/watch/act?id=%s&a=%s", m.id, m.a);
+    request_st(path, HTTP_METHOD_POST, NULL, 0, NULL, 0, buf, cap, 8000, &st);
+    const mark_end_t e = marks_answer(&s_marks, m.id, st, now_ms());
+    if (e != MARK_KEPT) s_poll_now = true;
+    if (e != MARK_HAS_IT || m.tries)
+        use_log("alert %s: the Mac %s (%d), try %d, %d ms after the tap", m.a, e == MARK_HAS_IT ? "has it" : e == MARK_KEPT ? "didn't get it, again later" : "refused it, given up",
+                st, m.tries + 1, (int)(now_ms() - m.since));
+}
+
 static void parse_summary(const char *buf)
 {
     if (now_ms() < s_perf_until) return;
@@ -421,6 +467,8 @@ static void parse_summary(const char *buf)
         if (w->cam) {                      // in no list, nor in the Mac's count
             cams_put(w);
             local_cam_gone(w->id);         // the Mac has it now: ours goes
+        } else if (marks_has(&s_marks, w->id)) {   // done here, the Mac hasn't heard yet
+            if (s_d.count > 0) s_d.count--;
         } else if (s_d.n < MAX_ITEMS) s_d.items[s_d.n++] = *w;
     }
     s_d.nd = 0;
@@ -464,7 +512,7 @@ static void parse_summary(const char *buf)
 }
 
 // ------------------------------------------------------------------ worker
-typedef enum { J_SAY, J_ACT, J_SETTINGS, J_CAMERA, J_PENDING, J_WAKE, J_CAMSTILL, J_PLAYER, J_CAMNEW, J_CACHE, J_LOCAL } jkind_t;   // J_WAKE: a clip started, fetch now
+typedef enum { J_SAY, J_ACT, J_SETTINGS, J_CAMERA, J_PENDING, J_WAKE, J_CAMSTILL, J_PLAYER, J_CAMNEW, J_CACHE, J_LOCAL, J_REMIND } jkind_t;   // J_WAKE: a clip started, fetch now
 typedef struct { jkind_t k; char id[24]; char arg[48]; } job_t;
 static QueueHandle_t s_q;
 static volatile bool s_front;     // a video you opened waits: a clip being saved stops at its next frame
@@ -711,11 +759,49 @@ static void local_put(const char *id, const char *where, const char *line, int64
     else { local_merge(false); s_d.fresh = true; }
     xSemaphoreGive(s_mu);
 }
+// "Full screen alerts" off: in the lists and on Now as one of the Mac's then, no full screen, no wake, no buzz
+static bool s_cam_practice;
+static void cam_pop(const char *id, bool tell)
+{
+    if (!s_cam_practice && cam_own_full()) post_job(J_LOCAL, id, "");
+    else if (tell) use_log("camera alert %s: in the list only (Full screen alerts is off)", id);
+}
 void watch_cam_local(const char *id, const char *where, const char *line, int64_t at, bool pop)
 {
     local_put(id, where, line, at, pop);
-    if (pop) post_job(J_LOCAL, id, "");
+    if (pop) cam_pop(id, true);
 }
+// A reminder or timer that went off (remind.c): the to-do's card, Snooze and Done under it in Messages
+void watch_reminder(const char *id, const char *title, const char *line, int64_t at)
+{
+    if (!s_mu) return;
+    xSemaphoreTake(s_mu, portMAX_DELAY);
+    int k = local_find(id);
+    for (int i = 0; i < LOCAL_N && k < 0; i++) if (!*s_local[i].id) k = i;
+    for (int i = 1, o = 0; i <= LOCAL_N && k < 0; i++) { if (i == LOCAL_N) k = o; else if (s_local[i].at < s_local[o].at) o = i; }
+    witem_t *w = &s_local[k];
+    if (*w->id && strcmp(w->id, id)) { int i = item_find(w->id); if (i >= 0) item_cut(i); }
+    memset(w, 0, sizeof(*w));
+    strlcpy(w->id, id, sizeof(w->id));
+    strlcpy(w->title, title, sizeof(w->title));
+    strlcpy(w->source, "Reminder", sizeof(w->source));
+    strlcpy(w->question, line, sizeof(w->question));
+    strlcpy(w->kind, "hit", sizeof(w->kind));
+    strlcpy(w->type, "todo", sizeof(w->type));
+    w->at = at;
+    local_merge(false);
+    s_d.fresh = true;
+    xSemaphoreGive(s_mu);
+}
+bool watch_reminder_up(const char *id)   // not put away: cleared with an Undo still up is not yet
+{
+    xSemaphoreTake(s_mu, portMAX_DELAY);
+    bool up = local_find(id) >= 0;
+    for (int i = 0; i < LOCAL_N && s_ac_keep && !up; i++) up = !strcmp(s_ac_keep->local[i].id, id);
+    xSemaphoreGive(s_mu);
+    return up;
+}
+void watch_reminders_job(void) { post_job(J_REMIND, "", ""); }
 void watch_cam_local_more(const char *id, const char *line, bool pic)   // its picture, or better words
 {
     xSemaphoreTake(s_mu, portMAX_DELAY);
@@ -727,11 +813,12 @@ void watch_cam_local_more(const char *id, const char *line, bool pic)   // its p
         cams_put(&s_local[k]);
     }
     xSemaphoreGive(s_mu);
-    if (k >= 0) post_job(J_LOCAL, id, "");   // gone meanwhile (swiped away, or the Mac has it): nothing
+    if (k >= 0) cam_pop(id, false);   // gone meanwhile (swiped away, or the Mac has it): nothing
 }
 void watch_cam_local_drop(const char *id)
 {
     local_drop(id);
+    cam_own_drop(id);
     xSemaphoreTake(s_mu, portMAX_DELAY);
     const int k = cams_find(id);
     if (k >= 0) s_cams[k].id[0] = 0;
@@ -745,6 +832,17 @@ bool watch_cam_known(const char *id)   // the Mac showed it, or it was here
     return k;
 }
 
+bool watch_about_words(const char *id, char *out, size_t n)
+{
+    xSemaphoreTake(s_mu, portMAX_DELAY);
+    const int k = cams_find(id), i = item_find(id);
+    if (k >= 0) snprintf(out, n, "%s%s%s", s_cams[k].where, *s_cams[k].where ? ": " : "", s_cams[k].line);
+    else if (i >= 0) strlcpy(out, s_d.items[i].question, n);
+    else if (n) *out = 0;
+    xSemaphoreGive(s_mu);
+    return k >= 0 || i >= 0;
+}
+
 int watch_request(const char *path, bool post, char *out, int cap, int timeout_ms)
 {
     return request(path, post ? HTTP_METHOD_POST : HTTP_METHOD_GET, NULL, 0, NULL, 0, out, cap, timeout_ms);
@@ -752,6 +850,40 @@ int watch_request(const char *path, bool post, char *out, int cap, int timeout_m
 int watch_request_st(const char *path, char *out, int cap, int timeout_ms, int *status)
 {
     return request_st(path, HTTP_METHOD_GET, NULL, 0, NULL, 0, out, cap, timeout_ms, status);
+}
+
+// A clip's frames in one answer, each handed to `each` as it is in (31 Dec: a request a frame cost ~140 ms more than its
+// bytes: a connection, a signature, the last packet's wait). "PCF1", how many frames the clip has (2 bytes), then
+// each one's length (4) and its JPEG. A Mac from before it answers with the one picture: total 0
+static bool read_n(esp_http_client_handle_t c, sync_seal_t *seal, char *out, int n)
+{
+    int got = 0, k;
+    while (got < n && (k = sync_http_read(c, seal, out + got, n - got)) > 0) got += k;
+    return got == n;
+}
+void watch_request_frames(const char *path, int first, char *buf, int cap, int timeout_ms, int *status, watch_frame_fn each, void *ctx)
+{
+    *status = 0;
+    sync_seal_t *seal = NULL;
+    esp_http_client_handle_t c = client(path, HTTP_METHOD_GET, timeout_ms, false, &seal);
+    if (!c) return;
+    if (esp_http_client_open(c, 0) == ESP_OK && esp_http_client_fetch_headers(c) >= 0 &&
+        (*status = esp_http_client_get_status_code(c)) == 200 && read_n(c, seal, buf, 6)) {
+        const uint8_t *b = (const uint8_t *)buf;
+        if (!memcmp(buf, "PCF1", 4)) {
+            const int total = b[4] | b[5] << 8;
+            for (int i = first; i < total && read_n(c, seal, buf, 4); i++) {
+                const uint32_t n = b[0] | b[1] << 8 | b[2] << 16 | (uint32_t)b[3] << 24;
+                if (n <= 4 || n > (uint32_t)cap || !read_n(c, seal, buf, (int)n) || !each(ctx, i, total, buf, (int)n)) break;
+            }
+        } else {
+            int got = 6, k;
+            while (got < cap && (k = sync_http_read(c, seal, buf + got, cap - got)) > 0) got += k;
+            if (sync_http_complete(seal)) each(ctx, first, 0, buf, got);   // (cut short or forged: not a picture)
+        }
+    }
+    esp_http_client_cleanup(c);
+    sync_http_done(&seal);
 }
 
 int watch_post_bin(const char *path, const void *body, int len, char *out, int cap, int timeout_ms)
@@ -845,7 +977,7 @@ static volatile int64_t s_doing_at;
 static void doing(int k) { s_doing_at = now_ms(); s_doing = k; }
 const char *watch_worker_doing(int *ms)
 {
-    static const char *const N[] = { "a spoken turn", "an answer", "settings", "a camera alert", "missed alerts", "a frame", "a still", "a video's still", "a new alert", "a clip's download", "its own alert" };
+    static const char *const N[] = { "a spoken turn", "an answer", "settings", "a camera alert", "missed alerts", "a frame", "a still", "a video's still", "a new alert", "a clip's download", "its own alert", "the reminders' file" };
     int k = s_doing;
     *ms = (int)(now_ms() - s_doing_at);
     return k == -2 ? "asking the Mac" : k >= 0 && k < (int)(sizeof(N) / sizeof(N[0])) ? N[k] : "waiting";
@@ -868,6 +1000,7 @@ static void clips_ahead(char *buf, int cap)
 {
     s_ahead_at = now_ms() + AHEAD_MS;
     if (request("/camera/app", HTTP_METHOD_GET, NULL, 0, NULL, 0, buf, cap, 6000) <= 0) return;
+    cam_own_mac(buf);
     cJSON *j = cJSON_Parse(buf);
     const cJSON *it;
     s_ahead = true;
@@ -881,6 +1014,36 @@ static void clips_ahead(char *buf, int cap)
     cJSON_Delete(j);
 }
 
+static bool job_waits(void) { return s_q && uxQueueMessagesWaiting(s_q); }   // a newer tap, say
+// "donetest N": Done on an alert nobody has, N seconds from now, for a try in "callsim drop" (the Mac says yes to any id)
+static void done_practice(void *arg) { (void)arg; if (may_mark("test-none", "donetest")) post_job(J_ACT, "test-none", "done"); }
+bool watch_done_said(const char *id)
+{
+    xSemaphoreTake(s_mu, portMAX_DELAY);
+    const bool there = id && *id && item_find(id) >= 0;
+    xSemaphoreGive(s_mu);
+    if (there && may_mark(id, "said in a talk")) { post_job(J_ACT, id, "done"); return true; }
+    return false;
+}
+bool watch_done_practice(int s)
+{
+    static esp_timer_handle_t t;
+    const esp_timer_create_args_t a = { .callback = done_practice, .name = "donetest" };
+    if (s < 0 || s > 60 || (!t && esp_timer_create(&a, &t) != ESP_OK)) return false;
+    esp_timer_stop(t);
+    return esp_timer_start_once(t, (uint64_t)s * 1000000) == ESP_OK;
+}
+
+bool watch_cam_practice(int n)
+{
+    static const char ID[] = "c0000000000";
+    if (!n) { watch_cam_local_drop(ID); return true; }
+    s_cam_practice = true;
+    watch_cam_local(ID, "Test camera", "Someone at the test door", time(NULL), true);
+    s_cam_practice = false;
+    return true;
+}
+
 static void worker(void *arg)
 {
     #define WBUF 16384   // twelve items with whole questions
@@ -891,12 +1054,15 @@ static void worker(void *arg)
         doing(-1);
         if (xQueueReceive(s_q, &j, pdMS_TO_TICKS(pwrsleep_light_on() ? 1000 : camplay_wait_ms())) != pdTRUE) {
             camplay_fetch();   // a camera clip on screen: its next frame, when due
+            if (cam_alert_showing() && !talk_busy()) camplay_cache_later();   // its still came before its clip was made
             {   // no clips any more (18 Dec: a still + Live): old clips age off the card
                 static int64_t pruned_at = -3600000;
                 if (now_ms() - pruned_at > 3600000 && !talk_busy()) { pruned_at = now_ms(); camplay_cache_prune(); }
             }
             now_ready();
             if (sync_connected()) ac_send(buf, WBUF);   // before a list is asked for
+            cam_own_tick(buf, WBUF, s_night);
+            if (sync_connected() && !s_night && !mac_known_offline()) marks_send(buf, WBUF);   // (the Mac off: no 8 s wait every 30 s)
             if (!s_night && (s_poll_now || now_ms() > next_poll) && !ac_holds_list() && sync_connected() && !talk_busy()) {
                 s_poll_now = false;
                 doing(-2);
@@ -917,8 +1083,12 @@ static void worker(void *arg)
         case J_LOCAL:
             camera_job(j.id, buf, WBUF);
             break;
+        case J_REMIND:
+            remind_job();
+            break;
         case J_ACT:
             if (local_has(j.id)) { local_drop(j.id); break; }   // Puffs' own: the Mac never had it
+            if (mark_is(j.arg)) { marks_add(&s_marks, j.id, j.arg, now_ms()); marks_send(buf, WBUF); break; }
             snprintf(path, sizeof(path), "/watch/act?id=%s&a=%s", j.id, j.arg);
             request(path, HTTP_METHOD_POST, NULL, 0, NULL, 0, buf, WBUF, 8000);
             s_poll_now = true;
@@ -1132,6 +1302,7 @@ static void post_alerts(void)
     s_open_alert[0] = 0;
     mark_posted(id);
     ESP_LOGI(TAG, "alert %s posted in Messages", id);
+    if (remind_id(id) && !s_open_listen) return;   // the Mac doesn't have it to read out
     if (s_open_listen) {   // Tell Puffs: the mic opens about it, as its Ask would
         s_open_listen = false;
         nav_chat_tap_inject(id, "Ask");
@@ -1270,7 +1441,7 @@ static bool s_sheet_drag;   // a finger-tracked swipe has this touch (ui_sheet_p
 static const ui_sheet_pull_t NOW_PULL, APP_PULL;   // below
 static const char *page_name(void);
 static void open_from_below(int page);
-static int64_t s_pull_quiet_until;   // a card pressed before this (just after a pull settles) is no tap
+static int64_t s_pull_quiet_until;   // a card pressed before this (just after a pull went back up) is no tap
 static bool s_going;        // it is on its way out
 static bool s_pulling;      // the pull down from home is bringing the list in (watch_pull_*): ui_sheet_pull keeps off
 // What the list shows was built from: opening again with nothing new skips the rebuild (Alerts jank, 19 Dec)
@@ -1397,6 +1568,7 @@ static void page_title(lv_obj_t *parent, const char *text, bool back)
 {
     lv_obj_t *h = on_gradient(box(parent, 466, 64, 0, 0x000000));
     lv_obj_add_flag(h, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    ui_sheet_title(h);
     if (back) {   // back one level: chevron and title, one big target (ui_press, shared)
         lv_obj_t *l;
         ui_back_button(h, &inter_bold_28, 0xF2F2F2, text, list_page_cb, (void *)(intptr_t)0, &l);
@@ -3197,6 +3369,7 @@ static lv_obj_t *view_root(void)
 // begins, into one opaque 466 x 466 picture (PSRAM, 434 KB, only while it moves), and the live list
 // comes back the moment it settles. No room for it: the live list moves, as before.
 static lv_obj_t *s_pull_img;
+static void pull_press_cb(lv_event_t *e);
 static lv_obj_t *s_pull_cover;   // its opaque twin on home's screen (pull_cover_sync)
 // In one piece when one is free, else in the fewest bands that fit (29 Dec, after two talks: PSRAM 1105 KB free
 // but its largest piece 336, so three pulls drew the live list, 25-27 fps against 32-38): s_pull_img holds one image a
@@ -3204,7 +3377,7 @@ static lv_obj_t *s_pull_cover;   // its opaque twin on home's screen (pull_cover
 static lv_image_dsc_t s_pull_dsc[UI_SHOT_BANDS];
 static uint16_t *s_pull_px, *s_pull_more[UI_SHOT_BANDS];   // the bands after the first, by index (none in one piece)
 static int s_pull_n;
-#define PULL_FLOOR (320 * 1024)   // left free after a picture in bands (nav.c OPEN_SHOT_FLOOR_KB)
+#define PULL_FLOOR (UI_SLIDE_FLOOR_KB * 1024)   // left free after a picture in bands, as every slide
 static bool s_pull_live[3];   // which of the backdrop, the list and its strip were showing
 static lv_obj_t *pull_part(int i) { return i == 0 ? s_stack_bg : i == 1 ? s_list : s_list_strip; }
 static uint16_t *pull_band(int i) { return i ? s_pull_more[i] : s_pull_px; }
@@ -3217,18 +3390,20 @@ static bool pull_blocks(void)   // the picture's memory, all of it or none
     s_pull_px = largest >= whole + UI_SHOT_PIECE_SLACK ? bigbuf_get(whole, false) : NULL;
     if (s_pull_px) return true;
     int n = ui_shot_bands_for(466, 466, heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM), heap_caps_get_free_size(MALLOC_CAP_SPIRAM), PULL_FLOOR);
-    for (int i = 0; i < n; i++) {
-        uint16_t *b = heap_caps_aligned_alloc(16, ui_shot_band_bytes(466, 466, n), MALLOC_CAP_SPIRAM);
-        if (!b) {   // the free memory is in smaller pieces than that: the live list moves
-            while (i-- > 1) { heap_caps_free(s_pull_more[i]); s_pull_more[i] = NULL; }
-            heap_caps_free(s_pull_px);
-            s_pull_px = NULL;
-            return false;
+    for (; n && n <= UI_SHOT_BANDS; n++) {
+        int i = 0;
+        for (; i < n; i++) {
+            uint16_t *b = heap_caps_aligned_alloc(16, ui_shot_band_bytes(466, 466, n), MALLOC_CAP_SPIRAM);
+            if (!b) break;
+            if (i) s_pull_more[i] = b; else s_pull_px = b;
         }
-        if (i) s_pull_more[i] = b; else s_pull_px = b;
+        if (i == n) { s_pull_n = n; return true; }
+        // the largest piece took one band, not the next (31 Dec: 1,034 KB free, largest 336, drawn live): smaller ones, as ui_shot_take
+        while (i-- > 1) { heap_caps_free(s_pull_more[i]); s_pull_more[i] = NULL; }
+        heap_caps_free(s_pull_px);
+        s_pull_px = NULL;
     }
-    if (n) s_pull_n = n;
-    return n > 0;
+    return false;   // not even in the smallest: the live list moves
 }
 static bool pull_pic_take(void)   // LVGL task, the list just opened in place (translate 0)
 {
@@ -3277,6 +3452,7 @@ static bool pull_pic_take(void)   // LVGL task, the list just opened in place (t
         lv_obj_remove_flag(s_pull_img, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
         lv_obj_set_size(s_pull_img, 466, 466);
         lv_obj_set_pos(s_pull_img, 0, 0);
+        lv_obj_add_event_cb(s_pull_img, pull_press_cb, LV_EVENT_PRESSED, NULL);
     }
     while ((int)lv_obj_get_child_count(s_pull_img) < s_pull_n) lv_obj_remove_flag(lv_image_create(s_pull_img), LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
     for (int b = 0; b < s_pull_n; b++) {
@@ -3352,11 +3528,27 @@ void watch_backdrop_lift(void)   // LVGL task (nav: Messages or an app coming in
     if (s_pull_cover && !s_pull_px) lv_obj_add_flag(s_pull_cover, LV_OBJ_FLAG_HIDDEN);
 }
 
+// Let go to open and this near its place, the page is all there to see: a touch lands it at once and counts as on it (31 Dec: the
+// spring's last few px and 250 ms more took a first tap on a card for nothing)
+#define PULL_NEAR 24
+static bool pull_lands(void) { return s_pulling && !s_going && s_sw_y > -PULL_NEAR && gp_spring_running(&s_sw_y); }
+static void pull_press_cb(lv_event_t *e)   // on its picture: the live page takes its place, and this same touch begins again there
+{
+    (void)e;
+    lv_indev_t *in = lv_indev_active();
+    if (!in || !watch_pull_land()) return;
+    lv_indev_reset(in, NULL);
+    in->state = LV_INDEV_STATE_RELEASED;   // else the next read finds the row but never tells it that it's pressed (lv_indev.c indev_proc_press)
+}
+
 static void sw_apply(void *o, int32_t v)
 {
     (void)o;
     s_sw_y = v;
-    if (s_pull_px) lv_obj_set_style_translate_y(s_pull_img, v & ~1, 0);   // the picture moves; the live parts follow, hidden
+    if (s_pull_px) {
+        lv_obj_set_style_translate_y(s_pull_img, v & ~1, 0);   // the picture moves; the live parts follow, hidden
+        lv_obj_set_flag(s_pull_img, LV_OBJ_FLAG_CLICKABLE, pull_lands());   // (else a touch is home's, as before)
+    }
     lv_obj_t *r = view_root();
     if (r) lv_obj_set_style_translate_y(r, v & ~1, 0);
     if (s_view == W_LIST && s_list_strip) lv_obj_set_style_translate_y(s_list_strip, v & ~1, 0);
@@ -3439,7 +3631,6 @@ static void pull_done_open(void *o)
 {
     (void)o;
     s_pulling = false;
-    s_pull_quiet_until = now_ms() + 250;
     pull_pic_drop(true);   // settled: the live list, scrollable and tappable
     pull_cover_sync();
     sprites_hold(SPRITES_HOLD_PULL, false);
@@ -3447,6 +3638,14 @@ static void pull_done_open(void *o)
     ui_meas_end_as("now pull", "open", NULL);   // the tear line says which way (27 Dec)
     nav_open_log_end(NAV_OPEN_NOW, true);
     now_opened();
+}
+bool watch_pull_land(void)
+{
+    if (!pull_lands()) return false;
+    gp_spring_stop(&s_sw_y);
+    sw_apply(NULL, 0);
+    pull_done_open(NULL);
+    return true;
 }
 static void pull_done_close(void *o)
 {
@@ -3482,7 +3681,13 @@ static uint32_t alerts_sig(void)   // what the Alerts page would show: the alert
 }
 // Nothing is made ahead on home, nor kept after a close (29 Dec): a pull makes Now, which is small. What may be freed
 // for something big is the frame blocks' pool
-void watch_warm_free(void) { bsp_display_lock(-1); bigbuf_trim_all(); bsp_display_unlock(); }
+void watch_warm_free(void)
+{
+    bsp_display_lock(-1);
+    bigbuf_trim_all();
+    if (live_busy()) nav_talk_give();   // a talk starts, or runs short: what nothing shows then (31 Dec)
+    bsp_display_unlock();
+}
 
 void watch_pull_begin(void)   // LVGL task
 {
@@ -3530,8 +3735,9 @@ void watch_pull_end(bool open, float v)   // v: px/ms, + = finger down
 }
 // a minute untouched (nav's shared idle rule, 11 Dec): it swipes itself away
 static void sheet_end(bool gone, float v);
-void watch_idle_close(const char *why)
+static void idle_close_run(void *u)
 {
+    const char *why = u;
     // The talk button calls it from the main loop: it draws the page's picture, and two tasks drawing at once wait for each
     // other for good (30 Dec: Now open, the button pressed, 20 s still and a restart)
     bsp_display_lock(-1);
@@ -3548,6 +3754,7 @@ void watch_idle_close(const char *why)
     }
     bsp_display_unlock();
 }
+void watch_idle_close(const char *why) { nav_on_screen_task(idle_close_run, (void *)why); }   // the talk button's too: not on the loop's stack
 // the screen going to rest: Alerts closes at once (no lift), so the pal rests as before; awake and untouched,
 // Alerts stays open (it's out of the 60 s idle close, nav.c screens_open)
 void watch_rest_close(void) { watch_close_now("rest"); }
@@ -3744,6 +3951,7 @@ void watch_tick(void)
     ac_other_tick();
     bool fresh = s_d.fresh;
     s_d.fresh = false;
+    if (fresh) nav_chat_reminders_gone(watch_reminder_up);
     bsp_display_unlock();
     camplay_tick();   // takes the lock itself
     bsp_display_lock(-1);
@@ -3793,6 +4001,7 @@ void watch_init(void)
 #if CONFIG_PUFFS_MILESTONE >= 5
     if (s_q) return;
     s_mu = xSemaphoreCreateMutex();
+    cam_own_init();
     nvs_handle_t h;
     if (nvs_open("puffs", NVS_READONLY, &h) == ESP_OK) {   // a clear the Mac hadn't taken before the restart
         if (nvs_get_i64(h, "alerts_clr", &s_ac_nvs) == ESP_OK) s_ac.pending = s_ac_want = s_ac_nvs;

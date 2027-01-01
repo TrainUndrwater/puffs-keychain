@@ -22,6 +22,13 @@ void camplay_ahead_was(camplay_ahead_t *a, int waited_ms);   // a frame that was
 bool camplay_ahead_ask(camplay_ahead_t *a);                  // once a frame: read the next one ahead?
 int camplay_next_step(bool on, bool worker, bool held, bool ready, bool talk_holds, bool behind, long long due_in_ms);
 
+// A clip still downloading: may it start? Only once it can go on without standing still (31 Dec: it started on its first
+// frame, then showed each as it came, 1.8-3 fps). have of total frames are on the card, got of them came in spent_ms.
+// Never held back longer than CAMPLAY_GO_MAX_MS: a slow Wi-Fi plays what it can.
+#define CAMPLAY_GO_FRAME_MS 150    // what one frame takes from the card (decode 117-130 ms and the card)
+#define CAMPLAY_GO_MAX_MS   3000
+bool camplay_go(int have, int total, int got, int spent_ms);
+
 // The player's own JPEG buffer for a frame of len bytes: rounded up to 16 KB, at least 48 KB (one size for a
 // whole clip, as a rule), never over max. 0 if len won't fit at all.
 int camplay_jpg_cap(int len, int max);

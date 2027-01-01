@@ -145,6 +145,8 @@ CONFIG_LV_ASSERT_HANDLER_INCLUDE="../../../../main/lv_assert_trap.h"
 # the home one) comes from PSRAM, not from the tight internal RAM (perf work, 13 Dec;
 # config/away.cfg already asked for it on away builds)
 CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
+# the next connection to the same server skips the certificates (live.c, OpenAI's door; 31 Dec). Only for a client that asks for it
+CONFIG_ESP_TLS_CLIENT_SESSION_TICKETS=y
 
 # Internal RAM and boot time, from Meta's gadget SDK (16 Dec, docs/research/muse-sdk-compare.md):
 # the octal MXIC flash driver is unused on this quad flash (its code leaves internal RAM); hardware
@@ -204,5 +206,8 @@ CONFIG_ESP_CONSOLE_UART_BAUDRATE=921600
 # Wi-Fi joins (27 Dec): the last DHCP lease kept in NVS and asked for again after a restart (no DISCOVER round when the
 # router still agrees; a NAK falls back to the usual DISCOVER)
 CONFIG_LWIP_DHCP_RESTORE_LAST_IP=y
+# lwIP asks the network twice whether someone else has the address it was given, 0.5 s of waiting each. Kept for a fresh join and on
+# the away network; a move within home that gets its own address again goes without (31 Dec; sync.c, __wrap_acd_start)
+CONFIG_LWIP_DHCP_DOES_ARP_CHECK=y
 # Who takes internal RAM during a call (30 Dec: 7 KB left as one connected; main/call_mem.h). Off outside a call but for one compare
 CONFIG_HEAP_USE_HOOKS=y

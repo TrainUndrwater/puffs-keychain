@@ -96,12 +96,50 @@ class Join(unittest.TestCase):
         self.assertNotIn("esp_wifi_set_country", (FW / "sync.c").read_text())
 
 
+class Straight(unittest.TestCase):
+    """31 Dec: every move and boot took ~3.9 s after its scan, whatever the signal: the chosen access point was joined with the
+    every-channel scan still set from the join before, so all channels were gone through once more first"""
+
+    def test_a_chosen_one_is_joined_by_a_fast_scan_from_its_channel(self):
+        s = (FW / "sync.c").read_text()
+        j = s[s.index("static void join_at("):]
+        j = j[:j.index("\n}\n")]
+        for line in ("wc.sta.scan_method = WIFI_FAST_SCAN;", "wc.sta.channel = channel;", "wc.sta.bssid_set = true;"):
+            self.assertLess(j.index(line), j.index("esp_wifi_set_config("))
+        self.assertEqual(s.count("join_at(s_ap_bssid[best], s_heard[best].ch);"), 2)   # the boot's pick and a move
+        self.assertEqual(s.count("wc.sta.bssid_set = true;"), 2)                       # join_at, and use_net's own fast join
+        self.assertEqual(s.count("WIFI_ALL_CHANNEL_SCAN"), 1)                          # only by signal, none chosen
+
+
+class SameAddress(unittest.TestCase):
+    """31 Dec: no clash check (1 s) when a move within home gets the same address again; a fresh join and the away network keep it"""
+
+    def test_when(self):
+        so = Path(tempfile.mkdtemp()) / "same.so"
+        subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-o", str(so), str(FW / "wifi_roam_logic.c")], check=True)
+        f = ctypes.CDLL(str(so)).roam_same_address
+        f.restype, f.argtypes = ctypes.c_bool, [ctypes.c_bool] + [ctypes.c_uint32] * 4
+        self.assertTrue(f(True, 7, 7, 1000, 1400))
+        self.assertTrue(f(True, 7, 7, 2**32 - 100, 300))   # the clock wrapped
+        self.assertFalse(f(True, 0, 0, 0, 100))            # since the start: none yet
+        self.assertFalse(f(True, 7, 8, 1000, 1400))        # another address
+        self.assertFalse(f(False, 7, 7, 1000, 1400))       # away
+        self.assertFalse(f(True, 7, 7, 1000, 61000))       # gone a while
+
+    def test_wired(self):
+        s = (FW / "sync.c").read_text()
+        self.assertIn('"-Wl,--wrap=acd_start"', (FW / "CMakeLists.txt").read_text())
+        self.assertIn("s_my_addr = s_net == 0 ? e->ip_info.ip.addr : 0;", s)
+        self.assertIn("return __real_acd_start(netif, acd, ip);", s)
+
+
 class Lease(unittest.TestCase):
     """the last DHCP lease kept across restarts, Puffs' own DHCP hostname, the boot join's time in the log"""
 
     def test_present(self):
         d = (FW.parent / "sdkconfig.defaults").read_text()
         self.assertIn("\nCONFIG_LWIP_DHCP_RESTORE_LAST_IP=y\n", d)
+        self.assertIn("\nCONFIG_LWIP_DHCP_DOES_ARP_CHECK=y\n", d)   # a fresh join still asks whether the address is free
         s = (FW / "sync.c").read_text()
         init = s[s.index("esp_err_t sync_init(void)"):]
         self.assertLess(init.index("esp_netif_set_hostname(sta, CONFIG_PUFFS_HOSTNAME);"), init.index("esp_wifi_start()"))

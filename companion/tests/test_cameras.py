@@ -254,6 +254,21 @@ class ClipTest(unittest.TestCase):
             self.assertEqual(c.frame_jpg("out", 1), (out / "j01.jpg").read_bytes())
             self.assertIsNone(c.frame_jpg("out", 10))
             self.assertIsNone(c.frame_jpg("../x", 0))
+            # the clip in one answer (31 Dec): how many, then each frame's length and its JPEG
+            whole = b"".join(c.frames_from("out", 0))
+            self.assertEqual(whole[:6], b"PCF1" + (10).to_bytes(2, "little"))
+            at, got = 6, []
+            while at < len(whole):
+                k = int.from_bytes(whole[at:at + 4], "little")
+                got.append(whole[at + 4:at + 4 + k])
+                at += 4 + k
+            self.assertEqual(got, [j.read_bytes() for j in jpgs])
+            self.assertEqual(len(c.frames_from("out", 7)), 1 + 3)   # cut short: the rest
+            for eid, i in (("out", 10), ("out", -1), ("../x", 0), ("none", 0)):
+                self.assertIsNone(c.frames_from(eid, i))
+            (out / "meta.json").rename(out / "m")   # still being made: nothing yet, never a short clip
+            self.assertIsNone(c.frames_from("out", 0))
+            (out / "m").rename(out / "meta.json")
         h264 = (out / "clip.h264").read_bytes()
         self.assertEqual(h264[:4], b"\x00\x00\x00\x01")
         self.assertLess(len(h264), 120_000)   # far smaller than the raw frames: one download
@@ -279,7 +294,7 @@ class ClipTest(unittest.TestCase):
         with mock.patch.object(puffs_cameras.subprocess, "run", side_effect=run):
             meta = puffs_cameras.convert(self.mp4, out, 160, rest_in_background=True)
             self.assertEqual(meta["frames"], 10)
-            for name in ("still.jpg", "j09.jpg", "thumb.rgb565", "thumbs.rgb565", "tile.rgb565", "f2.jpg", "meta.json"):
+            for name in ("still.jpg", "j09.jpg", "thumb.rgb565", "thumbs.rgb565", "f2.jpg", "meta.json"):
                 self.assertTrue((out / name).is_file(), name)
             self.assertFalse((out / "clip.h264").exists())
             gate.set()
@@ -362,7 +377,7 @@ class ClipTest(unittest.TestCase):
             self.assertEqual((item["title"], item["question"]), ("Person at the driveway", "Driveway \u00b7 no picture"))
 
     def test_words_first_then_still_then_claude(self):
-        # owner picked the sharp still first, live on a tap (18 Dec, camera-still-live.png): the alert
+        # the sharp still comes first, live on a tap (18 Dec, camera-still-live.png): the alert
         # goes out on Google's words before the picture or Claude, then fills in; a later skip takes it back
         cache = self.tmp / "cache"
         w_tmp = self.tmp / "watch3.json"
@@ -460,7 +475,6 @@ class SnapshotTest(unittest.TestCase):
             t = cams.thumb(rec["id"])   # the card's picture, corners baked in the card's grey
             self.assertEqual(len(t), 72 * 72 * 2)
             self.assertEqual(t[:2], t[(72 * 72 - 1) * 2:])
-            self.assertEqual(len(cams.tile(rec["id"])), 160 * 96 * 2)   # the Cameras app's tile
 
     def test_no_media_goes_as_text_at_once(self):
         g = mock.Mock()
@@ -611,8 +625,7 @@ class AppTest(unittest.TestCase):
                           "line": "", "skipped": "family: Sam", "ts": self.t[0] - 60, "frames": 1}]
         o = self.c.overview()
         self.assertEqual([c["name"] for c in o["cameras"]], ["1. Driveway camera", "2. Front Yard Camera"])
-        self.assertEqual(o["cameras"][1]["pic"], "c1")
-        self.assertEqual(o["cameras"][1]["ago_min"], 2)
+        self.assertEqual([c["key"] for c in o["cameras"]], [puffs_cameras.cam_key("enterprises/p/devices/" + x) for x in "ab"])
         self.assertEqual([e["id"] for e in o["today"]], ["c1"])   # family never listed, only counted
         self.assertEqual(o["family_hidden"], 1)
 
@@ -638,6 +651,26 @@ class AppTest(unittest.TestCase):
         self.c.pause(60)
         self.assertEqual(self.c.overview()["paused_min"], 60)
 
+    def test_mutes_to_and_from_puffs(self):   # the newest stands (31 Dec); every order of the two: tests/host/test_cam_own.py
+        now, a, b = int(self.t[0]), *(puffs_cameras.cam_key("enterprises/p/devices/" + x) for x in "ab")
+        self.assertEqual(self.c.mutes_out(), {})
+        self.assertEqual(self.c.take_mutes({a: [now + 600, now - 5], "p": [0, now - 9]}), {a: [now + 600, now - 5], "p": [0, now - 9]})
+        self.assertEqual((self.c.muted("enterprises/p/devices/a"), self.c.muted("enterprises/p/devices/b")), (True, False))
+        self.c.set_mute(0, 0)
+        self.c.take_mutes({a: [now + 600, now - 5]})           # older than the one here
+        self.assertFalse(self.c.muted("enterprises/p/devices/a"))
+        self.c.take_mutes({a: [now + 600, now]})               # the same second: Puffs'
+        self.assertTrue(self.c.muted("enterprises/p/devices/a"))
+        self.c.mute()                                          # "Stop watching"
+        self.assertEqual(self.c.mutes_out()["p"], [now + 3600, now])
+        self.t[0] += 3601
+        self.assertFalse(self.c.muted("enterprises/p/devices/b"))
+        self.c.take_mutes({"p": [puffs_cameras.FOREVER, now + 9]})
+        self.assertTrue(self.c.muted("enterprises/p/devices/b"))
+        body = {"tasks": [], "mutes": {k: [puffs_cameras.FOREVER, now] for k in ("p", *(puffs_cameras.cam_key(str(i)) for i in range(8)))}}
+        self.assertLess(len(json.dumps(body["mutes"])), 400)   # a check-in's answer is 2 KB at the most on Puffs (mac_status.c BODY_MAX)
+        self.assertNotIn(b, self.c.mutes_out())
+
     def test_settings_saved_privately(self):
         self.assertTrue(self.c.set_setting("deliveries_only", True))
         self.assertFalse(self.c.set_setting("evil", True))
@@ -655,7 +688,7 @@ class AppTest(unittest.TestCase):
 
     def test_bridge_routes(self):
         src = (Path(__file__).resolve().parents[1] / "puffs_bridge.py").read_text()
-        for r in ('"/camera/app"', '"/camera/mute"', '"/camera/pause"', '"/camera/settings"', '== "tile"'):
+        for r in ('"/camera/app"', '"/camera/mute"', '"/camera/pause"', '"/camera/settings"', '"/camera/mutes"', 'extras["mutes"] = cameras.mutes_out()'):
             self.assertIn(r, src)
 
 
@@ -867,6 +900,47 @@ class TeachTest(unittest.TestCase):
         link = (Path(__file__).resolve().parents[1] / "puffs_live_link.py").read_text()
         self.assertIn("line = on.tell_line() if on is not None else None", link)
         self.assertIn('n["tell_puffs"] = on.outcome', link)   # on the call's live-calls.jsonl entry
+
+
+class ClipInOneAnswer(unittest.TestCase):
+    """31 Dec: GET /camera/frame?..&f=jpg&all=1, as the keychain asks it: signed, the answer sealed."""
+
+    def test_sealed_and_an_older_keychain(self):
+        import http.client
+        import http.server
+        import threading
+        import puffs_away
+        import puffs_bridge
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from test_away import Client
+        token = "made-up-" * 3
+        key = puffs_away.home_key(token)
+        cams = mock.Mock()
+        jpgs = [b"\xff\xd8" + bytes([k]) * (20000 + k) for k in range(25)]
+        parts = [b"PCF1\x19\x00"] + [len(j).to_bytes(4, "little") + j for j in jpgs]
+        cams.frames_from = lambda eid, i: parts if i == 0 else None
+        cams.frame_jpg = lambda eid, i: jpgs[i]
+        plain = puffs_bridge.make_handler(dict(puffs_bridge.BRIDGE_DEFAULTS, token=token), mock.Mock(), cameras=cams)
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), puffs_away.home_handler(plain, puffs_away.Guard(key)))
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            time.sleep(1.1)   # signatures must be newer than the start
+
+            def get(path):
+                cl = Client(key, "GET", path, False)
+                c = http.client.HTTPConnection("127.0.0.1", srv.server_port, timeout=10)
+                c.request("GET", path, headers={"X-Puffs-Auth": cl.header})
+                r = c.getresponse()
+                body = r.read()
+                c.close()
+                return r.status, cl.open(r.status, body)
+            base = "/camera/frame?id=c1&f=jpg&i="
+            self.assertEqual(get(base + "0&all=1"), (200, b"".join(parts)))
+            self.assertEqual(get(base + "25&all=1")[0], 404)
+            self.assertEqual(get(base + "3"), (200, jpgs[3]))   # a Puffs from before: one frame
+        finally:
+            srv.shutdown()
+            srv.server_close()
 
 
 class ClipsAreSafe(unittest.TestCase):

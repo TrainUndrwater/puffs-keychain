@@ -17,7 +17,8 @@ CAP, QUIET = 65536, 3200
 class Early(ctypes.Structure):
     _fields_ = [("buf", ctypes.POINTER(ctypes.c_int16)), ("cap", ctypes.c_uint32), ("r", ctypes.c_uint32),
                 ("n", ctypes.c_uint32), ("quiet", ctypes.c_uint32), ("behind", ctypes.c_uint32),
-                ("most", ctypes.c_uint32), ("lost", ctypes.c_uint32), ("floor_db", ctypes.c_float), ("heard", ctypes.c_bool)]
+                ("most", ctypes.c_uint32), ("lost", ctypes.c_uint32), ("floor_db", ctypes.c_float), ("heard", ctypes.c_bool), ("chime", ctypes.c_bool),
+                ("spoke", ctypes.c_bool), ("run", ctypes.c_uint32), ("run_voice", ctypes.c_uint32), ("run_quiet", ctypes.c_uint32), ("before", ctypes.c_uint32), ("hush", ctypes.c_uint32), ("at_up", ctypes.c_uint32)]
 
 
 class Compiled(unittest.TestCase):
@@ -286,7 +287,7 @@ class Wiring(unittest.TestCase):
 
     def test_a_hang_up_says_what_it_left_unsent(self):
         self.assertIn("if (s_on && !s_sending) s_send_unsent = live_kept_ms();", read("live_chat.c"))
-        self.assertIn("int live_kept_ms(void) { return atomic_load(&s_busy) ? (int)(s_early.n / 16) : 0; }", read("live.c"))
+        self.assertIn("int live_kept_ms(void) { return atomic_load(&s_busy) ? live_early_ms(&s_early) : 0; }", read("live.c"))
 
     def test_the_stop_square_and_a_second_press_go_through_live_chat_stop(self):
         v = read("voicechat.c")

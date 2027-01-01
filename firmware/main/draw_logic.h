@@ -125,7 +125,7 @@ typedef struct {
 void draw_fmt_feed(draw_fmt_t *f, const char *in, size_t n);
 
 // ---- what an answer means. dropped: no reply headers, or the body was cut off. attempt: 0 the first try
-typedef enum { DRAW_OK, DRAW_RETRY, DRAW_FAIL, DRAW_REFUSED, DRAW_NOKEY } draw_outcome_t;
+typedef enum { DRAW_OK, DRAW_RETRY, DRAW_FAIL, DRAW_REFUSED, DRAW_NOKEY, DRAW_LIMIT } draw_outcome_t;   // LIMIT: the month's, nothing asked
 // 5xx or a drop: once more, never twice. 4xx never again: 400 with a safety/moderation code is a refusal, 401 the key
 draw_outcome_t draw_outcome(int status, bool unsent, bool got_picture, int attempt, const char *err_body);
 const char *draw_fail_text(draw_outcome_t o);   // the card's words

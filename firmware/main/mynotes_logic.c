@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <time.h>
 
 static bool hex(const char *s, size_t n) { return strlen(s) == n && strspn(s, "0123456789abcdef") == n; }
@@ -102,6 +103,7 @@ bool mn_wants(const char *words)
 void mn_unsay(char *s)
 {
     static const struct { const char *was, *now; } W[] = {
+        { "reach their reminders, ", "reach their " },   // a kit from before 31 Dec: the Mac has no reminders either
         { ", notes, lists and ", " and " }, { "notes, lists and ", "" }, { "notes, lists, ", "" } };
     for (size_t i = 0; i < sizeof(W) / sizeof(W[0]); i++) {
         char *p = strstr(s, W[i].was);
@@ -235,6 +237,36 @@ size_t mn_snippet(const mn_terms_t *q, const mn_note_t *o, char *out, size_t k, 
             used += gn;
         }
         if (sn) { prev = l; prev_n = sn; gave_prev = give[1] != NULL; after = hit; }
+        s = nl ? nl + 1 : end;
+    }
+    return k;
+}
+
+bool mn_same(const mn_note_t *a, const mn_note_t *b)
+{
+    return a->path_n == b->path_n && !strncasecmp(a->path, b->path, (size_t)a->path_n);
+}
+
+void mn_look_more(const mn_terms_t *q, const mn_note_t *more, mn_seen_t *seen)
+{
+    mn_seen_t m;
+    mn_look(q, more, &m);
+    for (int t = 0; t < q->n; t++) {
+        int c = seen->count[t] + m.count[t] - (m.in_path >> t & 1);   // (the name counts once)
+        seen->count[t] = (uint8_t)(c > 5 ? 5 : c);
+    }
+    if (m.changed > seen->changed) seen->changed = m.changed;
+}
+
+size_t mn_more(const mn_note_t *more, char *out, size_t k, size_t n)
+{
+    const char *end = more->text + more->text_n;
+    if (!more->text_n) return k;             // all of it was taken out again
+    k = put(out, k, n, " | added since on Puffs:", 24);
+    for (const char *s = more->text; s < end;) {
+        const char *nl = memchr(s, '\n', (size_t)(end - s));
+        k = put(out, k, n, s == more->text ? " " : " | ", s == more->text ? 1 : 3);
+        k = put(out, k, n, s, (int)((nl ? nl : end) - s));
         s = nl ? nl + 1 : end;
     }
     return k;

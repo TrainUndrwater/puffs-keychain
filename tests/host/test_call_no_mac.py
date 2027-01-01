@@ -124,7 +124,7 @@ class Hooks(unittest.TestCase):
 
     def test_mac_lost_mid_call_carries_on(self):
         run = body(self.lv, "static bool run_link(char *sdp, int64_t began)")
-        carry = run.index("if (k <= 0 && live_carry_on(s_ms_answer > 0, atomic_load(&s_stop), atomic_load(&s_down))) { carry = true; break; }")
+        carry = run.index("if (k <= 0 && live_carry_on(s_ms_answer > 0, atomic_load(&s_stop), talking ? link_gone() : atomic_load(&s_down))) { carry = true; break; }")
         self.assertLess(carry, run.index('why("Lost your Mac, so I ended the call.")'))   # only before OpenAI answered
         self.assertIn("carry_from_mac(began, talking ? s_t0 + s_ms_up : 0);", run)
         self.assertLess(run.index("carry_from_mac("), run.index("\ndone:\n"))   # and the close after it, as every end
@@ -136,8 +136,10 @@ class Hooks(unittest.TestCase):
         self.assertIn("atomic_store(&s_carry, true);", cm)
         self.assertNotIn("s_solo", cm)                 # no "Mac is off" line in Messages
         self.assertNotIn("why(", cm)                   # and no reason: the call goes on
-        self.assertIn("puffs_tools(cJSON_GetObjectItem(dl, \"responses\"), DRAW_TOOL_HINT \" \" LT_CARRY_HINT)", cm)
-        self.assertIn('cJSON_AddStringToObject(up, "type", "session.update");', cm)
+        ask = body(self.lv, "static char *carry_tools(cJSON *s)")   # sent in carry_on, tried till it goes (test_tool_list_fits.py)
+        self.assertIn("s_tools_ev = carry_tools(s);", cm)
+        self.assertIn("puffs_tools(cJSON_GetObjectItem(dl, \"responses\"), DRAW_TOOL_HINT \" \" LT_CARRY_HINT)", ask)
+        self.assertIn('cJSON_AddStringToObject(up, "type", "session.update");', ask)
         self.assertIn("carry_on(s_sid, kit ? key : NULL, began, talk_at, most_ms, true, \"hung up\");", cm)
         self.assertIn("memset(key, 0, KIT_KEY_MAX + 1);", cm)
         self.assertIn("static bool on_puffs(void) { return atomic_load(&s_solo) || atomic_load(&s_carry); }", self.lv)

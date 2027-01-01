@@ -112,7 +112,7 @@ class ClipTimeLine(unittest.TestCase):
         play = (FW / "camplay.c").read_text()
         cl = fn(play, "static void clip_log(void)")
         self.assertIn('", replay %.1f fps"', cl)        # the harness reads it (30 Dec)
-        self.assertIn("if (s.again && ++s.re_n == 2) s.re_at = s.last_at;", play)
+        self.assertIn("if (s.passes && ++s.re_n == 2) s.re_at = s.last_at;", play)
         self.assertIn("camplay_time_line(line, sizeof(line), s.t_n, s.t_fetch, s.t_dec, s.t_lock, s.shown, ms);", cl)
         self.assertIn('use_log("%s; %u read ahead", line, s_pf_hits);', cl)
         fd = fn(play, "static void frame_done(")
@@ -182,9 +182,9 @@ class ClipPlayerOnCoreOne(unittest.TestCase):
 
     def test_downloads_no_longer_wait_on_a_decode(self):
         # the worker's camplay_fetch between two downloads now returns at once for card frames
-        c = fn(self.play, "static void cache_clip(const char *id)\n{")
+        c = fn(self.play, "static bool clip_frame_in(")
         self.assertIn("if (on) camplay_fetch();", c)
-        self.assertIn("coming(id, i + 1);", c)
+        self.assertIn("coming(d->id, i + 1);", c)
 
 
 class ClipStartsWhenPsramIsInPieces(unittest.TestCase):

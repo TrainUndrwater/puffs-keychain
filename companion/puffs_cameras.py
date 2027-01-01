@@ -45,6 +45,7 @@ import http.server
 import json
 import os
 import queue
+import re
 import secrets
 import shutil
 import subprocess
@@ -56,6 +57,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import webbrowser
+import zlib
 from pathlib import Path
 
 import puffs_ble
@@ -148,6 +150,11 @@ def _note_cost(resp) -> None:   # the month's dollar count (puffs_budget)
         puffs_budget.note(resp)
     except ImportError:
         pass
+
+
+def cam_tag(where: str) -> str:
+    """Which camera, for the log: always the same for one, never its name."""
+    return f"cam {zlib.crc32(str(where).encode()) % 1000:03d}"
 
 
 def log(msg: str) -> None:
@@ -498,7 +505,6 @@ def ffmpeg() -> str:
 
 
 THUMB = 72          # the alert card's picture (the keychain's ui_card is 108 tall)
-TILE_W, TILE_H = 160, 96   # the Cameras app's tiles (mockup cameras-app.png, 2 x 2)
 CARD_RGB = (0x24, 0x24, 0x28)   # ui_card's fill: the thumbnail's corners are baked in that colour,
                                 # so the keychain draws a plain square (no rounded clip to pay for)
 
@@ -530,6 +536,9 @@ def _round(data: bytearray, base: int, w: int, h: int, r: int, rgb) -> None:
 
 STILL_PX = 352   # firmware CAM_STILL_PX (a multiple of 16: the JPEG decoder's blocks)
 ALERT_PX = 464   # firmware CAM_ALERT_PX: the clip fills the round screen (19 Dec)
+CLIP_Q = 6       # 31 Dec: 4 before. A fifth fewer bytes, each ~9 ms of Wi-Fi a KB; what it loses (38-40 dB) is under
+                 # what the glass' own RGB565 rounding does (37 dB)
+CLIP_MAGIC = b"PCF1"   # frames_from's answer (firmware: watch_request_frames)
 
 
 def make_still(folder: Path) -> bool:
@@ -556,14 +565,13 @@ MOTION_MIN = 0.5       # the busiest column's grey change per pixel per frame, o
 
 
 def motion_centre(mp4: Path, fmt: list[str]) -> tuple[float | None, int, int]:
-    """Where across the frame things moved (owner picked option 3, 19 Dec: the crop
+    """Where across the frame things moved (19 Dec: the crop
     follows the movement; a walker was at the left edge, outside a centre square).
     One answer for the whole event, so the crop never jitters. Returns (centre as a fraction of
     the width, or None if nothing moved; the frame's width and height)."""
     got = subprocess.run([ffmpeg(), "-loglevel", "info", "-nostats", "-protocol_whitelist", "file", *fmt,
                           "-i", str(mp4), "-vf", f"scale={MOTION_W}:{MOTION_W}:flags=area,format=gray",
                           "-f", "rawvideo", "-"], check=True, capture_output=True, timeout=30)
-    import re
     dims = re.search(rb"Video:.*?(\d{2,5})x(\d{2,5})", got.stderr)
     iw, ih = (int(dims.group(1)), int(dims.group(2))) if dims else (0, 0)
     px = MOTION_W * MOTION_W
@@ -587,7 +595,6 @@ def motion_centre(mp4: Path, fmt: list[str]) -> tuple[float | None, int, int]:
 
 
 def frame_size(mp4: Path, fmt: list[str]) -> tuple[int, int]:
-    import re
     got = subprocess.run([ffmpeg(), "-hide_banner", "-protocol_whitelist", "file", *fmt, "-i", str(mp4)],
                          capture_output=True, timeout=30)   # (no output asked for: it only says what it is)
     dims = re.search(rb"Video:.*?(\d{2,5})x(\d{2,5})", got.stderr)
@@ -598,7 +605,7 @@ CROPS = {"left": 0.0, "middle": 0.5, "right": 1.0}
 
 
 def convert(mp4: Path, out: Path, size: int = 288, rest_in_background: bool = False, crop: str = "") -> dict:
-    """mp4 -> out/{still.jpg, j00.., thumb(s), tile, f0..2.jpg} then {frames.rgb565, clip.h264,
+    """mp4 -> out/{still.jpg, j00.., thumb(s), f0..2.jpg} then {frames.rgb565, clip.h264,
     preview.gif}, once per event. Square centre crop, size a multiple of 16 (the keychain's H.264
     decoder wants that). rest_in_background: the alert path needs only the first set, so the
     second is made on a thread after this returns (19 Dec: always faster).
@@ -630,11 +637,14 @@ def convert(mp4: Path, out: Path, size: int = 288, rest_in_background: bool = Fa
     # the raw frames came at about half a frame a second over Wi-Fi)
     # at the still's size (18 Dec: the clip plays smooth and sharp on open, from the SD card)
     run("-vf", sq.replace(f"scale={size}:{size}", f"scale={ALERT_PX}:{ALERT_PX}") + ",unsharp=5:5:0.4",
-        "-q:v", "4", "-start_number", "0", str(out / "j%02d.jpg"))
+        "-q:v", str(CLIP_Q), "-start_number", "0", str(out / "j%02d.jpg"))
     n = len(list(out.glob("j[0-9][0-9].jpg")))
     if n == 0:
         raise CameraError("the clip had no frames")
-    # the alert's one sharp picture (owner picked the sharp still first, live on a tap, 18 Dec):
+    meta = {"frames": n, "size": size, "fps": 4, "crop_x": x, "crop_f": round(f, 4),
+            "motion_ms": motion_ms}
+    (out / "meta.json").write_text(json.dumps(meta))   # as soon as every j frame is whole: frames_from waits for it (31 Dec)
+    # the alert's one sharp picture (18 Dec: a sharp still first, live on a tap):
     # the first frame, the nearest to the moment, at exactly the keychain's STILL_PX (never stretched)
     run("-vf", sq.replace(f"scale={size}:{size}", f"scale={STILL_PX}:{STILL_PX}") + ",unsharp=5:5:0.6",
         "-frames:v", "1", "-q:v", "3", str(out / "still.jpg"))
@@ -646,17 +656,9 @@ def convert(mp4: Path, out: Path, size: int = 288, rest_in_background: bool = Fa
     run("-vf", sq.replace(f"scale={size}:{size}", f"scale={THUMB}:{THUMB}"),
         "-pix_fmt", "rgb565le", "-f", "rawvideo", str(out / "thumbs.rgb565"))
     round_corners(out / "thumbs.rgb565", THUMB)
-    tw = f"min(iw,ih*{TILE_W}/{TILE_H})"
-    run("-vf", f"crop='{tw}':'min(ih,iw*{TILE_H}/{TILE_W})':'max(0,min(iw-{tw},{f:.4f}*iw-{tw}/2))',"
-        f"scale={TILE_W}:{TILE_H}:flags=area",
-        "-frames:v", "1", "-pix_fmt", "rgb565le", "-f", "rawvideo", str(out / "tile.rgb565"))
-    round_corners(out / "tile.rgb565", TILE_W, 14, TILE_H, (0, 0, 0))
     picks = sorted({0, n // 2, n - 1})
     for j, i in enumerate(picks):   # three uncropped stills for Claude (and the face check): the crop can cut a face
         run("-vf", f"select=eq(n\\,{i}),scale='min(768,iw)':-2", "-frames:v", "1", "-q:v", "4", str(out / f"f{j}.jpg"))
-    meta = {"frames": n, "size": size, "fps": 4, "crop_x": x, "crop_f": round(f, 4),
-            "motion_ms": motion_ms}
-    (out / "meta.json").write_text(json.dumps(meta))
 
     def rest() -> None:   # not on the alert path: the art-style raw frames, the H.264 clip, the GIF
         try:
@@ -765,7 +767,7 @@ class Helper:
 
 class Faces:
     """Optional, local only: ~/.config/puffs/faces/<Name>/*.jpg. Matched with InsightFace in
-    the helper (owner picked it, 18 Dec), else the face_recognition package if it's
+    the helper (18 Dec), else the face_recognition package if it's
     installed here. Nothing leaves the Mac."""
 
     def __init__(self, folder: Path, tolerance: float = 0.5, helper: Helper | None = None):
@@ -890,7 +892,7 @@ def _ask_json(**kw) -> dict:
                 return json.loads(out[a: b + 1])
             except ValueError:
                 pass
-        log(f"cameras: no JSON from the model (try {attempt}, stop {resp.stop_reason}, {len(out)} chars): {out[:80]!r}")
+        log(f"cameras: no JSON from the model (try {attempt}, stop {resp.stop_reason}, {len(out)} chars)")
         msgs = msgs + [{"role": "assistant", "content": out or "(nothing)"},
                        {"role": "user", "content": "Reply with only the JSON object, nothing else."}]
     raise ValueError("no JSON from the model")
@@ -973,7 +975,6 @@ KINDS = ("delivery", "visitor", "household", "animal", "vehicle", "nothing")
 
 def short_where(name: str) -> str:
     """Google's "1. Driveway camera" -> "Driveway" (18 Dec: no duplication)."""
-    import re
     n = re.sub(r"^\s*\d+[.)]\s*", "", name or "")
     n = re.sub(r"\s+(camera|cam)$", "", n, flags=re.I).strip()
     return n or (name or "Camera")
@@ -1057,6 +1058,18 @@ SETTINGS = {"fullscreen": True,       # the picture fills the keychain for 30 s 
 QUIET_FROM, QUIET_TO = 21 * 60 + 30, 7 * 60   # minutes past midnight (18 Dec)
 
 
+# The mutes and the pause are Puffs' (firmware cam_own.h, 31 Dec): kept there, told here (POST /camera/mutes), and a change made here goes
+# out in the next check-in. Every one has the time it was made; the newest stands on both sides, Puffs' if they are the same.
+PAUSE, FOREVER = "p", 0xFFFFFFFF      # the pause's key; muted until it's taken off
+MUTE_KEYS = 9                         # eight cameras and the pause (CO_KEYS)
+CLOCK_AHEAD_S = 120
+
+
+def cam_key(device: str) -> str:
+    """One camera's key between Puffs and the Mac: both have its Google id, neither says it or its name."""
+    return "c" + hashlib.sha1(device.encode()).hexdigest()[:10]
+
+
 def in_quiet(t: float) -> bool:
     lt = time.localtime(t)
     m = lt.tm_hour * 60 + lt.tm_min
@@ -1089,8 +1102,7 @@ class Cameras:
         self.day, self.day_looks = "", 0
         self.work = __import__("queue").Queue(maxsize=20)
         self.signin_told = False
-        self.muted_until = 0.0
-        self.dev_muted: dict[str, float] = {}   # one camera muted (the Cameras app's long-press)
+        self.mutes: dict[str, tuple[int, int]] = {}   # cam_key or PAUSE -> (until, when it was set), epoch s; until 0: off
         self.settings_file = Path(self.c.get("settings_file", SETTINGS_FILE)).expanduser()
         self.settings = dict(SETTINGS)
         try:
@@ -1242,7 +1254,46 @@ class Cameras:
             log(f"no picture: camera gives {media or 'none'}, event ids for {sorted(s['event_ids']) or 'nothing'}")
 
     def mute(self, seconds: int = MUTE_S) -> None:
-        self.muted_until = self.now() + seconds
+        self._set_mute(PAUSE, seconds)
+
+    @property
+    def muted_until(self) -> int:
+        return self.mutes.get(PAUSE, (0, 0))[0]
+
+    def muted(self, device: str) -> bool:
+        return self.now() < max(self.muted_until, self.mutes.get(cam_key(device), (0, 0))[0])
+
+    def _set_mute(self, key: str, seconds: int) -> None:
+        now = int(self.now())
+        with self.lock:   # newer than the one it replaces, whatever either clock did
+            self.mutes[key] = (now + seconds if seconds > 0 else 0, max(now, self.mutes.get(key, (0, 0))[1] + 1))
+
+    def mutes_out(self) -> dict:
+        with self.lock:
+            return {k: list(v) for k, v in self.mutes.items()}
+
+    def take_mutes(self, got) -> dict | None:
+        """What Puffs has. The newest of each stands; one it doesn't name stays as it is. Returns all of them. None: not a list of them."""
+        if not isinstance(got, dict):
+            return None
+        now, took = int(self.now()), 0
+        with self.lock:
+            for k, v in list(got.items())[:MUTE_KEYS]:
+                if not re.fullmatch(r"p|c[0-9a-f]{10}", k) or not isinstance(v, list) or len(v) != 2:
+                    continue
+                if not all(type(x) is int and 0 <= x <= FOREVER for x in v) or v[1] < max(1, self.mutes.get(k, (0, 0))[1]):
+                    continue
+                until, at = v
+                if at > now + CLOCK_AHEAD_S and at < until < FOREVER:   # its clock was ahead: as long as it was meant for
+                    until = now + until - at
+                took += self.mutes.get(k) != (until, at)
+                self.mutes[k] = (until, at)
+            for k in sorted((k for k in self.mutes if k != PAUSE and self.mutes[k][0] <= now), key=lambda k: self.mutes[k][1]):
+                if len(self.mutes) > MUTE_KEYS:
+                    del self.mutes[k]
+        if took:
+            log(f"mutes from Puffs: {took} changed")
+        return self.mutes_out()
 
     def handle(self, s: dict, mp4: Path | None = None) -> dict:
         """One finished session: clip -> frames (once), label, family check, alert."""
@@ -1258,14 +1309,14 @@ class Cameras:
         place = short_where(where)
         plain = plain_line(where, s["kinds"])   # Google's own words: "Person at the driveway"
         show = self.settings["fullscreen"] and not (self.settings["quiet"] and in_quiet(self.now()))
-        # Words first (owner picked the sharp still first, live on a tap, 18 Dec; camera-still-live.png):
+        # Words first (18 Dec, the sharp still first, live on a tap; camera-still-live.png):
         # the alert goes out the moment Google's message lands, from Google's label and time. The
         # picture and Claude's line fill in after; a skip found later takes it back.
         retry = bool(s.get("retry"))   # the late live view (LIVE_RETRY_S): its words went out the first time
         # A people-only camera says nothing until its picture was looked at (the bell still rings at once)
         held = place.lower() in self.people_only and "chime" not in s["kinds"]
         early = (not retry and self.watcher is not None and bool({"person", "chime"} & set(s["kinds"]))
-                 and self.now() >= max(self.muted_until, self.dev_muted.get(s.get("device", ""), 0))
+                 and not self.muted(s.get("device", ""))
                  and not self.settings["deliveries_only"] and not held)
         burst = None   # (the card's id, may it buzz): decided once per event, at its first alert
         if early:
@@ -1273,7 +1324,7 @@ class Cameras:
             self.watcher.add_camera_alert(burst[0], where, plain, clip=False, sub=place, place=place, at=at)
             if show and burst[1]:
                 self.poke(eid)
-            log(f"{where}: {plain!r} -> alert (words first, {late:.1f}s after the event)")
+            log(f"{cam_tag(where)}: alert (words first, {late:.1f}s after the event)")
         live_failed: dict = {}
         try:
             if mp4 is None and s.get("live") and self._motion_live_ok(s.get("device") or where, s["kinds"], retry):
@@ -1304,7 +1355,7 @@ class Cameras:
             timer = threading.Timer(LIVE_RETRY_S, self._retry_live, ({**s, "retry": True},))
             timer.daemon = True
             timer.start()
-            log(f"{where}: {'live view failed twice' if live_failed else 'no live view yet'}: once more in {LIVE_RETRY_S} s")
+            log(f"{cam_tag(where)}: {'live view failed twice' if live_failed else 'no live view yet'}: once more in {LIVE_RETRY_S} s")
         t_pic = time.monotonic()
         shown = self.notes.shown_people()
         tf = time.monotonic()
@@ -1316,7 +1367,7 @@ class Cameras:
             self.watcher.add_camera_alert(burst[0], where, plain, clip=True, sub=place, place=place, at=at)
             if show and burst[1]:
                 self.poke(eid)
-        why = "muted" if self.now() < max(self.muted_until, self.dev_muted.get(s.get("device", ""), 0)) else ""
+        why = "muted" if self.muted(s.get("device", "")) else ""
         if family and "chime" not in s["kinds"]:
             why = "family: " + ", ".join(family)   # decided on the Mac: their pictures never go to Claude
         if held and again:
@@ -1325,7 +1376,7 @@ class Cameras:
         if why:
             desc = {"line": "", "detail": "", "kind": "household" if family else "", "carrier": "", "package": False, "known": ""}
         elif self.settings["hide_family"] and self.faces.failed:   # it could be family: no picture leaves the Mac
-            log(f"{where}: the face check didn't work, so the picture stays here: the plain line")
+            log(f"{cam_tag(where)}: the face check didn't work, so the picture stays here: the plain line")
             desc = describe([], self.cfg, where, s["kinds"])
         elif self._may_look(dev, s["kinds"], always=held and bool(stills)):
             desc = describe(stills, self.cfg, where, s["kinds"], self.notes.for_claude(), named, puffs_household.lines(self.notes.path.with_name("household.json")))
@@ -1345,7 +1396,7 @@ class Cameras:
             # Google saw a person; the live view only starts after the event (no clip of the moment
             # from these cameras), so it can miss them: Google's label wins (owner's card, 18 Dec;
             #  walk-by came out as "Car pulled up on the driveway")
-            log(f"{where}: Google saw a person, the frames show {desc['kind']}: Google's label")
+            log(f"{cam_tag(where)}: Google saw a person, the frames show {desc['kind']}: Google's label")
             desc = {**desc, "line": plain, "detail": "gone before the camera looked", "kind": "visitor"}
         why = why or decide(desc, family, s["kinds"], self.skip_kinds, looked=bool(stills) and self.last_desc.get(dev) is desc)
         if not why and self.settings["deliveries_only"] and not (desc["carrier"] or desc["package"]) and "chime" not in s["kinds"]:
@@ -1358,10 +1409,10 @@ class Cameras:
             self.recent = [rec] + [r for r in self.recent if r["id"] != eid][:KEEP_EVENTS - 1]
             self._prune()
             self._save_recent()
-        said = "nobody" if why == NOBODY else repr(desc["line"])   # (what it saw instead stays in the record only)
-        log(f"{where}: {said} ({desc['kind']}{', ' + desc['carrier'] if desc['carrier'] else ''})"
+        said = "nobody" if why == NOBODY else "seen"   # (what it saw instead stays in the record only)
+        log(f"{cam_tag(where)}: {said} ({desc['kind']}{', ' + desc['carrier'] if desc['carrier'] else ''})"
             + (f" skipped: {why}" if why else " -> alert"))
-        log(f"{where}: timing: Google -> Mac {late:.1f}s, picture {t_pic - t0:.1f}s, describe {t_desc - t_pic:.1f}s, "
+        log(f"{cam_tag(where)}: timing: Google -> Mac {late:.1f}s, picture {t_pic - t0:.1f}s, describe {t_desc - t_pic:.1f}s, "
             f"alert out {late + time.monotonic() - t0:.1f}s after the event"
             + (" (" + ", ".join(f"{k} {v:.1f}s" for k, v in lt.items()) + ")" if lt else ""))
         if why:
@@ -1372,7 +1423,7 @@ class Cameras:
             self.watcher.remove_camera_alert(eid)
             self.unpoke(eid)
         elif retry and not meta and not held:   # the late try got nothing either: the first alert stands as it is
-            log(f"{where}: live view (late try): still no picture")
+            log(f"{cam_tag(where)}: live view (late try): still no picture")
         elif not why and self.watcher is not None:
             # headline: what happened, in Claude's words once it has looked ("UPS driver dropped off
             # a package"), else Google's; second line: just where (19 Dec: "Person at
@@ -1560,7 +1611,7 @@ class Cameras:
             self.notes.remove(n)
             if n.get("person"):
                 self._drop_faces(n["label"], n.get("event", ""))
-            log(f"tell puffs: forgot {n['label']!r}")
+            log("tell puffs: forgot one")
             return f"OK, I've forgotten {n['label']}."
         label = _clean_name(got.get("label") or "")
         if not got.get("teach") or not label:
@@ -1577,7 +1628,7 @@ class Cameras:
                 "event": eid, "where": rec["where"], "ts": self.now()}
         saved = self._save_faces(label, eid) if person else 0
         self.notes.add(note, CACHE_DIR / eid / "f0.jpg")
-        log(f"tell puffs: {label!r} ({'person' if person else 'thing'}{', skip' if note['skip'] else ''}"
+        log(f"tell puffs: kept ({'person' if person else 'thing'}{', skip' if note['skip'] else ''}"
             + (f", {saved} face pictures" if person else "") + ")")
         reply = NOTE_SAVED
         if person and not saved:
@@ -1741,7 +1792,7 @@ class Cameras:
         return sorted(self.google._names, key=lambda d: self.google._names[d])
 
     def overview(self) -> dict:
-        """GET /camera/app: the Cameras app's three pages in one answer."""
+        """GET /camera/app: the Cameras app's pages in one answer. (muted_min, paused_min: a Puffs from before 31 Dec)"""
         now = self.now()
         today = time.strftime("%Y-%m-%d", time.localtime(now))
         with self.lock:
@@ -1749,11 +1800,8 @@ class Cameras:
         cams = []
         for i, d in enumerate(self.cams()):
             name = self.google._names.get(d, "Camera")
-            last = next((r for r in recent if r.get("device") == d or r["where"] == name), None)
-            cams.append({"i": i, "name": name,
-                         "pic": last["id"] if last and last.get("frames") else "",
-                         "ago_min": int((now - last["ts"]) / 60) if last else -1,
-                         "muted_min": max(0, int((self.dev_muted.get(d, 0) - now) / 60))})
+            cams.append({"i": i, "name": name, "key": cam_key(d),
+                         "muted_min": max(0, int((self.mutes.get(cam_key(d), (0, 0))[0] - now) / 60))})
         # held back only by "deliveries only" still happened: listed, as Today always lists, so the day never looks empty.
         #Listing sends no
         # alert, buzz or wake: those were decided when the event came
@@ -1766,17 +1814,18 @@ class Cameras:
                            "pic": bool(r.get("frames"))} for r in shown[:8]],
                 "family_hidden": family,
                 "paused_min": max(0, int((self.muted_until - now) / 60)),
+                "mutes": self.mutes_out(),
                 "settings": dict(self.settings)}
 
     def set_mute(self, i: int, minutes: int) -> bool:
         cams = self.cams()
         if not 0 <= i < len(cams):
             return False
-        self.dev_muted[cams[i]] = self.now() + max(0, min(minutes, 24 * 60)) * 60
+        self._set_mute(cam_key(cams[i]), max(0, min(minutes, 24 * 60)) * 60)
         return True
 
     def pause(self, minutes: int) -> None:
-        self.muted_until = self.now() + max(0, min(minutes, 24 * 60)) * 60
+        self._set_mute(PAUSE, max(0, min(minutes, 24 * 60)) * 60)
 
     def set_setting(self, key: str, on: bool) -> bool:
         if key not in SETTINGS:
@@ -1788,10 +1837,6 @@ class Cameras:
         except OSError as e:
             log(f"camera settings not saved: {e}")
         return True
-
-    def tile(self, eid: str) -> bytes | None:
-        p = CACHE_DIR / eid / "tile.rgb565"
-        return p.read_bytes() if eid.isalnum() and p.is_file() else None
 
     def latest(self) -> dict:
         with self.lock:
@@ -1834,6 +1879,21 @@ class Cameras:
             return None
         p = CACHE_DIR / eid / f"j{i:02d}.jpg"
         return p.read_bytes() if p.is_file() else None
+
+    def frames_from(self, eid: str, i: int) -> list[bytes] | None:
+        """Frames i to the last in one answer (31 Dec: one request a frame cost ~140 ms each on top of its bytes): CLIP_MAGIC and
+        how many the clip has (2 bytes), then each frame's length (4 bytes, little-endian) and its JPEG. None until they're
+        all made: the still can be fetched seconds before them (make_still)."""
+        if not (eid.isalnum() and 0 <= i < 100):
+            return None
+        try:
+            n = int(json.loads((CACHE_DIR / eid / "meta.json").read_text())["frames"])
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+        got = [self.frame_jpg(eid, k) for k in range(i, min(n, 99))]
+        if not got or not all(got):
+            return None
+        return [CLIP_MAGIC + min(n, 99).to_bytes(2, "little")] + [len(j).to_bytes(4, "little") + j for j in got]
 
     def frame(self, eid: str, i: int) -> bytes | None:
         """One RGB565 frame (size x size, little-endian), for the art-style path."""

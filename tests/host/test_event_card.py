@@ -183,9 +183,7 @@ class Card(unittest.TestCase):
         self.assertLess(h, 515)                                                                 # every line it can have
 
     def test_music_never_built_on_the_loops_stack(self):   # 30 Dec: 1,000 bytes left
-        f = H.func(read("nav.c"), "void nav_open_music(void)")
-        self.assertIn('if (!strcmp(pcTaskGetName(NULL), "main")) {', f)
-        self.assertLess(f.index("lv_async_call(open_music_cb, done)"), f.index("music_open_panel();"))
+        self.assertIn("void nav_open_music(void) { nav_on_screen_task(open_music_cb, NULL); }", read("nav.c"))
 
     def test_wired(self):
         n, w, nav, p = read("now.c"), read("watch.c"), read("nav.c"), read("place_card.c")

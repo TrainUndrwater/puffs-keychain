@@ -46,7 +46,7 @@ class Lines(unittest.TestCase):
             (d / h).parent.mkdir(exist_ok=True)
             (d / f"{h}.h").write_text('#include "shim.h"\n')
         m = read("music.c")
-        part = m[m.index("static char s_groups[SR_GROUPS_MAX];"):m.index("static bool parse_summary(const char *buf)")]
+        part = m[m.index("static char s_groups[SR_GROUPS_MAX];"):m.index("// The room music starts in first (first_room.h)")]
         (d / "part.c").write_text(PART + f'#define STORAGE_ROOT "{d}"\n#define GROUPS_PATH "{d}/groups.txt"\n' + part +
                                   "void take_first(const char *g) { cj j = { g }; ask_first_take(&j); }\nconst char *first(void) { return ask_first(); }\n"
                                   "void restart(void) { s_first_read = s_first_known = false; s_first[0] = 0; }\n"

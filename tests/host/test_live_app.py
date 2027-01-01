@@ -91,10 +91,13 @@ class GptVoice(unittest.TestCase):
 
     def test_off_until_turned_on_and_kept(self):
         v = rd("voices.c")
-        get = v[v.index("bool voices_gpt(void)"):v.index("unsigned voices_gpt_rev(")]
-        self.assertIn("uint8_t v = 0;", get)          # nothing saved: off
+        get = v[v.index("void voices_gpt_load(void)"):v.index("void voices_gpt_from_mac(")]
+        self.assertIn("uint8_t v = 0, own = 0;", get)          # nothing saved: off
         self.assertIn('nvs_get_u8(n, "gptvoice", &v)', get)
-        self.assertIn('nvs_set_u8(n, "gptvoice", now)', v[v.index("void voices_gpt_tick("):])
+        self.assertIn('nvs_set_u8(n, "gptvoice", gpt)', v)
+        m = rd("main.c")
+        self.assertLess(m.index("nvs_flash_init();"), m.index("voices_gpt_load();"))
+        self.assertLess(m.index("voices_gpt_load();"), m.index("nav_init("))
 
     def test_gpt_off_never_starts_a_call(self):
         c = rd("live_chat.c")
@@ -113,8 +116,7 @@ class GptVoice(unittest.TestCase):
         gate = "if (talk_about_alert() && !(nav_chat_camera_has(talk_about_id()) ? mac_live_video() : mac_live_alerts())) return false;"
         self.assertLess(press.index(gate), press.index('live_start(live_voice_id(), from, talk_about_id())'))
         self.assertLess(press.index("live_start("), press.index("talk_ask_about(NULL);"))   # Claude still gets it if no call starts
-        self.assertIn('s_live_video = cJSON_IsTrue(cJSON_GetObjectItem(cJSON_GetObjectItem(root, "live"), "video"));', rd("mac_status.c"))
-        self.assertIn('s_live_alerts = cJSON_IsTrue(cJSON_GetObjectItem(cJSON_GetObjectItem(root, "live"), "alerts"));', rd("mac_status.c"))
+        self.assertIn('live_allow_said(said(live, "video"), said(live, "alerts"));', rd("mac_status.c"))   # (test_live_allow.py)
         self.assertIn('s_about[0] ? "&about=" : ""', rd("live.c"))
 
     def test_words_said_while_it_connects_are_kept(self):
@@ -277,42 +279,28 @@ class GptVoice(unittest.TestCase):
         f = nav[nav.index("static void voice_side_cb(lv_event_t *e)"):]
         self.assertIn("voices_ask_gpt(gpt);", f[:f.index("\n}\n")])
 
-    # 21 Dec: one main switch, the Mac's; the keychain asks for a change and follows what the Mac says
+    # one main switch, Puffs' own (31 Dec): what it does is in test_ai_choice.py
     @staticmethod
     def part(s, head):
         f = s[s.index(head):]
         return f[:f.index("\n}\n")]
 
-    def test_the_main_switch_is_the_macs_both_ways(self):
+    def test_the_main_switch_is_handed_to_the_mac(self):
         v, s = rd("voices.c"), rd("mac_status.c")
         self.assertIn('if (model) voices_gpt_from_mac(!strcmp(model, "gpt"));', s)          # an older Mac says nothing: no change
         task = self.part(v, "static void model_task(void *arg)")
         self.assertIn('"/model?use=gpt" : "/model?use=claude"', task)
         self.assertIn("voices_gpt_rev() != s_voice_rev", rd("nav.c"))                      # the page follows while it's open
         # these run on tasks with their stacks in PSRAM: a flash read or write there crashes
-        for f in (task, self.part(v, "void voices_gpt_from_mac(bool on)")):
+        for f in (task, self.part(v, "void voices_gpt_from_mac(bool on)"), self.part(v, "void voices_ask_gpt(bool on)")):
             self.assertNotIn("nvs_", f)
-            self.assertNotIn("voices_gpt()", f)
+            self.assertNotIn("ai_save(", f)
         self.assertIn("voices_gpt_tick();", rd("main.c"))
-
-    def test_a_refused_switch_stays_put_and_says_why(self):
-        task = self.part(rd("voices.c"), "static void model_task(void *arg)")
-        self.assertIn('bool ok = now && !strcmp(now, want ? "gpt" : "claude");', task)
-        self.assertIn("if (ok) s_gpt = want;\n    else snprintf(s_gpt_say", task)
-        self.assertIn("now && say ? say :", task)
-
-    def test_gpt_picked_before_the_mac_had_the_switch_is_handed_over_once(self):
-        v = rd("voices.c")
-        self.assertIn("if (!s_moved || s_gpt_want >= 0 || s_gpt == on) return;", self.part(v, "void voices_gpt_from_mac(bool on)"))
-        tick = self.part(v, "void voices_gpt_tick(void)")
-        self.assertIn("s_moved = kept || !voices_gpt();", tick)
-        self.assertLess(tick.index("model_ask(true);"), tick.index('nvs_set_u8(m, "gptmoved", 1)'))
-        self.assertIn("if (now) s_moved = true;", self.part(v, "static void model_task(void *arg)"))   # no answer: asked again
 
     def test_leaving_messages_hangs_up_and_it_never_closes_itself_mid_call(self):
         self.assertIn('else if (s_opened && !s_sending) { s_you_ended = true; live_stop_by("Messages put away"); }', rd("live_chat.c"))
         nav = rd("nav.c")
-        for fn in ("static void chat_idle_tick(void)", "static bool screens_busy(void)"):
+        for fn in ("static bool chat_idle_tick(bool close)", "static bool screens_busy(void)"):
             body = nav[nav.index(fn):]
             self.assertIn("live_busy()", body[:body.index("\n}\n")])
 
@@ -323,7 +311,7 @@ class GptVoice(unittest.TestCase):
 
     def test_turns_go_into_the_history(self):
         c = rd("live_chat.c")
-        self.assertIn('nav_chat_end(s_you[0] ? s_you : "(not heard)", s_puffs)', c)
+        self.assertIn('nav_chat_live_saved(s_you[0] ? s_you : "(not heard)", s_puffs)', c)
         self.assertIn("live_chat_tick();", rd("main.c"))
         self.assertIn('"live_chat.c"', rd("CMakeLists.txt"))
 

@@ -83,6 +83,7 @@ class Result:
         self.seen = {}       # build -> times it happened at all
         self.hits = []       # (at, build, what)
         self.numbers = {}    # build -> a short measured line
+        self.marks = set()   # what tells two hits with the same words apart (a crash: where in the program); never on the page
 
     def saw(self, e, n=1):
         self.seen[e.build] = self.seen.get(e.build, 0) + n
@@ -128,13 +129,19 @@ def freeze(evs, r):
 
 @check("crash")
 def crash(evs, r):
-    """A stored crash is told once: 'crash above: an old one' on the next boot isn't a new one."""
-    for e in evs:
+    """A stored crash is told once: 'crash above: an old one' on the next boot isn't a new one. Where in the program it
+    stopped is its mark, so another crash that reads the same isn't taken for one already told."""
+    for e, after in zip(evs, [*evs[1:], None]):
         if e.text.startswith(("boot (", "tick ")):
             r.saw(e)
         m = re.match(r"reset reason (panic|int wdt|task wdt|other wdt|brownout)[^;]*(?:; last crash in task (\S+))?", e.text)
         if m:
-            r.hit(e, f"Crashed and restarted ({m[1]}{', in ' + m[2] if m[2] else ''})")
+            what = f"Crashed and restarted ({m[1]}{', in ' + m[2] if m[2] else ''})"
+            r.hit(e, what)
+            pc = re.search(r" at 0x([0-9a-f]+)", e.text)
+            bt = re.match(r"crash detail: .*? bt ([0-9a-f ]+)", after.text) if after else None
+            if pc:                                    # an abort always stops at the same address: its callers tell which one
+                r.marks.add(" ".join([m[2] or "", pc[1], *(bt[1].split()[:4] if bt else [])]))
     return r
 
 
@@ -328,6 +335,34 @@ def clips(evs):
             drawing = False
 
 
+def first_play(evs, e, frames):
+    """Was this the first time a camera video played? It then shows its pictures as they arrive (chosen 20 Dec: slow first,
+    then again at full speed), so its fps is loading time. Only a video that was all there from the start is counted."""
+    i = next(i for i, x in enumerate(evs) if x is e)
+    for x in reversed(evs[:i]):
+        if re.match(r"camera player open|boot \(", x.text):
+            break
+        if x.text.startswith("camera clip saved:"):
+            return True                               # it finished loading while it played
+    for x in evs[i + 1:]:
+        if re.match(r"camera player open|boot \(", x.text) or (x.at - e.at).total_seconds() > 60:
+            break
+        m = re.match(r"camera clip saved: \d+ frames .* (\d+) there already", x.text)
+        if m and int(m[1]):
+            return True                               # closed before it had finished loading
+    return frames > 25                                # once slowly, then the replay: one number for both
+
+
+def _closed_at_once(evs, e):
+    """Closed within 1.5 s of being opened, so its first picture had no time to come."""
+    i = next(i for i, x in enumerate(evs) if x is e)
+    for x in evs[i:i + 12]:
+        m = re.match(r"arena: back after (\d+) ms \(Gallery picture", x.text)
+        if m:
+            return int(m[1]) < 1500
+    return False
+
+
 @check("gallery_still")
 def gallery_still(evs, r):
     for e in evs:
@@ -337,7 +372,7 @@ def gallery_still(evs, r):
     for drawing, frames, _, e in clips(evs):
         if drawing:
             r.saw(e)
-            if not frames:
+            if not frames and not _closed_at_once(evs, e):
                 r.hit(e, "An animated drawing was started but never moved")
     return r
 
@@ -345,14 +380,21 @@ def gallery_still(evs, r):
 @check("camera_clip")
 def camera_clip(evs, r, fps=3.0):
     stuck = None
-    for drawing, _, got, e in clips(evs):
+    for drawing, frames, got, e in clips(evs):
         if not drawing:
             r.saw(e)
+            if first_play(evs, e, frames):
+                continue
             r.numbers.setdefault(e.build, []).append(got)
             if got < fps:
-                r.hit(e, f"A camera video ran at {got} frames a second")
+                r.hit(e, f"A camera video that was already loaded ran at {got} frames a second")
+    camera = False                                    # who has the player: Gallery drawings use the same one, and gallery_still counts those
     for e in evs:
-        if re.match(r"camera clip: no room, the still stays", e.text):
+        if re.match(r"camera (?:alert|player open)\b", e.text):
+            camera = True
+        elif re.match(r"gallery: (?:.*opens drawing|drawing \d+ )|arena: lent to Gallery picture|boot \(", e.text):
+            camera = False
+        if camera and re.match(r"camera clip: (?:no room|gave up after \d+ tries), the still stays", e.text):
             r.saw(e)
             stuck = e
         elif stuck and re.match(r"camera clip: (playing|\d+ frames shown)|perf .*camclip", e.text):
@@ -557,6 +599,47 @@ def mac_reach(evs, r):
                  "Puffs couldn't find the Mac on your Wi-Fi")
 
 
+@check("talk_memory")
+def talk_memory(evs, r, piece=300, free=900, minutes=10):
+    """After a talk, at rest, the memory it used is back in one piece. Seen 31 Dec: the largest piece shrank with every talk
+    and stayed small for as long as Puffs rested, with plenty free in all."""
+    for boot in _boots(evs):
+        talks, low, told = 0, None, False
+        for e in boot:
+            if e.text.startswith("live end:"):
+                talks, low, told = talks + 1, None, False
+            elif e.tick and talks:
+                if e.tick["stage"] == "awake":
+                    low = None
+                    continue
+                r.saw(e)
+                r.numbers[e.build] = f"largest piece {e.tick['pblk']} KB at rest after {talks} talks"
+                if e.tick["pblk"] >= piece or e.tick["psram"] < free:
+                    low = None
+                    continue
+                low = low or e
+                if not told and e.up - low.up >= minutes * 60:
+                    told = True
+                    r.hit(low, f"After {talks} talks the largest free piece stayed at {e.tick['pblk']} KB at rest, with {e.tick['psram']} KB free in all")
+    return r
+
+
+@check("talk_wifi")
+def talk_wifi(evs, r):
+    """Puffs never looks for or changes its access point from a talk's start to its end (31 Dec)."""
+    for boot in _boots(evs):
+        for e in boot:
+            m = re.match(r"live call: .*lasted (\d+) s", e.text)
+            if not m:
+                continue
+            r.saw(e)
+            for w in boot:       # its lines come in batches, 2 s or so apart: the edges of the talk don't count
+                if e.up - int(m[1]) + 2 < w.up < e.up - 2 and re.match(r"wifi: (moving from|joined|look .*result: moved)", w.text):
+                    r.hit(w, "Puffs changed its access point in the middle of a talk")
+                    break
+    return r
+
+
 @check("wifi")
 def wifi(evs, r, weak=-80):
     per, run = {}, None
@@ -665,9 +748,11 @@ def speed(evs, r):
 @check("face_speed")
 def face_speed(evs, r, slow=0.9):
     """Each face against the speed it was made for (every new face is measured on Puffs itself). The first loop
-    after a face comes on is left out: Puffs may still be copying it. Its size and settings are checked too."""
-    loops, fresh = {}, set()
+    after a face comes on is left out: Puffs may still be copying it. So is a loop the screen was dark in. Its size and settings are checked too."""
+    loops, fresh, lit = {}, set(), None
     for e in evs:
+        if re.match(r"panel (on|off)|wake$", e.text):
+            lit = e
         m = re.match(r"face ([\w-]+): art .*?shown at (\d+)%(.*)", e.text)
         if m:
             fresh.add(m[1])
@@ -679,6 +764,8 @@ def face_speed(evs, r, slow=0.9):
         m = re.match(r"pal: ([\w-]+) idle loop (\d+) ms \(target (\d+)\), (\d+) frames", e.text)
         if m and m[1] in fresh:
             fresh.discard(m[1])
+        elif m and lit and lit.boot == e.boot and e.up - lit.up <= int(m[2]) / 1000 + 2:
+            continue
         elif m and int(m[2]) and int(m[3]):
             loops.setdefault((e.build, m[1]), []).append((int(m[4]) * 1000 / int(m[2]), int(m[4]) * 1000 / int(m[3]), e))
     said = {}

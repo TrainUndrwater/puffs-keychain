@@ -24,7 +24,6 @@ class Logic(unittest.TestCase):
         subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-I", str(FW), "-o", str(so), str(FW / "live_logic.c")], check=True)
         cls.L = ctypes.CDLL(str(so))
         cls.L.live_wave_step.argtypes = [ctypes.POINTER(Wave), ctypes.c_longlong, ctypes.c_bool, ctypes.c_int, ctypes.c_int, ctypes.c_uint]
-        cls.L.live_repeat_due.restype = ctypes.c_bool
 
     def step(self, w, now, words=False, v=0, q=0, u=0):
         return self.L.live_wave_step(ctypes.byref(w), now, words, v, q, u)
@@ -60,14 +59,6 @@ class Logic(unittest.TestCase):
         self.assertEqual(self.step(w, 5000, words=True, u=1), 0)
         self.assertEqual(self.step(w, 20000, u=1), 0)   # never missed
 
-    def test_repeat_due_rules(self):
-        f = self.L.live_repeat_due
-        self.assertTrue(f(False, False, False, False))
-        self.assertFalse(f(True, False, False, False))    # a reply is running
-        self.assertFalse(f(False, True, False, False))    # the turn was answered
-        self.assertFalse(f(False, False, True, False))    # a lookup or drawing works on it
-        self.assertFalse(f(False, False, False, True))    # asked once since your last words
-
     def test_no_instructions_append_for_it(self):   # GPT-Live won't speak from one, and it can leak into the next turn
         for f in ("live.c", "live_logic.h", "live_chat.c"):
             self.assertNotIn("repeat_ask", read(f))
@@ -80,8 +71,7 @@ class Wired(unittest.TestCase):
         w = body(c, "static void wave_tick(void)")
         self.assertNotIn("nav_chat_live_wave();", w)          # no bubble from sound alone: it comes with its words
         self.assertIn("s_wave_due = true;", w)
-        self.assertIn("if (s_wave_due && !on_home) { s_wave_due = false; if (nav_chat_live_turn_none()) nav_chat_live_wave(); }", c)
-        self.assertIn("live_repeat_due(live_speaking(), s_answered, live_state() == LIVE_LOOKING, s_asked)", w)
+        self.assertIn("if (you && s_wave_due && !on_home) { s_wave_due = false; if (nav_chat_live_turn_none()) nav_chat_live_wave(); }", c)
         self.assertIn("again_start(!audio_incognito())", w)                   # words alone in Silent
         self.assertIn("nav_chat_live_line(LIVE_LOST_LINE);", w)   # the line down: one line, no bubble
         t = body(c, "void live_chat_tick(void)")
@@ -94,7 +84,6 @@ class Wired(unittest.TestCase):
         self.assertIn('snprintf(skip, sizeof(skip), "%d,%d", s_again_last[0], s_again_last[1]);', t)   # never the last two
         self.assertIn("voices_again_fetch(skip, !sound, words, sizeof(words), &num, &pcm)", t)
         self.assertIn("LIVE_AGAIN_TEXT", t)                                    # the voice has none: words only
-        self.assertLess(t.index("nav_chat_live_say(words);"), t.index("live_again_play(pcm, n, words)"))   # shown as said
         self.assertIn("if (s_again_off) live_again_stop();", t)               # your words came: it stops
         self.assertIn("heap_caps_free(pcm);", t)
         sp = body(l, "static void speaker_task(void *arg)")
@@ -102,8 +91,8 @@ class Wired(unittest.TestCase):
         self.assertIn("memcpy(out, s_again_pcm + pos, (size_t)k * 2);", sp)   # through the call's own speaker
         self.assertLess(sp.index("memcpy(out, s_again_pcm"), sp.index("if (s_spk_db > -55) atomic_store(&s_loud_at"))   # live_speaking(): the mic ignores it
         self.assertIn("atomic_store(&s_again_n, 0);       // a line left half-said", sp)
-        self.assertIn("session.thinking.append", body(l, "bool live_again_play(const int16_t *pcm, int n, const char *words)"))
-        f = body(v, "int voices_again_fetch(")
+        self.assertIn("session.thinking.append", body(l, "int live_again_said(int n)"))
+        f = body(v, "static int again_from_mac(")
         self.assertIn('"/live/again?voice=%s&skip=%s%s"', f)
         self.assertIn("memmove(buf, nl + 1, bytes);", f)
 

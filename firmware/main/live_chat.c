@@ -19,6 +19,7 @@
 #include "music.h"
 #include "nav.h"
 #include "sync.h"
+#include "talk_link.h"
 #include "talk.h"
 #include "ui_micro.h"
 #include "use_log.h"
@@ -55,12 +56,11 @@ static bool s_last_you, s_first_done;
 static live_wave_t s_wv;
 static bool s_wave_due;   // your voice ended with no words yet: the bubble (and its fold) waits for them
 static unsigned s_wave_empty, s_wave_old;   // bubbles left empty; words put in an earlier turn's bubble (both 0 now)
-static bool s_turn_words, s_asked, s_answered;   // words of yours this turn; Puffs asked again since your last words;
-                                                 // Puffs answered while it waited
-static volatile bool s_again_busy, s_again_off;  // a say-again line on its way or playing; your words came first
+static bool s_turn_words, s_asked;   // words of yours this turn; Puffs asked again since your last words
+static volatile bool s_again_busy, s_again_off;  // a say-again line on its way or playing; an answer or your words came first
 static int s_again_last[LIVE_AGAIN_SKIP] = { -1, -1 };
 
-// one say-again line: from the Mac in the call's voice (at random, never the last two), said through the call's speaker
+// one say-again line: from the Mac or the card (voices_again_fetch) in the call's voice (at random, never the last two), said through the call's speaker
 // and shown as Puffs' bubble; words alone in Silent or after a hang-up; LIVE_AGAIN_TEXT only if the voice has none
 static void again_task(void *arg)
 {
@@ -72,19 +72,23 @@ static void again_task(void *arg)
     int n = voices_again_fetch(skip, !sound, words, sizeof(words), &num, &pcm);
     if (n < 0 || !words[0]) snprintf(words, sizeof(words), "%s", LIVE_AGAIN_TEXT);
     bool said = false;
+    // looked at once more here, a second or so after the wait ran out: an answer or a lookup begun meanwhile has the turn,
+    // and then nothing is said, shown or told to GPT
+    if (!s_again_off && n > 0 && pcm && !(said = live_again_play(pcm, n))) s_again_off = true;
     if (!s_again_off) {
         nav_talk_home_open("say again");   // (from home with no words yet: Messages for the line)
         nav_chat_live_say(words);
         nav_chat_live_break();         // its own turn: what you say next is a new one
-        said = n > 0 && pcm && live_again_play(pcm, n, words);
-        while (said && live_again_playing()) {
-            if (s_again_off) live_again_stop();
-            vTaskDelay(pdMS_TO_TICKS(40));
-        }
         if (num >= 0) { s_again_last[1] = s_again_last[0]; s_again_last[0] = num; }
+    } else if (!said) s_asked = false;     // nothing was asked
+    while (said && live_again_playing()) {
+        if (s_again_off) live_again_stop();
+        vTaskDelay(pdMS_TO_TICKS(40));
     }
-    use_log("live words: none came for your turn in %d s; Puffs asked again (line %d, %s)", LIVE_WAVE_MISSED_MS / 1000, num,
-            s_again_off ? "your words came first" : said ? "said and shown" : "shown");
+    int heard = said ? live_again_said(n) : 0;   // GPT is told, if all of it was heard
+    use_log("live words: none came for your turn in %d s; Puffs asked again (line %d, %s, %d of %d ms heard)", LIVE_WAVE_MISSED_MS / 1000, num,
+            s_again_off ? "no: an answer or your words came" : said ? "said and shown" : "shown", heard, n > 0 ? n / 16 : 0);
+    voices_again_done(pcm);
     heap_caps_free(pcm);
     s_again_busy = false;
     vTaskDeleteWithCaps(NULL);
@@ -152,7 +156,7 @@ bool live_chat_press(const char *from)
     s_mus_at = 0;
     s_turns = (live_turns_t){ 0 };
     s_wv = (live_wave_t){ 0 };
-    s_turn_words = s_asked = s_answered = false;
+    s_turn_words = s_asked = false;
     s_you[0] = s_puffs[0] = 0;
     s_you_from = 0;
     s_talk_at = 0;
@@ -178,8 +182,9 @@ bool live_chat_stop(const char *who)
         use_log("tell puffs: %s again while the answer was awaited: nothing changes", who);
         return true;
     }
+    // Held for lost Wi-Fi, nothing can go out to be answered: Stop ends it at once
     // Stop on home before any words: the call just ends, the bar goes, home stays (27 Dec); nothing waits in Messages
-    if (s_on && !home_hold() && (live_stop_waits(s_sending, looking) || live_stop_sends(live_speaking(), s_sending, live_stop_fresh(v, q, s_puffs_at ? now_ms() - s_puffs_at : -1, live_kept_ms()), utt, yt, pt)) && live_finish()) {
+    if (s_on && !talk_link_holding() && !home_hold() && (live_stop_waits(s_sending, looking) || live_stop_sends(live_speaking(), s_sending, live_stop_fresh(v, q, s_puffs_at ? now_ms() - s_puffs_at : -1, live_kept_ms()), utt, yt, pt)) && live_finish()) {
         s_sending = true;
         s_send_at = s_send_first = now_ms();
         s_send_pt = pt;
@@ -203,7 +208,7 @@ void live_chat_again(void)
 
 static void turn_done(void)            // both sides of it into the history
 {
-    if (s_puffs[0]) nav_chat_end(s_you[0] ? s_you : "(not heard)", s_puffs);
+    if (s_puffs[0]) nav_chat_live_saved(s_you[0] ? s_you : "(not heard)", s_puffs);
     s_you[0] = s_puffs[0] = 0;
     s_you_from = 0;
 }
@@ -290,11 +295,8 @@ static void words_in(void)
         if (you) {
             s_mus_you = now_ms();
             s_turn_words = true; s_asked = false; s_again_off = true;   // its words came: no line, the row is text
-            // no bubble from sound alone:
-            // the voice message's fold runs now, as its words arrive (never into a Messages that isn't up yet)
-            if (s_wave_due && !on_home) { s_wave_due = false; if (nav_chat_live_turn_none()) nav_chat_live_wave(); }
         }
-        else { if (s_wave_due) s_answered = true; s_turn_words = false; }
+        else { s_wv.st = 0; s_again_off = true; s_turn_words = false; }   // Puffs answers: nothing was missed
         live_turn_t t = live_turn(&s_turns, you, now_ms());
         if (!you) live_turn_said(&s_turns, s_bit);
         if (!you && s_you[0] && !s_first_done) {   // the first answer begins: the first turn's words so far
@@ -312,6 +314,9 @@ static void words_in(void)
             if (s_bit[0] != ' ') strlcat(s_you, " ", sizeof(s_you));
             s_you_from = strlen(s_you);
         }
+        // no bubble from sound alone: the voice message's fold runs now, as its words arrive (never into a Messages that isn't up yet), and
+        // under the turn before it, which is over by here
+        if (you && s_wave_due && !on_home) { s_wave_due = false; if (nav_chat_live_turn_none()) nav_chat_live_wave(); }
         if (you) {
             if (!s_last_you && t == LIVE_TURN_MORE && s_you[0]) s_you_late++;
             if (t != LIVE_TURN_MORE || !s_you[0]) s_you_rows++;
@@ -344,14 +349,18 @@ static void wave_tick(void)
     if (up && s_wv.st == 1 && live_state() == LIVE_CONNECTING) s_wv.at = now;   // not up yet: your words are kept, none can come back
     live_wave_act_t a = live_wave_step(&s_wv, now, s_turn_words, v, q, u);
     if (a == LW_SHOW) {
-        if (!s_wave_due) s_answered = false;
         s_wave_due = true;   // the bubble comes with its words (words_in), never before them
-    } else if (a == LW_MISSED && s_wave_due) {
+    }
+    // A lookup or Puffs' answer at any moment of the wait: the turn was understood, so it is over for good, and a line on its
+    // way is let go. Looked at only as the 8 s ran out, a cough in a 14.8 s lookup got the line between the lookup's end and
+    // the answer's first word, over the answer (31 Dec)
+    if (up && live_answering()) { s_wv.st = 0; s_again_off = true; }
+    else if (a == LW_MISSED && s_wave_due) {
         s_wave_due = false;
         if (!up) {
             if (s_why[0]) nav_chat_live_line(LIVE_LOST_LINE);   // the call broke: nobody will ask
             else if (!s_asked && again_start(false)) s_asked = true;  // you hung up: the line in words only
-        } else if (!s_sending && live_repeat_due(live_speaking(), s_answered, live_state() == LIVE_LOOKING, s_asked)) {
+        } else if (!s_sending && !s_asked) {
             if (again_start(!audio_incognito())) s_asked = true;
         }
     }
@@ -374,6 +383,8 @@ void live_chat_tick(void)
         int64_t rx = live_rx_age_ms();
         call_link_t l = roam_call_link(sync_connected(), rssi, rx, st == LIVE_LISTENING || st == LIVE_LOOKING, lu, lq,
                                        lyt + lpt);
+        if (l == LINK_DROPPED && !talk_link_over()) l = LINK_OK;   // held: up to 10 s for it to come back (talk_hold_logic.h)
+        if (l == LINK_UNHEARD && (talk_link_holding() || talk_link_fresh())) l = LINK_OK;   // the words are kept, or on their way
         if (l != LINK_OK) {
             s_link_said = true;
             use_log("live link: %s at %d dBm, nothing in for %lld ms, %u said, %u heard", l == LINK_DROPPED ? "dropped" : "unheard",

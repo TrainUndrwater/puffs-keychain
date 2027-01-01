@@ -81,6 +81,7 @@ static lv_obj_t *ui_backdrop_create(ui_backdrop_t *b, lv_obj_t *p, int w)
     lv_obj_set_style_bg_opa(o, 255, 0); lv_obj_set_style_bg_color(o, lv_color_hex(0x85707D), 0); lv_obj_set_style_bg_grad_color(o, lv_color_hex(PUFFS_PURPLE_B), 0);
     lv_obj_set_style_bg_grad_dir(o, LV_GRAD_DIR_VER, 0); lv_obj_set_style_bg_main_stop(o, 100, 0); return o;
 }
+static void ui_sheet_title(lv_obj_t *o) {}   // its fade: test_sheet_title.py
 static const ui_back_t *BACK; static void ui_page_follow(lv_obj_t *p) {} static void ui_page_follow_back(lv_obj_t *p, const ui_back_t *b) { BACK = b; }
 static void ui_meas_scroll(lv_obj_t *o, const char *n) {} static void ui_meas_begin(const char *n) {} static void ui_meas_end(const char *n) {}
 static void ui_meas_tag(const char *a, const char *b) {}   // the tear meter (27 Dec): not measured here

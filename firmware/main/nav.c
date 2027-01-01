@@ -77,6 +77,8 @@ void mem_mark(const char *what);   // main.c: PSRAM audit line
 #include "ui_grow.h"
 #include "icon_sun.h"
 #include "bright_learn.h"
+#include "rest_level.h"
+#include "first_room.h"
 #include "esp_timer.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -84,9 +86,11 @@ void mem_mark(const char *what);   // main.c: PSRAM audit line
 #include <dirent.h>
 #include "power.h"
 #include "storage.h"
+#include "remind.h"
 #include "sync.h"
 #include "wifi_roam_logic.h"
 #include "mac_status.h"
+#include "mailcal.h"
 #include "live.h"
 #include "sheet_split_logic.h"   // "sheet messages: first frame N ms, then F fps" (28 Dec)
 #include "calm_call_logic.h"   // the Tell Puffs fold settling: the face's return and the older rows wait (28 Dec)
@@ -226,6 +230,13 @@ static void chat_pads_bottom(void)
     if (lv_obj_get_style_pad_bottom(s_chat_list, 0) != CHAT_PAD_BOTTOM_MIN) { lv_obj_set_style_pad_bottom(s_chat_list, CHAT_PAD_BOTTOM_MIN, 0); moved = true; }
     if (moved) lv_obj_update_layout(s_chat_list);
 }
+// A card taller than the free space in a talk (a place, the calendar, the weather) shows its top, under the status bar, and stays there: more words
+// of that answer, "Call ended" and the talk's end don't move it. Your next words, a newer card or your finger do (31 Dec)
+static lv_obj_t *s_talk_card;    // this talk's newest card: its row
+static lv_obj_t *s_card_row;     // the one held at its top
+static bool s_talk_place;        // and it is a place: back in view as the talk ends
+static bool s_card_held;
+static bool s_card_first;        // it came below your words, before Puffs' answer: that answer lets go of it
 // a row in view: its bottom just above the grabber, or its top at the top if it can't fit
 static void glide_rest(void);
 static void chat_show_row(lv_obj_t *row)
@@ -235,7 +246,10 @@ static void chat_show_row(lv_obj_t *row)
     lv_area_t a, L;
     lv_obj_get_coords(row, &a);
     lv_obj_get_coords(s_chat_list, &L);
-    int dy = !s_live_call && (a.y2 - a.y1) > H - CHAT_PAD_TOP_MIN - CHAT_PAD_BOTTOM_MIN   // (a call follows the words being said)
+    const bool tall = (a.y2 - a.y1) > H - CHAT_PAD_TOP_MIN - CHAT_PAD_BOTTOM_MIN && (!s_live_call || row == s_talk_card);   // (a call follows the words being said; a place's map shows whole, 31 Dec)
+    s_card_held = tall && s_live_call;
+    if (s_card_held) s_card_row = row;
+    int dy = tall
            ? (a.y1 - L.y1) - CHAT_PAD_TOP_MIN               // too tall: from its top
            : (a.y2 - L.y1) - (H - CHAT_PAD_BOTTOM_MIN);     // its bottom above the grabber
     int below = lv_obj_get_scroll_bottom(s_chat_list);
@@ -258,7 +272,7 @@ static void scroll_newest_ms(int ms)
                  : !chat_fully_out() ? "not scrolled (Messages not out: at the bottom when it opens)"
                  : voicechat_moving() && !live_busy() ? "not scrolled (voice chat moving: at the bottom)" : "scrolled";
     if (!ms || !chat_fully_out() || (voicechat_moving() && !live_busy())) return;
-    if (s_live_call) ui_glide_go_newest(s_chat_list, ms, LIVE_FLOAT_PX);   // the older ones are there at once
+    if (s_live_call && !s_card_held) ui_glide_go_newest(s_chat_list, ms, LIVE_FLOAT_PX);   // the older ones are there at once
     else ui_glide_go(s_chat_list, ms);
 }
 static void scroll_newest(void) { scroll_newest_ms(UI_MOTION_GLIDE_MS); }
@@ -520,6 +534,30 @@ static bool panel_live(const lv_obj_t *o)
 static EXT_RAM_BSS_ATTR ui_slide_t s_pp;
 static lv_obj_t *s_pp_of;         // the panel it is of; NULL: none
 static void panel_pic_begin(lv_obj_t *o);   // just before its first step, in or out
+// What draws a whole screen (an app's or Messages' picture as it closes, Music built) runs on the screen's own task, 12 KB of
+// stack, and the main loop (7 KB) waits for it: on the loop's own, Music left 1,000 bytes (30 Dec) and Messages with a place
+// card 224 (31 Dec). Not taken in a second (it can't be drawing then): here, as before. The caller holds no display lock
+static struct { void (*fn)(void *); void *arg; SemaphoreHandle_t done; } s_on_screen;   // the main loop's only
+static void on_screen_cb(void *u) { (void)u; s_on_screen.fn(s_on_screen.arg); xSemaphoreGive(s_on_screen.done); }
+void nav_on_screen_task(void (*fn)(void *), void *arg)
+{
+    static StaticSemaphore_t mem;
+    if (!strcmp(pcTaskGetName(NULL), "main")) {
+        if (!s_on_screen.done) s_on_screen.done = xSemaphoreCreateBinaryStatic(&mem);
+        xSemaphoreTake(s_on_screen.done, 0);
+        s_on_screen.fn = fn;
+        s_on_screen.arg = arg;
+        bsp_display_lock(-1);
+        const bool sent = lv_async_call(on_screen_cb, NULL) == LV_RESULT_OK;
+        bsp_display_unlock();
+        if (sent && xSemaphoreTake(s_on_screen.done, pdMS_TO_TICKS(1000))) return;
+        bsp_display_lock(-1);
+        const bool late = sent && lv_async_call_cancel(on_screen_cb, NULL) != LV_RESULT_OK;   // it got to it in between
+        bsp_display_unlock();
+        if (late) return;
+    }
+    fn(arg);
+}
 static void panel_pic_end(void);            // landed, or gone: the live screen shows
 // Music, opened from Messages, the chat stays where it was till Music has covered it
 // (it used to go at once: home showed for the slide), and a talk ended by the tap ends once Music is up.
@@ -2688,6 +2726,35 @@ static bool pal_wanted(int i)
     // on a failed allocation, holding the screen (the 6:27 and 6:37 freezes, 11 Dec)
     return s_pals_open && d <= 1;
 }
+// The small pictures a talk gave come back into one piece from PSRAM's top (31 Dec): one by one, 12.5 KB each beside a preview's 143, they
+// landed in whatever was free just then, and one kept 191 and 138 KB apart from there on. Given again, the piece goes whole. Display lock
+#define THUMB_BYTES (PAL_THUMB * PAL_THUMB * 2)
+static uint16_t *s_thumb_row;
+static int s_row_n, s_row_used;
+static bool thumb_in_row(int i) { return s_thumb_row && s_thumb[i] >= s_thumb_row && s_thumb[i] < s_thumb_row + s_row_n * (THUMB_BYTES / 2); }
+static void thumb_row_empty(void)   // nothing in it any more: back to the heap
+{
+    for (int i = 0; i < PALS_MAX; i++) if (thumb_in_row(i)) return;
+    heap_caps_free(s_thumb_row);
+    s_thumb_row = NULL;
+}
+static void thumb_drop(int i)
+{
+    if (!s_thumb[i]) return;
+    lv_image_cache_drop(&s_thumb_dsc[i]);
+    const bool row = thumb_in_row(i);
+    if (!row) heap_caps_free(s_thumb[i]);
+    s_thumb[i] = NULL;
+    if (row) thumb_row_empty();
+}
+static uint16_t *thumb_place(uint16_t *t)   // a new one: its place in the piece, or its own block as it is
+{
+    if (!s_thumb_row || s_row_used >= s_row_n) return t;
+    uint16_t *at = s_thumb_row + s_row_used++ * (THUMB_BYTES / 2);
+    memcpy(at, t, THUMB_BYTES);
+    heap_caps_free(t);
+    return at;
+}
 static void pal_prep_task(void *arg)
 {
     pal_job_t job;
@@ -2709,7 +2776,8 @@ static void pal_prep_task(void *arg)
             s_thumb_queued[job.i] = false;
             bool keep = t && job.i < PALS_N && !strcmp(PAL_DIR[job.i], job.dir);
             if (keep) {
-                if (s_thumb[job.i]) { lv_image_cache_drop(&s_thumb_dsc[job.i]); heap_caps_free(s_thumb[job.i]); }
+                t = thumb_place(t);   // (before the old one goes: the piece stays)
+                thumb_drop(job.i);
                 s_thumb[job.i] = t;
                 strlcpy(s_thumb_dir[job.i], job.dir, sizeof(s_thumb_dir[0]));
                 s_thumb_dsc[job.i] = (lv_image_dsc_t){
@@ -2826,22 +2894,75 @@ static void pal_q_make(void)
     xTaskCreatePinnedToCoreWithCaps(pal_prep_task, "palprep", 6144, NULL, 2, NULL, 1, MALLOC_CAP_SPIRAM);
 }
 static bool thumb_ok(int i) { return i >= 0 && i < PALS_N && s_thumb[i] && !strcmp(s_thumb_dir[i], PAL_DIR[i]); }
-// every pal's small picture, those still missing (after boot, and on each open: a new pal on the card)
-static void pal_thumbs_request(void)
+static void pal_thumb_ask(int i)
 {
     pal_q_make();
-    for (int i = 0; i < PALS_N; i++) {
-        if (thumb_ok(i) || s_thumb_queued[i]) continue;
-        pal_job_t job = { .i = i, .thumb = true };
-        strlcpy(job.dir, PAL_DIR[i], sizeof(job.dir));
-        if (xQueueSend(s_pal_q, &job, 0) == pdTRUE) s_thumb_queued[i] = true;
+    if (thumb_ok(i) || s_thumb_queued[i]) return;
+    pal_job_t job = { .i = i, .thumb = true };
+    strlcpy(job.dir, PAL_DIR[i], sizeof(job.dir));
+    if (xQueueSend(s_pal_q, &job, 0) == pdTRUE) s_thumb_queued[i] = true;
+}
+// every pal's small picture, those still missing (after boot, and on each open: a new pal on the card)
+static lv_timer_t *s_thumbs_back;   // a talk's are still to come back
+static void thumb_row_make(void)
+{
+    int n = 0;
+    for (int i = 0; i < PALS_N; i++) n += !thumb_ok(i) && !s_thumb_queued[i];
+    if (s_thumb_row || n < 2 || heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) < (size_t)n * THUMB_BYTES + PSRAM_ROOM_SPARE) return;   // (each its own, as before)
+    s_thumb_row = psram_top_alloc((size_t)n * THUMB_BYTES);
+    s_row_n = s_thumb_row ? n : 0;
+    s_row_used = 0;
+}
+static void pal_thumbs_request(void)
+{
+    if (s_thumbs_back) thumb_row_make();
+    for (int i = 0; i < PALS_N; i++) pal_thumb_ask(i);
+}
+// A talk short of room gets them (31 Dec: ~100 KB; one without the Mac went from 827 to 66 KB free on 30 Dec): all but the three Faces opens
+// on, the face in use and its neighbours. Back only after it, one at a time while nothing moves; opening Faces asks for them at once
+#define TALK_GIVE_UNDER (1152 * 1024)   // that talk's 761 KB, its first words' buffer now 122 KB bigger, and 256 KB left
+#define THUMB_BACK_MS   300
+#define THUMB_BACK_ROOM (256 * 1024)    // PSRAM's largest piece: a preview's 143 KB for a moment, never a failed ask
+static int s_thumbs_next;
+static bool s_row_tried;
+static void thumbs_back_cb(lv_timer_t *t)
+{
+    if (live_busy() || talk_busy() || !nav_still() || live_keep_held()) return;   // (the call's kept buffers are PSRAM's top till they go)
+    while (s_thumbs_next < PALS_N && (thumb_ok(s_thumbs_next) || s_thumb_queued[s_thumbs_next])) s_thumbs_next++;
+    if (s_thumbs_next >= PALS_N) { s_thumbs_back = NULL; lv_timer_delete(t); return; }
+    if (heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) < THUMB_BACK_ROOM) return;
+    if (!s_row_tried) thumb_row_make();
+    s_row_tried = true;
+    pal_thumb_ask(s_thumbs_next++);      // (each once: one the card hasn't is let be)
+}
+static void thumbs_back_later(void)
+{
+    s_thumbs_next = 0;
+    s_row_tried = false;
+    if (!s_thumbs_back) s_thumbs_back = lv_timer_create(thumbs_back_cb, THUMB_BACK_MS, NULL);
+}
+void nav_talk_give(void)   // display lock held; a talk is on (watch_warm_free)
+{
+    const size_t had = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+    if (s_pals_open || had >= TALK_GIVE_UNDER) return;
+    int at = 0, n = 0;
+    for (int i = 0; i < PALS_N; i++) if (!strcmp(sprites_face(), PAL_DIR[i])) at = i;   // (as pals_up)
+    for (int i = 0; i < PALS_MAX; i++) {
+        if (!s_thumb[i] || (!thumb_in_row(i) && i < PALS_N && (i == at || i == (at + 1) % PALS_N || i == (at + PALS_N - 1) % PALS_N))) continue;
+        thumb_drop(i);                   // (the piece goes whole: with another face since, one of the three may be in it)
+        n++;
     }
+    thumb_row_empty();                   // (made, and nothing in it yet)
+    if (!n) return;
+    thumbs_back_later();
+    use_log("talk: %d of Faces' small pictures given, %u KB; PSRAM free %u KB before", n, (unsigned)(n * PAL_THUMB * PAL_THUMB * 2 / 1024), (unsigned)(had / 1024));
 }
 static void pal_thumbs_boot(lv_timer_t *t)
 {
     (void)t;
     pals_scan();
-    pal_thumbs_request();
+    if (live_busy()) thumbs_back_later();   // a talk already: after it
+    else pal_thumbs_request();
 }
 static void pal_request(int i)
 {
@@ -3707,6 +3828,7 @@ static void chat_scroll_cb(lv_event_t *e)
     // Messages quiet: a glide or a scroll is one motion, one line at its end
     if (lv_event_get_code(e) == LV_EVENT_SCROLL_BEGIN) mm_begin(false);
     if (finger && s_mm.list) s_mm.finger = true;
+    if (finger) s_card_held = false;   // yours from here
     if (lv_event_get_code(e) == LV_EVENT_SCROLL_END) mm_end(false, s_mm.finger ? "scroll" : "glide");
     if (lv_event_get_code(e) == LV_EVENT_SCROLL && s_v[SHEET_CHAT] > 0) sprites_hold(SPRITES_HOLD_SHEET, true);   // Messages quiet: the face holds
     if (lv_event_get_code(e) == LV_EVENT_SCROLL && s_v[SHEET_CHAT] > 0) ui_frost_motion();   // and the glass keeps its blur
@@ -3960,6 +4082,7 @@ static void maybe_timestamp(void)
 // The pal's: left, dark grey. Each has its tail, shown when it ends a run.
 static lv_obj_t *bubble(const char *text, bool you)
 {
+    text += strspn(text, " \n");   // a talk's words come with a space before the first: no dent in the first line (31 Dec)
     lv_obj_t *row = chat_row(you ? KIND_YOU : KIND_PAL);
     lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(row, you ? LV_FLEX_ALIGN_END : LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_END);
@@ -4027,6 +4150,7 @@ static lv_obj_t *fmt_words(lv_obj_t *parent, const lv_font_t *f, lv_color_t c, i
 }
 static void pal_text(lv_obj_t *l, const char *text)
 {
+    text += strspn(text, " \n");   // (as bubble)
     lv_obj_t *b = lv_obj_get_parent(l);
     size_t n = cf_parse(text, s_fmt_buf, sizeof(s_fmt_buf), s_fmt_lines, FMT_LINES);
     uint32_t base = lv_obj_get_index(l) + 1;   // the lines go after the label (the typing dots, if still there, before)
@@ -4035,8 +4159,10 @@ static void pal_text(lv_obj_t *l, const char *text)
         if (strlen(text) < sizeof(s_fmt_buf)) {
             strcpy(s_fmt_buf, text);
             cf_strip(s_fmt_buf);
+            for (size_t e = strlen(s_fmt_buf); e && strchr(" \n\r\t", s_fmt_buf[e - 1]);) s_fmt_buf[--e] = 0;   // no empty lines under the words (31 Dec; only as shown: more may come after them)
             text = s_fmt_buf;
         }
+        lv_obj_remove_flag(l, LV_OBJ_FLAG_HIDDEN);   // ("Good news:" was a heading until the rest of its line came)
         fmt_set(l, text);
         return;
     }
@@ -4246,6 +4372,8 @@ static float s_live_rate, s_live_carry;  // characters per nav_tick (100 ms)
 // Puffs still speaks, but its words are never typed into a bubble and never tick.
 // Set by nav_chat_weather, in a call and in an ask; cleared when the next turn starts.
 static bool s_said_by_card;
+// its words are shown too, before and under it (a weather card stands in for them; 31 Dec: a place's took them off the screen)
+static bool card_with_words(const char *json) { return music_card_json(json) || place_is_json(json); }
 
 // --------------------------------------------------------- chat history
 //
@@ -4272,8 +4400,11 @@ static void chat_put_line(FILE *f, char kind, const char *text)
 
 static bool s_card_preview;   // (defined below)
 static void notes_flush(void);
+static bool s_card_json_first;
 static char *s_card_json;   // this answer's weather card, saved with it ("W <json>")
+static EXT_RAM_BSS_ATTR char s_card_line[64];   // the short line put before a place's card, saved with it ("L <line>", 31 Dec)
 
+static bool s_from_talk;   // the exchange being saved is a talk's: marked "G", and only those begin the next talk (earlier_logic.h, 31 Dec)
 static void chat_save(const char *you, const char *claude)
 {
     if (!storage_ready() || !you || !claude || !*claude || test_no_history()) return;
@@ -4281,11 +4412,15 @@ static void chat_save(const char *you, const char *claude)
     if (!f) return;
     fprintf(f, "T %lld\n", (long long)time(NULL));
     chat_put_line(f, 'Y', you);
+    if (s_from_talk) fputs("G\n", f);   // (older builds skip it)
+    if (s_card_json && s_card_line[0] && card_with_words(s_card_json)) chat_put_line(f, 'L', s_card_line);   // (older builds skip it)
+    if (s_card_json && s_card_json_first) chat_put_line(f, 'W', s_card_json);   // (it came before the answer)
     chat_put_line(f, 'C', claude);
-    if (s_card_json) chat_put_line(f, 'W', s_card_json);   // after a reboot it comes back as the card
+    if (s_card_json && !s_card_json_first) chat_put_line(f, 'W', s_card_json);   // after a reboot it comes back as the card
     fclose(f);
     free(s_card_json);
     s_card_json = NULL;
+    s_card_line[0] = 0;
 }
 
 static void chat_unescape(char *s)
@@ -4328,7 +4463,7 @@ static void stamp_text(time_t t, char *out, size_t n)
 #define CHAT_EX_SCAN    64               // exchange starts looked at in one read
 
 // One exchange of the file, its strings in the buffer it was read into (cut and unescaped in place)
-typedef struct { time_t t; char *you, *claude, *card; long at; } chat_ex_t;   // at: its "T " line, from buf's start
+typedef struct { time_t t; char *you, *claude, *card; long at; bool card_first; char *line; } chat_ex_t;   // at: its "T " line, from buf's start; line: the one before the card
 
 // The exchanges in buf (n bytes, NUL after them), oldest first, the newest `max` of them (max <= CHAT_EX_SCAN).
 // cut: buf starts mid-file, so its first exchange may be cut short and is skipped. Pure C (tests/host).
@@ -4356,13 +4491,15 @@ static int chat_parse(char *buf, size_t n, bool cut, chat_ex_t *out, int max)
             if (nl) *nl = 0;
             if (line[0] == 'Y' && line[1] == ' ') e.you = line + 2;
             if (line[0] == 'C' && line[1] == ' ') e.claude = line + 2;
-            if (line[0] == 'W' && line[1] == ' ') e.card = line + 2;
+            if (line[0] == 'L' && line[1] == ' ') e.line = line + 2;
+            if (line[0] == 'W' && line[1] == ' ') { e.card = line + 2; e.card_first = !e.claude; }
             line = nl ? nl + 1 : NULL;
         }
         if (!e.you || !e.claude) continue;
         chat_unescape(e.you);
         chat_unescape(e.claude);
         if (e.card) chat_unescape(e.card);
+        if (e.line) chat_unescape(e.line);
         if (max <= 0) continue;
         if (got == max) { memmove(out, out + 1, sizeof(out[0]) * (max - 1)); got--; }
         out[got++] = e;
@@ -4446,13 +4583,13 @@ static void chat_text_read(void)
     chat_ex_t ex[CHAT_FIRST_EX];
     int k = chat_parse(buf, n, from > 0, ex, CHAT_FIRST_EX);
     size_t need = 0;
-    for (int i = 0; i < k; i++) need += strlen(ex[i].you) + 1 + strlen(ex[i].claude) + 1 + (ex[i].card ? strlen(ex[i].card) + 1 : 0);
+    for (int i = 0; i < k; i++) need += strlen(ex[i].you) + 1 + strlen(ex[i].claude) + 1 + (ex[i].card ? strlen(ex[i].card) + 1 : 0) + (ex[i].line ? strlen(ex[i].line) + 1 : 0);
     char *mem = k ? heap_caps_malloc(need, MALLOC_CAP_SPIRAM) : NULL;
     if (mem) {
         char *w = mem;
         for (int i = 0; i < k; i++) {
-            char **s[3] = { &ex[i].you, &ex[i].claude, &ex[i].card };
-            for (int j = 0; j < 3; j++) {
+            char **s[4] = { &ex[i].you, &ex[i].claude, &ex[i].card, &ex[i].line };
+            for (int j = 0; j < 4; j++) {
                 if (!*s[j]) continue;
                 size_t l = strlen(*s[j]) + 1;
                 memcpy(w, *s[j], l);
@@ -4482,7 +4619,7 @@ static void chat_text_boot(lv_timer_t *t)
     chat_text_read();
 }
 
-// One exchange's rows at the end of the list (a timestamp first if stamp); returns how many, put in rows (3 at most)
+// One exchange's rows at the end of the list (a timestamp first if stamp); returns how many, put in rows (5 at most)
 static int chat_ex_rows(const chat_ex_t *e, bool stamp, lv_obj_t **rows)
 {
     int k = 0;
@@ -4498,16 +4635,34 @@ static int chat_ex_rows(const chat_ex_t *e, bool stamp, lv_obj_t **rows)
     }
     rows[k++] = lv_obj_get_parent(lv_obj_get_parent(bubble(e->you, true)));
     lv_obj_t *crow = NULL;
+    int said = -1;   // the answer's place in rows, with a card after it
     if (e->card) {   // a weather answer: the card again, as it was shown
+        if (card_with_words(e->card)) {   // a place, music: under its words, as in the talk
+            lv_obj_t *l = bubble("", false);
+            pal_text(l, e->claude);
+            said = k;
+            rows[k++] = lv_obj_get_parent(lv_obj_get_parent(l));
+        }
         crow = chat_row(KIND_CARD);
         if (!chat_card_create(crow, e->card)) { lv_obj_delete(crow); crow = NULL; }
+        else if (e->line && said >= 0) {   // its line, just above it (never without it)
+            rows[k] = lv_obj_get_parent(lv_obj_get_parent(bubble(e->line, false)));
+            lv_obj_move_to_index(rows[k++], lv_obj_get_index(crow));
+        }
     }
+    if (!crow && e->card && card_with_words(e->card)) return k;   // (its words are in)
     if (!crow) {
         lv_obj_t *l = bubble("", false);
         pal_text(l, e->claude);
         crow = lv_obj_get_parent(lv_obj_get_parent(l));
     }
     rows[k++] = crow;
+    if (e->card_first && said >= 0) {   // it was above the answer: the answer goes last
+        lv_obj_t *a = rows[said];
+        lv_obj_move_to_index(a, lv_obj_get_index(crow));
+        for (; said < k - 1; said++) rows[said] = rows[said + 1];
+        rows[k - 1] = a;
+    }
     return k;
 }
 
@@ -4559,7 +4714,7 @@ static void chat_fill_some(int budget)
         const chat_ex_t *e = &s_cf_ex[--s_cf.n];
         lv_obj_t *top = lv_obj_get_child(s_chat_list, 0);
         if (kind_of(top) == KIND_TIME && s_cf.top_t - e->t <= CHAT_CONV_GAP_MS / 1000) lv_obj_delete(top);   // one conversation: its stamp goes above this
-        lv_obj_t *rows[3];
+        lv_obj_t *rows[5];
         int k = chat_ex_rows(e, true, rows);   // the top one always has its stamp
         for (int i = 0; i < k; i++) lv_obj_move_to_index(rows[i], i);
         s_cf.top_t = e->t;
@@ -4655,7 +4810,7 @@ static void chat_restore_once(void)
     }
     if (n) lv_obj_clean(s_chat_list);   // the "hold the button" hint
     for (int i = 0; i < n; i++) {
-        lv_obj_t *rows[3];
+        lv_obj_t *rows[5];
         chat_ex_rows(&ex[i], i == 0 || ex[i].t - ex[i - 1].t > CHAT_CONV_GAP_MS / 1000, rows);
     }
     if (n) s_cf.top_t = ex[0].t;
@@ -4696,10 +4851,55 @@ static void make_room(void)
     s_card_going = false;
 }
 
+// A talk is over: the place's card it showed comes back into view whole, its top under the top fade, and stays there till the next talk (31 Dec:
+// two more turns had pushed it off, and the finger that went looking for it pulled Messages down). Not under a finger
+static void talk_card_back(void)
+{
+    lv_obj_t *row = s_talk_card;
+    s_talk_card = NULL;
+    if (s_card_held || !s_talk_place || !row || !lv_obj_is_valid(row)) return;   // (held: it is there)
+    for (lv_indev_t *i = lv_indev_get_next(NULL); i; i = lv_indev_get_next(i))
+        if (lv_indev_get_state(i) == LV_INDEV_STATE_PRESSED) return;
+    ui_glide_lift(s_chat_list);
+    lv_obj_update_layout(s_chat_list);
+    lv_area_t a, L;
+    lv_obj_get_coords(row, &a);
+    lv_obj_get_coords(s_chat_list, &L);
+    const int down = L.y1 + CHAT_PAD_TOP_MIN - a.y1;
+    if (down <= 0) return;   // in view, or they are reading older ones
+    s_card_held = true;
+    s_card_row = row;
+    lv_obj_scroll_by_bounded(s_chat_list, 0, down, LV_ANIM_OFF);
+}
+static bool card_seen(void)
+{
+    if (!s_card_row || !lv_obj_is_valid(s_card_row)) return false;
+    lv_area_t a, L;
+    lv_obj_get_coords(s_card_row, &a);
+    lv_obj_get_coords(s_chat_list, &L);
+    return a.y2 > L.y1 + CHAT_PAD_TOP_MIN && a.y1 < L.y2 - CHAT_PAD_BOTTOM_MIN;
+}
 static void follow(void)
 {
+    if (s_card_held && !card_seen()) s_card_held = false;   // (only while it is on the glass)
+    if (s_card_held) return;   // (a card shows its top)
     // follow along unless scrolled back (rows still gliding up aren't)
     if (lv_obj_get_scroll_bottom(s_chat_list) - ui_glide_off(s_chat_list) < 80) scroll_newest();
+}
+static void turn_newest(void)   // your new turn, a card, an answer to a turn: on to it wherever the list was, unless a finger has it
+{
+    s_card_held = false;
+    for (lv_indev_t *i = lv_indev_get_next(NULL); i; i = lv_indev_get_next(i))
+        if (lv_indev_get_state(i) == LV_INDEV_STATE_PRESSED && lv_indev_get_scroll_obj(i) == s_chat_list) return;
+    scroll_newest();
+}
+
+void nav_chat_grew(void)
+{
+    if (!s_live_call || s_card_held || chat_finger_scroll()) return;
+    lv_obj_update_layout(s_chat_list);
+    const int b = lv_obj_get_scroll_bottom(s_chat_list);
+    if (b > 0 && b < 160) lv_obj_scroll_by(s_chat_list, 0, -b, LV_ANIM_OFF);
 }
 
 static int s_live_sents;   // words of the reply on screen so far (ui_micro_text_shown ticks as more show)
@@ -4809,6 +5009,8 @@ static void start_reply(void)
     s_live_text[0] = 0;
     s_turn = TURN_REPLYING;
     s_reply_ms = esp_timer_get_time() / 1000;
+    if (s_live_call && s_card_first) turn_newest();   // (its card came before it)
+    s_card_first = false;
     follow();
 }
 static bool reply_held(void)   // Puffs' words wait: a weather ask's card may be a moment away
@@ -5653,6 +5855,8 @@ static bool card_make(const char *id, const char *title, const char *sub, const 
     lv_obj_set_style_bg_opa(c, LV_OPA_TRANSP, 0);
     lv_obj_set_x(c, CHAT_COL_X);   // the bubble's left edge on a Puffs bubble's
     lv_obj_add_flag(c, LV_OBJ_FLAG_EVENT_BUBBLE | LV_OBJ_FLAG_GESTURE_BUBBLE | LV_OBJ_FLAG_OVERFLOW_VISIBLE);   // (the tail sticks out)
+    lv_obj_add_event_cb(c, row_room_cb, LV_EVENT_REFR_EXT_DRAW_SIZE, NULL);   // drawn that far out, as its row: 0 cut the tail off, its corner square all the same (31 Dec)
+    lv_obj_refresh_ext_draw_size(c);
 
     // a Puffs reply's tail (22 Dec), bottom-left as a text bubble's: on the dark bubble (and a failure's
     // white one) this picture, behind it; once the picture is in, the tail is baked into the picture itself
@@ -5995,16 +6199,16 @@ int nav_chat_drawing_shows(const char *id)
     bsp_display_unlock();
     return r;
 }
-// Its reveal closed (cam_alert.c, by a tap, a swipe, sleep or a talk press): Messages at the drawing, over whatever was
-// showing (an app closes the standard way: nav_chat_open_over, pl_leave). The card stays where it landed, in time order
+// Its reveal closed by a finger (cam_alert.c): Messages, if that is what was under it, at the drawing. Home and any app stay as
+// they were, and nothing is done in a talk or while anything moves (31 Dec). The card stays where it landed, in time order
 // (22 Dec: moving it last after the call's rows lost it); it's brought into view there, and its picture is
 // decoded again by draw_tick's look once it's on the glass. Display lock held
 void nav_chat_drawing_closed(const char *id)
 {
     bsp_display_lock(-1);
     int k = camcard_find(id);
-    if (k >= 0 && s_camcards[k].drawing && s_camcards[k].clip && s_camcards[k].shown) {
-        if (s_v[SHEET_CHAT] < 1.0f || s_panel) nav_chat_open_over();
+    const bool stay = s_panel || s_v[SHEET_CHAT] < 1.0f || live_busy() || talk_busy() || nav_sheets_moving();
+    if (!stay && k >= 0 && s_camcards[k].drawing && s_camcards[k].clip && s_camcards[k].shown) {
         chat_pads_bottom();
         chat_show_row(lv_obj_get_parent(lv_obj_get_parent(s_camcards[k].clip)));
         use_log("drawing %s: full screen closed, Messages at it (%s)", id + 4, camcard_px(k) ? "its picture in" : "its picture coming");
@@ -6179,6 +6383,27 @@ void nav_chat_watch_pills_gone(void)
         if (its && lv_obj_has_flag(b, LV_OBJ_FLAG_CLICKABLE)) { lv_obj_delete(row); regroup(); break; }
     }
     bsp_display_unlock();
+}
+
+// A reminder put away anywhere else (Now, by voice, Clear all, its swipe) keeps no Snooze / Done in Messages (31 Dec).
+// A tapped answer stays, grey, as the record of it. Display lock held
+void nav_chat_reminders_gone(bool (*up)(const char *id))
+{
+    bool any = false;
+    for (int i = s_chat_list ? (int)lv_obj_get_child_count(s_chat_list) - 1 : -1; i >= 0; i--) {
+        lv_obj_t *row = lv_obj_get_child(s_chat_list, i);
+        if (kind_of(row) != KIND_ACT) continue;
+        lv_obj_t *b = lv_obj_get_child(row, 0);
+        const chat_pill_t *p = NULL;   // (the button's own user data is its tick's: ui_micro_answer_attach)
+        for (uint32_t k = b ? lv_obj_get_event_count(b) : 0; k-- && !p;) {
+            lv_event_dsc_t *d = lv_obj_get_event_dsc(b, k);
+            if (lv_event_dsc_get_cb(d) == chat_pill_cb) p = lv_event_dsc_get_user_data(d);
+        }
+        if (!p || !remind_id(p->id) || !lv_obj_has_flag(b, LV_OBJ_FLAG_CLICKABLE) || up(p->id)) continue;
+        lv_obj_delete(row);
+        any = true;
+    }
+    if (any) regroup();
 }
 
 void nav_chat_tap_inject(const char *id, const char *word)
@@ -6658,12 +6883,76 @@ static void chat_seed(int pairs)
         "You said the boat trip needs booking before Friday, and that Sam is bringing the life jackets and the lunch.",
         "Six minutes for a soft yolk, nine for a firm one. Start timing once the water is back at a rolling boil." };
     if (pairs > 20) pairs = 20;
+    if (pairs < 0) s_seed_rows[s_seed_n++] = lv_obj_get_parent(lv_obj_get_parent(bubble("Can you draw a happy fox in a meadow?", true)));   // what the practice's sample drawing shows
     for (int i = 0; i < pairs; i++) {
         s_seed_rows[s_seed_n++] = lv_obj_get_parent(lv_obj_get_parent(bubble(you[i % 3], true)));
         s_seed_rows[s_seed_n++] = lv_obj_get_parent(lv_obj_get_parent(bubble(pal[i % 3], false)));
     }
     regroup();
     scroll_newest();
+}
+
+static lv_obj_t *nav_chat_live_line_locked(const char *text);
+// "placetalk 1".."4", "0": a made-up talk through the talk's own row steps, in the open chat, its bar up (no mic, no network but its card's map,
+// no sound, nothing kept): 1 an older card for the same place, a question, the answer, its line and its card; 2 your next words, their wave
+// first; 3 the next answer; 4 the talk's end; 0 its rows out again (31 Dec)
+static lv_obj_t *s_ptalk_last;   // the row it began under
+static int s_ptalk_step, s_ptalk_added, s_ptalk_lent;   // exchanges it counted; room lent so none of the real ones goes for it
+static bool place_talk(int k)   // display lock held
+{
+    static const char CARD[] = "{\"place\":1,\"name\":\"Example Cafe\",\"addr\":\"1 Example Way\",\"hours\":\"Open until 9 PM\",\"map\":\"pe5a0000001\",\"chips\":[\"Cafe\"]}";
+    if (!nav_chat_open() || live_busy() || talk_busy() || (!s_ptalk_step && s_turn != TURN_NONE)) return false;
+    if (k && k != s_ptalk_step + 1) return false;
+    int was = s_chat_count;
+    if (k == 1) {
+        chat_restore_once();
+        s_ptalk_last = s_wait_clip ? NULL : lv_obj_get_child(s_chat_list, -1);   // (a waiting drawing stays under every new row: nothing would be after it, 31 Dec)
+        if (!s_ptalk_last) return false;
+        s_ptalk_added = 0;
+        s_ptalk_lent = s_chat_count > 4 ? 4 : 0;
+        s_chat_count -= s_ptalk_lent;
+        was = s_chat_count;
+        nav_chat_card_now(CARD);
+        nav_chat_live_break();
+        nav_chat_live_call(true);
+        voicechat_demo(true);
+        nav_chat_live_you("Where could we go after the museum?", false);
+        nav_chat_live_say("How about Example Cafe? It's close by, and it's open until nine tonight.");
+        live_flush();
+        nav_chat_live_draft("Here's the spot:");
+        s_card_preview = true;
+        nav_chat_live_card(CARD);
+        s_card_preview = false;
+    } else if (k == 2) {
+        s_turn = TURN_NONE;
+        nav_chat_live_wave();
+        nav_chat_live_you("Great, do they have", false);
+        nav_chat_live_you("Great, do they have hot chocolate for all of us?", false);
+    } else if (k == 3) {
+        nav_chat_live_say("They do, and it's a short walk from the museum.");
+        live_flush();
+    } else if (k == 4) {
+        voicechat_demo(false);
+        nav_chat_live_line_locked("Call ended");
+        nav_chat_live_call(false);
+    } else if (!k && s_ptalk_step) {
+        voicechat_demo(false);
+        if (s_live_call) nav_chat_live_call(false);
+        s_talk_card = s_card_row = NULL;
+        s_card_held = false;
+        s_you = s_you_dots = s_wave_you = s_live = s_live_dots = NULL;
+        s_tw_target[0] = 0;
+        lv_obj_t *wr = s_wait_clip ? lv_obj_get_parent(lv_obj_get_parent(s_wait_clip)) : NULL;   // a drawing asked for since: real, it stays
+        if (lv_obj_is_valid(s_ptalk_last))
+            for (lv_obj_t *o; (o = lv_obj_get_sibling(s_ptalk_last, 1)) && (o != wr || (o = lv_obj_get_sibling(wr, 1))); ) lv_obj_delete(o);
+        s_chat_count += s_ptalk_lent - s_ptalk_added;
+        was = s_chat_count;
+        regroup();
+        scroll_newest();
+    } else return false;
+    s_ptalk_added += s_chat_count - was;
+    s_ptalk_step = k;
+    return true;
 }
 
 // "face <name>" (26 Dec): a face shown on home to read its placement (its "face NAME: art ... shown at" line comes
@@ -6915,6 +7204,7 @@ static void tiles_watch(lv_timer_t *t)   // the made-up sheet went: the pal move
 {
     if (speaker_tiles_up()) return;
     lv_obj_remove_local_style_prop(lv_layer_top(), LV_STYLE_OPA, 0);
+    for (uint32_t i = 0; i < lv_obj_get_child_count(lv_layer_top()); i++) lv_obj_remove_local_style_prop(lv_obj_get_child(lv_layer_top(), i), LV_STYLE_OPA_LAYERED, 0);
     sprites_hold(HOLD_COVER, false);
     lv_timer_delete(t);
 }
@@ -6931,6 +7221,7 @@ static bool show_do(const char *what)
         const char *cmd = strchr(what, ':');
         if (!cmd || ms < 100 || ms > 20000) return false;
         cmd++;
+        if (!strncmp(cmd, FIRST_ROOM_CMD, sizeof(FIRST_ROOM_CMD) - 1)) return false;   // nothing to time, and its name stays out of the meter's lines
         bsp_display_lock(-1);
         bool ok = perf_meter_begin(cmd, ms);
         bsp_display_unlock();
@@ -6958,7 +7249,11 @@ static bool show_do(const char *what)
         if (sscanf(what + 7, "%d %d %d %d %d", &x0, &y0, &x1, &y1, &ms) != 5) return false;
         bsp_display_lock(-1); bool r = ui_fps_stroke(x0, y0, x1, y1, ms); bsp_display_unlock(); return r;
     }
+    if (!strncmp(what, REST_LEVEL_CMD, sizeof(REST_LEVEL_CMD) - 1)) return rest_level_cmd(what + sizeof(REST_LEVEL_CMD) - 1);   // no wake, no touch
+    if (!strncmp(what, FIRST_ROOM_CMD, sizeof(FIRST_ROOM_CMD) - 1)) { bool kept; return !first_room_cmd(what + sizeof(FIRST_ROOM_CMD) - 1, &kept); }
     if (!strncmp(what, "camera ", 7)) { watch_camera(what); return true; }   // the bridge: a camera alert, now (cam_alert.h)
+    if (!strncmp(what, "camseed ", 8)) return camapp_seed(atoi(what + 8));
+    if (!strncmp(what, "camlist ", 8)) return watch_cam_practice(atoi(what + 8));
     if (!strncmp(what, "alertseed", 9)) { watch_perf_seed(atoi(what + 9)); return true; }
     if (!strcmp(what, "alertpos")) { watch_perf_pos(); return true; }
     // the screen pass, no call: a voice message waiting for its words ("livewave"), its words ("livewords:<text>"), and
@@ -6999,6 +7294,10 @@ static bool show_do(const char *what)
     if (!strcmp(what, "talkbar 1") || !strcmp(what, "talkbar 0") || !strcmp(what, "talkdemo") ||
         !strcmp(what, "talkbar wave 0") || !strcmp(what, "talkbar wave 1") || !strcmp(what, "talkbar blur 0") ||
         !strcmp(what, "talkbar blur 1")) return tdemo_cmd(what);
+    if (!strcmp(what, "calagain")) return mailcal_look_again();   // its calendars, looked for again in Fastmail (mailcal.h)
+    if (!strncmp(what, "donetest ", 9)) return watch_done_practice(atoi(what + 9));
+    if (!strncmp(what, "callsim drop ", 13)) { int s = atoi(what + 13); return s >= 1 && s <= 20 && live_sim_drop(s); }   // Wi-Fi really off for s seconds in it
+    if (!strncmp(what, "callsim dead ", 13)) { int s = atoi(what + 13); return s >= 1 && s <= 20 && live_sim_dead(s); }   // the same, and its link never wakes up
     if (!strncmp(what, "callsim ", 8)) { int kb = atoi(what + 8); return kb >= 40 && kb <= 1000 && live_sim_start_full(3000, kb); }   // the same with slow memory squeezed to that
     if (!strcmp(what, "callsim")) return live_sim_start();   // a call's memory, silent, no network (27 Dec soak)
     if (!strcmp(what, "homeerr") || !strcmp(what, "homeerr long")) {   // (27 Dec) a failed call's line on home, for a
@@ -7051,6 +7350,7 @@ static bool show_do(const char *what)
         const int x = atoi(what + 9);
         bsp_display_lock(-1);
         speaker_tiles_cost(x);
+        for (uint32_t i = 0; i < lv_obj_get_child_count(lv_layer_top()); i++) lv_obj_set_style_opa_layered(lv_obj_get_child(lv_layer_top(), i), x & 8 ? 0 : LV_OPA_COVER, 0);   // (a screenshot draws the layer whatever its own opacity)
         lv_obj_set_style_opa(lv_layer_top(), x & 8 ? 0 : LV_OPA_COVER, 0);   // (never HIDDEN: a screen has no parent, taking that flag off it crashes. Back as the sheet goes: tiles_watch)
         bsp_display_unlock();
         use_log("tiles: without %d", x);
@@ -7092,6 +7392,7 @@ static bool show_do(const char *what)
         return true;
     }
     if (!strncmp(what, "chatseed", 8)) { bsp_display_lock(-1); chat_seed(atoi(what + 8)); bsp_display_unlock(); return true; }
+    if (!strncmp(what, "placetalk ", 10)) { bsp_display_lock(-1); const bool ok = place_talk(atoi(what + 10)); bsp_display_unlock(); return ok; }
     if (!strcmp(what, "weathercard")) {   // a made-up one, in Messages: its look on the glass itself
         bsp_display_lock(-1);
         const bool in = nav_chat_open();
@@ -7131,6 +7432,7 @@ static bool show_do(const char *what)
         audio_set_incognito(!strcmp(what, "quiet"));
         return true;
     }
+    if (!strncmp(what, "remindtest ", 11)) return remind_practice(atoi(what + 11));
     if (!strcmp(what, "alerts")) { nav_home(); watch_show_stack(); return true; }
     if (!strcmp(what, "now")) { nav_home(); bsp_display_lock(-1); watch_open_now(); bsp_display_unlock(); return true; }
     if (!strncmp(what, "nowseed ", 8)) { bsp_display_lock(-1); now_seed(atoi(what + 8)); bsp_display_unlock(); return true; }   // made-up cards; 0: the real ones
@@ -7277,7 +7579,7 @@ bool nav_show(const char *what)
     int held = lockwatch_mine();
     bool ok = show_do(what);
     int left = lockwatch_mine() - held;
-    if (left > 0) use_log("show %.12s: kept the display lock, given back", what);
+    if (left > 0) use_log("show %.9s: kept the display lock, given back", what);   // (9: no name after "firstroom")
     while (left-- > 0) bsp_display_unlock();
     return ok;
 }
@@ -7351,8 +7653,8 @@ void nav_chat_live_call(bool on)
     s_live_call = on;
     if (on) s_wave_you = NULL;   // an earlier call's voice message stays as it is (its words never came)
     if (!on) { reply_dots_end(); s_turn = TURN_NONE; }   // the call is over: no dots, no turn left open
-    if (on) scroll_newest();
-    else follow();                     // back down over the mic as the waveform goes
+    if (on) { s_talk_card = NULL; s_card_held = false; scroll_newest(); }
+    else { follow(); talk_card_back(); }   // back down over the mic as the waveform goes
     bool wait = s_tw_wait;
     bsp_display_unlock();
     if (on && !wait) nav_chat_live_open();   // from home: Messages waits for the first words (27 Dec)
@@ -7392,7 +7694,7 @@ void nav_chat_live_wave(void)
         s_turn = TURN_LISTENING;
         s_wave_you = s_you;
         chat_touched();
-        follow();
+        turn_newest();
         voicechat_wave_fold();   // out of the strip into it (Messages showing, and the memory there)
     }
     bsp_display_unlock();
@@ -7421,6 +7723,7 @@ static unsigned s_old_fills;
 unsigned nav_chat_live_old_fills(void) { unsigned n = s_old_fills; s_old_fills = 0; return n; }
 void nav_chat_live_you(const char *all, bool faint)
 {
+    all += strspn(all, " \n");   // (as bubble)
     bsp_display_lock(-1);
     if (s_turn == TURN_NONE && s_wave_you && lv_obj_is_valid(s_wave_you)) {   // a late transcript: its own row
         s_old_fills++;   // (never now: the bubble comes with its words)
@@ -7434,6 +7737,7 @@ void nav_chat_live_you(const char *all, bool faint)
         s_you = bubble("", true);
         s_turn = TURN_LISTENING;
         if (faint) { s_faint = s_you; live_look(s_you, LV_OPA_60); }
+        turn_newest();
     }
     bool waved = s_you && s_you == s_wave_you;
     if (s_you && waved) you_set(all);
@@ -7474,6 +7778,8 @@ void nav_chat_live_draft(const char *text)
     live_solid();
     reply_dots_end();   // what was said before it stays, as a message of its own (or the dots go)
     bubble(text, false);
+    const bool one = strlen(text) < sizeof(s_card_line) && !strchr(text, '\n');   // (an email's draft is several lines: never kept)
+    strcpy(s_card_line, one ? text : "");
     ui_micro_text_tick(true);
     s_last_msg_ms = esp_timer_get_time() / 1000;
     follow();
@@ -7508,11 +7814,11 @@ void nav_chat_live_card(const char *json)
     bsp_display_lock(-1);
     tw_puffs_shows("a card");
     if (s_turn == TURN_NONE) live_row();
-    s_turn = TURN_REPLYING;
+    if (s_turn != TURN_LISTENING) s_turn = TURN_REPLYING;   // (nav_chat_weather, once it has seen whose words it is under)
     live_solid();
     // the weather card is the whole answer: what was said before it ("Let me look") goes with the dots
-    // (nav_chat_weather deletes s_live); another card (music) keeps it as a message of its own
-    if (s_live && s_live_len && music_card_json(json)) reply_dots_end();
+    // (nav_chat_weather deletes s_live); another card (music, a place) keeps it as a message of its own
+    if (s_live && s_live_len && card_with_words(json)) reply_dots_end();
     nav_chat_weather(json);
     bsp_display_unlock();
 }
@@ -7544,6 +7850,24 @@ void nav_chat_flush(void)
     bsp_display_unlock();
 }
 
+// A talk's turn is over: into the history, and its rows stay as they are. nav_chat_end draws a turn it finds no row for, which put a second
+// copy of the question and the answer under a card, the card then above it all (31 Dec)
+void nav_chat_live_saved(const char *you, const char *claude)
+{
+    bsp_display_lock(-1);
+    s_from_talk = true;
+    chat_save(you, claude);
+    s_from_talk = false;
+    if (s_turn == TURN_REPLYING) {   // (your next words' row may be up already: it stays the turn)
+        nav_chat_mid_end();
+        s_turn = TURN_NONE;
+        s_said_by_card = false;
+        s_weather_ask = false;
+    }
+    notes_flush();
+    follow();
+    bsp_display_unlock();
+}
 void nav_chat_end(const char *you, const char *claude)
 {
     bsp_display_lock(-1);
@@ -7654,7 +7978,7 @@ void nav_chat_weather(const char *json)
         s_live = NULL;
         s_live_dots = NULL;
     }
-    if (s_turn != TURN_NONE && !music_card_json(json)) s_said_by_card = true;   // the rest of this turn's words: spoken only
+    if (s_turn != TURN_NONE && !card_with_words(json)) s_said_by_card = true;   // the rest of this turn's words: spoken only
     lv_obj_t *row = chat_row(KIND_CARD);
     lv_obj_t *card = chat_card_create(row, json);
     if (!card) lv_obj_delete(row);
@@ -7662,11 +7986,15 @@ void nav_chat_weather(const char *json)
         if (!s_card_preview) {   // an answer's card: kept with the answer in the history
             free(s_card_json);
             s_card_json = strdup(json);
-        }
+            s_card_json_first = s_live_call && s_turn == TURN_LISTENING;
+        } else s_card_line[0] = 0;   // (nor its line)
+        if (s_live_call) { s_talk_card = row; s_talk_place = place_is_json(json); }
+        s_card_first = s_turn == TURN_LISTENING;
         if (s_turn == TURN_LISTENING) s_turn = TURN_REPLYING;
         s_last_msg_ms = esp_timer_get_time() / 1000;
         regroup();
-        follow();
+        if (s_live_call) turn_newest();
+        else follow();
         chat_touched();
     }
     bsp_display_unlock();
@@ -7801,21 +8129,23 @@ bool nav_chat_ready_for_voice(void)
 static bool s_chat_timed_out;
 bool nav_chat_take_swiped_away(void) { bool t = s_chat_swiped; s_chat_swiped = false; return t; }
 bool nav_chat_take_timed_out(void) { bool t = s_chat_timed_out; s_chat_timed_out = false; return t; }
-static void chat_idle_tick(void)
+static bool chat_idle_tick(bool close)   // true: its minute is over (close: and it goes)
 {
     if (s_v[SHEET_CHAT] < 1.0f || s_drag == DRAG_CHAT || gp_spring_running(&s_v[SHEET_CHAT])) {
         if (s_v[SHEET_CHAT] <= 0) chat_touched();   // the clock starts when it opens
-        return;
+        return false;
     }
     if (talk_busy() || live_busy() || s_turn != TURN_NONE || s_handsfree || (s_live && s_live_shown < s_live_len)) {
         chat_touched();   // listening, replying or typing out: the minute starts after
-        return;
+        return false;
     }
-    if (esp_timer_get_time() / 1000 - s_chat_touch_at > CHAT_IDLE_MS) {
+    if (esp_timer_get_time() / 1000 - s_chat_touch_at <= CHAT_IDLE_MS) return false;
+    if (close) {
         ESP_LOGI("nav", "chat idle %d s: closing by itself", CHAT_IDLE_MS / 1000);
         s_chat_timed_out = true;   // closed by itself: no end chime (main)
         settle(SHEET_CHAT, false);
     }
+    return true;
 }
 
 // --------------------------------------------------------------- settings
@@ -8036,7 +8366,7 @@ static void voice_side_cb(lv_event_t *e)
 {
     bool gpt = (intptr_t)lv_event_get_user_data(e);
     if (gpt == voices_gpt()) return;
-    voices_ask_gpt(gpt);   // the Mac switches all of Puffs; the control moves once it says so
+    voices_ask_gpt(gpt);   // at once, the Mac off too; it is told when it answers
     voices_show();
 }
 #endif
@@ -8153,6 +8483,7 @@ static void m_title(lv_obj_t *pg, const char *text, bool back)
     lv_obj_set_size(h, 466, 64);
     lv_obj_set_style_margin_bottom(h, 14, 0);
     lv_obj_set_style_margin_top(h, 12, 0);   // clear of the status strip (17 Dec)
+    ui_sheet_title(h);
     if (back) {   // back one level: chevron and title, one big target (ui_press, shared)
         ui_back_button(h, &inter_bold_28, 0xF2F2F2, text, m_back_cb, NULL, NULL);
         return;
@@ -8565,7 +8896,7 @@ static void m_look(void)
 }
 static void m_ai(void)
 {
-    // AI: the one main switch, moved here from Voice (21 Dec). The Mac holds it (voices_ask_gpt)
+    // AI: the one main switch, moved here from Voice (21 Dec). Puffs holds it (voices_ask_gpt)
     lv_obj_t *r, *pg = s_mpage[MP_AI] = m_page();
     m_title(pg, "AI", true);
     for (int i = 0; i < 2; i++) {
@@ -8947,6 +9278,8 @@ static void notes_drag_cb(lv_event_t *e)
 // Easier (20 Dec: Messages was hard to drag down; the log showed runs of spring-backs, pulls
 // that let go short of half): the band takes the pill and the title area, and Messages closes past a third (a flick
 // projected past a third counts too). Messages only: every other app keeps past half.
+// 31 Dec: bubbles pass under the lower part of that band, and a slow drag from y 81 to 104 on a card meant the list (pulls to close
+// began at y 13 to 59). So from CHAT_PAD_TOP_MIN down, where bubbles are, it closes only with the list at its top.
 #define PD_CHAT_BAND 110
 // Every app: a pull that starts in the top strip, above any list (the status pill
 // and the grabber, y < PD_TOP_BAND = where the drawer's page starts), closes it however far its list is scrolled.
@@ -9031,7 +9364,7 @@ static void pull_down_tick(lv_timer_t *t)
         pd_find_scroller(s_pd.p0);
         if (s_pd.chat) {   // Messages: the top band only; the bubbles always scroll
             if (s_pd.p0.y >= PD_CHAT_BAND) { s_pd.mode = -1; return; }
-            s_pd.scroller = NULL;
+            s_pd.scroller = s_chat_list;
             s_pd.top = true;
         }
         return;
@@ -9040,7 +9373,7 @@ static void pull_down_tick(lv_timer_t *t)
         int dx = p.x - s_pd.p0.x, dy = p.y - s_pd.p0.y;
         if (LV_ABS(dx) < 8 && LV_ABS(dy) < 8) return;   // still a tap (LVGL's own scroll starts at 10)
         // false on a feel pad; a list scrolled down keeps it unless it started in the top strip (drag_pull_is_app)
-        bool top = s_pd.top && (!s_pd.scroller || drag_pull_is_app(s_pd.p0.y, s_pd.chat ? 0 : PD_TOP_BAND, true,
+        bool top = s_pd.top && (!s_pd.scroller || drag_pull_is_app(s_pd.p0.y, s_pd.chat ? CHAT_PAD_TOP_MIN : PD_TOP_BAND, true,
                                                                        lv_obj_get_scroll_y(s_pd.scroller)));
         bool still = s_pd.chat ? pd_chat_ok() : s_panel == s_pd.panel && !gallery_menu_up();   // (a push opened its menu: this finger has done its work)
         if (dy <= 0 || dy <= LV_ABS(dx) || !top || !still || ui_pager_dragging()) { s_pd.mode = -1; return; }
@@ -9113,29 +9446,14 @@ static void music_open_panel(void)   // display lock held
     go(s_music, LV_SCR_LOAD_ANIM_NONE);
 }
 void nav_open_music_locked(void) { music_open_panel(); }   // home's Sonos button (display lock held)
-static void open_music_cb(void *done) { music_open_panel(); xSemaphoreGive((SemaphoreHandle_t)done); }
-// From the main loop (Now playing is home while it plays) the screen's own task builds it, and the loop waits: built on the loop's
-// stack it left 1,000 bytes (30 Dec). Not taken in a second (it can't be drawing then): here, as before
-void nav_open_music(void)
+static void open_music_cb(void *u)
 {
-    static StaticSemaphore_t mem;
-    static SemaphoreHandle_t done;
-    if (!strcmp(pcTaskGetName(NULL), "main")) {
-        if (!done) done = xSemaphoreCreateBinaryStatic(&mem);
-        xSemaphoreTake(done, 0);
-        bsp_display_lock(-1);
-        const bool sent = lv_async_call(open_music_cb, done) == LV_RESULT_OK;
-        bsp_display_unlock();
-        if (sent && xSemaphoreTake(done, pdMS_TO_TICKS(1000))) return;
-        bsp_display_lock(-1);
-        const bool late = sent && lv_async_call_cancel(open_music_cb, done) != LV_RESULT_OK;   // it got to it in between
-        bsp_display_unlock();
-        if (late) return;
-    }
+    (void)u;
     bsp_display_lock(-1);
     music_open_panel();
     bsp_display_unlock();
 }
+void nav_open_music(void) { nav_on_screen_task(open_music_cb, NULL); }
 bool nav_music_open(void) { return s_music && s_panel == s_music; }
 bool nav_music_on_top(void)   // hw_volume.c: Music is up with nothing over it, so the side buttons are its volume
 {
@@ -9441,20 +9759,30 @@ static bool screens_should_close(int64_t idle_ms, bool open, bool busy, bool dra
 {
     return open && !busy && !dragging && idle_ms > CHAT_IDLE_MS;
 }
-static void screens_idle_tick(void)
+static bool screens_idle_tick(bool close)
 {
     int64_t now = esp_timer_get_time() / 1000;
     bool open = screens_open();
     if (!open || screens_busy()) s_screens_busy_at = now;   // the minute starts once it's open and quiet
     int64_t idle = LV_MIN((int64_t)lv_display_get_inactive_time(NULL), now - s_screens_busy_at);
     bool dragging = s_drag != DRAG_NONE || gp_spring_running(&s_v[SHEET_TRAY]);
-    if (!screens_should_close(idle, open, false, dragging)) return;
+    if (!screens_should_close(idle, open, false, dragging)) return false;
+    if (!close) return true;
     ESP_LOGI("nav", "screen idle %d s: back to the pal", CHAT_IDLE_MS / 1000);
     s_screens_busy_at = now;
     if (watch_active() && !watch_alerts_open()) watch_idle_close("idle minute");   // Watching: swipes itself up
     if (music_up_home()) music_to_now();          // Sonos playing: Music stays, on Now playing
     else if (s_panel) go(s_home, LV_SCR_LOAD_ANIM_NONE);   // the app leaves upward, as a swipe would
     if (s_v[SHEET_TRAY] > 0) settle(SHEET_TRAY, false);
+    return true;
+}
+static void idle_close(void *u)   // on the screen's task, and looked at again there: a finger or a press may have come first
+{
+    (void)u;
+    bsp_display_lock(-1);
+    chat_idle_tick(true);
+    screens_idle_tick(true);
+    bsp_display_unlock();
 }
 
 // The books' sweep, every tick: an app panel showing that the books don't allow (pl_may_show: not the open one, not the
@@ -9593,12 +9921,12 @@ void nav_tick(void)
     if (open && open->tick) open->tick();
     live_tick();
     you_pace_step();   // your words from home, a group at a time (27 Dec)
-    chat_idle_tick();
-    screens_idle_tick();
+    const bool chat_due = chat_idle_tick(false), screens_due = screens_idle_tick(false);
     home_picker_tick();
     music_panel_tick();
     sheets_tick();
     bsp_display_unlock();
+    if (chat_due || screens_due) nav_on_screen_task(idle_close, NULL);   // it draws a picture: never on this stack
 }
 
 void nav_close_extras(void)

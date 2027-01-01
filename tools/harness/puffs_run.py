@@ -5,6 +5,7 @@ no saves and nothing sent. A real touch stops it. It never runs from 9:30 PM to 
 This file decides whether now is a good time, keeps an install from starting in the middle (the lock file), and reads
 Puffs' log afterwards for PROOF that each screen really opened. A step with no proof is "no proof", never "passed".
 """
+import bisect
 import datetime as dt
 import json
 import os
@@ -44,8 +45,17 @@ def log_lines(one=None, days=7, now=None, places=PLACES):
         kept = [log.parent / f"battery-days/puffs-battery-{now.date() - dt.timedelta(days=d):%Y-%m-%d}.log" for d in range(days, -1, -1)]
         files = [f for f in (*kept, log) if f.is_file()]
         if files:
-            return in_order([f.read_text(errors="replace").splitlines() for f in files], (now.date() - dt.timedelta(days=days - 1)).isoformat())
+            return in_order([text for f in files if (text := _read(f)) is not None], (now.date() - dt.timedelta(days=days - 1)).isoformat())
     return None
+
+
+def _read(f):
+    """A day iCloud has moved off the Mac can't be read from the folder VM: go on without it, and say so."""
+    try:
+        return f.read_text(errors="replace").splitlines()
+    except OSError as e:
+        print(f"left out, can't be read now: {f.name} ({e.strerror})")
+        return None
 
 
 def in_order(texts, first=""):
@@ -80,6 +90,15 @@ def in_order(texts, first=""):
                 after = here if head[0][0] == 0 and here >= newest else own
             heads.append([after, newest, head])
             newest = max(newest, after or newest)
+    begins = sorted({s for s, up, _ in rest if up})          # +0s: its clock may still be UTC
+
+    def close(t):
+        i = bisect.bisect_left(begins, t)
+        return next((b for b in begins[max(0, i - 1):i + 1] if abs(b - t).total_seconds() < 60), None)
+
+    for h in heads:                                      # first lines filed late, away from the rest of their start: still UTC (30 Dec)
+        if h[0] and not close(h[0]):
+            h[0] = close(h[0] - dt.timedelta(hours=8)) or close(h[0] - dt.timedelta(hours=7)) or h[0]
     starts = {}                                          # start -> {line: uptime}
     for s in sorted(h[0] for h in heads if h[0]):
         if not starts or (s - max(starts)).total_seconds() > 4:

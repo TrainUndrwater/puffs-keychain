@@ -21,6 +21,9 @@ PRE = r"""
 #include "sonos_find_logic.h"
 STATUS_H
 static bool for_test(void) { return false; }   // (no silent test here: test_silent.py)
+static bool sd_first_waits(void) { return false; }   // (no room that starts by itself: test_start_on.py)
+static int first_left(void) { return 1; }
+static const char *sd_first_name(void) { return ""; }
 static atomic_llong s_test_order_ms, s_other_order_ms;
 #define FIND_ROOM_MAX 128
 #define FIND_QUERY_MAX 80

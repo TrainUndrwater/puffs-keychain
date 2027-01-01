@@ -1139,11 +1139,13 @@ static int32_t s_gw0, s_gh0, s_gw1, s_gh1;
 static void grow_exec(void *o, int32_t v)
 {
     lv_obj_set_size(o, s_gw0 + (s_gw1 - s_gw0) * v / 1000, s_gh0 + (s_gh1 - s_gh0) * v / 1000);
+    nav_chat_grew();
 }
 static void grow_done(lv_anim_t *a)
 {
     lv_obj_set_size(a->var, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
     if (a->var == s_grow) s_grow = NULL;
+    nav_chat_grew();   // (words that came meanwhile)
 }
 static void grow_del_cb(lv_event_t *e)
 {

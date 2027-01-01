@@ -91,6 +91,26 @@ static void tail(char *out, size_t n, const char *from)   // from here to the en
 static const char *const MAC_ONLY[] = { "mail", "email", "emails", "e-mail", "inbox", "calendar", "meeting", "meetings",
     "appointment", "schedule", "camera", "cameras", "video", "doorbell", "note", "notes", "list", "lists", "remind",
     "reminder", "remember", "contact", "contacts", "phone number", "address", "birthday", "watch", "draft", "send", NULL };
+// "Remind me to...", "set a timer", "how long is left on the timer": Puffs' own (remind.h)
+bool lt_reminder(const char *words)
+{
+    static const char *const MAIL[] = { "mail", "email", "emails", "e-mail", "inbox", NULL };
+    static const char *const ONE[] = { "timer", "timers", "alarm", "alarms", NULL };
+    static const char *const SET[] = { "set", "start", "make", "add", "create", "put", "cancel", "stop", "give me", "timer for", "alarm for", "my", NULL };
+    static const char *const ASKS[] = { "what", "who", "where", "when", "how", "why", "which", "if", NULL };   // "remind me what I said": not one
+    char s[512];
+    lower(s, sizeof(s), words ? words : "");
+    const char *p = word(s, "remind me");
+    if (!p) p = word(s, "remind us");
+    if (p) {
+        p += 9 + strspn(p + 9, " ,");
+        for (const char *const *w = ASKS; *w; w++) if (word(p, *w) == p) return false;
+        return true;
+    }
+    if (word(s, "reminder") || word(s, "reminders")) return !any(s, MAIL);
+    static const char *const LEFT[] = { "left", "how long", "how much", "do i have", "any timers", "running", "are set", "is set", "delete", "remove", "turn off", NULL };
+    return any(s, ONE) && (any(s, SET) || any(s, LEFT));
+}
 static const char *const MUSIC[] = { "music", "song", "songs", "track", "play", "playing", "pause", "resume", "skip",
     "louder", "quieter", "softer", "volume", "sonos", "speaker", "speakers", "playlist", "album", "turn it up",
     "turn it down", NULL };

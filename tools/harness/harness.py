@@ -68,7 +68,7 @@ def judge(bug, logs, build, book, puffs, since="", known=None):
             recent.append({"at": h[0], "build": h[1], "what": h[2], "times": 1})
     return {"id": bug["id"], "group": bug["group"], "title": bug["title"], "felt": bug["felt"], "dates": bug["dates"], "state": state,
             "hits": len(here), "earlier": len(hits) - len(here), "seen": seen, "recent": recent[:5], "fresh": sorted({h[2] for h in fresh}),
-            "last": hits[-1][0] if hits else "", "numbers": [logs[c].numbers[build] for c in bug["logs"] if build in logs[c].numbers],
+            "marks": sorted({k for c in bug["logs"] for k in logs[c].marks}), "last": hits[-1][0] if hits else "", "numbers": [logs[c].numbers[build] for c in bug["logs"] if build in logs[c].numbers],
             "tests": {"passed": passed, "failed": [t["name"] for t in failed], "total": len(tests)},
             "gap": bug.get("gap", ""), "every": bug.get("every", False), "puffs": [dict(steps[s], id=s) for s in bug.get("puffs", []) if s in steps]}
 
@@ -102,6 +102,8 @@ def report(out, log, mac, book, puffs, now=None, save=True, until=None, mac_side
                      "couldnt": [t["name"] for t in files if t["state"] == "couldn't run"]},
            "puffs": puffs or {"ran": False, "why": "not run yet"}}
     book_of = issues.update(issues.load(out), res)
+    for r in rows:
+        r.pop("marks")                                   # addresses: for the issue log and the evidence, not for the page
     for r in rows:                                       # a new build is not a cure: open until the issue log closes it
         i = book_of.get(r["id"])
         r["carried"] = bool(i and i["status"] != "closed" and r["state"] != "problem")
@@ -110,7 +112,7 @@ def report(out, log, mac, book, puffs, now=None, save=True, until=None, mac_side
     res["count"] = {s: sum(r["state"] == s for r in rows) for s in STATES}
     res["better"] = [i["id"] for i in book_of.values() if i.get("closed") == res["at"]]
     res["worse"] = [i["id"] for i in book_of.values() if i["status"] == "new"]
-    res["issues"] = list(book_of.values())
+    res["issues"] = [{k: v for k, v in i.items() if k != "marks"} for i in book_of.values()]
     res["trends"] = trends.page(kept)
     res["missed"] = missed(hist, now)
     if save:

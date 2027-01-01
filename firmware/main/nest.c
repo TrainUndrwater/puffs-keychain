@@ -9,6 +9,7 @@
 #include "cJSON.h"
 #include "cam_alert_logic.h"
 #include "camplay.h"
+#include "cam_own.h"     // muted? and a row for what was held back
 #include "cam_alert.h"   // cam_alert_make_room_long: the face lets go for a picture (27 Dec)
 #include "bigbuf.h"
 #include "sprites.h"
@@ -30,6 +31,7 @@
 #include "live_kit.h"
 #include "live_kit_logic.h"
 #include "mac_status.h"
+#include "month_count.h"
 #include "mbedtls/base64.h"
 #include "mbedtls/sha1.h"
 #include "nest_logic.h"
@@ -502,9 +504,11 @@ static void look(const char *where, bool chime, const uint8_t *jpg, int n, nest_
                 size_t o = 0;
                 ok = !mbedtls_base64_encode(chunk, sizeof(chunk), &o, jpg + i, n - i < 768 ? n - i : 768) && put(c, (char *)chunk, o) && !busy();
             }
-            if (ok && put(c, tail, strlen(tail)) && esp_http_client_fetch_headers(c) >= 0) status = esp_http_client_get_status_code(c);
+            const bool sent = ok && put(c, tail, strlen(tail));
+            if (sent && esp_http_client_fetch_headers(c) >= 0) status = esp_http_client_get_status_code(c);
             while (status == 200 && in < BUF - 1 && (k = esp_http_client_read(c, s_buf + in, BUF - 1 - in)) > 0) in += k;
             s_buf[in] = 0;
+            month_asked(sent, status, s_buf, in, (int)strlen(body) / 4 + MO_IN_PICTURE, 200);
         }
         if (c) esp_http_client_cleanup(c);
     }
@@ -540,6 +544,15 @@ static bool held_back(const alert_t *a)   // nothing is said until its picture w
     return s_kit.deliveries_only || (nest_people_only(&s_kit, a->e.device) && !a->e.chime);
 }
 
+static bool muted(const nest_event_t *e)   // on Puffs or on the Mac, whichever was last (cam_own.h). Asked again at the end, as the Mac does
+{
+    uint8_t sum[20];
+    char key[12];
+    mbedtls_sha1((const unsigned char *)e->device, strlen(e->device), sum);
+    nest_id(sum, key);
+    return cam_own_quiet(key);
+}
+
 static void finish(const alert_t *a)   // the words are up already: its picture, then OpenAI's line
 {
     const char *where = nest_where(&s_kit, a->e.device);
@@ -553,13 +566,19 @@ static void finish(const alert_t *a)   // the words are up already: its picture,
     time_t t = time(NULL);
     struct tm lt;
     localtime_r(&t, &lt);
-    if (jpg && !give_up() && nest_may_look(&s_limits, a->cam, now_ms(), lt.tm_yday, a->e.chime || people)) look(where, a->e.chime, jpg, n, &said);
+    if (jpg && !give_up() && !muted(&a->e) && nest_may_look(&s_limits, a->cam, now_ms(), lt.tm_yday, a->e.chime || people)) look(where, a->e.chime, jpg, n, &said);
     heap_caps_free(jpg);
     char plain[48];
     nest_plain(plain, sizeof(plain), where, a->e.chime);
     nest_verdict_t v = nest_decide(&said, a->e.person, a->e.chime, s_kit.deliveries_only, people);
-    if (v == NEST_TAKE_BACK) watch_cam_local_drop(a->id);
-    else {
+    const bool off = muted(&a->e);
+    if (off) v = NEST_TAKE_BACK;
+    if (v == NEST_TAKE_BACK) {
+        watch_cam_local_drop(a->id);
+        // only "deliveries only" held it back: no alert, but it did happen (the Mac lists it too)
+        nest_verdict_t all = s_kit.deliveries_only && !off ? nest_decide(&said, a->e.person, a->e.chime, false, people) : NEST_TAKE_BACK;
+        if (all != NEST_TAKE_BACK) cam_own_seen(a->id, where, all == NEST_SHOW ? said.line : plain, a->e.at ? a->e.at : t, true);
+    } else {
         if (held) watch_cam_local(a->id, where, v == NEST_SHOW ? said.line : plain, a->e.at, true);
         if (v == NEST_SHOW || held || !pic) watch_cam_local_more(a->id, v == NEST_SHOW ? said.line : NULL, pic);
     }
@@ -590,7 +609,7 @@ static void take_events(esp_http_client_handle_t c)   // s_buf: a pull's answer
                 a->in = now_ms();
                 a->cam = -1;
                 for (int i = 0; i < s_kit.cams; i++) if (!strcmp(s_kit.cam[i].device, a->e.device)) a->cam = i;
-                if (!seen(a->id) && !watch_cam_known(a->id)) n++;
+                if (!seen(a->id) && !watch_cam_known(a->id) && !muted(&a->e)) n++;
             }
         }
         heap_caps_free(txt);
@@ -672,6 +691,12 @@ void nest_start(void)
 bool nest_light(int64_t unheard)
 {
     return nest_light_ok(atomic_load(&s_have) && !atomic_load(&s_signin_bad), now_ms(), atomic_load(&s_heard), &s_try, unheard);
+}
+
+bool nest_hearing(void)
+{
+    const int64_t h = atomic_load(&s_heard);
+    return h && now_ms() - h < NEST_HEARD_MS;
 }
 
 void nest_make_room(void)

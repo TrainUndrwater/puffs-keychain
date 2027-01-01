@@ -76,7 +76,7 @@ void *psram_malloc_if_room(size_t n, size_t spare) { return heap_caps_get_larges
 #include <stdarg.h>
 static bool s_say; void use_log(const char *f, ...) { if (!s_say) return; va_list a; va_start(a, f); printf("log "); vprintf(f, a); puts(""); va_end(a); }
 static int bsp_display_lock(int t) { return 0; } static void bsp_display_unlock(void) {}
-enum { SHEET_TRAY, SHEET_CHAT }; static float s_v[2] = { 0, 1 }; static lv_obj_t *s_panel, *s_chat_sheet, *s_chat_list, *s_live;
+enum { SHEET_TRAY, SHEET_CHAT }; static float s_v[2] = { 0, 1 }; static bool s_sheets_move; static bool nav_sheets_moving(void) { return s_sheets_move; } static lv_obj_t *s_gallery, *s_panel, *s_chat_sheet, *s_chat_list, *s_live;
 static bool s_live_call; static int s_bubble_r, s_chat_count; static int64_t s_last_msg_ms; static lv_font_t s_chat_font; static lv_image_dsc_t s_tail_dsc[2];
 static enum { TURN_NONE, TURN_LISTENING, TURN_REPLYING } s_turn; static int s_live_shown, s_live_len; static bool s_card_going;
 static bool sheet_open(int w) { return s_v[w] > 0.5f; } static bool nav_chat_open(void) { return s_v[SHEET_CHAT] > 0; } static void nav_chat_open_over(void) { s_v[SHEET_CHAT] = 1; }
@@ -87,7 +87,7 @@ static bool ui_frost_moving(void) { return false; } static void ui_backdrop_text
 static void you_pace_flush(void) {} static void tw_puffs_shows(const char *w) {} static void chat_restore_once(void) {} static void make_room(void) {}
 static bool live_busy(void) { return s_live_call; } static bool talk_busy(void) { return false; } static bool storage_ready(void) { return true; }
 static void place_cards_release(void) {} static void gallery_talk_mine_room(void) {} static void watch_warm_free(void) {} static void watch_camera_prefetch(const char *id) {} static void watch_open_camera(const char *a, const char *b, const char *c) {}
-static void camplay_stop(lv_obj_t *o) {} static void ui_status_drawing(bool b) {} static void live_draw_landed(const char *s, bool ok, bool fell) {} static void gallery_talk_look(void) {} static void gallery_talk_count(int w) {} enum { GT_AGAIN };
+static void call_mem_draw(bool on) { (void)on; } static void camplay_stop(lv_obj_t *o) {} static void ui_status_drawing(bool b) {} static void live_draw_landed(const char *s, bool ok, bool fell) {} static void gallery_talk_look(void) {} static void gallery_talk_count(int w) {} enum { GT_AGAIN };
 static void gallery_talk_bubble_was(int ms, bool swapped) {}
 static uint32_t gallery_call_drawing(void) { return 0; } static void gallery_seen(uint32_t id, bool o) {}
 static uint32_t s_gal; static void gal_path(uint32_t id, char *p, size_t n) { snprintf(p, n, "g%u.jpg", (unsigned)id); }
@@ -190,7 +190,7 @@ def source(fw=FW):
     code += "#undef CHAT_PAD_BOTTOM_MIN\n#define CHAT_PAD_BOTTOM_MIN 78\n" + one("enum { KIND_NONE") + "static lv_obj_t *s_wait_clip;\n"
     code += f("static lv_obj_t *label(") + f("static lv_obj_t *box(") + cut(n, "static int chat_span(void)", "static void glide_rest(void);")
     code += f("static void chat_show_row(lv_obj_t *row)") + "static const char *s_scroll_why;\n" + f("static void scroll_newest_ms(int ms)")
-    code += "static void scroll_newest(void) { scroll_newest_ms(300); }\n" + f("static void follow(void)")
+    code += "static void scroll_newest(void) { scroll_newest_ms(300); }\n" + (f("static bool card_seen(void)") if "static bool card_seen(void)" in n else "") + f("static void follow(void)")
     code += cut(n, "static float s_tail_lap", "// a row's user data: its kind")
     code += one("static int kind_of(lv_obj_t *o) {") + f("static void regroup(void)") + one("static void row_room_cb(") + f("static lv_obj_t *chat_row(") + f("static void maybe_timestamp(void)") + f("static lv_obj_t *bubble(")
     code += "static void reply_dots_end(void) { s_live = NULL; }\nvoid draw_card_tap(const char *id); void draw_card_reveal(const char *id); bool draw_card_reloads(const char *id); int nav_chat_bubble_r(void);\n"

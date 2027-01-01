@@ -143,7 +143,11 @@ struct PanelView: View {
                 Text("OpenAI").tag("gpt")
             }
             .pickerStyle(.segmented).labelsHidden()
-            .disabled(!m.gpt_ready && m.now == "claude")
+            .disabled(m.off == true || m.sending != nil || (!m.gpt_ready && m.now == "claude"))
+            if let note = m.note {
+                Text(note).font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if !m.gpt_ready {
                 Text(bridge.health?.panel?.needs.isEmpty == false ? "OpenAI needs notes, mail and cameras on, under What OpenAI can see."
                      : "OpenAI isn't set up on this Mac yet.")

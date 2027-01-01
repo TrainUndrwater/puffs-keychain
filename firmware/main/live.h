@@ -30,27 +30,39 @@ live_state_t live_state(void);
 int live_mem_state(void);             // for who may take fast memory: live_state, a practice call counted as live
 #if CONFIG_PUFFS_LIVE_VOICE
 void live_you_said(char *out, size_t n);   // your latest words, in a call Puffs hears itself; "" with none
+unsigned live_your_turn(char *out, size_t n, int64_t *at);   // the same, which turn of yours it is, and when that began (ms up; 0: none)
 bool live_busy(void);                 // from the start until everything it used is given back
 bool live_sim_start_for(int ms);       // ...held this long, or till live_stop
 bool live_sim_start_full(int ms, int leave_kb);   // ...with slow memory taken down to leave_kb meanwhile (0: as it is)
+bool live_sim_drop(int s);             // "callsim drop 5": ...with Wi-Fi really off for s seconds in it (talk_link.h)
+bool live_sim_dead(int s);             // "callsim dead 2": ...and the talk's link stays dead after it: a new one is made, for real but for OpenAI
 bool live_sim_start(void);            // "callsim": a call's memory, silent, no network (false: busy)
 bool live_keep_free(void);            // not in a call: the call's kept buffers (~176 KB) back to the heap (true: freed)
+bool live_keep_held(void);            // they are still held
 void live_keep_tick(void);            // every few s (mem_rescue): the kept buffers back LIVE_KEEP_GRACE_MS after a call
 void live_draw_landed(const char *subject, bool ok, bool from_words);   // a drawing landed (or failed for good): in a call, GPT is told (no reply asked)
 bool live_on_puffs(void);             // Puffs runs this call: it started it, or carries it on without the Mac
+const char *live_about_alert(void);   // the alert this call is about (not a camera video), or ""
 bool live_solo(void);                 // this call was started by Puffs itself: the Mac was off (live_kit.h)
 // A POST to OpenAI with the kept key, the calls' own client (TLS checked against the bundle, never redirected, the
 // header line zeroed at once): a drawing uses it too (draw.c). An esp_http_client_handle_t, or NULL
 struct esp_http_client;
+// (NULL at the month's limit too, month_logic.h: as when OpenAI can't be reached)
 struct esp_http_client *live_openai_post(const char *url, const char *key, int timeout_ms);
+void live_door_tick(void);   // the main loop: OpenAI's certificates gone through ahead, in a quiet moment (live_kit_logic.h)
+struct esp_http_client *live_openai_step(const char *url, const char *key, int timeout_ms);   // the same, connecting step by step: esp_http_client_open is called again while it says ESP_ERR_HTTP_EAGAIN
+void live_place_after(const char *json, bool named_only);   // a place's card, in a call Puffs runs itself: under the words that name it (place_after_logic.h)
 void live_show_card(const char *json);   // any task, in a call: a weather card for Messages (live_card hands it on)
 void live_show_draft(const char *text);   // any task, in a call: an email draft Puffs saved, whole, for Messages (live_draft)
 void live_show_line(const char *text);    // any task, in a call: one line in Messages, whatever GPT says (live_saved)
 void live_show_text(const char *md);     // any task, in a call: a list for Messages (show_text; live_text hands it on)
 #else
 static inline bool live_busy(void) { return false; }
+static inline bool live_sim_drop(int s) { (void)s; return false; }
+static inline bool live_sim_dead(int s) { (void)s; return false; }
 static inline bool live_sim_start(void) { return false; }
 static inline bool live_keep_free(void) { return false; }
+static inline bool live_keep_held(void) { return false; }
 static inline void live_keep_tick(void) {}
 static inline void live_draw_landed(const char *subject, bool ok, bool from_words) { (void)subject; (void)ok; (void)from_words; }
 static inline bool live_on_puffs(void) { return false; }
@@ -62,7 +74,9 @@ void live_why(char *out, size_t n);
 // when nothing yet), and ending the call for a lost link with its line for the screen
 int64_t live_rx_age_ms(void);
 void live_link_lost(const char *line);   // after LIVE_ENDED: why, in words for the screen ("" if you hung up)
-bool live_again_play(const int16_t *pcm, int n, const char *words);   // in a call: a say-again line through its speaker
+bool live_answering(void);       // a lookup runs, or GPT's voice is coming in (never the say-again line's)
+bool live_again_play(const int16_t *pcm, int n);   // in a call: a say-again line through its speaker; false: an answer is coming
+int live_again_said(int n);      // it is over: how much was heard, ms; GPT is told, if all of it was
 bool live_again_playing(void);   // (the pcm is held until this is false)
 void live_again_stop(void);      // your words came after all
 void live_mic_voice(int *voiced_ms, int *quiet_ms, unsigned *utt);   // your utterance now (live_logic live_wave_step)

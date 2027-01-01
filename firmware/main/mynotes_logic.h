@@ -34,13 +34,28 @@ void mn_unsay(char *s);
 #define MN_TOOL_JSON \
     "{\"type\":\"function\",\"name\":\"notes\",\"description\":\"Search the person's own notes and lists: voice notes, meeting " \
     "notes, to-dos, shopping lists, what they asked to be remembered. Use it for any question about their own life, people, plans " \
-    "or past notes, before the web. Reading only.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\"," \
-    "\"description\":\"two to five telling words, names first; empty for their newest notes\"}},\"required\":[\"query\"]," \
+    "or past notes, before the web. Or add to one, only when they ask: add has the things, to says where, query is empty. notes_change " \
+    "changes or takes off a line.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\"," \
+    "\"description\":\"two to five telling words, names first; empty for their newest notes\"},\"add\":{\"type\":\"array\",\"items\":{" \
+    "\"type\":\"string\"},\"description\":\"in their words; else empty\"},\"to\":{\"type\":\"string\",\"description\":\"as they said it: " \
+    "shopping list; note about the garden; else empty\"}},\"required\":[\"query\",\"add\",\"to\"]," \
     "\"additionalProperties\":false},\"strict\":true}"
+#define MN_EDIT_TOOL "notes_change"
+#define MN_EDIT_JSON \
+    "{\"type\":\"function\",\"name\":\"" MN_EDIT_TOOL "\",\"description\":\"Change one line of their lists or notes, or take one off (also: tick off, " \
+    "cross off), only when they ask. Use notes first if you don't know the line. remove: the first call has an empty code; it changes nothing and says " \
+    "which line, with a code. Ask them, and call again with that code only after their own yes. put_back: undo that, put it back.\"," \
+    "\"parameters\":{\"type\":\"object\",\"properties\":{\"action\":{\"type\":\"string\",\"enum\":[\"change\",\"remove\",\"put_back\"]}," \
+    "\"to\":{\"type\":\"string\",\"description\":\"which list or note, as they said it\"}," \
+    "\"line\":{\"type\":\"string\",\"description\":\"the line as it is there now; put_back: words of it, empty for what was just done\"}," \
+    "\"new\":{\"type\":\"string\",\"description\":\"change: the whole line as it should be; else empty\"}," \
+    "\"code\":{\"type\":\"string\",\"description\":\"remove, the second time; else empty\"}}," \
+    "\"required\":[\"action\",\"to\",\"line\",\"new\",\"code\"],\"additionalProperties\":false},\"strict\":true}"
 #define MN_HINT \
-    " Puffs has a copy of their notes and lists: call notes for those. It can't add to a list or change a note until the Mac is " \
-    "back; say so if they ask."
-#define MN_STYLE " Their notes and lists can be read in this call, not changed: your backend looks things up in them. " \
+    " Puffs has a copy of their notes and lists: call notes to look in them or add to one, notes_change to change a line or take one off; " \
+    "it's done only if the result says so. Nothing comes off before they've said yes to that line."
+#define MN_STYLE " Their notes and lists can be read, added to and changed in this call: your backend does it. Before a line comes off " \
+    "it has you ask them: ask, and wait for their yes. " \
     "It also remembers or forgets something when they ask; never say it did unless it says so."
 
 // ---- a pack's notes. at: where to look, moved past the note. false: no more
@@ -56,6 +71,10 @@ int  mn_best(const mn_terms_t *q, const mn_seen_t *seen, int n, int best[MN_BEST
 // one note's part of the answer, onto out at k: its name, its day, and the lines that match with their neighbours (a
 // short note whole). Where out ends now; whole letters, never past n
 size_t mn_snippet(const mn_terms_t *q, const mn_note_t *note, char *out, size_t k, size_t n);
+// What was added here and the Mac hasn't yet (remember_logic.h rm_added), on top of the note it is for (31 Dec)
+bool mn_same(const mn_note_t *a, const mn_note_t *b);                        // by its path
+void mn_look_more(const mn_terms_t *q, const mn_note_t *more, mn_seen_t *seen);   // its words count as the note's
+size_t mn_more(const mn_note_t *more, char *out, size_t k, size_t n);        // after the note's own snippet
 // how old the copy is, in words; 0 or less: "unknown"
 void mn_age(char *out, size_t n, long long seconds);
 // Why a copy from the Mac stopped before it was whole, and in words for the log

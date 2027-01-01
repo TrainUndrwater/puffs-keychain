@@ -320,7 +320,7 @@ class Hooks(unittest.TestCase):
         self.assertNotIn("gallery", prune)   # the 48 h prune never touches a drawing's frames
         a = read("cam_alert.c")
         self.assertIn("s_clip_wait = !s_still_only || s_clip_id[0];", a)
-        self.assertIn("camplay_start(s_img, clip, CAMPLAY_FULL, s_px ? &s_dsc : NULL, s_opened ? 0 : 1);", a)
+        self.assertIn("camplay_start(s_img, clip, CAMPLAY_FULL, s_px ? &s_dsc : NULL);", a)
         self.assertIn("if (!s_still_only) camplay_set_ring(s_ring);", a)
 
     def test_badges_and_gallery_loop(self):
@@ -331,7 +331,7 @@ class Hooks(unittest.TestCase):
         g = read("gallery.c")
         self.assertIn("if (item_anim(s_tile_id[i])) camplay_anim_badge(t, GALLERY_ANIM_BADGE, 8);", g)
         self.assertIn('GDIR "/a%08u/done"', g)
-        self.assertIn('camplay_start(s_vimg, clip, CAMPLAY_FULL, &s_fdsc, 0);', g)
+        self.assertIn('camplay_start(s_vimg, clip, CAMPLAY_FULL, &s_fdsc);', g)
         self.assertIn("anim_stop();   // (a swipe to the next", g)
         self.assertIn("!s_playing)", g)   # no neighbours decoded while it plays
         n = read("nav.c")

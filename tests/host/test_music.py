@@ -92,7 +92,7 @@ class Screens(unittest.TestCase):
         # Music is a nav panel: screens_idle_tick's go(s_home) closes it like Settings
         self.assertIn("s_music = new_screen();", NAV)
         self.assertIn("go(s_music, LV_SCR_LOAD_ANIM_NONE);", NAV)
-        self.assertIn("if (s_panel) go(s_home, LV_SCR_LOAD_ANIM_NONE);", body(NAV, "static void screens_idle_tick(void)"))
+        self.assertIn("if (s_panel) go(s_home, LV_SCR_LOAD_ANIM_NONE);", body(NAV, "static bool screens_idle_tick(bool close)"))
 
     def test_pictures_freed_when_closed(self):
         self.assertIn("if (s_music && a->var == s_music) music_hidden();", NAV)
@@ -438,7 +438,15 @@ class Dec11Afternoon(unittest.TestCase):
         # LVGL 9's lv_indev_reset sends no PRESS_LOST: a card stayed at 86% (the inset Cinema card)
         self.assertIn("void ui_press_cancel(void)", self.PRESS)
         self.assertIn("LV_EVENT_DELETE", self.PRESS)
-        for src in (self.SRC, (FW / "watch.c").read_text()):
+        # Now's picture as it lands (31 Dec) is the one reset with nothing to cancel: the touch is on that picture, which
+        # is no button and never squishes, and the callback is on nothing else
+        watch = (FW / "watch.c").read_text()
+        i = watch.index("static void pull_press_cb(lv_event_t *e)   //")
+        land = watch[i:watch.index("\n}\n", i)]
+        self.assertEqual(land.count("lv_indev_reset("), 1)
+        self.assertEqual(re.findall(r"lv_obj_add_event_cb\((\w+), pull_press_cb, (\w+)", watch), [("s_pull_img", "LV_EVENT_PRESSED")])
+        self.assertIsNone(re.search(r"ui_press_\w+\(s_pull_img", watch))
+        for src in (self.SRC, watch.replace(land, "")):
             i = 0
             while True:
                 i = src.find("lv_indev_reset(in, NULL);", i + 1)
@@ -697,7 +705,7 @@ class IdleReturnKeepsMusic(unittest.TestCase):
         return b[:b.index("\n}\n")]
 
     def test_idle_return_goes_to_now_playing_not_closed(self):
-        tick = self.body(self.NAV, "static void screens_idle_tick(void)")
+        tick = self.body(self.NAV, "static bool screens_idle_tick(bool close)")
         self.assertIn("if (music_up_home()) music_to_now();", tick)
         self.assertIn("else if (s_panel) go(s_home", tick)
         so = self.body(self.NAV, "static bool screens_open(void)")
@@ -1461,6 +1469,8 @@ class RecentTapFeelsInstant(unittest.TestCase):
         self.assertIn("#define MAC_DOWN_MS 30000", self.SRC)
         r = self.b("static int request_to(const char *path, esp_http_client_method_t m, char *out, int cap, int timeout, bool force)\n{")
         self.assertIn("if (!force && mac_down()) return -1;", r)
+        self.assertIn("request_once(path, m, out, cap, timeout, &left)", r)
+        r = self.b("static int request_once(const char *path, esp_http_client_method_t m, char *out, int cap, int timeout, bool *left)\n{")
         self.assertIn("s_mac_down_until = now_ms() + MAC_DOWN_MS;", r)
         self.assertIn("answered = esp_http_client_fetch_headers(c) >= 0;", r)   # a 404 is still an answer
         self.assertIn("request_to(path, HTTP_METHOD_POST, buf, MBUF, 8000, true)", self.SRC)   # play's fallback: tried

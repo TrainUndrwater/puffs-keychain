@@ -27,6 +27,7 @@
 #include "nav.h"
 #include "now.h"
 #include "nvs.h"
+#include "place_logic.h"
 #include "storage.h"
 #include "sync.h"
 #include "talk.h"
@@ -35,6 +36,7 @@
 #define NS         "mapkit"                              // NVS: "kit", the JSON as the Mac sent it
 #define DIR        STORAGE_ROOT "/puffs/"
 #define COUNT_PATH DIR "mapcount"
+#define KNOWN_PATH DIR "maptoday"                       // maps_today_t
 #define MAP_PATH   DIR "map%d"                           // a kept picture (MAPS_KEEP of them): its id's 11 letters, its age, then the PNG
 #define MAP_PART   DIR "map.part"
 #define ID_N       PLACE_ID_MAX
@@ -63,15 +65,20 @@ typedef struct {
     char ask[sizeof(((mcl_event_t *)0)->ask)], id[12];
     maps_at_t at;
     bool no;                                             // it can't be placed, or not surely
+    bool go;                                             // a place of a talk Puffs ran itself: the drive from now, asked for once
     int drive, tries;
 } job_t;
-static EXT_RAM_BSS_ATTR job_t s_job[1 + PLACES];
+#define AHEAD      (PLACES + 1)                          // the one place that is ready before anyone asks
+static EXT_RAM_BSS_ATTR job_t s_job[2 + PLACES];
 static EXT_RAM_BSS_ATTR unsigned s_places;
 static EXT_RAM_BSS_ATTR maps_kept_t s_kept[MAPS_KEEP];   // s_mu: the pictures on the card
 // the task's
 static EXT_RAM_BSS_ATTR maps_at_t s_home;
 static EXT_RAM_BSS_ATTR char s_home_for[MAPS_HOME_MAX];
 static maps_count_t s_count;
+static EXT_RAM_BSS_ATTR maps_today_t s_today;            // s_mu
+static int32_t s_early_day;                              // the part of the day's requests for what nobody looks at yet is used up
+static int s_most;                                       // this look's limit
 static int32_t s_stop_day;                               // refused or its limit: no more that day
 
 static int64_t now_ms(void) { return esp_timer_get_time() / 1000; }
@@ -151,7 +158,7 @@ static void kit_ask(void)                                // at home, from the Ma
             atomic_store(&s_erase, false);
             atomic_store(&s_save, true);
             s_stop_day = 0;                              // another token: tried at once
-            for (int i = 0; i <= PLACES; i++) { s_job[i].tries = 0; s_job[i].next = 0; }
+            for (int i = 0; i <= AHEAD; i++) { s_job[i].tries = 0; s_job[i].next = 0; }
         } else if (a == KIT_ERASE) {
             memset(&s_kit, 0, sizeof(s_kit));
             memset(s_raw, 0, sizeof(s_raw));
@@ -166,6 +173,32 @@ static void kit_ask(void)                                // at home, from the Ma
     if (c) esp_http_client_cleanup(c);
     sync_http_done(&seal);
 }
+static void job_known(job_t *j)                          // s_mu held
+{
+    const maps_known_t *k = maps_known(&s_today, today(), j->id);
+    if (k) { j->at = k->at; j->no = k->no; j->drove = k->drove; j->drive = k->drive; }
+}
+static void job_new(job_t *j, const char *id, const char *ask, int64_t start, int64_t end)   // s_mu held. With what is known of it today
+{
+    *j = (job_t){ .start = start, .end = end };
+    strlcpy(j->ask, ask, sizeof(j->ask));
+    strlcpy(j->id, id, sizeof(j->id));
+    job_known(j);
+}
+static void know(const maps_known_t *k)                  // ...and kept over a restart
+{
+    lock();
+    maps_know(&s_today, today(), k);
+    maps_today_t *t = ps(sizeof(*t));
+    if (t) *t = s_today;
+    unlock();
+    FILE *f = t && storage_ready() ? fopen(KNOWN_PATH, "wb") : NULL;
+    if (f) {
+        const bool ok = fwrite(t, sizeof(*t), 1, f) == 1;
+        if (fclose(f) != 0 || !ok) unlink(KNOWN_PATH);
+    }
+    wipe(t, sizeof(*t));
+}
 static bool may_ask(void)                                // one more today? The count is kept on the card: a restart doesn't begin again
 {
     if (talking() || s_stop_day == today()) return false;
@@ -174,7 +207,11 @@ static bool may_ask(void)                                // one more today? The 
         if (f && fread(&s_count, sizeof(s_count), 1, f) != 1) s_count = (maps_count_t){ 0 };
         if (f) fclose(f);
     }
-    if (!maps_count(&s_count, today())) { s_stop_day = today(); use_log("map: %d asked today, no more", MAPS_DAY_MOST); return false; }
+    if (!maps_count(&s_count, today(), s_most)) {
+        *(s_most < MAPS_DAY_MOST ? &s_early_day : &s_stop_day) = today();
+        use_log("map: %d asked today, no more%s", (int)s_count.n, s_most < MAPS_DAY_MOST ? " but for a card on the glass" : "");
+        return false;
+    }
     FILE *f = storage_ready() ? fopen(COUNT_PATH, "wb") : NULL;
     if (f) { fwrite(&s_count, sizeof(s_count), 1, f); fclose(f); }
     return true;
@@ -238,7 +275,23 @@ static void kept_load(void)                              // once: which ones lie
         fclose(f);
         if (ok) { lock(); s_kept[i] = k; unlock(); }
     }
+    maps_today_t *t = ps(sizeof(*t));
+    FILE *f = t ? fopen(KNOWN_PATH, "rb") : NULL;
+    if (f && fread(t, sizeof(*t), 1, f) == 1) {
+        lock();
+        s_today = *t;
+        for (int i = 0; i <= AHEAD; i++) job_known(&s_job[i]);   // (a card was on the glass before the SD card was)
+        unlock();
+    }
+    if (f) fclose(f);
+    wipe(t, sizeof(*t));
     unlink(DIR "mapnow");                                // the one picture of before 31 Dec
+}
+static bool room(void) { return heap_caps_get_free_size(MALLOC_CAP_INTERNAL) >= RAM_FREE && heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) >= RAM_BLOCK; }
+static bool drive_due(const job_t *j, int64_t now)       // a ready place's: once is enough
+{
+    if (j->go) return !j->drove;
+    return maps_drive_due(now, j->start, j->drove) && (j != &s_job[AHEAD] || !j->drove);
 }
 static void look(job_t *j)
 {
@@ -254,9 +307,12 @@ static void look(job_t *j)
         strlcpy(id, j->id, sizeof(id));
         maps_at_t at = j->at;
         const int64_t start = j->start;
-        const bool map = here(id), drive = k->home[0] && maps_drive_due(now, start, j->drove);
+        const bool go = j->go, map = here(id), drive = k->home[0] && drive_due(j, now);
+        // all of them: a card on the glass, and Now's own event until it has its map
+        s_most = (j > s_job && j < &s_job[AHEAD]) || (j == s_job && !map) ? MAPS_DAY_MOST : MAPS_DAY_EARLY;
         unlock();
         bool no = false, drew = map;
+        maps_known_t k2 = { 0 };
         int min = 0, bytes = 0;
         if (strcmp(s_home_for, k->home)) { s_home = (maps_at_t){ 0 }; strlcpy(s_home_for, k->home, sizeof(s_home_for)); }
         if ((!at.ok || drive) && !s_home.ok && k->home[0] && maps_url_find(url, MAPS_URL_MAX, k->home, NULL, k->token) && (s = get(url, text, TEXT_MAX, &n)) == MAPS_OK) maps_find_read(text, &s_home);
@@ -281,17 +337,23 @@ static void look(job_t *j)
             if (png && (s = get(url, png, PNG_MAX, &n)) == MAPS_OK) { drew = save(id, png, n); bytes = (int)n; }
             heap_caps_free(png);
         }
-        bool drove = false;
-        if (s == MAPS_OK && at.ok && s_home.ok && drive && maps_url_drive(url, MAPS_URL_MAX, &s_home, &at, start, k->token) && (s = get(url, text, TEXT_MAX, &n)) == MAPS_OK) {
-            drove = true;
-            min = maps_drive_read(text);
+        bool drove = false, once = false;                // once: a talk's place has had its one request, answered or not
+        if (s == MAPS_OK && at.ok && s_home.ok && drive) {
+            const int32_t had = s_count.n;
+            const bool fits = !go || room();             // (the picture's connection is closed by now)
+            if (fits && maps_url_drive(url, MAPS_URL_MAX, &s_home, &at, start, k->token) && (s = get(url, text, TEXT_MAX, &n)) == MAPS_OK) {
+                drove = true;
+                min = maps_drive_read(text);
+            }
+            once = go && (!fits || s_count.n != had);
         }
         lock();
         if (j->start == start && !strcmp(j->id, id)) {   // (still the one)
             j->at = at;
             j->no = no;
-            if (drove || (at.ok && !s_home.ok && s == MAPS_OK)) j->drove = now;
+            if (drove || once || (at.ok && !s_home.ok && s == MAPS_OK)) j->drove = now;
             if (drove) j->drive = min;
+            if (at.ok || no) { k2 = (maps_known_t){ .no = no, .at = at, .drove = j->drove, .drive = j->drive }; strlcpy(k2.id, id, sizeof(k2.id)); }
             const bool all = drew && s == MAPS_OK;
             if (all || !talking()) {                         // (a talk cut it short: asked again after it, not counted)
                 j->tries = all ? 0 : j->tries + 1;
@@ -299,8 +361,9 @@ static void look(job_t *j)
             }
         }
         unlock();
-        use_log("map: by %s, %s%s, %d ms, %d KB, %d asked today, internal RAM %u KB", by_name ? "name" : "address", no ? "not surely one place" : map ? "had it" : drew ? "here" : "none",
-                drove ? min ? ", drive time" : ", no way there" : "", (int)(now_ms() - t0), bytes / 1024, (int)s_count.n,
+        if (k2.id[0]) know(&k2);
+        use_log("map: %s, by %s, %s%s, %d ms, %d KB, %d asked today, internal RAM %u KB", j == s_job ? "the event" : j == &s_job[AHEAD] ? "ahead" : "a card", by_name ? "name" : "address", no ? "not surely one place" : map ? "had it" : drew ? "here" : "none",
+                drove ? min ? ", drive time" : ", no way there" : once ? ", no drive time" : "", (int)(now_ms() - t0), bytes / 1024, (int)s_count.n,
                 (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024));   // never where
     }
     memset(ask, 0, sizeof(ask));
@@ -322,8 +385,7 @@ bool mapbox_on(void) { return atomic_load(&s_on); }
 static bool quiet(void)
 {
     return sync_connected() && !talking() && !nav_sheet_busy() && !mycal_on() && app_idle_ms() >= IDLE_MS
-        && heap_caps_get_free_size(MALLOC_CAP_INTERNAL) >= RAM_FREE && heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) >= RAM_BLOCK
-        && heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) >= PNG_MAX + 64 * 1024;
+        && room() && heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) >= PNG_MAX + 64 * 1024;
 }
 static void take_event(int64_t now)                      // the one Now shows
 {
@@ -337,21 +399,17 @@ static void take_event(int64_t now)                      // the one Now shows
     if (ask[0]) maps_id(id, ev[at].start, ask);
     lock();
     if (strcmp(id, s_job[0].id)) {
-        s_job[0] = (job_t){ 0 };
-        if (id[0]) {
-            s_job[0].start = ev[at].start;
-            s_job[0].end = ev[at].end;
-            strlcpy(s_job[0].ask, ask, sizeof(s_job[0].ask));
-            strlcpy(s_job[0].id, id, sizeof(s_job[0].id));
-        }
+        if (id[0]) job_new(&s_job[0], id, ask, ev[at].start, ev[at].end);
+        else s_job[0] = (job_t){ 0 };
     }
     unlock();
     memset(ask, 0, sizeof(ask));
 }
 static bool wanted(const job_t *j, int64_t now)          // s_mu held: is there something to ask for now?
 {
-    return j->id[0] && !j->no && j->tries < MAPS_TRIES && now >= j->next && j->end > now && s_stop_day != today() && (j == s_job || now_ms() - j->seen < SEEN_MS)
-        && (!here(j->id) || (s_kit.home[0] && maps_drive_due(now, j->start, j->drove)));
+    return j->id[0] && !j->no && j->tries < MAPS_TRIES && now >= j->next && j->end > now && s_stop_day != today()
+        && (s_early_day != today() || (j < &s_job[AHEAD] && !here(j->id)) || (j > s_job && j < &s_job[AHEAD])) && (j == s_job || j == &s_job[AHEAD] || now_ms() - j->seen < SEEN_MS)
+        && (j != &s_job[AHEAD] || app_screen_dark() || !app_on_battery()) && (!here(j->id) || (s_kit.home[0] && drive_due(j, now)));
 }
 void mapbox_tick(void)
 {
@@ -363,7 +421,7 @@ void mapbox_tick(void)
     if (ms < next || atomic_load(&s_on) || now < 1735689600) return;
     const int64_t idle = app_idle_ms();
     next = ms + (idle < IDLE_MS ? 1000 : LOOK_MS);
-    if (!quiet()) return;
+    if (!quiet() || use_log_testing()) return;           // (a remote test's made-up cards never reach the real Mapbox)
     if (!chore_begin_after(IDLE_MS)) { next = ms + 1000; return; }   // (an event's map is on the glass, waited for: after 5 s, not 20)
     int which = 0;
     bool due = s_kit_due = idle >= CHORE_STILL_MS && ms >= s_kit_at && mac_online() && !sync_away();   // the sign-in is for later
@@ -371,9 +429,9 @@ void mapbox_tick(void)
     else if (atomic_load(&s_have) && storage_ready()) {
         take_event(now);
         lock();
-        while (which <= PLACES && !wanted(&s_job[which], now)) which++;
+        while (which <= AHEAD && !wanted(&s_job[which], now)) which++;
         unlock();
-        due = which <= PLACES;
+        due = which <= AHEAD;
     }
     if (!due) { chore_end(); return; }
     atomic_store(&s_on, true);
@@ -392,23 +450,58 @@ bool mapbox_coming(const char *id)
     unlock();
     return c;
 }
+static job_t *place_job(const char *id, const char *ask)   // s_mu held. ask: made when there's none
+{
+    for (int i = 1; i <= PLACES; i++) if (!strcmp(s_job[i].id, id)) return &s_job[i];
+    if (!ask) return NULL;
+    job_t *j = &s_job[1 + s_places++ % PLACES];
+    job_new(j, id, ask, 0, INT64_MAX);
+    return j;
+}
 bool mapbox_place(const char *id, const char *ask)
 {
     if (!s_mu || xSemaphoreTake(s_mu, pdMS_TO_TICKS(20)) != pdTRUE) return false;
     const bool h = here(id);
-    if (!h && atomic_load(&s_have)) {
-        job_t *j = NULL;
-        for (int i = 1; i <= PLACES; i++) if (!strcmp(s_job[i].id, id)) j = &s_job[i];
-        if (!j) {
-            j = &s_job[1 + s_places++ % PLACES];
-            *j = (job_t){ .end = INT64_MAX };
-            strlcpy(j->ask, ask, sizeof(j->ask));
-            strlcpy(j->id, id, sizeof(j->id));
-        }
-        j->seen = now_ms();
-    }
+    if (!h && atomic_load(&s_have)) place_job(id, ask)->seen = now_ms();
     unlock();
     return h;
+}
+void mapbox_talk_place(const char *json)                 // (the call's task; nothing is asked for before the talk is over)
+{
+    struct { place_t p; char ask[PLACE_NAME_MAX + PLACE_ADDR_MAX], id[12]; } *t = atomic_load(&s_have) ? ps(sizeof(*t)) : NULL;
+    if (t && place_parse(json, &t->p) && !t->p.drive[0] && !t->p.map[0] && maps_place(t->p.name, t->p.addr, t->ask, sizeof(t->ask))) {   // (as place_card.c finds it)
+        maps_id(t->id, 0, t->ask);
+        if (xSemaphoreTake(s_mu, pdMS_TO_TICKS(20)) == pdTRUE) {
+            job_t *j = place_job(t->id, t->ask);
+            j->go = true;
+            if (!j->drive || time(NULL) - j->drove >= MAPS_DRIVE_S) j->drive = j->drove = 0;   // another card of it: what it was a while ago won't do
+            unlock();
+        }
+    }
+    wipe(t, sizeof(*t));
+}
+int mapbox_drive(const char *id)
+{
+    if (!s_mu || xSemaphoreTake(s_mu, pdMS_TO_TICKS(20)) != pdTRUE) return 0;
+    job_t *j = place_job(id, NULL);
+    int min = j && j->drive > 0 ? j->drive : -1;
+    if (j && min < 0 && j->go && !j->drove && !j->no && j->tries < MAPS_TRIES && atomic_load(&s_have) && s_kit.home[0] && s_stop_day != today()) {
+        j->seen = now_ms();
+        min = 0;
+    }
+    unlock();
+    return min;
+}
+int mapbox_ahead(const char *id, const char *ask, int64_t at)
+{
+    if (!s_mu || xSemaphoreTake(s_mu, pdMS_TO_TICKS(20)) != pdTRUE) return 0;
+    job_t *j = &s_job[AHEAD];
+    if (strcmp(j->id, id)) {
+        job_new(j, id, ask, at, INT64_MAX);
+    }
+    const int min = j->drive;
+    unlock();
+    return min;
 }
 void mapbox_more(const now_event_t *e, event_more_t *out)
 {

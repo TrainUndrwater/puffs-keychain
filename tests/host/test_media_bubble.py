@@ -550,7 +550,7 @@ class WeatherTurnIsSpokenNotTyped(unittest.TestCase):
 
     def test_the_card_marks_the_turn(self):
         f = body(self.N, "void nav_chat_weather(const char *json)")
-        self.assertIn("if (s_turn != TURN_NONE && !music_card_json(json)) s_said_by_card = true;", f)
+        self.assertIn("if (s_turn != TURN_NONE && !card_with_words(json)) s_said_by_card = true;", f)
         self.assertLess(f.index("row_delete(s_live);"), f.index("s_said_by_card = true"))   # the dots or words before it go
 
     def test_no_puffs_bubble_in_an_ask(self):   # the Claude / push-to-talk path
@@ -565,7 +565,7 @@ class WeatherTurnIsSpokenNotTyped(unittest.TestCase):
         s = body(self.N, "void nav_chat_live_say(const char *more)")
         self.assertLess(s.index("if (s_said_by_card) { bsp_display_unlock(); return; }"), s.index("start_reply();"))
         c = body(self.N, "void nav_chat_live_card(const char *json)")
-        self.assertIn("if (s_live && s_live_len && music_card_json(json)) reply_dots_end();", c)   # "Let me look" goes too, for weather
+        self.assertIn("if (s_live && s_live_len && card_with_words(json)) reply_dots_end();", c)   # "Let me look" goes too, for weather
         self.assertIn("s_said_by_card = false;   // a new turn", body(self.N, "static void live_row(void)"))
         self.assertIn("s_said_by_card = false;", body(self.N, "void nav_chat_live_break(void)"))
         self.assertIn("s_said_by_card = false;", body(self.N, "void nav_chat_live_done(void)"))
@@ -740,6 +740,6 @@ class TypingDotsOnePath(unittest.TestCase):   # 22 Dec: the thinking icon stuck
         # set in two places: as a weather card goes in, and as a call's list (show_text) stands in for its words
         self.assertEqual(self.N.count("s_said_by_card = true"), 2)
         self.assertIn("s_said_by_card = true;", body(self.N, "void nav_chat_live_text(const char *md)"))
-        self.assertIn("if (s_turn != TURN_NONE && !music_card_json(json)) s_said_by_card = true;", self.N)
+        self.assertIn("if (s_turn != TURN_NONE && !card_with_words(json)) s_said_by_card = true;", self.N)
         # a held reply (the ask had "weather" in it) still shows its words once the hold is over, card or not
         self.assertIn("CHAT_WEATHER_HOLD_MS", self.N)

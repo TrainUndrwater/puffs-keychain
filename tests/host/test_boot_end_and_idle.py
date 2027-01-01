@@ -139,7 +139,7 @@ class IdleClose(unittest.TestCase):
         self.assertGreaterEqual(closed, 90000 + self.LIMIT)   # a minute after it went quiet
 
     def test_firmware_matches_the_model(self):
-        tick = NAV[NAV.index("static void chat_idle_tick(void)"):]
+        tick = NAV[NAV.index("static bool chat_idle_tick(bool close)"):]
         tick = tick[:tick.index("\n}\n")]
         self.assertIn("#define CHAT_IDLE_MS 60000", NAV)
         self.assertIn("talk_busy() || live_busy() || s_turn != TURN_NONE || s_handsfree || (s_live && s_live_shown < s_live_len)", tick)

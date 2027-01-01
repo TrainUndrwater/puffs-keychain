@@ -59,6 +59,8 @@ _Static_assert(PLACE_MAP_W == MEDIA_BUBBLE_W, "the place card is a media bubble'
 #define C_CARD       0xFDFDFD    // a Puffs bubble (nav.c CHAT_C_PAL)
 #define C_INK        0x000000
 #define C_OPEN       0x248A3D    // "Open ..." in green, dark enough on white (5.0:1)
+#define SUB_FONT     (&inter_regular_21)
+#define SUB_LINE     (PLACE_ADDR_MAX + PLACE_SHORT_MAX + 8)
 #define CARDS        12          // as many as Messages keeps answers
 #define LOOK_MS      100
 #define EV_R         28          // the calendar card's corners
@@ -80,6 +82,8 @@ typedef struct {
     char addr[PLACE_ADDR_MAX];   // the directions QR's destination (only that)
     char ask[PLACE_NAME_MAX + PLACE_ADDR_MAX];   // a talk's place that came without the Mac's map: what Puffs asks Mapbox for
     lv_obj_t *col;                               // its words: they make room for the strip once its map is here
+    lv_obj_t *sub;                               // its address line, while the drive may still come: as high as with it from the start (31 Dec)
+    int sub_h;
 } card_t;
 static EXT_RAM_BSS_ATTR card_t s_cards[CARDS];
 static int s_ncards;
@@ -368,7 +372,23 @@ void place_map_ready(const char *id)
     if (!skip) kick();
 }
 static void place_strip(card_t *c);
-// every LOOK_MS while cards exist: the newest card on screen with a map it hasn't got asks for it (one at a time)
+static int sub_high(const lv_obj_t *l, const char *s);
+static void drive_line(card_t *c)   // the drive into the room kept for it: nothing else on the card moves
+{
+    const int min = mapbox_drive(c->id);
+    if (!min || (min > 0 && (!nav_still() || nav_chat_moving()))) return;
+    if (min > 0) {
+        char d[PLACE_SHORT_MAX], line[SUB_LINE];
+        place_drive_words(d, sizeof(d), min);
+        place_sub_words(line, sizeof(line), c->addr, d);
+        const bool fits = sub_high(c->sub, line) <= c->sub_h;   // (hours on the road can be a line more: then not)
+        if (fits) lv_label_set_text(c->sub, line);
+        use_log("place card: drive time %s", fits ? "on it" : "here, no room on it");
+    }
+    c->sub = NULL;
+}
+// every LOOK_MS while cards exist: the newest card on screen has the one map, and only it asks; older ones keep their grey (31 Dec: with
+// two different maps in view each took the other's away, 16 fetches a minute)
 static void look_cb(lv_timer_t *t)
 {
     (void)t;
@@ -377,8 +397,9 @@ static void look_cb(lv_timer_t *t)
         int i = (s_ncards - 1 - k + CARDS * 4) % CARDS;   // newest first
         card_t *c = &s_cards[i];
         if (!c->card || !c->id[0] || !lv_obj_is_visible(c->card)) continue;
+        if (c->sub) drive_line(c);
         if (!strcmp(c->id, s_pic_id)) {
-            if (c->top || !nav_still() || nav_chat_moving()) continue;
+            if (c->top || !nav_still() || nav_chat_moving()) return;
             // the map is decoded and nothing moves: its strip, over the words. They and all below stay where they are, what is above goes up
             lv_obj_t *list = lv_obj_get_parent(lv_obj_get_parent(c->card));
             lv_area_t was, is;
@@ -388,17 +409,16 @@ static void look_cb(lv_timer_t *t)
             lv_obj_get_coords(c->col, &is);
             lv_obj_scroll_by_bounded(list, 0, was.y1 - is.y1, LV_ANIM_OFF);
             bind_pic();
-            continue;
+            return;
         }
-        if (c->ask[0]) { if (!mapbox_place(c->id, c->ask)) continue; }   // on the glass, so wanted: words only till it's here
-        else if (c->id[0] == 'm' && mapbox_coming(c->id)) continue;      // on its way: its grey stays till it's here
+        if (c->ask[0]) { if (!mapbox_place(c->id, c->ask)) return; }   // on the glass, so wanted: words only till it's here
+        else if (c->id[0] == 'm' && mapbox_coming(c->id)) return;      // on its way: its grey stays till it's here
         bool skip = false;
         portENTER_CRITICAL(&s_mux);
         if (!strcmp(c->id, s_fail_id) && now_ms() < s_fail_until) skip = true;
         else { strlcpy(s_job_map, c->id, sizeof(s_job_map)); s_job_r = c->r; s_job_foot = c->foot; s_job_ahead = false; }
         portEXIT_CRITICAL(&s_mux);
-        if (skip) continue;
-        kick();
+        if (!skip) kick();
         return;
     }
 }
@@ -515,6 +535,12 @@ static void place_strip(card_t *c)   // the strip over the words, the pin badge 
     lv_obj_add_flag(card, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(card, tap_cb, LV_EVENT_CLICKED, NULL);
 }
+static int sub_high(const lv_obj_t *l, const char *s)
+{
+    lv_point_t sz;
+    lv_text_get_size(&sz, s, SUB_FONT, lv_obj_get_style_text_letter_space(l, 0), lv_obj_get_style_text_line_space(l, 0), CARD_W - 2 * PAD_H, LV_TEXT_FLAG_NONE);
+    return sz.y;
+}
 lv_obj_t *place_card_create(lv_obj_t *parent, const char *json, int radius)
 {
     place_t *p = heap_caps_malloc(sizeof(place_t), MALLOC_CAP_SPIRAM);   // (a few hundred bytes: off the LVGL task's stack)
@@ -540,9 +566,19 @@ lv_obj_t *place_card_create(lv_obj_t *parent, const char *json, int radius)
     lv_obj_set_style_pad_row(col, 3, 0);
     const int in = CARD_W - 2 * PAD_H;
     if (p->name[0]) text(col, &inter_semibold_24, C_INK, p->name, in - (may ? BADGE / 2 + BADGE_IN : 0));   // clear of the badge, there or to come: the words never wrap anew
-    char line[PLACE_ADDR_MAX + PLACE_SHORT_MAX + 8];
+    const int min = c.ask[0] && !p->drive[0] ? mapbox_drive(p->map) : -1;
+    char line[SUB_LINE];
+    if (min > 0) place_drive_words(p->drive, sizeof(p->drive), min);
     place_sub_line(line, sizeof(line), p);
-    if (line[0]) text(col, &inter_regular_21, PLACE_C_SUB, line, in);
+    if (line[0] || !min) {
+        lv_obj_t *l = text(col, SUB_FONT, PLACE_C_SUB, line, in);
+        if (!min) {   // it may still come: its room is kept now, so the card never grows for it
+            place_sub_words(line, sizeof(line), p->addr, "44 min drive");
+            c.sub = l;
+            c.sub_h = sub_high(l, line);
+            lv_obj_set_style_min_height(l, c.sub_h, 0);
+        }
+    }
     if (p->hours[0]) text(col, &inter_regular_21, !strncmp(p->hours, "Open", 4) ? C_OPEN : PLACE_C_SUB, p->hours, in);
     if (p->nchips) {
         lv_obj_t *row = lv_obj_create(col);

@@ -225,6 +225,70 @@ class Asks(Folder):
         self.give(("remember", "Zanzibar in May", ""))
         self.assertNotIn("Zanzibar", " ".join(self.said))
 
+    # ---- onto a list or a note (31 Dec)
+    def add(self, *adds):
+        import json
+        code, body = self.copy.asks(json.dumps({"asks": [{"do": d, "id": f"{i:016x}", "to": t, "add": a} for d, i, t, a in adds]}).encode())
+        return code, json.loads(body)
+
+    def with_lists(self):
+        self.copy.tools.vault, self.copy.tools.actions = self.copy.tools.files, None
+        self.read = lambda rel: (self.dir / rel).read_text()
+
+    def test_added_once_through_the_macs_own_way(self):
+        self.with_lists()
+        self.look()
+        adds = (("list", 1, "Shopping", ["milk", "eggs"]), ("list", 2, "Camp Food", ["beans"]), ("note", 3, "Notes/Garden plan.md", ["Water it", "on Mondays"]))
+        for _ in range(3):                                       # its answer lost, and sent again
+            code, r = self.add(*adds)
+            self.assertEqual((code, r["stamp"]), (200, self.copy.stamp))
+        self.assertEqual(self.read("Lists/Shopping.md"), "- [ ] oat milk\n- [ ] marbles\n- [ ] milk\n- [ ] eggs\n")
+        self.assertEqual(self.read("Lists/Camp Food.md"), "# Camp Food\n\n- [ ] beans\n")
+        self.assertEqual(self.read("Notes/Garden plan.md"), "Kim wants tulips by the gate.\nWater it\non Mondays\n")
+        self.assertIn("beans", self.all())                       # in the copy at once
+        self.assertNotIn("puffs-added", self.all())
+        self.add(("list", 4, "Shopping", ["milk"]))              # asked for again is another one
+        self.assertEqual(self.read("Lists/Shopping.md").count("- [ ] milk"), 2)
+        fresh = mn.Copy(self.cfg, self.said.append, tools=self.copy.tools)   # the bridge was restarted
+        self.copy = fresh
+        self.assertEqual(self.add(*adds)[0], 200)
+        self.assertEqual(self.read("Lists/Shopping.md").count("- [ ] eggs"), 1)
+        self.assertNotIn("milk", self.read(mn.TAKEN) + " ".join(self.said))
+        self.assertIsNone(getattr(self.copy.tools, "saved_where", None))     # no tick in the next talk
+
+    def test_a_stop_between_the_write_and_its_id(self):
+        self.with_lists()
+        import puffs_tools
+        write = puffs_tools.FileVault.append
+        for wrote in (True, False):
+            def stops(vault, rel, text):
+                if wrote:
+                    write(vault, rel, text)
+                raise puffs_tools.ToolError("Obsidian isn't answering")
+            one = ("list", 10 + wrote, "Shopping", [f"jam {wrote}"])
+            with mock.patch.object(puffs_tools.FileVault, "append", stops):
+                self.assertEqual(self.add(one)[0], 503)
+            self.assertEqual(self.add(one)[0], 200)
+            self.assertEqual(self.read("Lists/Shopping.md").count(f"jam {wrote}"), 1)
+
+    def test_what_cannot_be_read_waits(self):
+        self.with_lists()
+        with mock.patch.object(mn.puffs_tools, "is_dataless", return_value=True), mock.patch.object(mn.puffs_tools, "fetch_in_background"):
+            self.assertEqual(self.add(("list", 1, "Shopping", ["milk"]))[0], 503)
+        self.assertNotIn("- [ ] milk", self.read("Lists/Shopping.md"))
+        for bad in (("list", 1, "Shopping", []), ("list", 1, "Shopping", [3]), ("note", 1, "../out.md", ["x"]), ("note", 1, "", ["x"]), ("drop", 1, "Shopping", ["x"])):
+            self.assertEqual(self.add(bad)[0], 400, bad)
+        self.assertFalse((self.dir.parent / "out.md").exists())
+
+    def test_the_ids_kept_are_bounded(self):
+        self.with_lists()
+        import json
+        with mock.patch.object(mn.puffs_tools.Tools, "TAKEN_MAX", 30):
+            for i in range(40):
+                self.add(("list", i, "Shopping", [f"n{i}"]))
+        self.assertEqual(len(json.loads(self.read(mn.TAKEN))), 30)
+        self.assertEqual(self.read("Lists/Shopping.md").count("n39"), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -304,10 +304,11 @@ static void tap_go(void *u)   // not inside its own event: the page is made new,
     else if (what == T_MUSIC) { watch_close_now("music"); nav_open_music_locked(); }
     else if (what == T_WX || what == T_EVENT) {   // its card in Messages, no talk
         const now_event_t e = what == T_WX ? (now_event_t){ .end = 0 } : s_seed ? s_made_ev : s_shown.ev;
-        if (talk_busy() || live_busy()) return;
+        if (talk_busy() || live_busy()) { use_log("now: a tap, nothing opened: a talk isn't over"); return; }
         s_due_ev = e;
         char *j = card_words();
-        if (j) watch_push_messages(j);        // in Messages before it moves: one move, and it is there
+        if (!j || !watch_push_messages(j))    // in Messages before it moves: one move, and it is there
+            use_log("now: a tap, nothing opened: %s", j ? "Messages can't come in" : "no words for its card");
         heap_caps_free(j);
     } else if (what == T_PLAY) play_go();
 }
@@ -327,7 +328,9 @@ static void tap_cb(lv_event_t *e)
     if (in) lv_indev_get_point(in, &p);
     if (code == LV_EVENT_PRESSED) {
         s_tp.p0 = p;
+        watch_pull_land();                // (no room for its picture: the live page came in, and this is on it)
         s_tp.no = watch_list_moving();
+        if (s_tp.no) use_log("now: a touch while the page moves, no tap");
         press_look(o, true);
         if (!s_tp.no && (int)(intptr_t)lv_event_get_user_data(e) == T_EVENT) event_map();   // (there already, unless the event came while Now was up)
     } else if (code == LV_EVENT_PRESSING || code == LV_EVENT_CLICKED) {
@@ -786,7 +789,8 @@ void now_seed_event(int which, const char *map)   // display lock held
         { 150, 95, "A made-up long lunch with quite a long name that runs past two lines", "The Made-Up Cafe", "12 Example Ave, Springfield", "", 41 },
         { -60, 130, "A made-up game", "Made-Up Field", "7 Sample Rd", "Blue shirts.", 18 },                  // it's on
         { 90, 120, "A made-up workshop", "", "", "", 0 },                                                      // a time and a title
-        { 90, 120, "A made-up review", "Room 4", "", "Only words here: a room is never a place on a map. These notes run on for a good while so that they need every one of the four lines there are, and then some more after that, which is cut.", 0 } };
+        { 90, 120, "A made-up review", "Room 4", "", "Only words here: a room is never a place on a map. These notes run on for a good while so that they need every one of the four lines there are, and then some more after that, which is cut.", 0 },
+        { 150, 120, "Museum day", "Sample Museum", "100 Cedar St, Sampton, NY 10000", "Meet at the front steps.", 22 } };
     which = LV_CLAMP(0, which, (int)(sizeof(E) / sizeof(E[0])) - 1);
     const int64_t t = time(NULL) / 1800 * 1800;
     memset(&s_made_ev, 0, sizeof(s_made_ev));
@@ -798,7 +802,8 @@ void now_seed_event(int which, const char *map)   // display lock held
     snprintf(s_made_more.place, sizeof(s_made_more.place), "%s", E[which].place);
     snprintf(s_made_more.street, sizeof(s_made_more.street), "%s", E[which].street);
     snprintf(s_made_more.notes, sizeof(s_made_more.notes), "%s", E[which].notes);
-    snprintf(s_made_more.map, sizeof(s_made_more.map), "%s", *map == 'm' ? mapbox_demo() : map);   // "m": Mapbox's way, with a made-up picture
+    snprintf(s_made_more.map, sizeof(s_made_more.map), "%s", *map == 'm' ? mapbox_demo() : *map == 'a' ? "m0000000001" : map);
+    if (*map == 'a') (void)mapbox_place(s_made_more.map, s_made_more.street);   // "a": Mapbox's own map of it, asked for once; "m": a made-up picture
     s_made_more.drive_min = E[which].drive;
     if (!nav_chat_open()) return;
     s_due_ev = s_made_ev;

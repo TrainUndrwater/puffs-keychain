@@ -91,12 +91,19 @@ bool ui_shot_take_part(ui_shot_t *s, lv_obj_t *obj, const lv_area_t *part, int b
     s->area = *part;
     int32_t w = lv_area_get_width(&s->area), h = lv_area_get_height(&s->area);
     if (w <= 0 || h <= 0) return false;
+again:
     s->band_h = (h + bands - 1) / bands;
     for (int i = 0; i < bands; i++) {   // all the memory first: no half picture
         int32_t rows = h - i * s->band_h < s->band_h ? h - i * s->band_h : s->band_h;
         if (rows <= 0) break;
         s->band[i] = lv_draw_buf_create(w, rows, LV_COLOR_FORMAT_RGB565, 0);
-        if (!s->band[i]) { ui_shot_free(s); return false; }
+        if (!s->band[i]) {   // free memory in pieces: the largest took one, not the next (31 Dec: 1,045 KB free, a slide drawn live): smaller ones
+            const lv_area_t at = s->area;
+            ui_shot_free(s);
+            if (++bands > UI_SHOT_BANDS) return false;
+            s->area = at;
+            goto again;
+        }
         s->n = i + 1;
     }
     for (int i = 0; i < s->n; i++) {

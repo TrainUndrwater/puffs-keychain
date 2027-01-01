@@ -67,6 +67,8 @@ static int xTaskCreateWithCaps(void (*f)(void *), const char *n, int s, void *a,
 static atomic_bool s_practice; static gt_talk_t s_t = { .on = true };
 static void gallery_talk_count(gt_count_t w) { gt_count(&s_t, w); }
 static void family_count(const char *w) { (void)w; }
+#define CALL_MEM_PRACTICE 4
+static void call_mem_watch(int who, bool on) { (void)who; (void)on; }
 @@CODE@@
 int main(int c, char **v) { touch_at = atoi(v[1]); fail_at = atoi(v[2]); no_open = atoi(v[3]) == 1; no_sample = atoi(v[3]) == 2; bool ok = gallery_talk_practice(atoi(v[4])); printf("ok %d t %d mails %u sent %u busy %d\n", ok, (int)(T / 1000), s_t.n[GT_MAIL], s_t.n[GT_SENT], sim); return 0; }
 '''
@@ -214,6 +216,9 @@ class Practice(unittest.TestCase):
         self.assertIn("no sample drawing", o)
         self.assertNotIn("open ", o)                           # never a real one instead
         self.assertIn("ok 0", self.go(rounds=9))
+        o = self.go(rounds=-1)       # one drawing, for a picture of it
+        self.assertIn("gtalk practice: 1 of 1 rounds whole", o)
+        self.assertIn("show chatseed -1\nchange\nshow chatfit\nshow chatseed 0\nhang up", o)
         o = self.go(rounds=0)        # only the samples, for a look; no call
         self.assertIn("gtalk practice: 0 of 0 rounds whole", o)
         self.assertNotIn("stopped", o)

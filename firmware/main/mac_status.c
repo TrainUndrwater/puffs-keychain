@@ -15,7 +15,10 @@
 #include "esp_timer.h"
 #include "cJSON.h"
 #include "live.h"
+#include "cam_own.h"
+#include "live_allow.h"
 #include "live_kit_logic.h"
+#include "month_count.h"
 #include "app.h"
 #include "sync.h"
 #include "talk.h"
@@ -34,8 +37,7 @@ static char s_task[48];
 static char s_wkind[12];
 static char s_wtext[48];
 static char s_sugg[160];
-static volatile bool s_live_alerts;  // ...and what the other alerts say, which can be mail
-static volatile bool s_live_video;   // the owner lets live calls know what the cameras said
+static volatile bool s_live_none;    // the Mac answers with live voice off ("live": null): no such talk while it's there, what is kept stays
 static char s_done[48];
 static int s_done_seq = -1;
 // A drawing asked as a call was hung up on went out on the call's closed line and was never drawn.
@@ -61,6 +63,12 @@ static void copy_str(char *dst, size_t n, const cJSON *item)
     snprintf(dst, n, "%s", v);
 }
 
+static int said(const cJSON *live, const char *what)   // live_allow_said's
+{
+    const cJSON *v = cJSON_GetObjectItem(live, what);
+    return cJSON_IsBool(v) ? cJSON_IsTrue(v) : -1;
+}
+
 static void apply(const char *body)
 {
     cJSON *root = cJSON_Parse(body);
@@ -79,9 +87,13 @@ static void apply(const char *body)
     copy_str(s_wtext, sizeof(s_wtext), cJSON_IsObject(weather) ? cJSON_GetObjectItem(weather, "text") : NULL);
     copy_str(s_sugg, sizeof(s_sugg), cJSON_GetObjectItem(root, "suggestion"));
     const char *model = cJSON_GetStringValue(cJSON_GetObjectItem(root, "model"));
-    if (model) voices_gpt_from_mac(!strcmp(model, "gpt"));   // the main switch is the Mac's
-    s_live_video = cJSON_IsTrue(cJSON_GetObjectItem(cJSON_GetObjectItem(root, "live"), "video"));   // not there: no
-    s_live_alerts = cJSON_IsTrue(cJSON_GetObjectItem(cJSON_GetObjectItem(root, "live"), "alerts"));
+    if (model) voices_gpt_from_mac(!strcmp(model, "gpt"));   // the main switch is Puffs': told if it differs
+    const cJSON *pick = cJSON_GetObjectItem(root, "pick"), *pick_id = cJSON_GetObjectItem(pick, "id");   // ...but a pick in the Mac's app
+    const char *pick_use = cJSON_GetStringValue(cJSON_GetObjectItem(pick, "use"));
+    if (cJSON_IsNumber(pick_id) && pick_use) voices_gpt_picked(pick_id->valueint, pick_use);
+    const cJSON *live = cJSON_GetObjectItem(root, "live");   // not there, or null: what is kept stays
+    s_live_none = cJSON_IsNull(live);
+    live_allow_said(said(live, "video"), said(live, "alerts"));
     const cJSON *done = cJSON_GetObjectItem(root, "done");
     const cJSON *seq = cJSON_IsObject(done) ? cJSON_GetObjectItem(done, "seq") : NULL;
     bool announce = false;
@@ -117,8 +129,12 @@ static void apply(const char *body)
     if (cJSON_IsString(fp) && strlen(fp->valuestring) < 20) voicechat_profiles_offer(fp->valuestring);
     const cJSON *cam = cJSON_GetObjectItem(root, "camera");
     if (cJSON_IsString(cam)) watch_camera_seen(cam->valuestring);
+    cam_own_mac_mutes(cJSON_GetObjectItem(root, "mutes"));   // the cameras' mutes and pause, as the Mac has them
 #if CONFIG_PUFFS_LIVE_VOICE
     mynotes_offer(cJSON_GetStringValue(cJSON_GetObjectItem(root, "mn")));   // the notes' copy: the Mac's stamp, or "off"
+#endif
+#if CONFIG_PUFFS_LIVE_VOICE
+    month_heard(cJSON_GetObjectItem(root, "oa"));   // what the Mac paid OpenAI this month (month_logic.h)
 #endif
     const cJSON *v = cJSON_GetObjectItem(root, "v");
     bool v_ok = cJSON_IsString(v) && strlen(v->valuestring) < sizeof(s_v) && strspn(v->valuestring, "0123456789abcdef") == strlen(v->valuestring);
@@ -179,7 +195,7 @@ bool mac_probe(int timeout_ms)
 static void poll_task(void *arg)
 {
     static char body[BODY_MAX];
-    char url[160];
+    char url[200];
     sync_seal_t *seal = NULL;
     int failures = 0;
     int64_t failing_since = 0, wifi_since = 0;   // the first of these failures; Wi-Fi gone since, ms
@@ -221,6 +237,12 @@ static void poll_task(void *arg)
         // a voice note that waits here is said each time, so a Mac that slept, restarted or failed to fetch it needs no timer
         int notes = vnotes_waiting();
         if (notes) snprintf(url + strlen(url), sizeof(url) - strlen(url), "%cnotes=%d", hold ? '&' : '?', notes);
+#if CONFIG_PUFFS_LIVE_VOICE
+        char month[24];
+        month_say(month, sizeof(month));
+        snprintf(url + strlen(url), sizeof(url) - strlen(url), "%cp=%s", hold || notes ? '&' : '?', month);
+#endif
+        voices_gpt_report(url, sizeof(url));
         esp_http_client_config_t cfg = { .url = url, .timeout_ms = hold ? (HOLD_S + 8) * 1000 : 3000, .buffer_size = HTTP_BUF,
                                          .buffer_size_tx = HTTP_BUF };
         sync_http_tls(&cfg);
@@ -284,8 +306,8 @@ void mac_status_start(void)
 GETTER(mac_task_name, s_task)
 GETTER(mac_weather_kind, s_wkind)
 GETTER(mac_weather_text, s_wtext)
-bool mac_live_video(void) { return s_live_video; }
-bool mac_live_alerts(void) { return s_live_alerts; }
+bool mac_live_video(void) { return live_allow_video() && !(s_live_none && s_online); }
+bool mac_live_alerts(void) { return live_allow_alerts() && !(s_live_none && s_online); }
 GETTER(mac_suggestion, s_sugg)
 GETTER(mac_done_text, s_done)
 

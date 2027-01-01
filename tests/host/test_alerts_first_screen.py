@@ -50,6 +50,7 @@ static struct { witem_t items[MAX_ITEMS]; int n; } s_d;
 static const char *alert_age(int m, int64_t at, char *b, size_t n) { snprintf(b, n, "%d min ago", m); return b; }
 static bool is_test_alert(const char *id) { return !strncmp(id, "test-", 5); }
 static void card_free_cb(lv_event_t *e) { free(lv_event_get_user_data(e)); } static void card_cb(lv_event_t *e) {}
+static void ui_sheet_title(lv_obj_t *o) {}   // its fade: test_sheet_title.py
 static void list_page_cb(lv_event_t *e) {} static void ui_back_button(lv_obj_t *h, const void *f, uint32_t c, const char *t, void *cb, void *u, lv_obj_t **l) {}
 typedef enum { W_NONE, W_LIST } wview_t; static wview_t s_view; static lv_obj_t *s_list; static int s_list_page = 3, s_filled_page = -1;
 static bool s_card_busy; static struct { lv_obj_t *c; } s_cd; static bool moving; static bool list_moving(void) { return moving; }

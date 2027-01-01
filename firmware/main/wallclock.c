@@ -34,12 +34,14 @@ esp_err_t wallclock_init(void)
         .device_address = I2C_ADDR_PCF85063,
         .scl_speed_hz = 400000,
     };
-    ESP_RETURN_ON_ERROR(i2c_master_bus_add_device(board_i2c(), &cfg, &s_dev), TAG, "add device");
+    if (!s_dev) ESP_RETURN_ON_ERROR(i2c_master_bus_add_device(board_i2c(), &cfg, &s_dev), TAG, "add device");
 
     uint8_t reg = REG_SECONDS, r[7];
     ESP_RETURN_ON_ERROR(i2c_master_transmit_receive(s_dev, &reg, 1, r, sizeof(r), 100), TAG, "read");
     if (r[0] & 0x80) {
         ESP_LOGW(TAG, "RTC lost power; time unknown until the Mac syncs it");
+        setenv("TZ", CONFIG_PUFFS_TZ, 1);   // it comes later, and is local then too
+        tzset();
         return ESP_OK;
     }
     struct tm t = {

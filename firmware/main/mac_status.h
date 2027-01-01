@@ -26,7 +26,7 @@ int mac_task_count(void);
 const char *mac_weather_kind(void);
 // Short line like "48°F, light rain". Empty if unknown.
 const char *mac_weather_text(void);
-// A live GPT call may be about a camera video (the Mac says so in /status; false until it does).
+// A live GPT call may be about a camera video (the Mac says so in /status; what it last said is kept, live_allow.h).
 bool mac_live_video(void);
 // ...or about any other alert, which can hold mail.
 bool mac_live_alerts(void);

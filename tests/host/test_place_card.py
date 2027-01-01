@@ -72,6 +72,14 @@ class Compiled(unittest.TestCase):
         self.assertEqual([p.chips[i].value for i in range(p.nchips)], [b"Landmark", b"Views"])
         self.assertEqual(self.sub(p), "400 Cedar St, Sampton \u00b7 12 min drive")
 
+    def test_the_drives_words_are_the_macs(self):   # 31 Dec: Puffs asks Mapbox itself after its own talks
+        sys.path.insert(0, str(FW.parents[1] / "companion"))
+        from puffs_place import drive_words
+        o = ctypes.create_string_buffer(44)
+        for m in (-1, 0, 1, 12, 59, 60, 65, 120, 1439):
+            self.c.place_drive_words(o, ctypes.c_size_t(44), m)
+            self.assertEqual(o.value.decode(), drive_words(m), m)
+
     def test_without_drive_or_map(self):   # Mac off, or no home address
         ok, p = self.parse(json.dumps(puffs_place.card("Old Town Market", "85 Main St, Sampton")))
         self.assertTrue(ok)
@@ -94,7 +102,7 @@ class Compiled(unittest.TestCase):
             self.assertTrue(self.c.place_id_ok(good.encode()))
         for bad in ("p012345678", "q0123456789", "p01234567&s", "p0123456789a", "pABCDEF0123", ""):
             self.assertFalse(self.c.place_id_ok(bad.encode()), bad)
-        self.assertTrue(puffs_place.ID_RE.match(puffs_place.map_id("Sample Tower", "Sampton")))
+        self.assertTrue(puffs_place.ID_RE.match(puffs_place.map_id(b"a picture")))
 
     def test_long_fields_are_cut_not_overrun(self):
         ok, p = self.parse(json.dumps({"place": 1, "name": "N" * 300, "addr": "A" * 300, "chips": ["c" * 99] * 5}))
@@ -203,7 +211,8 @@ class Source(unittest.TestCase):
         self.assertIn("place_is_json(json) ? place_card_create(row, json, s_bubble_r)", cc)
         self.assertIn("place_card_create(row, json, s_bubble_r)", cc)
         w = body(self.NAV, "void nav_chat_weather(const char *json)")
-        self.assertIn("s_said_by_card = true", w)                               # that turn's words: spoken only
+        self.assertIn("!card_with_words(json)) s_said_by_card = true", w)       # a weather card's words are spoken only
+        self.assertIn("return music_card_json(json) || place_is_json(json);", (FW / "nav.c").read_text())   # a place's are read too
         self.assertIn("s_card_json = strdup(json)", w)                          # kept with the answer ("W" in the history)
         self.assertIn("place_cards_release();", body(self.NAV, "static void camcards_release(bool all)   //"))
 
@@ -251,7 +260,7 @@ class Source(unittest.TestCase):
         self.assertIn("Mac off: no \"map\", no \"drive\"", read("place_logic.h"))
         lt = read("live_tools.c")
         self.assertIn("kind == LT_PLACE", lt)
-        self.assertIn("live_show_card(card);", body(lt, "bool live_tools_ask("))
+        self.assertIn("live_place_after(card, false);", body(lt, "bool live_tools_ask("))
 
     def test_logs(self):
         self.assertIn('use_log("place card: %d ms, map %d KB', self.CARD)

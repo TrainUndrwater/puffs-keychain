@@ -114,7 +114,7 @@ class WifiRoam(unittest.TestCase):
     def test_upload_wired_into_sync(self):
         s = (FW / "sync.c").read_text()
         tick = s[s.index("static void roam_tick"):s.index("static void roam_before_upload")]
-        self.assertIn("!draw_busy() && !ota_pulling() && !uploading();", tick)   # an upload is busy: no look
+        self.assertIn("!draw_busy() && !ota_pulling() && !uploading() && !sonos_find_busy();", tick)   # an upload is busy: no look
         put = s[s.index("static esp_err_t h_sprite_put"):s.index("static esp_err_t h_wake_put")]
         self.assertLess(put.index("roam_before_upload(!uploading());"), put.index("s_upload_open++;"))
         self.assertLess(put.index("s_upload_open++;"), put.index("stash_write(fd, in, have, buf, cap)"))   # (27 Dec: held per stash)
@@ -124,8 +124,9 @@ class WifiRoam(unittest.TestCase):
         self.assertIn("ROAM_UPLOAD_WAIT_MS * 1000LL", pre)       # the PUT waits a few seconds at most
         self.assertIn("vTaskDelay(", pre)
         done = s[s.index("if (s_roam_scanning) {   // the weak-signal look"):]
-        self.assertLess(done.index("uploading() && !s_roam_pre_upload) {"), done.index("roam_guard_moved(&s_rguard);"))
-        self.assertLess(done.index("uploading() && !s_roam_pre_upload) {"), done.index("esp_wifi_disconnect();"))
+        self.assertLess(done.index("uploading() && !s_roam_pre_upload) {"), done.index("move_to(best, cur.rssi);"))
+        mv = s[s.index("noinline)) move_to("):]
+        self.assertLess(mv.index("roam_guard_moved(&s_rguard);"), mv.index("esp_wifi_disconnect();"))
 
     def pick(self, rs, cur, cur_rssi):
         a = (ctypes.c_int8 * len(rs))(*rs)

@@ -1,4 +1,5 @@
 // The made-up world around sonos_find.c: a clock, flash, and servers that answer from a script
+#include "month_logic.h"
 #include "shim.h"
 #include <stdarg.h>
 #include <stdio.h>
@@ -100,7 +101,19 @@ static struct client *client(const char *url, int timeout)
     return c;
 }
 esp_http_client_handle_t esp_http_client_init(const esp_http_client_config_t *f) { return client(f->url, f->timeout_ms); }
-esp_http_client_handle_t live_openai_post(const char *u, const char *k, int ms) { return strcmp(k, "KEY") ? NULL : client(u, ms); }
+static int s_full;
+esp_http_client_handle_t live_openai_post(const char *u, const char *k, int ms) { return s_full || strcmp(k, "KEY") ? NULL : client(u, ms); }
+void sim_full(int on) { s_full = on; }                 // the month's limit (live.c: no client then)
+static int s_asks, s_usd;
+void month_asked(bool sent, int status, const char *json, int n, int in, int out)   // as month_count.c
+{
+    if (!sent || status >= 300) return;
+    const int usd = status == 200 && n > 0 ? mo_usage(json, (size_t)n) : -1;
+    s_asks++;
+    s_usd += usd < 0 ? mo_ask_guess(in, out) : usd;
+}
+int sim_asks(void) { return s_asks; }
+int sim_usd(void) { return s_usd; }
 static bool spend(struct client *c, int ms) { s_ms += ms < c->timeout ? ms : c->timeout; return ms <= c->timeout; }   // false: its time ran out
 int esp_http_client_open(esp_http_client_handle_t c, int len)
 {

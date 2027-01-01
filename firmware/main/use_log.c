@@ -23,7 +23,7 @@ static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 static volatile int64_t s_test_at;   // us
 void use_log_test(void) { s_test_at = esp_timer_get_time(); }
 int64_t use_log_test_ms(void) { return s_test_at / 1000; }
-static bool testing(void)
+bool use_log_testing(void)
 {
     const int64_t t = s_test_at;
     return t && esp_timer_get_time() - t < USE_LOG_TEST_MS * 1000LL && ui_fps_real_press_at() < t;
@@ -33,7 +33,7 @@ static void add(const char *fmt, va_list ap, int most)
 {
     char b[W];
     vsnprintf(b, sizeof(b), fmt, ap);
-    if (testing()) {   // (a full line gives up its last letters)
+    if (use_log_testing()) {   // (a full line gives up its last letters)
         size_t n = strlen(b);
         snprintf(b + (n > W - 4 ? W - 4 : n), 4, " #t");
     }

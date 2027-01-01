@@ -31,6 +31,9 @@ static const char *s_name = "x";
 static bool s_asked;
 static int64_t s_r0, s_render_us, s_seen;
 static int s_first = -1, s_frames, s_max, s_gap;
+static int64_t s_still_us, s_run_us;
+#define STILL_RUN_US 150000
+#define ASLEEP_US 2000000
 %s
 static void pic(int at) { int e = LV_EVENT_RENDER_START; now_us = at * 1000 - 9000; render_cb(&e); e = LV_EVENT_RENDER_READY; now_us = at * 1000; render_cb(&e); }
 static void touch(int at, int x) { now_us = at * 1000; ui_meas_finger(true, x, 0); }
@@ -49,6 +52,15 @@ int main(void) {
     pic(4310); assert(s_gap == 200);
     s_asked = true; for (int t = 4320; t < 4600; t += 10) { now_us = t * 1000; ui_meas_finger(false, 0, 0); }   /* asked for and not drawn */
     pic(4610); assert(s_gap == 300);
+    /* still time: only with nothing asked for */
+    s_still_us = s_run_us = 0;
+    for (int t = 4620; t <= 5010; t += 10) { now_us = t * 1000; ui_meas_finger(false, 0, 0); }
+    still_ends(); assert(s_still_us == 400000); s_asked = true; pic(5020);
+    for (int k = 0; k < 20; k++) { int t = 5020 + k * 30; now_us = (t + 10) * 1000; ui_meas_finger(false, 0, 0); still_ends(); s_asked = true; pic(t + 30); }
+    assert(s_still_us == 400000);                       /* the pause between two pictures of a movement is part of its speed */
+    now_us = 6020 * 1000; ui_meas_finger(false, 0, 0); still_ends(); assert(s_still_us == 400000);   /* LVGL had no turn for 400 ms: a stop */
+    s_asked = true; pic(6030); now_us = 396030 * 1000LL; still_ends(); assert(s_still_us == 390400000);   /* asleep */
+    s_asked = true; now_us += 9000000; still_ends(); assert(s_still_us == 390400000);   /* asked for and never drawn: a freeze */
     return 0;
 }
 """
@@ -58,12 +70,14 @@ class Gap(unittest.TestCase):
     def test_what_counts(self):
         with tempfile.TemporaryDirectory() as d:
             c = pathlib.Path(d) / "t.c"
-            c.write_text(PROG.replace("%s", fn("static void render_cb(lv_event_t *e)") + fn("void ui_meas_finger(bool down, int x, int y)   // ui_fps.c, each read of the touch (the LVGL task): none come while it's stuck")))
+            c.write_text(PROG.replace("%s", fn("static void render_cb(lv_event_t *e)") + fn("static void still_ends(void)   // something is asked for, or the measurement is over") + fn("static void still_read(int64_t now)   // a read with nothing to draw; one that came late isn't counted: something had LVGL's core") + fn("void ui_meas_finger(bool down, int x, int y)   // ui_fps.c, each read of the touch (the LVGL task): none come while it's stuck")))
             subprocess.run(["cc", "-std=gnu11", "-Wall", str(c), "-o", f"{d}/t"], check=True)
             subprocess.run([f"{d}/t"], check=True)
 
     def test_wired(self):
-        self.assertIn('flush wait %d), gap %d ms%s", name,', M)
+        self.assertIn('flush wait %d), gap %d ms%s%s", name,', M)
+        self.assertIn('if (s_frames < 3) {', M)
+        self.assertIn('s_frames * 1000.0f / moved', M)
         self.assertIn("s_frames = s_max = s_gap = 0;", M)
         self.assertIn("if (!s_looks || ++n < 10) return;", M)   # looks only while something is measured
         self.assertIn("ui_meas_finger(down, d->point.x, d->point.y);", (FW / "ui_fps.c").read_text())

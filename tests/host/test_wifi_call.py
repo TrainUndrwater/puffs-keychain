@@ -1,6 +1,5 @@
-"""27 Dec: carried to another floor, a talk press at -82 dBm on the far access point took 4.2 s to come up and the
-model heard 0 words. Now a weak press moves first when that's quick (the last look's answers if under 20 s old, else
-a look on home's known channels only); the call opens as before otherwise."""
+"""A talk keeps the access point it started on (31 Dec: a move before the call took 4044 ms and ended it), and the watch on
+its link counts only once the call is up."""
 import ctypes
 import subprocess
 import tempfile
@@ -11,85 +10,117 @@ FW = Path(__file__).resolve().parents[2] / "firmware" / "main"
 S = 1000
 
 
-class Heard(ctypes.Structure):
-    _fields_ = [("rssi", ctypes.c_int8), ("ch", ctypes.c_uint8), ("at", ctypes.c_int64)]
-
-
 def lib():
     so = Path(tempfile.mkdtemp()) / "roamcall.so"
     subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-o", str(so), str(FW / "wifi_roam_logic.c")], check=True)
     L = ctypes.CDLL(str(so))
-    L.roam_call_plan.argtypes = [ctypes.c_int, ctypes.c_int64, ctypes.c_int64, ctypes.c_uint16]
-    L.roam_call_switch_ok.argtypes = [ctypes.c_int, ctypes.c_int]
-    L.roam_call_switch_ok.restype = ctypes.c_bool
-    L.roam_call_wait.argtypes = [ctypes.c_int64, ctypes.c_bool]
-    L.roam_heard_best.argtypes = [ctypes.POINTER(Heard), ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int64]
     return L
 
 
-GO, USE_LAST, LOOK_KNOWN = 0, 1, 2
-WAIT, UP, FAILED = 0, 1, 2
+GLUE = r"""
+#include <stdatomic.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+typedef int wifi_ps_type_t;
+enum { WIFI_PS_NONE, WIFI_PS_MIN_MODEM };
+#define LIVE_JOIN_WAIT_MS 8000
+#define pdMS_TO_TICKS(ms) (ms)
+static atomic_bool s_stop, s_up, s_down, s_closed, s_solo, s_carry, s_mic_shut;
+static atomic_llong s_beat_ms;
+static int s_tries, s_ms_answer, s_ms_task, s_cpu_mhz, s_ps_was, s_ms_up;
+static int64_t s_t0;
+static char s_sid[201];
+static struct { uint32_t n; int16_t *buf; } s_early = { 16000, 0 };
+#define live_early_ms(e) ((int)((e)->n / 16))
+static int t_now, t_moving, t_gone, t_back, t_scan, t_opened = -1, t_stopped;
+static int64_t now_ms(void) { return t_now; }
+static void why(const char *w) { printf("why %s\n", w); }
+static bool s_roam_scanning, s_roam_moving;
+static void esp_wifi_scan_stop(void) { t_stopped++; }
+static void roam_look_line(const char *r) { (void)r; }
+static bool sync_connected(void) { return t_now < t_gone || t_now >= t_back; }
+static bool sync_enabled(void) { return true; }
+static void vTaskDelay(int t) { t_now += t; s_roam_moving = t_now < t_moving; }
+static int esp_clk_cpu_freq(void) { return 1; }
+static void esp_wifi_get_ps(wifi_ps_type_t *p) { *p = 0; }
+static void esp_wifi_set_ps(int p) { (void)p; }
+static bool draw_busy(void) { return false; }
+static void use_log_keep(const char *f, ...) { (void)f; }
+static void talk_link_begin(bool p) { (void)p; }
+static void talk_link_end(void) {}
+static int64_t s_again_at;
+static int s_ms_open, s_ms_offer, s_ms_mac;
+static void live_rtc_mic_end(void) {}
+static char s_old_sid[201];
+static void old_hang_up(void) {}
+static void let_go(void) {}
+static void unlinked_hang_up(void) {}
+static bool run_link(char *sdp, int64_t began) { (void)sdp; (void)began; t_opened = t_now; atomic_store(&s_up, true); return false; }
+"""
+MAIN = r"""
+int main(int c, char **v)
+{
+    (void)c; s_roam_scanning = atoi(v[1]); t_moving = atoi(v[2]); t_gone = atoi(v[3]); t_back = atoi(v[4]); s_roam_moving = t_moving > 0;
+    run_call(0);
+    printf("opened %d stopped %d scanning %d kept %u\n", t_opened, t_stopped, s_roam_scanning, s_early.n);
+    return 0;
+}
+"""
 
 
-class BeforeCall(unittest.TestCase):
+def body(src, head):
+    i = src.index(head)
+    return src[i:src.index("\n}\n", i) + 3]
+
+
+class TalkFirst(unittest.TestCase):
+    """run_call and sync_talk_first themselves"""
+
     @classmethod
     def setUpClass(cls):
-        cls.L = lib()
+        d = Path(tempfile.mkdtemp())
+        s, live = (FW / "sync.c").read_text(), (FW / "live.c").read_text()
+        (d / "t.c").write_text(GLUE + body(s, "void sync_talk_first(void)\n") + "static bool sync_moving(void) { return s_roam_moving; }\n"
+                               + body(live, "static void run_call(char *sdp)\n") + MAIN)
+        subprocess.run(["cc", "-o", str(d / "t"), str(d / "t.c")], check=True)
+        cls.exe = d / "t"
 
-    def test_plan(self):
-        p = self.L.roam_call_plan
-        ch = (1 << 1) | (1 << 6)
-        self.assertEqual(p(-60, 900 * S, 0, ch), GO)              # a good signal: straight on
-        self.assertEqual(p(-72, 900 * S, 0, ch), GO)
-        self.assertEqual(p(0, 900 * S, 0, ch), GO)                 # not joined: run_call's own check
-        self.assertEqual(p(-82, 900 * S, 890 * S, ch), USE_LAST)   # looked 10 s ago: its answers
-        self.assertEqual(p(-82, 900 * S, 870 * S, ch), LOOK_KNOWN)   # 30 s old: a look on known channels
-        self.assertEqual(p(-82, 900 * S, 0, ch), LOOK_KNOWN)
-        self.assertEqual(p(-82, 900 * S, 0, 0), USE_LAST)          # no channel known: no slow full sweep
+    def go(self, scan=0, moving=0, gone=99999, back=99999):
+        return subprocess.run([str(self.exe), *map(str, (scan, moving, gone, back))], capture_output=True, text=True, check=True).stdout
 
-    def test_switch_only_when_quick(self):
-        ok = self.L.roam_call_switch_ok
-        self.assertTrue(ok(0, 6))       # last look's answers, its channel known
-        self.assertTrue(ok(350, 6))     # a known-channel look in 350 ms
-        self.assertTrue(ok(400, 11))
-        self.assertFalse(ok(450, 6))    # the look ran long: the move would make it > 1 s, open as now
-        self.assertFalse(ok(0, 0))      # no channel: it would need a scan
-
-    def test_wait(self):
-        w = self.L.roam_call_wait
-        self.assertEqual(w(300, True), UP)
-        self.assertEqual(w(300, False), WAIT)
-        self.assertEqual(w(3999, False), WAIT)   # the chosen one, or the way back to the strongest
-        self.assertEqual(w(4000, False), FAILED)
-
-    def test_upstairs_press_moves_to_the_near_one(self):
-        # A (on it) -82 on channel 1, B heard -58 on channel 6 by the carried look 12 s ago
-        h = (Heard * 2)(Heard(-82, 1, 888 * S), Heard(-58, 6, 888 * S))
-        self.assertEqual(self.L.roam_call_plan(-82, 900 * S, 888 * S, (1 << 1) | (1 << 6)), USE_LAST)
-        best = self.L.roam_heard_best(h, 2, 0, -82, 900 * S)
-        self.assertEqual(best, 1)
-        self.assertTrue(self.L.roam_call_switch_ok(0, h[best].ch))
-
-    def test_none_better_opens_as_before(self):
-        h = (Heard * 2)(Heard(-80, 1, 899 * S), Heard(-76, 6, 899 * S))
-        self.assertEqual(self.L.roam_heard_best(h, 2, 0, -80, 900 * S), -1)
-
-    def test_wired(self):
-        s = (FW / "sync.c").read_text()
-        pre = s[s.index("bool sync_before_call(void)"):s.index("static void home_scan_tick")]
-        self.assertIn("roam_call_plan(avg, t0, s_roam.last_look, chans)", pre)
-        self.assertIn(".channel_bitmap.ghz_2_channels = chans", pre)   # known channels only
-        self.assertIn("esp_wifi_scan_start(&sc, true)", pre)
-        self.assertIn("roam_call_switch_ok(look_ms, s_heard[best].ch)", pre)
-        self.assertIn("wc.sta.bssid_set = true;", pre)
-        self.assertIn("wc.sta.channel = s_heard[best].ch;", pre)
-        self.assertIn('"wifi: switched before the call AP %c \\u2192 AP %c (%d ms)"', pre)
-        self.assertNotIn("MACSTR", pre)
-        self.assertIn("if (s_call_scan) return;", s)
+    def test_a_weak_press_goes_straight_on(self):
+        self.assertIn("opened 0 stopped 0", self.go())
         live = (FW / "live.c").read_text()
-        run = live[live.index("static void run_call(char *sdp)\n"):]
-        self.assertLess(run.index("if (!sync_before_call()) { why(LIVE_WIFI_DROPPED); return; }"),
-                        run.index("run_link(sdp, began)"))
+        self.assertNotIn("sync_before_call", live)
+        first = body((FW / "sync.c").read_text(), "void sync_talk_first(void)\n")
+        for no in ("esp_wifi_scan_start", "esp_wifi_disconnect", "esp_wifi_set_config"):
+            self.assertNotIn(no, first)
+
+    def test_a_look_under_way_is_dropped(self):
+        self.assertIn("opened 0 stopped 1 scanning 0", self.go(scan=1))
+
+    def test_a_move_under_way_is_waited_for_and_the_words_kept(self):
+        out = self.go(moving=300, gone=100, back=4044)     # 31 Dec: Wi-Fi back 4044 ms on
+        at = int(out.split("opened ")[1].split()[0])
+        self.assertTrue(4044 <= at < 4150, out)
+        self.assertIn("kept 16000", out)
+        self.assertNotIn("why", out)
+        out = self.go(moving=300, gone=100)                # never back: said after 8 s
+        self.assertIn("why Not on Wi-Fi", out)
+        self.assertIn("opened -1", out)
+
+    def test_nothing_looks_or_moves_until_it_is_over(self):
+        s = (FW / "sync.c").read_text()
+        self.assertIn("static bool look_busy(void) { return talk_busy() || live_busy() || audio_note_active() || sonos_find_busy(); }", s)
+        done = s[s.index("if (s_roam_scanning) {   // the weak-signal look"):]
+        self.assertLess(done.index("if (look_busy() || ota_pulling() || draw_busy() || camplay_busy()) {"), done.index("esp_wifi_scan_get_ap_records("))
+        self.assertLess(done.index("if (look_busy() || ota_pulling() || draw_busy() || camplay_busy()) {"), done.index("esp_wifi_disconnect();"))
+        tick = s[s.index("static void roam_tick"):s.index("static void roam_before_upload")]
+        idle = tick[tick.index("bool idle ="):].split(";")[0]
+        for busy in ("audio_note_active()", "talk_busy()", "live_busy()", "camplay_busy()", "draw_busy()", "ota_pulling()", "uploading()", "sonos_find_busy()"):
+            self.assertIn("!" + busy, idle)
 
 
 OK_, DROPPED, UNHEARD = 0, 1, 2
@@ -112,7 +143,11 @@ class InCall(unittest.TestCase):
 
     def test_wifi_lost_is_dropped_at_once(self):
         self.assertEqual(self.link(up=False), DROPPED)
-        self.assertEqual(self.link(up=False, rssi=-50, talking=False), DROPPED)   # also while it connects
+        self.assertEqual(self.link(up=False, rssi=-50), DROPPED)
+
+    def test_not_up_yet_never_ends_it(self):
+        for ms in range(0, 8000, 1201):                    # 31 Dec: "dropped at 0 dBm, nothing in for 1201 ms", Wi-Fi was back at 4044
+            self.assertEqual(self.link(up=False, rssi=0, rx=ms, talking=False, utt=1), OK_)
 
     def test_nothing_in_for_3_s_on_a_weak_signal(self):
         self.assertEqual(self.link(rx=2900), OK_)
@@ -214,7 +249,7 @@ class RtcClosingLine(unittest.TestCase):
         self.assertIn("sync_rssi_min()", close)
         mic = r[r.index("static void mic_task"):r.index("static bool codecs")]
         self.assertIn("s_unsent++", mic)
-        self.assertIn("s_send_fail++", mic)
+        self.assertIn("s_send_fail++", r[r.index("static void send_voice("):r.index("static void mic_task")])
         self.assertIn("s_sent = s_got = s_send_fail = s_unsent = s_rx = s_bad = 0;", r)
 
     def test_a_press_while_wifi_joins_waits_in_the_call(self):

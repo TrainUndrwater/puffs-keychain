@@ -113,7 +113,7 @@ class Wired(unittest.TestCase):
         b = body(w, "void watch_pull_begin(void)")
         self.assertIn('watch_close_now("pulled again");', b)                     # ended properly, not cleaned up on the way in
         self.assertNotIn("close_all();", b)
-        i = body(w, "void watch_idle_close(const char *why)\n")                   # the talk button: a pull under the finger goes too
+        i = body(w, "static void idle_close_run(void *u)\n")                   # the talk button: a pull under the finger goes too
         self.assertIn("if (s_pulling) watch_pull_end(false, 0);", i)
         self.assertIn("if (s_pulling) { s_pulling = false;", body(w, "void watch_close_now(const char *why)"))
 

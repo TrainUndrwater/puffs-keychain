@@ -15,7 +15,8 @@ class Early(ctypes.Structure):
     _fields_ = [("buf", ctypes.POINTER(ctypes.c_int16)), ("cap", ctypes.c_uint32), ("r", ctypes.c_uint32),
                 ("n", ctypes.c_uint32), ("quiet", ctypes.c_uint32), ("behind", ctypes.c_uint32),
                 ("most", ctypes.c_uint32), ("lost", ctypes.c_uint32), ("floor_db", ctypes.c_float),
-                ("heard", ctypes.c_bool)]
+                ("heard", ctypes.c_bool), ("chime", ctypes.c_bool), ("spoke", ctypes.c_bool), ("run", ctypes.c_uint32), ("run_voice", ctypes.c_uint32),
+                ("run_quiet", ctypes.c_uint32), ("before", ctypes.c_uint32), ("hush", ctypes.c_uint32), ("at_up", ctypes.c_uint32)]
 
 
 class EarlyBig(unittest.TestCase):
@@ -95,10 +96,79 @@ class EarlyBig(unittest.TestCase):
         self.assertFalse(self.L.live_early_big_ok((803 - 128) * 1024, (589 - 128) * 1024))
         self.assertIn(": (live_early_t){ .buf = early_keep, .cap = LIVE_EARLY_CAP };", task)   # fails softly to 4 s
         self.assertIn("heap_caps_free(atomic_exchange(&s_early_big, NULL));", task)
-        self.assertIn('"live early: %u ms said while connecting, %u ms lost, buffer %u KB"', task)
+        self.assertIn('"live early: %u ms said while connecting, %u ms lost, buffer %u KB, %u ms before it left out, backlog %u ms as it came up, gone after %u ms"', task)
         mic = s[s.index("static void on_mic"):s.index("static live_level_t s_level;")]
         self.assertIn("live_early_drained(&s_early, up)", mic)
         self.assertIn("heap_caps_free(big);", mic)
+
+
+class FirstWord(unittest.TestCase):
+    """31 Dec: the start chime and the room were kept as your words, and went out with no quiet ahead: a first sentence was lost."""
+    ROOM, CHIME, WORD, NOTHING = 6, 900, 3000, 0
+
+    @classmethod
+    def setUpClass(cls):
+        EarlyBig.setUpClass()
+        cls.L = EarlyBig.L
+
+    def play(self, up_ms, *parts, chime=(0, 0), tail=4000):
+        """parts: (ms, level). What goes out, a level for each 20 ms (None: nothing), and the state"""
+        buf = (ctypes.c_int16 * 128000)()
+        e, out, sent, t = Early(buf=buf, cap=128000), (ctypes.c_int16 * 320)(), [], 0
+        for ms, level in (*parts, (tail, self.ROOM)):
+            for _ in range(ms // 20):
+                x = (ctypes.c_int16 * 320)(*[level if (i // 8) % 2 else -level for i in range(320)])
+                e.chime = chime[0] <= t < chime[1] and t < up_ms
+                k = self.L.live_early(ctypes.byref(e), x, 320, t >= up_ms, out)
+                sent.append(abs(out[0]) if k else None)
+                t += 20
+        return sent, e
+
+    def test_the_chime_and_the_room_are_left_out(self):
+        sent, e = self.play(2000, (200, self.NOTHING), (400, self.CHIME), (500, self.ROOM), (1500, self.WORD), chime=(150, 650))
+        went = [s for s in sent if s is not None]
+        self.assertNotIn(self.CHIME, went)
+        self.assertEqual(went.count(self.WORD), 75)                                  # every word, once
+        first = went.index(self.WORD)
+        self.assertEqual(went[:15], [0] * 15)                                        # 300 ms of quiet
+        self.assertLessEqual(first, 15 + 10)                                         # then 200 ms of the room, and the words
+        self.assertEqual(e.lost, 0)
+        self.assertGreater(e.before, 0)
+        self.assertGreater(e.at_up, 16 * 800)
+        self.assertEqual(e.n, 0)                                                     # made up in the pause after
+
+    def test_nothing_said_yet_is_live_at_once(self):
+        sent, e = self.play(1000, (100, self.NOTHING), (400, self.CHIME), (900, self.ROOM), (400, self.WORD), chime=(80, 520))
+        self.assertEqual(sent[:50], [None] * 50)
+        self.assertNotIn(0, sent[50:])                                               # no quiet made up, no delay
+        self.assertEqual(sent[70:90], [self.WORD] * 20)                              # each word as it is said
+        self.assertEqual(e.most, 0)
+
+    def test_talking_right_through_the_chime(self):
+        sent, _ = self.play(1500, (1200, self.WORD), chime=(100, 600))
+        self.assertEqual(sum(s == self.WORD for s in sent), 60)                      # none of it is taken for the chime
+
+    def test_a_click_is_no_word_and_a_word_is(self):
+        _, e = self.play(5000, (400, self.ROOM), (40, self.WORD), (600, self.ROOM), tail=1000)
+        self.assertFalse(e.spoke)
+        _, e = self.play(5000, (400, self.ROOM), (100, self.WORD), (600, self.ROOM), tail=1000)
+        self.assertTrue(e.spoke)
+
+    def test_up_in_the_middle_of_the_first_word(self):
+        sent, _ = self.play(440, (400, self.ROOM), (300, self.WORD))
+        self.assertEqual(sum(s == self.WORD for s in sent), 15)
+
+    def test_wired(self):
+        live = (FW / "live.c").read_text()
+        import sys
+        sys.path.insert(0, str(FW.parents[1] / "tools" / "harness"))
+        import on_puffs
+        line = live.split('use_log_keep("live early: ')[1].split('"')[0].replace("%u", "%d") % (1640, 0, 250, 900, 1840, 5200)
+        self.assertIn("first words: 1 talks, backlog up to 1840 ms, made up within 5200 ms, 0 ms lost", on_puffs.report("live early: " + line)[0])
+        for up, n in ((0, 0), (1210, 1)):                                # hung up before the link was there: not counted
+            said = "\n".join(on_puffs.report(f"live call: from talk, offer 770 mac 941 answer 0 up {up} sound 0 ms, lasted 1 s\nlive early: " + line)[0])
+            self.assertEqual(said.count("first words: 1 talks"), n)
+        self.assertIn("s_early.chime = !up && !audio_chime_done(0);", live)
 
 
 if __name__ == "__main__":

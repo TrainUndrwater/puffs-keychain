@@ -67,11 +67,12 @@ static bool nav_chat_open(void) { return chat; } static void nav_home(void) { ho
 static void lv_obj_invalidate(void *o) {} static void *lv_screen_active(void) { return 0; } static void touch_note_woke(void) {}
 static void batlog(const char *l) { printf("[%s]", l); }
 static int64_t remote, owner, s_woke_at; static int64_t use_log_test_ms(void) { return remote; } static int64_t owner_last_ms(const char **w) { return owner; }
-static void pwrsleep_light(bool on) {}
+static void pwrsleep_light(bool on);
 static void nav_bright_wake(void) {} static void nav_bright_rest(bool used) {}
 static bool s_just_woke, s_panel_off; static int64_t s_black_at, s_last_activity, s_rest_req, s_time_at, s_cam_off_activity = INT64_MIN, s_cam_time_at; static int s_cam_from; static bool s_cam_hello, used_since_boot;
 #define CAM_ALERT_MS 30000
 #define NO_CAM INT64_MIN
+static bool app_screen_fading(void); static int moving, light, light_offs; static bool nav_still(void) { return !moving; }
 static int s_panel = 255; static bool s_on_battery, s_power_known = true;
 static enum { SCREEN_AWAKE, SCREEN_DOZING, SCREEN_OFF } s_screen;
 #define REST_BLACK_MS 1000
@@ -91,7 +92,17 @@ typedef int lv_event_t; static void (*strip)(lv_event_t *); static void *lv_disp
 #define lv_display_add_event_cb(d, f, c, u) (strip = f)
 static void avatar_rest_fade(rest_fade_t f) { pic = f; }
 static void fade_none(void) { pic = (rest_fade_t){ 0 }; }
-'''
+static void pwrsleep_light(bool on) { if (light && !on) light_offs++; light = on; }
+typedef int nvs_handle_t, esp_err_t; enum { NVS_READONLY, NVS_READWRITE, LV_RESULT_OK };
+static int kept[3], commits;   // what flash holds: day, night, the slider's
+static int *key(const char *k) { return !strcmp(k, "rest_day") ? &kept[0] : !strcmp(k, "rest_night") ? &kept[1] : &kept[2]; }
+static int nvs_open(const char *n, int m, int *h) { return 0; } static void nvs_close(int h) {} static int nvs_commit(int h) { commits++; return 0; }
+static int nvs_get_u8(int h, const char *k, uint8_t *v) { if (!*key(k)) return 1; *v = *key(k); return 0; }
+static int nvs_set_u8(int h, const char *k, uint8_t v) { *key(k) = v; return 0; }
+static void (*later)(void *); static int lv_async_call(void (*f)(void *), void *u) { later = f; return LV_RESULT_OK; }
+static void pwrsleep_light_poke(void) {}
+static bool first_room_due(void) { return false; } static void first_room_save(void) {}   // (test_first_room.py)
+''' + re.sub(r'#include "[^\n]*\n', "", (FW / "rest_level.c").read_text().replace("save(void", "rl_save(void").replace("rest_level_rl_save", "rest_level_save").replace("call(save,", "call(rl_save,"))
 
 
 def rest_main():
@@ -107,7 +118,7 @@ def rest_main():
 
 RUN = STUBS + rest_main() + r'''
 static void show(void) { printf(" %s%s%d\n", s_screen == SCREEN_AWAKE ? "awake" : s_screen == SCREEN_DOZING ? "time" : "off", asleep ? "/panel off " : " ", panel); }
-static void turn(int ms) { for (int k = 0; k < ms; k += 10) { T += 10; inactive += 10; if (tcb) tcb(&tm1); } }
+static void turn(int ms) { for (int k = 0; k < ms; k += 10) { T += 10; inactive += 10; if (tcb) tcb(&tm1); if (later && !light) { void (*f)(void *) = later; later = 0; f(0); } } }
 static void pass(int s) { for (int i = 0; i < s * 10; i++) { turn(100); screen_maybe_sleep(false); rest_tick(); } }
 static void ramp(void) { for (int i = 0; i < 40 && tcb; i++) { T += 10; if (i == 2) drawn = 1; tcb(&tm1); } }
 int main(int c, char **v)
@@ -131,6 +142,14 @@ int main(int c, char **v)
         else if (!strcmp(a, "unplug")) { s_on_battery = true; if (s_screen == SCREEN_DOZING) s_time_at = now_ms(); else screen_wake(); }
         else if (!strcmp(a, "wake")) { pct_max = 0; screen_wake(); ramp(); printf("(max %d, stage %d)", pct_max, stage); }
         else if (!strcmp(a, "camera")) { camera(); ramp(); }
+        else if (!strncmp(a, "sleepbright ", 12)) printf("(%s)", rest_level_cmd(a + 12) ? "ok" : "no");
+        else if (!strncmp(a, "slider ", 7)) slider = atoi(a + 7);
+        else if (!strncmp(a, "ms ", 3)) { turn(atoi(a + 3)); rest_tick(); printf("(%d)", level); }
+        else if (!strcmp(a, "light")) light = 1;
+        else if (!strcmp(a, "move")) moving = 1;
+        else if (!strcmp(a, "still")) moving = 0;
+        else if (!strcmp(a, "restart")) { s_pct[1] = REST_DAY_PCT; s_pct[0] = REST_NIGHT_PCT; rest_level_load(); }
+        else if (!strcmp(a, "flash")) printf("(day %d night %d slider %d, %d writes, light off %d, woke %lld)", kept[0], kept[1], kept[2], commits, light_offs, (long long)s_woke_at);
         else if (!strcmp(a, "dozes")) printf("(dozes %d)", dozes);
         else pass(atoi(a));
     }
@@ -153,13 +172,13 @@ class Stages(unittest.TestCase):
     def test_a_camera_alert_leaves_it_as_it_was(self):   # 30 Dec: it always ended on the time
         self.assertEqual(self.end("batt", 62, 601, 5, "camera", 40), "off/panel off 0")
         self.assertEqual(self.end("batt", 62, 601, 5, "camera", 20, "camera", 40), "off/panel off 0")   # a second over the first
-        self.assertEqual(self.end("batt", 62, 601, 5, "camera", 10, "touch", 62), "time 7")             # someone was there
+        self.assertEqual(self.end("batt", 62, 601, 5, "camera", 10, "touch", 62), "time 15")             # someone was there
         self.assertEqual(self.end("batt", "darkboot", 15, "camera", 40), "off/panel off 0")              # soon after a start (its times go below 0)
         self.assertIn("(dozes 0)", self.go("batt", "darkboot", 15, "camera", 40, "dozes"))
-        self.assertEqual(self.end("batt", 62, 300, "camera", 40), "time 7")
+        self.assertEqual(self.end("batt", 62, 300, "camera", 40), "time 15")
         self.assertEqual(self.end("batt", 62, 300, "camera", 310), "off/panel off 0")                   # the time's own wait went on
-        self.assertEqual(self.end("batt", 62, 300, "camera", 40, 200), "time 7")
-        self.assertEqual(self.end("usb", 62, "camera", 40), "time 7")
+        self.assertEqual(self.end("batt", 62, 300, "camera", 40, 200), "time 15")
+        self.assertEqual(self.end("usb", 62, "camera", 40), "time 15")
         # nothing under it is opened or sent home: once for the first rest, not again
         self.assertIn("(dozes 1)", self.go("batt", 62, 601, 5, "camera", 40, "dozes"))
         self.assertIn("(dozes 2)", self.go("batt", 62, 601, 5, "camera", 10, "touch", 62, "dozes"))
@@ -176,7 +195,7 @@ class Stages(unittest.TestCase):
     def test_day_and_night_level(self):   # 30 Dec: 7% sunrise to sunset, 5% at night
         self.assertEqual(self.end("usb", "dark", 62), "time 5")
         self.assertEqual(self.end("usb", "noplace", 62), "time 5")
-        self.assertEqual(self.end("usb", "15:55", 62), "time 7")                       # sunset there: 15:58
+        self.assertEqual(self.end("usb", "15:55", 62), "time 15")                       # sunset there: 15:58
         self.assertEqual(self.end("usb", "15:55", 420), "time 5")                      # over it while it rests: by itself
         self.assertEqual(self.go("usb", "15:55", 420).count("rest: sun up"), 1)
 
@@ -185,18 +204,18 @@ class Stages(unittest.TestCase):
         self.assertTrue(self.end("batt", 662, "remote", 18).startswith("off/panel off"))
         self.assertIn("only a remote step", self.go("batt", 662, "remote", 18))
         self.assertEqual(self.end("batt", 662, "remote", 10, "remote", 10), "awake 70")   # between two steps
-        self.assertEqual(self.end("batt", 662, "remote", 5, "touch", 62), "time 7")
-        self.assertEqual(self.end("batt", 662, "touch", 5, "remote", 62), "time 7")      # someone was using it
-        self.assertEqual(self.end("usb", 62, "remote", 62), "time 7")                    # on the charger: the time
+        self.assertEqual(self.end("batt", 662, "remote", 5, "touch", 62), "time 15")
+        self.assertEqual(self.end("batt", 662, "touch", 5, "remote", 62), "time 15")      # someone was using it
+        self.assertEqual(self.end("usb", 62, "remote", 62), "time 15")                    # on the charger: the time
 
     def test_started_dark(self):   # an update that came while it rested
         self.assertTrue(self.end("batt", "darkboot", 3).startswith("off/panel off"))
-        self.assertEqual(self.end("usb", "darkboot", 3), "time 7")
+        self.assertEqual(self.end("usb", "darkboot", 3), "time 15")
 
     def test_battery_by_day(self):
         self.assertEqual(self.end("batt", 59), "awake 100")
-        self.assertEqual(self.end("batt", 62), "time 7")
-        self.assertEqual(self.end("batt", 655), "time 7")
+        self.assertEqual(self.end("batt", 62), "time 15")
+        self.assertEqual(self.end("batt", 655), "time 15")
         self.assertEqual(self.end("batt", 665), "off/panel off 0")
 
     def test_battery_at_night(self):
@@ -204,26 +223,26 @@ class Stages(unittest.TestCase):
         self.assertEqual(self.end("batt", "night", 245), "off/panel off 0")
 
     def test_on_the_charger_the_time_stays(self):
-        self.assertEqual(self.end("usb", 7200), "time 7")
+        self.assertEqual(self.end("usb", 7200), "time 15")
         self.assertEqual(self.end("usb", "night", 7200), "time 5")
 
     def test_rest_button(self):
-        self.assertEqual(self.end("batt", "rest", 2), "time 7")   # a second's fade first
-        self.assertEqual(self.end("batt", "rest", 598), "time 7")
+        self.assertEqual(self.end("batt", "rest", 2), "time 15")   # a second's fade first
+        self.assertEqual(self.end("batt", "rest", 598), "time 15")
         self.assertEqual(self.end("batt", "rest", 603), "off/panel off 0")
-        self.assertEqual(self.end("usb", "rest", 7200), "time 7")
+        self.assertEqual(self.end("usb", "rest", 7200), "time 15")
 
     def test_plug_and_unplug(self):
-        self.assertEqual(self.end("batt", 700, "plug"), "time 7")
-        self.assertEqual(self.end("batt", 700, "plug", 3000), "time 7")
-        self.assertEqual(self.end("usb", 3000, "unplug", 595), "time 7")     # its wait starts at the unplug
+        self.assertEqual(self.end("batt", 700, "plug"), "time 15")
+        self.assertEqual(self.end("batt", 700, "plug", 3000), "time 15")
+        self.assertEqual(self.end("usb", 3000, "unplug", 595), "time 15")     # its wait starts at the unplug
         self.assertEqual(self.end("usb", 3000, "unplug", 605), "off/panel off 0")
-        self.assertEqual(self.end("batt", 100, "plug", 3000), "time 7")
+        self.assertEqual(self.end("batt", 100, "plug", 3000), "time 15")
 
     def test_no_clock_straight_to_off(self):
         self.assertEqual(self.end("batt", "noclock", 65), "off/panel off 0")
         self.assertEqual(self.end("usb", "noclock", 65), "off/panel off 0")
-        self.assertEqual(self.end("usb", "noclock", 65, "clock", 1), "time 7")   # on the charger, once there is one
+        self.assertEqual(self.end("usb", "noclock", 65, "clock", 1), "time 15")   # on the charger, once there is one
 
     def test_wake_goes_up_to_the_slider_and_never_over(self):
         for rests in (62, 700):
@@ -238,19 +257,19 @@ class Stages(unittest.TestCase):
         self.assertTrue(out.endswith("off/panel off 0"), out)
         self.assertEqual(out.count("[rest: time]"), 1)         # not by way of the time
         self.assertIn("[rest: off, as before the camera]", out)
-        self.assertTrue(self.go("batt", 62, "camera", 37).endswith("time 7"))   # from the time: back to it
+        self.assertTrue(self.go("batt", 62, "camera", 37).endswith("time 15"))   # from the time: back to it
 
 
 class Sun(unittest.TestCase):
-    """7% sunrise to sunset, 5% at night (30 Dec), from the time and the place alone. Times: public tables."""
+    """Day is sunrise to sunset, from the time and the place alone. Times: public tables."""
     @classmethod
     def setUpClass(cls):
         cls.f = staticmethod(cc(r'''#include <stdio.h>
 #include <stdlib.h>
 #include "rest_logic.h"
 int main(int c, char **v) { double la = atof(v[1]), lo = atof(v[2]); int64_t t = atoll(v[3]), u, d; bool ok = rest_sun_times(la, lo, t, &u, &d);
-    printf("%d %lld %lld %d %d %d %d %d %d", ok, (long long)u, (long long)d, rest_panel_pct(true, la, lo, u - 60), rest_panel_pct(true, la, lo, u + 60), rest_panel_pct(true, la, lo, d - 60), rest_panel_pct(true, la, lo, d + 60),
-           rest_panel_pct(true, la, lo, t), rest_panel_pct(false, la, lo, t)); }'''))
+    printf("%d %lld %lld %d %d %d %d %d %d", ok, (long long)u, (long long)d, rest_by_day(true, la, lo, u - 60), rest_by_day(true, la, lo, u + 60), rest_by_day(true, la, lo, d - 60), rest_by_day(true, la, lo, d + 60),
+           rest_by_day(true, la, lo, t), rest_by_day(false, la, lo, t)); }'''))
 
     def at(self, lat, lon, zone, *day):
         z = ZoneInfo(zone)
@@ -265,16 +284,16 @@ int main(int c, char **v) { double la = atof(v[1]), lo = atof(v[2]); int64_t t =
                 h, m = map(int, want.split(":"))
                 self.assertLessEqual(abs(g.hour * 60 + g.minute - h * 60 - m), 3, (zone, day, want, g))
                 self.assertEqual(g.date().day, day[2])
-            self.assertEqual(r[3:], [5, 7, 7, 5, 7, 5])                                # a minute before and after both; no place: 5
+            self.assertEqual(r[3:], [0, 1, 1, 0, 1, 0])                                # a minute before and after both; no place: night
 
     def test_midnight_summer_time_and_no_clock(self):
         S = (39.74, -104.99, "America/Denver")
-        for h, pct in ((0, 5), (3, 5), (6, 5), (9, 7), (12, 7), (16, 7), (18, 5), (23, 5)):
-            self.assertEqual(self.at(*S, 2026, 12, 30, h)[0][7], pct, h)
+        for h, day in ((0, 0), (3, 0), (6, 0), (9, 1), (12, 1), (16, 1), (18, 0), (23, 0)):
+            self.assertEqual(self.at(*S, 2026, 12, 30, h)[0][7], day, h)
         a, b = self.at(*S, 2026, 3, 7, 12)[1], self.at(*S, 2026, 3, 8, 12)[1]           # the clocks go forward that night
         self.assertEqual([(y.hour - x.hour) in (0, 1) for x, y in zip(a, b)], [True, True])
         self.assertLess(abs((b[0].timestamp() - a[0].timestamp()) - 86400), 200)
-        self.assertEqual(self.f(39.74, -104.99, 100000).split()[7], "5")               # no clock yet
+        self.assertEqual(self.f(39.74, -104.99, 100000).split()[7], "0")               # no clock yet
         self.assertEqual(self.at(69.6, 18.9, "Europe/Oslo", 2026, 12, 21, 12)[0][0], 0)  # no sun at all that day, and no loop
         self.assertEqual(self.at(69.6, 18.9, "Europe/Oslo", 2026, 6, 21, 12)[0][0], 0)
 
@@ -289,7 +308,7 @@ int main(void) {
     for (int n = 0; n < 20; n++) { int x, y; rest_shift(n, &x, &y); printf("%d,%d ", x, y); } }''')()
         up, down, at = out.split("|")
         up = [int(x) for x in up.split()]
-        self.assertEqual((up[0], up[10], up[11]), (7, 70, 70))
+        self.assertEqual((up[0], up[10], up[11]), (15, 70, 70))
         self.assertEqual(up, sorted(up))
         self.assertGreaterEqual(up[0] * 255 // 100, 10)      # what the panel gets, of 255: still a level of its own, not off (30 Dec: 20 -> 12)
         self.assertIn(int(down), (6, 7))

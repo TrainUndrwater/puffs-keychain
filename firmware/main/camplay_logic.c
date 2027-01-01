@@ -37,6 +37,15 @@ int camplay_next_step(bool on, bool worker, bool held, bool ready, bool talk_hol
     return due_in_ms > 0 ? (int)due_in_ms : 0;
 }
 
+bool camplay_go(int have, int total, int got, int spent_ms)
+{
+    if (have <= 0) return false;
+    if (have >= total || spent_ms >= CAMPLAY_GO_MAX_MS) return true;
+    if (got <= 0 || spent_ms < 0) return false;   // how fast they come isn't known yet
+    // the last one is what it could stand for: in before its turn
+    return (long long)(total - have) * spent_ms / got <= (long long)(total - 1) * CAMPLAY_GO_FRAME_MS;
+}
+
 int camplay_jpg_cap(int len, int max)
 {
     if (len <= 0 || len > max) return 0;

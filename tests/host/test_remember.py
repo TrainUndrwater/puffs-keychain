@@ -133,9 +133,10 @@ class Rules(unittest.TestCase):
         self.assertLess(m.index("if (forget && mailcal_had_strangers() && !rm_own_words("), m.index("rm_forget("))
 
     def test_encrypted_and_whole_on_the_card(self):
-        s = body(self.c, "static bool asks_save(void)")
+        self.assertIn('seal_save(ASKS_PATH, "asks", b, k)', body(self.c, "static bool asks_save(void)"))
+        s = body(self.c, "static bool seal_save(")
         self.assertLess(s.index("mbedtls_gcm_crypt_and_tag"), s.index("fwrite("))
-        self.assertLess(s.index("fclose(f)"), s.index("rename(ASKS_PATH"))
+        self.assertLess(s.index("fclose(f)"), s.index("rename(part, path)"))
         self.assertIn("esp_fill_random(b, 12)", s)
 
     def test_nothing_is_lost_on_its_way_to_the_mac(self):

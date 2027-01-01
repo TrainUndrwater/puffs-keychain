@@ -230,6 +230,7 @@ void perf_swap_bench(void)
 #include "test.h"
 #include "mbedtls/base64.h"
 #include "nav.h"
+#include "first_room.h"
 #include "sync.h"
 
 static void shot_row(const uint8_t *px, int y, int bytes)
@@ -456,7 +457,7 @@ static void serial_cmd(const char *cmd)
     }
 #endif
     bool ok = nav_show(cmd);
-    printf("PERF>{\"k\":\"ack\",\"cmd\":\"%s\",\"ok\":%s}\n", cmd, ok ? "true" : "false");
+    printf("PERF>{\"k\":\"ack\",\"cmd\":\"%s\",\"ok\":%s}\n", strstr(cmd, FIRST_ROOM_CMD) ? FIRST_ROOM_CMD "..." : cmd, ok ? "true" : "false");
 }
 
 // The secondary console only writes; what the Mac types sits in the USB receive FIFO, read

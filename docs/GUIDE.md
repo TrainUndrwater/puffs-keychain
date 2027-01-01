@@ -266,6 +266,17 @@ See [Settings](#settings) below.
 * **Stop it:** Swipe up on home, or leave Messages, while it listens, thinks
   or speaks. It stops with two falling notes. While it's listening, nothing
   is sent.
+* **Reminders and timers (with OpenAI chosen):** Say "remind me at 5 to
+  call the plumber", "set a timer for 20 minutes", "what are my reminders?"
+  or "cancel the 6 o'clock one".
+  * The Puck keeps them itself, 20 at most, over a restart and with your Mac
+    off. They don't repeat.
+  * One comes up as a card with a chime. With Silent on it's the card only.
+    Between 9:30 PM and 7 AM it makes a sound only if you set it for then.
+* **Short answers:** Ask about your day and it tells you what matters, and it
+  may suggest one place to go, with its card under the words.
+* **If Wi-Fi drops in a live talk:** It waits a few seconds, keeps your words
+  and connects again. This has only been tried in practice drops.
 * **Big jobs:** Research and plans run on your Mac in the background, and
   the answer comes back in Messages when it's ready.
 * **If something's wrong:** A short message shows for a few seconds, like
@@ -502,6 +513,9 @@ ant auth login                    # or set ANTHROPIC_API_KEY
   `python3 tools/puffs_fastmail.py setup` asks for two sign-ins made only for
   The Puck. It then reads mail and calendar, saves drafts and emails drawings
   by itself, with OpenAI on.
+  * It can also change a draft (the one before stays in Drafts), answer an
+    invite once you've clearly said yes, and add to, change or take lines out
+    of your lists and notes. These have only been tried in tests so far.
   * It never deletes mail, and sends drawings only to people on your list, ten
     a day. Those limits are in The Puck's own software, not in the sign-ins.
   * The sign-ins sit in The Puck's memory without encryption. If it's lost or

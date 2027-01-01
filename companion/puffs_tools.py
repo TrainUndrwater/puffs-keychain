@@ -20,6 +20,7 @@ Web search is a server tool run by Anthropic; puffs_bridge.py adds it.
 """
 from __future__ import annotations
 
+import copy
 import threading
 import datetime as dt
 import json
@@ -1068,6 +1069,176 @@ class Tools:
             self.log_activity(f"From Puffs, asked while the Mac was off: {kept} remembered, {gone} forgotten", "done")
         return kept, gone
 
+    TAKEN_MAX = 500
+
+    def take_adds(self, adds: list[tuple[str, str, str, list[str]]], book: Path) -> int:
+        """What the keychain was asked to add to a list or a note while this Mac was off (31 Dec): ("list"|"note", id, to,
+        lines), through list_add and vault_append. book: the ids taken, so one sent again after a lost answer changes nothing.
+        An id goes in before its write with how often its last line was there, so a stop halfway is told from one that
+        never wrote. A problem raises: the keychain keeps what it has and sends it again. How many were added."""
+        try:
+            taken = json.loads(book.read_text())
+        except (FileNotFoundError, ValueError):
+            taken = {}
+        taken = taken if isinstance(taken, dict) else {}
+
+        def note(id, v):
+            taken.pop(id, None)
+            taken[id] = v
+            book.parent.mkdir(parents=True, exist_ok=True)
+            part = book.with_name(f".{book.name}.part")
+            part.write_text(json.dumps(dict([*taken.items()][-self.TAKEN_MAX:])))
+            os.replace(part, book)
+        quiet = copy.copy(self)   # no saved tick in the next talk, and no words in the activity log
+        quiet.log_activity = lambda *a, **k: None
+        n = 0
+        for do, id, to, lines in adds:
+            if taken.get(id) is True:
+                continue
+            dest, path = ((self.actions or self.vault), self._list_path(to)) if do == "list" else (self.vault, safe_rel(to))
+            on_disk = dest._path(path)
+            if on_disk.exists() and is_dataless(on_disk.stat()):   # in iCloud only: reading it here would wait for the download
+                fetch_in_background([on_disk])
+                raise ToolError("still in iCloud")
+            last = f"- [ ] {lines[-1].strip()}" if do == "list" else lines[-1].strip()
+            try:
+                there = sum(ln.strip() == last for ln in dest.read(path).splitlines())
+            except ToolError as e:
+                if not str(e).startswith("no note at"):   # it is there but couldn't be read
+                    raise
+                there = 0
+            if not (isinstance(taken.get(id), int) and there > taken[id]):
+                note(id, there)
+                if do == "list":
+                    quiet.t_list_add(to, lines)
+                else:
+                    quiet.t_vault_append(to, "\n".join(lines))
+                n += 1
+            note(id, True)
+        if n:
+            self.log_activity(f"From Puffs, asked while the Mac was off: {n} added to lists and notes", "done")
+        return n
+
+    REMOVED_MAX = 500       # lines kept, and for how long at least; with no room for one more, nothing is taken out
+    REMOVED_DAYS = 60
+
+    def take_edits(self, edits: list[dict], book: Path, removed: Path, may) -> list[str]:
+        """Lines changed, taken out or put back on the keychain while this Mac was off (31 Dec), in order: {"do": "change"|"remove"|"back",
+        "id", "to", "line", "new", "ref"}. Only a note that is there (may: and that the keychain has a copy of), only the one line that is
+        exactly "line", and only if it is in there once; else nothing is written. The line that goes is in `removed` before the note is
+        written, with what stood around it. book: as in take_adds. A problem raises: the keychain keeps them and asks again. The ids of
+        those not done."""
+        def load(p):
+            try:
+                v = json.loads(p.read_text())
+                return v if isinstance(v, dict) else {}
+            except FileNotFoundError:
+                return {}
+            except ValueError:           # never written over: it may hold somebody's lines
+                os.replace(p, p.with_name(f"{p.stem}-unread-{int(time.time())}{p.suffix}"))
+                return {}
+
+        def save(p, v):
+            p.parent.mkdir(parents=True, exist_ok=True)
+            apart = p.with_name(".gitignore")     # lines of their notes: in no git repository, wherever this folder lies
+            if not apart.exists():
+                apart.write_text("*\n")
+            part = p.with_name(f".{p.name}.part")
+            part.unlink(missing_ok=True)
+            with os.fdopen(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:   # theirs alone from its first byte
+                f.write(json.dumps(v, ensure_ascii=False, indent=1))
+            os.replace(part, p)
+        taken, kept = load(book), load(removed)
+
+        def done(id, v):
+            taken.pop(id, None)
+            taken[id] = v
+            save(book, dict([*taken.items()][-self.TAKEN_MAX:]))
+        refused, n = [], 0
+        for e in edits:
+            do, id, rel, line = e["do"], e["id"], safe_rel(e["to"]), e["line"].strip()
+            if id not in taken:
+                ok = may(rel) and self._edit_one(do, id, rel, line, e.get("new", "").strip(), e.get("ref", ""), kept, lambda: save(removed, kept))
+                n += bool(ok)
+                done(id, True if ok else "no")
+                if ok and do == "back" and kept.pop(e["ref"], None):
+                    save(removed, kept)
+            if taken[id] != True:        # noqa: E712  ("no")
+                refused.append(id)
+        if n:
+            self.log_activity(f"From Puffs, asked while the Mac was off: {n} lines changed in lists and notes", "done")
+        return refused
+
+    def _edit_one(self, do, id, rel, line, new, ref, kept, save) -> bool:
+        dest = self.actions if self.actions and rel == self._list_path(Path(rel).stem) else self.vault   # where take_adds writes it
+        on_disk = dest._path(rel)
+        here = dest.root
+        for part in rel.split("/"):
+            here = here / part
+            if here.is_symlink():
+                return False
+        if not on_disk.is_file():
+            return False
+        was = on_disk.stat()
+        if is_dataless(was):             # in iCloud only: reading it here would wait for the download
+            fetch_in_background([on_disk])
+            raise ToolError("still in iCloud")
+        try:                             # as it is, its line ends too
+            text = dest.read(rel) if isinstance(dest, RestVault) else on_disk.read_bytes().decode()
+        except UnicodeDecodeError:
+            return False
+        if "\ufffd" in text:
+            return False
+        lines = text.split("\n")
+        at = [i for i, ln in enumerate(lines) if ln.strip() == line]
+        had = kept.get(id)               # written down before, its answer or the note's write was lost
+        if do == "back":
+            if at:
+                return True              # it is there
+            r = kept.get(ref) or {}
+            self._put_back(lines, r if r.get("note") == rel and r.get("line", "").strip() == line else {"line": line})
+        else:
+            if had and not at and (do == "remove" or any(ln.strip() == new for ln in lines)):
+                return True
+            if len(at) != 1:
+                return False
+            i, raw = at[0], lines[at[0]]
+            if not had:
+                now = time.time()
+                for k in [k for k, r in kept.items() if r.get("at", now) < now - self.REMOVED_DAYS * 86400][:max(0, len(kept) + 1 - self.REMOVED_MAX)]:
+                    del kept[k]
+                if len(kept) >= self.REMOVED_MAX:
+                    return False
+                kept[id] = {"at": int(now), "note": rel, "line": raw, **({"new": new} if do == "change" else {}),
+                            "before": lines[i - 1] if i else None, "after": lines[i + 1] if i + 1 < len(lines) else None}
+                save()
+            if do == "remove":
+                lines.pop(i)
+            else:
+                lines[i] = raw[:len(raw) - len(raw.lstrip())] + new + ("\r" if raw.endswith("\r") else "")
+        now = on_disk.stat()
+        if (now.st_mtime_ns, now.st_size) != (was.st_mtime_ns, was.st_size):
+            raise ToolError("the note changed meanwhile")
+        dest.write(rel, "\n".join(lines))
+        return True
+
+    @staticmethod
+    def _put_back(lines: list[str], r: dict) -> None:
+        """r's line where it was: between its two neighbours, else by the one that is still there once, else at the end."""
+        before, after = r.get("before"), r.get("after")
+        gap = [i for i in range(len(lines) + 1) if (lines[i - 1] if i else None) == before and (lines[i] if i < len(lines) else None) == after]
+        if "before" in r and len(gap) == 1:
+            i = gap[0]
+        elif before and before.strip() and lines.count(before) == 1:
+            i = lines.index(before) + 1
+        elif after and after.strip() and lines.count(after) == 1:
+            i = lines.index(after)
+        else:
+            i = len(lines)
+            while i and not lines[i - 1].strip():
+                i -= 1
+        lines.insert(i, r["line"])
+
     def t_forget(self, what=""):
         what = " ".join(str(what or "").split()).lower()
         lines = self._memory_lines()
@@ -1249,9 +1420,9 @@ class Tools:
                 now = sonos.move_rooms(want, res["take"])
             elif want and action in ("play", "resume"):
                 action = "resume"
-                formed = sonos.form_group(want, goes_on=True)
-                now = sonos.resume(room=formed["lead"]["name"], formed=True)
-                now["formed"] = formed
+                formed = sonos.form_group(want, goes_on=True, by_itself=True)
+                now = sonos.resume(room=formed["lead"]["name"], formed=formed)
+                now["formed"] = now.get("formed") or formed
             elif action == "everywhere":
                 now = sonos.act(action, room=room, only=[z["name"] for z in want])
             elif want and action == "whats_playing":
@@ -1554,5 +1725,33 @@ class Tools:
         if not isinstance(days, int):
             raise ToolError("days must be a whole number")
         days = min(days, int(self.cfg.get("calendar_days") or 7))
+        past, got = getattr(self, "past", None), []        # what's worth noticing (puffs_notice): read beside it, 0.1 s
+        look = threading.Thread(target=lambda: got.append(self._days_ahead()), daemon=True) if past else None
+        if look:
+            look.start()
         ev = calendar_events(days)
-        return "\n".join(ev) if ev else "No events."
+        text = "\n".join(ev) if ev else "No events."
+        if look:
+            import datetime
+            import puffs_notice
+            look.join(2)
+            try:
+                seen = puffs_notice.facts(got[0] if got else None, past.get(), datetime.datetime.now())
+                text += seen
+                ready = getattr(self, "ready", None)     # an event that changed: its place is looked up again (puffs_ahead)
+                if ready is not None:
+                    ready.consider(got[0] if got else None, past.get(0))
+                print(f"calendar: worth noticing: {'yes' if seen else 'no'}; last day today: "
+                      f"{'yes' if 'today is the last' in seen else 'no'}", flush=True)     # never what
+            except Exception as e:   # noqa: BLE001 - the calendar's answer goes on without it
+                print(f"calendar: nothing noticed ({type(e).__name__})", flush=True)
+        return text
+
+    @staticmethod
+    def _days_ahead():
+        """The reader's own lines for today and the 15 days after, or None."""
+        import puffs_notice
+        try:
+            return _cal_app(puffs_notice.DAYS + 2) if CAL_APP.exists() else None
+        except ToolError:
+            return None

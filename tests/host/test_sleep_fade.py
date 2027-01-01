@@ -98,14 +98,14 @@ class Sequence(unittest.TestCase):
 
     def test_it_ends_on_the_level_that_is_set(self):
         a, b = self.go("home", 1300)
-        self.assertEqual(self.strip(a)[-5:], [1, 7, 0, 1, 1])             # the time, 7 % by day, the cover whole, home once
-        self.assertEqual(self.strip(b), [1, 7, 0, 0, 1])
+        self.assertEqual(self.strip(a)[-5:], [1, 15, 0, 1, 1])             # the time, 15 % by day, the cover whole, home once
+        self.assertEqual(self.strip(b), [1, 15, 0, 0, 1])
 
     def test_awake_till_it_is_over(self):                                 # light sleep, Wi-Fi and the held face go by it
         a, _ = self.go("home", 700)
         s, panel, face, stage, _ = self.strip(a)[-5:]
         self.assertEqual((s, stage), (0, 0))
-        self.assertTrue(7 < panel < 70 and 0 < face <= 32)
+        self.assertTrue(15 <= panel < 70 and 0 < face <= 32)
 
     def test_a_touch_at_any_point_brightens_from_there(self):
         for at in range(100, 1000, 100):
@@ -120,11 +120,11 @@ class Sequence(unittest.TestCase):
         a, _ = self.go("app", 1500)
         self.assertNotIn("SEEN", a)                                       # only under home's clock
         self.assertNotIn("EARLY", a)                                      # the panel stays at 0 till that clock is on it
-        self.assertEqual(self.strip(a)[-5:], [1, 7, 0, 1, 1])
+        self.assertEqual(self.strip(a)[-5:], [1, 15, 0, 1, 1])
 
     def test_an_open_chat_stays(self):
         a, _ = self.go("chat", 1500)
-        self.assertEqual(self.strip(a)[-5:], [1, 7, 0, 1, 0])
+        self.assertEqual(self.strip(a)[-5:], [1, 15, 0, 1, 0])
 
     def test_a_step_is_one_command_and_the_line_counts_both(self):
         a, _ = self.go("home", 1300)
@@ -135,7 +135,7 @@ class Sequence(unittest.TestCase):
         slow, longest2 = map(int, re.search(r"sleep fade: (\d+) brightness steps, longest (\d+) ms", " ".join(a)).groups())
         self.assertGreater(slow, 45)
         self.assertLessEqual(longest2, 20)
-        self.assertEqual(self.strip(a)[-5:], [1, 7, 0, 1, 1])
+        self.assertEqual(self.strip(a)[-5:], [1, 15, 0, 1, 1])
         self.assertLessEqual(longest, 20)
 
     def test_the_slider_keeps_its_own_value(self):

@@ -49,10 +49,10 @@ class Logic(unittest.TestCase):
         time.tzset()
         so = pathlib.Path(tempfile.mkdtemp()) / "m.so"
         subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-Wall", "-Wextra", "-Werror", "-fsanitize=undefined", "-fno-sanitize-recover=undefined",
-                        f"-I{d}", "-o", str(so), str(FW / "mailcal_logic.c"), str(FW / "mycal_logic.c"), str(d / "cJSON.c")], check=True)
+                        f"-I{d}", "-o", str(so), str(FW / "mailcal_logic.c"), str(FW / "notice_logic.c"), str(FW / "mycal_logic.c"), str(d / "cJSON.c")], check=True)
         cls.l = l = C.CDLL(str(so))
         for f in ("mc_kit_read", "mc_may_send", "mc_search_words", "mc_read_words", "mc_draft_to", "mc_made_id", "mc_pick", "mc_recipient",
-                  "mc_send_count", "mc_is_tool"):
+                  "mc_send_count", "mc_is_tool", "mc_cals_look", "mc_cals_read", "mc_cals_keep"):
             getattr(l, f).restype = C.c_bool
         for f in ("mc_search_body", "mc_read_body", "mc_draft_body", "mc_picture_body", "mc_route"):
             getattr(l, f).restype = C.c_char_p
@@ -155,10 +155,20 @@ class Logic(unittest.TestCase):
                 self.assertFalse({"destroy", "update", "onSuccessDestroyEmail"} & set(args), name)
         for f in ("mailcal.c", "mailcal_logic.c", "mailcal.h", "mailcal_logic.h"):
             s = code(f)
-            self.assertNotRegex(s, r"(?i)destroy|METHOD_(DELETE|PUT|PATCH|MOVE)|expunge", f)
-        self.assertEqual(set(re.findall(r"HTTP_METHOD_\w+", code("mailcal.c"))), {"HTTP_METHOD_GET", "HTTP_METHOD_POST", "HTTP_METHOD_REPORT"})
-        self.assertEqual(code("mailcal.c").count("HTTP_METHOD_GET"), 1)    # the Mac's kit
-        self.assertNotIn("trash", code("mailcal.c").lower())
+            self.assertNotRegex(s, r"(?i)destroy|METHOD_(DELETE|PATCH|MOVE)|expunge", f)
+        self.assertEqual(set(re.findall(r"HTTP_METHOD_\w+", code("mailcal.c"))), {"HTTP_METHOD_GET", "HTTP_METHOD_POST", "HTTP_METHOD_REPORT", "HTTP_METHOD_PROPFIND", "HTTP_METHOD_PUT"})
+        self.assertEqual(code("mailcal.c").count("HTTP_METHOD_GET"), 2)    # the Mac's kit, and one event to answer
+        # Trash, and no further: one function writes that move, for a mail it has just seen to be a draft in Drafts (test_mail_drafts.py)
+        h = (FW / "mailcal_logic.h").read_text()
+        self.assertRegex(h, r"(?m)^#define MC_OLD_TO_TRASH 0$")            # ...and not even that, as shipped
+        away = func(code("mailcal.c"), "static mc_old_t old_away(")
+        self.assertLess(away.index("if (!MC_OLD_TO_TRASH) return"), away.index("jmap("))
+        s = code("mailcal_logic.c")
+        self.assertEqual(s.count(', "update")'), 1)
+        f = func(s, "char *mc_trash_body(")
+        self.assertLess(f.index("!is_draft(k, e)"), f.index(', "update")'))
+        self.assertIn('"ifInState"', f)
+        self.assertEqual(code("mailcal.c").count("mc_trash_body("), 1)
 
     def test_only_one_place_writes_a_send_and_it_checks_the_list(self):
         s = code("mailcal_logic.c")
@@ -247,6 +257,76 @@ class Logic(unittest.TestCase):
         self.assertGreater(self.l.mc_cal_ask(out, C.c_size_t(1400), C.c_int64(a), C.c_int64(b)), 0)
         self.assertEqual(out.value.decode(), fk.ask(*(dt.datetime.fromtimestamp(t, dt.timezone.utc) for t in (a, b))))
 
+    # ---- "calagain"
+    HOME = "/dav/calendars/user/owner@example.com/"
+
+    def entry(self, href, kind="<c:calendar/>", comps='<c:comp name="VEVENT"/>', priv="<d:privilege><d:write/></d:privilege>", ok="200 OK"):
+        return (f"<d:response><d:href>{href}</d:href><d:propstat><d:prop><d:resourcetype><d:collection/>{kind}</d:resourcetype>"
+                f"<c:supported-calendar-component-set>{comps}</c:supported-calendar-component-set>"
+                f"<d:current-user-privilege-set><d:privilege><d:read/></d:privilege>{priv}</d:current-user-privilege-set>"
+                f"</d:prop><d:status>HTTP/1.1 {ok}</d:status></d:propstat></d:response>")
+
+    def look(self, k, *entries, end="</d:multistatus>"):
+        w, out = C.create_string_buffer(4096), C.create_string_buffer(2000)
+        x = '<?xml version="1.0"?><d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">' + "".join(entries) + end
+        ok = self.l.mc_cals_look(k, x.encode(), w)
+        self.assertGreater(self.l.mc_cals_write(k, out, C.c_size_t(2000)), 0)
+        lines = out.value.decode().split("\n")[1:-1]
+        return ok, [x[0] + x[1:].removeprefix(self.HOME) for x in lines], tuple(C.cast(w, C.POINTER(C.c_int))[:2])
+
+    def test_calendars_looked_for_again(self):
+        h, e = self.HOME, self.entry
+        k = self.kit()
+        home = e(h, kind="")
+        ok, cals, n = self.look(k, home, e(h + "b/"), e("https://caldav.fastmail.com" + h.replace("@", "%40") + "a/"), e(h + "tasks/", comps='<c:comp name="VTODO"/>'),
+                                e(h + "Inbox/", kind="<c:schedule-inbox/>"), e(h + "other&amp;s/", priv=""))
+        self.assertEqual((ok, cals, n), (True, ["wa/", "wb/", "rother&s/"], (3, 2)))      # the first stays first; one that can only be read says so
+        self.assertEqual(self.look(k, home, e(h + "c/"), e(h + "a/"))[1:], (["wa/", "wc/"], (2, 1)))   # a whole answer without them: gone
+        k = self.kit()
+        got = self.look(k, *(e(f"{h}n{i}/") for i in range(9)), e(h + "a/"))
+        self.assertEqual(got[1:], (["wa/"] + [f"wn{i}/" for i in range(5)], (10, 5)))    # room for six, the one there was first among them
+
+    def test_an_answer_that_is_not_whole_drops_nothing(self):
+        h, e = self.HOME, self.entry
+        two = [h + "a/", h + "b/"]
+        for bad in ("<d:response><d:propstat></d:propstat></d:response>", e(h + "b/", ok="500 Oops"), "<d:response><d:href>" + h + "b/</d:href>",
+                    e("https://caldav.evil.example" + h + "b/"), e("https://caldav.fastmail.com.evil.example" + h + "x/"), e("//evil.example" + h + "x/"),
+                    e("https://caldav.fastmail.com" + "@" + "evil.example" + h + "x/"), e(h + "../../x/"), e(h + "%2e%2e/x/"), e(h + "x\ny/"), e("/elsewhere/x/")):
+            k = self.kit(cals=two)
+            self.assertEqual(self.look(k, bad, e(h + "a/"), e(h + "c/")), (True, ["wa/", "wb/", "wc/"], (2, 1)), bad)
+        for entries, end in (((), "</d:multistatus>"), ((e(h, kind=""),), "</d:multistatus>"), ((e(h + "c/"),), ""), ((e(h + "c/"), "<d:resp"), ""),
+                             ((e(h + "c/"), "<d:response>"), "</d:multistatus>")):
+            k = self.kit(cals=two)
+            ok, cals, _ = self.look(k, *entries, end=end)
+            self.assertEqual((ok, cals), (False, ["wa/", "wb/"]))
+        self.assertFalse(self.l.mc_cals_look(self.kit(), b"<html>no</html>", C.create_string_buffer(4096)))
+
+    def test_what_was_found_outlives_a_restart_and_the_macs_old_list(self):
+        h, e = self.HOME, self.entry
+        k, text = self.kit(), C.create_string_buffer(2000)
+        self.look(k, e(h + "a/"), e(h + "b/", priv=""))
+        self.l.mc_cals_write(k, text, C.c_size_t(2000))
+        def all_of(k):
+            out = C.create_string_buffer(2000)
+            self.l.mc_cals_write(k, out, C.c_size_t(2000))
+            return out.value
+        again = self.kit()                                                 # a restart: the Mac's kit from flash, then what was found
+        self.assertTrue(self.l.mc_cals_read(again, text))
+        self.assertEqual(all_of(again), text.value)
+        later = self.kit(v="v2", people=[])                                # a later kit that names the same old calendars
+        self.assertTrue(self.l.mc_cals_keep(later, k))
+        self.assertEqual(all_of(later), text.value)
+        for new in ({"cals": [h + "z/"]}, {"user": "someone@example.com"}):   # set up again on the Mac: its look is the newer one
+            other = self.kit(**new)
+            was = all_of(other)
+            self.assertFalse(self.l.mc_cals_keep(other, k))
+            self.assertFalse(self.l.mc_cals_read(other, text))
+            self.assertEqual(all_of(other), was)
+        head = text.value.split(b"\n")[0] + b"\n"
+        for bad in (b"", b"\n", head, head + b"w/etc/x/\n", head + b"w" + h.encode() + b"a", head + b"x" + h.encode() + b"a/\n", head + (b"w" + h.encode() + b"a/\n") * 7):
+            self.assertFalse(self.l.mc_cals_read(again, bad), bad)
+            self.assertEqual(all_of(again), text.value)
+
     # ---- mail
     def test_search_and_read(self):
         h, out = Hits(), C.create_string_buffer(2600)
@@ -314,6 +394,9 @@ class Logic(unittest.TestCase):
             self.l.mc_unsay(b)
             self.assertNotRegex(b.value.decode(), "mail|calendar", t)
             self.assertIn("notes, lists", b.value.decode())
+        b = C.create_string_buffer(b"you can't reach their reminders, notes, lists, mail, calendar, contacts or")   # a kit from before 31 Dec
+        self.l.mc_unsay(b)
+        self.assertEqual(b.value, b"you can't reach their notes, lists, contacts or")
 
     def test_lost_mid_call(self):
         a = C.create_string_buffer(64)
@@ -400,7 +483,7 @@ void setup(const char *p, bool strangers) { snprintf(PATH_, 200, "%s", p); s_str
     s_day = s_sent = UPLOADS = SENDS = MAILS = 0; NVS_OK = TAKES = 1; UP = SET = 200; T = 1000; }
 int sent(void) { return s_sent; }
 ''')
-        subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-w", f"-I{d}", f"-I{FW}", "-o", str(t / "p.so"), str(t / "p.c"), str(FW / "mailcal_logic.c"), str(FW / "mycal_logic.c"),
+        subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-w", f"-I{d}", f"-I{FW}", "-o", str(t / "p.so"), str(t / "p.c"), str(FW / "mailcal_logic.c"), str(FW / "notice_logic.c"), str(FW / "mycal_logic.c"),
                         str(d / "cJSON.c")], check=True)
         cls.l = C.CDLL(str(t / "p.so"))
         cls.l.go.restype = C.c_char_p
@@ -478,6 +561,68 @@ int sent(void) { return s_sent; }
         self.assertEqual(self.v("SENDS"), 0)
 
 
+LOOK = r'''
+#include "mailcal_logic.h"
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#define atomic_load(p) (*(p))
+#define atomic_store(p, v) (*(p) = (v))
+#define NOT_ASKED 0
+#define LOOK_BUF 65536
+#define HTTP_METHOD_PROPFIND 9
+typedef struct { const char *url, *auth, *type, *body; int method; char *out; int cap; bool idle, dav; } ask_t;
+static mc_kit_t s_kit; static bool s_have = true, s_found, s_cals_due;
+int STATUS; const char *ANSWER; char LOG[200], URL[500];
+static void *ps(size_t n) { return calloc(1, n); }
+static void heap_caps_free(void *p) { free(p); }
+static void wipe(void *p, size_t n) { (void)n; free(p); }
+static void lock(void) {} static void unlock(void) {}
+static bool basic(const mc_kit_t *k, char *a, size_t n) { (void)k; snprintf(a, n, "Basic x"); return true; }
+static int https(const ask_t *a) { snprintf(URL, 500, "%s", a->url); snprintf(a->out, a->cap, "%s", ANSWER); return a->idle && a->dav ? STATUS : -9; }
+static void use_log(const char *f, ...) { va_list a; va_start(a, f); vsnprintf(LOG, 200, f, a); va_end(a); }
+'''
+
+
+class LookAgain(unittest.TestCase):
+    """mailcal.c's look_again(), as written, over a pretend server."""
+    def test_it(self):
+        d = cjson()
+        if not d:
+            raise unittest.SkipTest("ESP-IDF's cJSON isn't on this computer")
+        t = pathlib.Path(tempfile.mkdtemp())
+        src = (FW / "mailcal.c").read_text()
+        (t / "k.c").write_text(LOOK + func(src, "static void look_again(void)\n{") + "\n}\n" + """
+int go(const char *kit, int status, const char *answer) { if (kit) mc_kit_read(&s_kit, kit); STATUS = status; ANSWER = answer; s_cals_due = false; look_again(); return s_kit.cals * 10 + s_cals_due; }
+""")
+        subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-w", f"-I{d}", f"-I{FW}", "-o", str(t / "k.so"), str(t / "k.c"), str(FW / "mailcal_logic.c"), str(FW / "notice_logic.c"),
+                        str(FW / "mycal_logic.c"), str(d / "cJSON.c")], check=True)
+        l = C.CDLL(str(t / "k.so"))
+        text = lambda n: (C.c_char * 200).in_dll(l, n).value.decode()   # noqa: E731
+        e = Logic.entry
+        whole = "<d:multistatus>" + "".join(e(None, Logic.HOME + x) for x in ("a/", "b/")) + "</d:multistatus>"
+        kit = json.dumps(KIT).encode()
+        for status in (0, -1, 200, 301, 401, 404, 503):                    # a redirect is a failure too: the sign-in goes nowhere else
+            self.assertEqual(l.go(kit, status, whole.encode()), 10, status)
+            self.assertEqual(text("LOG"), f"calendars: looked again, failed ({status})")
+        self.assertEqual(l.go(kit, 207, whole[:-20].encode()), 10)         # cut short
+        self.assertEqual(l.go(kit, 207, whole.encode()), 21)               # kept in flash, once
+        self.assertEqual(text("LOG"), "calendars: looked again, 2 found, 1 new")
+        self.assertEqual(text("URL"), "https://caldav.fastmail.com" + Logic.HOME)
+        self.assertEqual(l.go(None, 207, whole.encode()), 20)
+        self.assertEqual(text("LOG"), "calendars: looked again, 2 found, 0 new")
+
+    def test_asked_for_over_the_signed_line_and_only_when_still(self):
+        m = code("mailcal.c")
+        self.assertIn('if (!strcmp(what, "calagain")) return mailcal_look_again();', code("nav.c"))
+        self.assertIn("live_busy() || talk_busy()) return false", func(m, "bool mailcal_look_again("))
+        self.assertIn("live_busy() || talk_busy() || !chore_begin_after(look ? LOOK_STILL : CHORE_STILL_MS)) return;", func(m, "void mailcal_tick("))
+        k = func(m, "static void kit_ask(")
+        self.assertLess(k.index("!mc_cals_keep(got, &s_kit)"), k.index("s_kit = *got;"))
+        self.assertIn('mc_cals_read(&s_kit, s_cals_text)', func(m, "void mailcal_init("))
+
+
 class Wired(unittest.TestCase):
     def test_in_the_build(self):
         m, live, lt = code("main.c"), code("live.c"), code("live_tools.c")
@@ -492,10 +637,12 @@ class Wired(unittest.TestCase):
 
     def test_the_tools_are_whole(self):
         h = (FW / "mailcal_logic.h").read_text()
-        s = h[h.index("#define MC_TOOLS_JSON"):]
+        words = re.search(r'#else\n#define MC_OLD_WORDS "(.*)"', h)[1]
+        self.assertEqual(words, "the version before stays in Drafts too.")
+        s = h[h.index("#define MC_TOOLS_JSON"):].replace('" MC_OLD_WORDS "', words)
         s = re.match(r"(?:.*\\\n)+.*\n", s).group(0)
         tools = json.loads("".join(json.loads(f'"{x}"') for x in re.findall(r'"((?:[^"\\]|\\.)*)"', s)))
-        self.assertEqual([t["name"] for t in tools], ["calendar", "mail_search", "mail_read", "draft_email", "email_picture"])
+        self.assertEqual([t["name"] for t in tools], ["calendar", "mail_search", "mail_read", "draft_email", "drafts", "draft_change", "invites", "invite_answer", "email_picture"])
         for t in tools:
             p = t["parameters"]
             self.assertTrue(t["strict"] and p["additionalProperties"] is False)

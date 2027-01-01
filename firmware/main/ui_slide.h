@@ -5,7 +5,8 @@
 #pragma once
 #include "ui_shot.h"
 #define UI_SLIDE_ONE_KB   450   // a free piece this big: one picture (RGB565 466 x 466 is 424 KB)
-#define UI_SLIDE_FLOOR_KB 320   // in bands, or in a call, PSRAM keeps this much besides (a call's own low point was 206 KB, 22 Dec)
+#define UI_SLIDE_FLOOR_KB 160   // in bands, or in a call, PSRAM keeps this much besides, for the slide's second (31 Dec: at 320 a talk with
+                                // 713 KB free slid live at 9 fps; in bands it keeps 288)
 typedef struct { ui_shot_t pic; lv_obj_t *over; } ui_slide_t;
 int ui_slide_bands(bool call);                                               // how many pieces there is room for; 0: none
 bool ui_slide_take(ui_slide_t *s, lv_obj_t *of, lv_obj_t *on, int bands);    // of's picture, shown as a child of `on`; false: nothing kept
